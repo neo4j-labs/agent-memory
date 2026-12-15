@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from neo4j_agent_memory import Memory, Principal, Scope, SessionContext, VisibilityError
+from neo4j_agent_memory import Memory, Principal, Scope, ScopeError, SessionContext, ToolGap, VisibilityError
 from neo4j_agent_memory.spaces import grants_agent_wide, grants_user, grants_user_agent, grants_workspace
 from write_fakes import ScriptedLLM
 
@@ -126,7 +126,8 @@ async def test_observations(memory):
     existing_session = session(m, grants_user_agent("u", "a"))
     assert [o.id for o in await existing_session.runs.observations()] == ["o1", "o3"]
     await m.agents.delete(W, "a")
-    assert not await existing_session.runs.observations()
+    with pytest.raises(ScopeError, match="the agent is retired"):
+        await existing_session.runs.observations()
     assert not await m.runs.observations(S)
     assert [o.id for o in await m.runs.observations(W)] == ["o1", "o2", "o3"]
 
@@ -145,6 +146,53 @@ async def test_unmet_criteria_follow_revision(store, config):
     await m.runs.assign(W, ["one"], "b")
     assert not await m.runs.unmet_criteria(Scope.agent("b"))
     assert (await m.runs.stats(Scope.agent("b"))).judged == 1
+
+
+@pytest.fixture
+async def tool_step(store, config):
+    m = Memory(store, config=config.with_values({"agents.enabled": True}))
+    await m.setup()
+    trace = await m.reasoning.start_trace(S, "find")
+    step = await m.reasoning.add_step(S, trace.id, action="search")
+    return m, step.id
+
+
+async def test_tool_gap_json_answers_and_text_grants(tool_step):
+    m, step_id = tool_step
+    outputs = ('{"found": false}', {"found": False}, '{"error": "down"}')
+    for i, output in enumerate(outputs):
+        await m.reasoning.record_tool_call(S, step_id, "lookup", {}, result=output, tool_call_id=str(i))
+
+    [gap] = await m.runs.tool_gaps(S)
+    assert (gap.empty_answers, gap.diagnosis, gap.run_ids) == (3, "missing_or_unspecific", ("one",))
+    assert gap.snippets == ('{"found": false}', '{"found": false}', '{"error": "down"}')
+    assert await session(m, grants_user_agent("u", "a")).runs.tool_gaps() == [gap]
+    [redacted] = await m.runs.tool_gaps(A)
+    assert redacted == ToolGap("lookup", 3, 0, 0, 3, "missing_or_unspecific", ("one",), ())
+    assert await session(m, grants_agent_wide("a")).runs.tool_gaps() == [redacted]
+    with pytest.raises(VisibilityError):
+        await m.runs.tool_gaps(Scope("u"))
+    with pytest.raises(VisibilityError):
+        await session(m, grants_user("u")).runs.tool_gaps()
+
+    rows = await m.store.read("MATCH (t:ToolCall) RETURN t.output AS output ORDER BY t.id", {})
+    assert [row["output"] for row in rows] == [json.dumps(value) for value in outputs]
+
+
+async def test_tool_gap_native_and_json_answers_match(tool_step):
+    m, step_id = tool_step
+    cases = [({}, True), ("", True), ({"found": False}, True), ({"error": "x"}, True),
+             ({"found": True}, False), ("plain text", False), ([], False)]
+    expected = {}
+    for i, (value, empty) in enumerate(cases):
+        for kind, result in (("native", value), ("json", json.dumps(value))):
+            name = f"{kind}-{i}"
+            await m.reasoning.record_tool_call(S, step_id, name, {}, result=result)
+            if empty:
+                expected[name] = ToolGap(name, 1, 0, 0, 1, "missing_or_unspecific", ("one",), ())
+    # The recording adds a third encoding. Two decodes still leave nonempty text.
+    await m.reasoning.record_tool_call(S, step_id, "nested", {}, result=json.dumps('{"found": false}'))
+    assert {gap.name: gap for gap in await m.runs.tool_gaps(A)} == expected
 
 
 async def test_tool_gap_raw_payloads_custom_empty_keys_and_excerpt_limit(store, config):

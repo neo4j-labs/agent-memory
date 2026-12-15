@@ -41,7 +41,7 @@ async def test_removal_retires_members_and_reopens_previous_claim(store, config,
     [row] = await store.read("MATCH (s:Statement) RETURN s.identifier AS id, s.validUntil AS until", {})
     assert row == {"id": prior.identifier, "until": None}
     [proposal] = await store.read("MATCH (p:Proposal) RETURN properties(p) AS data", {})
-    assert proposal["data"]["status"] == "removed" and proposal["data"]["decidedBy"] == "editor"
+    assert proposal["data"]["status"] == "removed" and proposal["data"]["removedBy"] == "editor"
     assert "private" not in str(proposal)
     retired = await store.read("MATCH (t:Tombstone) WHERE t.rev IS NULL RETURN t.identifier AS id, t.space AS space", {})
     assert {r["id"]: r["space"] for r in retired} == {owner.identifier: "org:", member.identifier: "agent:a"}
@@ -98,7 +98,8 @@ async def test_forget_published_summary_revision_scrubs_every_review_copy(store,
     assert len(records) == (4 if level == "team-then-workspace" else 2)
     for record in records:
         props = record["p"]
-        assert props["status"] == "erased" and props["decidedBy"] == "editor"
+        assert props["status"] == "erased" and props["erasedBy"] == "editor"
+        assert props["decidedBy"] == "curator" and props["erasedAt"] >= props["decidedAt"]
         assert "Private text" not in str(props) and "previousBinding" not in props
     assert await store.read("MATCH (t:Tombstone) RETURN count(t.rev) AS total", {}) == [{"total": 2}]
     before = await dump(store)
@@ -232,9 +233,11 @@ async def test_team_removal_checks_every_destination_before_deleting(store, conf
     ids = [f.id for f in facts.values()]
     east = (Grant("team:east", "read"), Grant("team:east", "forget"))
     before = await dump(store)
-    for grants in (east, (*east, Grant("team:west", "read")), (*east, Grant("team:west", "forget")),
+    with pytest.raises(VisibilityError, match="forget permission required on team space"):
+        await editor(*east, Grant("team:west", "read")).remove(ids)
+    for grants in (east, (*east, Grant("team:west", "forget")),
                    (*east, Grant("org:", "read"), Grant("org:", "forget"))):
-        with pytest.raises(VisibilityError):
+        with pytest.raises(NotFoundError, match="^unknown memory id$"):
             await editor(*grants).remove(ids)
         assert await dump(store) == before
     assert await editor(*east).remove([ids[0], ids[0]], reason="legal") == 1
@@ -278,3 +281,44 @@ async def test_removal_rechecks_the_authorized_group_at_commit(store, config, mo
     with pytest.raises(ValueError, match="changed"):
         await memory.curation.remove(Scope.workspace(), [owner.id])
     assert after_peer == [await dump(store)]
+
+
+async def test_remove_scrubs_reasons_and_preserves_each_decision(store, config):
+    from neo4j_agent_memory import Principal, SessionContext
+    from neo4j_agent_memory.spaces import grants_workspace_admin
+    from test_curation_proposals import W, pair
+
+    memory, row = await pair(store, config)
+
+    def actor(name):
+        return memory.session(SessionContext(
+            "desk", "", "", memory.origin, Principal(name, "human"), grants_workspace_admin()))
+
+    async def record(proposal):
+        [found] = await store.read("MATCH (p:Proposal {id:$id}) RETURN properties(p) AS p", {"id": proposal.id})
+        return found["p"]
+
+    await actor("alice").review.decide(row.id, "promote", reason="first note")
+    original = await record(row)
+    await actor("bob").curation.demote([row.item_id], reason="second note")
+    demoted = await record(row)
+    assert demoted["decidedBy"] == "alice" and demoted["reason"] == "first note"
+    assert demoted["decidedAt"] == original["decidedAt"]
+    assert demoted["demotedBy"] == "bob" and demoted["demotionReason"] == "second note"
+    assert demoted["decidedByKind"] == demoted["demotedByKind"] == "human"
+    assert demoted["demotedAt"] >= demoted["decidedAt"]
+    await memory.flush()
+    [again] = await memory.review.pending(W, kind="promotion")
+    await actor("alice").review.decide(again.id, "promote", reason="third note")
+    second = await record(again)
+    await actor("carol").curation.remove([again.item_id], reason="legal")
+    for proposal, before in ((row, demoted), (again, second)):
+        removed = await record(proposal)
+        for field in ("decidedBy", "decidedByKind", "decidedAt", "demotedBy", "demotedByKind", "demotedAt"):
+            assert removed.get(field) == before.get(field)
+        assert removed["status"] == "removed" and removed["removalReason"] == "legal"
+        assert removed["removedBy"] == "carol" and removed["removedByKind"] == "human"
+        assert removed["removedAt"] >= second["decidedAt"]
+        assert not {"previousConversation", "previousMessageIndex", "previousBinding", "reviewText",
+                    "score", "reason", "demotionReason"} & removed.keys()
+        assert removed["inputs"] == "{}" and not removed["supportIds"] and not removed["supportRevs"]

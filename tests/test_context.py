@@ -660,22 +660,27 @@ async def test_the_composed_note_is_within_the_budget(sessions):
     assert "guidance" not in [s.name for s in tiny.sections]
 
 
-async def test_statement_and_entity_lines_match_their_sentences(store, config):
+@pytest.mark.parametrize("compose", [False, True])
+async def test_statement_and_entity_lines_match_their_sentences(store, config, compose):
     """NOTE_STATEMENTS, NOTE_INSTRUCTIONS and NOTE_ENTITIES describe their lines' form: a kind,
     after a date where one is known; a name followed by brackets."""
     memory = Memory(store, embedder=LookupEmbedder({}), config=config.with_values({
-        "context.guidance": True, "context.guidance_compose": True, "context.statements": True,
-        "context.instructions": True, "context.entities": True}))
+        "context.guidance": True, "context.guidance_compose": compose, "context.statements": True,
+        "context.instructions": True, "context.entities": True, "context.traces": True}))
     await memory.setup()
     await memory.remember(Scope("alice", conversation_id="c"), [{"role": "user", "content": "Grace sets the budget."}])
     await memory.long_term.add_preference(ALICE, "travel", "Prefers trains to planes")
     await memory.long_term.add_fact(ALICE, "user", "HAS_BUDGET", "6200 euros")
     await memory.long_term.add_entity(ALICE, "Grace", "person", description="my sister")
     await memory.long_term.add_entity(ALICE, "Budget plan", "object")
+    scope = Scope("alice", conversation_id="c")
+    run = await memory.reasoning.start_trace(scope, "Grace budget")
+    await memory.reasoning.complete_trace(scope, run.id, outcome="Done", success=True)
     context = await memory.context("Grace budget", ALICE)
     names = [s.name for s in context.sections]
     note = context.section("guidance").lines[0].text
-    assert {"instructions", "entities"} <= set(names), names
+    assert {"instructions", "entities", "statements", "traces"} <= set(names), names
+    assert C.NOTE_TRACES in note and C.NOTE_STATEMENTS in note and C._GUIDANCE_FIRST not in note
     assert note == C.composed_note(set(names[1:]), memory.config.context)
     assert C.NOTE_INSTRUCTIONS in note and C.NOTE_ENTITIES in note
     statement = re.compile(r"^(\[\d{4}-\d{2}-\d{2}\] )?[a-z_]+( \([^)]*\))?: ")

@@ -20,7 +20,6 @@ from graph_seed import say as mention
 from neo4j_agent_memory import EmbeddingConfig, Memory, MemoryConfig, Scope
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory import context as CX
-from neo4j_agent_memory.context import GUIDANCE
 from neo4j_agent_memory.model_calls import MemoryCache, ModelCaller
 from neo4j_agent_memory.write import communities as C
 from neo4j_agent_memory.write import runner
@@ -299,8 +298,9 @@ async def test_outline_and_communities_sections_together_and_after_forget(store)
              "outline", "excerpts"]
     assert names == [name for name in order if name in names]
     assert {"guidance", "traces", "communities", "outline", "excerpts"} <= set(names), names
-    # The guidance note heads them all, its wording unchanged, inside the budget.
-    assert context.sections[0].lines[0].text == GUIDANCE and context.tokens <= 4000
+    # Even with guidance_compose off, the note describes each section shown.
+    assert context.section("guidance").text == CX.composed_note(names[1:], cfg.context)
+    assert context.tokens <= 4000
     kinds = {section.name: {line.kind for line in section.lines} for section in context.sections}
     assert kinds["outline"] == {"summary"} and kinds["communities"] == {"community"} and kinds["traces"] == {"trace"}
     community_sources = {line.sources[0] for line in context.section("communities").lines}

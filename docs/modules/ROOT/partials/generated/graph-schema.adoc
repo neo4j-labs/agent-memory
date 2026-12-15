@@ -4,10 +4,10 @@
 :schema-version: 2
 :schema-label-count: 37
 :schema-written-label-count: 37
-:schema-relationship-type-count: 54
-:schema-index-count: 72
+:schema-relationship-type-count: 55
+:schema-index-count: 92
 :schema-constraint-count: 54
-:schema-statement-count: 126
+:schema-statement-count: 146
 :schema-embedding-dimensions: 1536
 :schema-default-labels: `Conversation`, `Message`, `Entity`, `PipelineMeta`, `ReasoningTrace`, `AgentStep`, `ToolCall`, `Tool`, `Statement`, `Fact`, `Preference`, `Decision`, `MemoryRevision`, `Tombstone` and `Withdrawal`
 // end::count[]
@@ -34,7 +34,7 @@
 |By the resolve stage while `resolve.enabled` is on.
 
 |<<schema-label-pipelinemeta,`PipelineMeta`>>
-|Bookkeeping: the store identity (`id` `store`), the schema record (`id` `schema`), one cursor per write stage and conversation (`id` `stage:<stage>:<conversation id>`), one record per analysis step and user (`id` `analysis:<step>:<user id>`), one pending forget job per user (`id` `forget:<user id>`), and two evidence records per write stage, for its model (`id` `evidence:<stage>`) and its embedder (`id` `evidence:<stage>:embedder`), saying when each last answered.
+|Bookkeeping: the store identity (`id` `store`), the schema record (`id` `schema`, temporarily `schema:reset` between reset and setup), one cursor per write stage and conversation (`id` `stage:<stage>:<conversation id>`), one record per analysis step and user (`id` `analysis:<step>:<user id>`), one pending forget job per user (`id` `forget:<user id>`), and two evidence records per write stage, for its model (`id` `evidence:<stage>`) and its embedder (`id` `evidence:<stage>:embedder`), saying when each last answered.
 |The store and schema records by `setup()`; cursors by `flush()` while a write stage is on, and evidence records when a stage's model or the embedder answered a call of it; analysis records while a graph analysis step or retention is on; forget jobs by whole-user `forget()` while deletion is pending.
 
 |<<schema-label-reasoningtrace,`ReasoningTrace`>>
@@ -134,12 +134,12 @@
 |When criteria change.
 
 |<<schema-label-entitycontribution,`EntityContribution`>>
-|One agent's version of the description of a workspace entity.
-|When extraction or an explicit write supplies a description with agents enabled.
+|An agent's contribution for one user to a workspace entity or relationship.
+|With agents enabled, on explicit writes or when extraction records a contribution.
 
 |<<schema-label-tombstone,`Tombstone`>>
 |A record that the identifier or revision is retired.
-|When a memory is forgotten.
+|When a memory or revision is forgotten, including revisions removed from a retained memory.
 
 |<<schema-label-withdrawal,`Withdrawal`>>
 |The revision left this space without being erased.
@@ -397,6 +397,11 @@ Written: By `remember()` and `short_term.add_messages()`.
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`formerAgentId`
+|STRING
+|after agent erasure
+|Previous agent assignment of the retained run.
 
 |`afterStepId`
 |STRING
@@ -829,13 +834,18 @@ Written: By the resolve stage while `resolve.enabled` is on.
 [#schema-label-pipelinemeta]
 === `PipelineMeta`
 
-Bookkeeping: the store identity (`id` `store`), the schema record (`id` `schema`), one cursor per write stage and conversation (`id` `stage:<stage>:<conversation id>`), one record per analysis step and user (`id` `analysis:<step>:<user id>`), one pending forget job per user (`id` `forget:<user id>`), and two evidence records per write stage, for its model (`id` `evidence:<stage>`) and its embedder (`id` `evidence:<stage>:embedder`), saying when each last answered.
+Bookkeeping: the store identity (`id` `store`), the schema record (`id` `schema`, temporarily `schema:reset` between reset and setup), one cursor per write stage and conversation (`id` `stage:<stage>:<conversation id>`), one record per analysis step and user (`id` `analysis:<step>:<user id>`), one pending forget job per user (`id` `forget:<user id>`), and two evidence records per write stage, for its model (`id` `evidence:<stage>`) and its embedder (`id` `evidence:<stage>:embedder`), saying when each last answered.
 
 Written: The store and schema records by `setup()`; cursors by `flush()` while a write stage is on, and evidence records when a stage's model or the embedder answered a call of it; analysis records while a graph analysis step or retention is on; forget jobs by whole-user `forget()` while deletion is pending.
 
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`applying`
+|STRING
+|during an unfinished local refresh
+|JSON identifying the refresh on the slice record, or a saved local link on a temporary refresh record.
 
 |`unitState`
 |STRING
@@ -955,7 +965,7 @@ Written: The store and schema records by `setup()`; cursors by `flush()` while a
 |`used`
 |INTEGER
 |on a quota record
-|Items written by the agent on that UTC date, for `quota:<date>:<agent>`.
+|Per-agent count on a UTC date. The id prefix distinguishes items written (`quota:<date>:<agent>`), automatic promotions (`curation:<date>:<agent>`) and new unscored reviews (`curation-review:<date>:<agent>`).
 
 |`origin`
 |STRING
@@ -979,7 +989,7 @@ Written: The store and schema records by `setup()`; cursors by `flush()` while a
 
 |`schemaVersion`
 |INTEGER
-|on the schema record
+|on the schema record, including during reset
 |The store's schema version.
 
 |`levelEntityKeys`
@@ -1114,6 +1124,11 @@ Written: By `reasoning.start_trace()`, and updated by `add_step()` and `complete
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`formerAgentId`
+|STRING
+|after agent erasure
+|Previous agent assignment of the retained run.
 
 |`space`
 |STRING
@@ -1278,6 +1293,11 @@ Written: By `reasoning.add_step()`.
 |===
 |Property |Type |Present |What it holds
 
+|`formerAgentId`
+|STRING
+|after agent erasure
+|Previous agent assignment of the retained run.
+
 |`space`
 |STRING
 |always
@@ -1370,6 +1390,11 @@ Written: By `reasoning.record_tool_call()`.
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`formerAgentId`
+|STRING
+|after agent erasure
+|Previous agent assignment of the retained run.
 
 |`space`
 |STRING
@@ -1560,7 +1585,7 @@ Written: By the summarize stage while `summarize.enabled` is on.
 |`stage`
 |STRING
 |when the writer is known
-|The stage or operation that wrote this revision.
+|The writer of this revision. Promotions and demotions record `curation`.
 
 |`prompt`
 |STRING
@@ -1624,7 +1649,7 @@ Written: By the summarize stage while `summarize.enabled` is on.
 
 |`conversationId`
 |STRING
-|always
+|when not promoted
 |The conversation summarised.
 
 |`content`
@@ -1763,7 +1788,7 @@ Written: By the summarize stage while `summarize.enabled` is on; user-level refl
 |`stage`
 |STRING
 |when the writer is known
-|The stage or operation that wrote this revision.
+|The writer of this revision. Promotions and demotions record `curation`.
 
 |`prompt`
 |STRING
@@ -1857,7 +1882,7 @@ Written: By the summarize stage while `summarize.enabled` is on; user-level refl
 
 |`conversationId`
 |STRING
-|on conversation reflections
+|on conversation reflections outside publication
 |The conversation it reflects on.
 
 |`sourceObsIds`
@@ -2546,7 +2571,7 @@ Written: With one of its other labels; see each.
 |`stage`
 |STRING
 |when the writer is known
-|The stage or operation that wrote this revision.
+|The writer of this revision. A reviewer edit records `review`. Other promotions and demotions record `curation`.
 
 |`prompt`
 |STRING
@@ -2598,6 +2623,11 @@ Written: With one of its other labels; see each.
 |for a team statement
 |Team named by the space key.
 
+|`forUserId`
+|STRING
+|on explicit team writes, including after promotion
+|End user the statement was written for. Used only for erasure and omitted from reads and sync slices.
+
 |`boundUserId`
 |STRING
 |for an agent statement bound to a user
@@ -2640,7 +2670,7 @@ Written: With one of its other labels; see each.
 
 |`conversationId`
 |STRING
-|when written in a conversation
+|when written in a conversation and still in its original space
 |The conversation it was said in. A statement stored with a user-only scope, and every rule, has none.
 
 |`text`
@@ -2785,7 +2815,7 @@ Written: By `long_term.add_fact()`; by the distill stage while `distill.enabled`
 
 |`messageIndex`
 |INTEGER
-|on facts a stage derived
+|on derived facts outside publication
 |The `index` of the message it was derived from.
 
 |`kind`
@@ -2979,7 +3009,7 @@ Written: While `communities.enabled` or `communities.summaries` is on.
 |`rev`
 |STRING
 |always
-|The current opaque revision id.
+|The current opaque revision id. Clearing the summary when a conversation is forgotten creates a new revision.
 
 |`parentRevs`
 |LIST<STRING>
@@ -3219,8 +3249,8 @@ Written: When a statement changes, or when a concurrent revision is received.
 
 |`userId`
 |STRING
-|on an emptied, bound agent summary head
-|The user whose conversations support the summary.
+|on an emptied head for a bound agent summary or an explicit team statement
+|The summary's supporting user or the team statement's private erasure key.
 
 |`conversationId`
 |STRING
@@ -3240,7 +3270,7 @@ Written: When a statement changes, or when a concurrent revision is received.
 |`stage`
 |STRING
 |when the writer is known
-|The stage or operation that wrote this revision.
+|The writer of this revision. A reviewer edit records `review`. Other promotions and demotions record `curation`.
 
 |`prompt`
 |STRING
@@ -3752,9 +3782,9 @@ Written: When criteria change.
 [#schema-label-entitycontribution]
 === `EntityContribution`
 
-One agent's version of the description of a workspace entity.
+An agent's contribution for one user to a workspace entity or relationship.
 
-Written: When extraction or an explicit write supplies a description with agents enabled.
+Written: With agents enabled, on explicit writes or when extraction records a contribution.
 
 [cols="3,2,3,6",options="header"]
 |===
@@ -3793,12 +3823,27 @@ Written: When extraction or an explicit write supplies a description with agents
 |`id`
 |STRING
 |always
-|Derived from the entity id and agent.
+|Derived from the entity or relationship id and the contributor. Relationship writes also distinguish conversations.
 
 |`entityId`
 |STRING
 |always
-|Id of the workspace entity.
+|Id of the workspace entity or the supported relationship.
+
+|`copiedSource`
+|STRING
+|when a merge copies an outgoing relationship
+|Id of the original contribution before the source entity was merged.
+
+|`copiedTarget`
+|STRING
+|when a merge copies an incoming relationship
+|Id of the original contribution before the target entity was merged.
+
+|`forUserId`
+|STRING
+|when written for a known user
+|Served user for erasure only. Omitted from reads and slices.
 
 |`agentId`
 |STRING
@@ -3808,17 +3853,17 @@ Written: When extraction or an explicit write supplies a description with agents
 |`source`
 |STRING
 |always
-|Extracted (`extract`), contributed by an agent (`explicit`) or written directly to the workspace (`admin`).
+|Extracted (`extract`), explicit (`explicit`), administrative (`admin`) or relationship support (`relationship`).
 
 |`description`
 |STRING
-|always
-|The text this agent supplied.
+|when supplied for an entity
+|The description this contributor supplied.
 
 |`runIds`
 |LIST<STRING>
 |always
-|Distinct supporting conversation ids, empty on explicit writes.
+|Supporting runs for extraction or the source conversation of an explicit write, if available.
 
 |`createdAt`
 |ZONED DATETIME
@@ -3867,7 +3912,7 @@ Written: When extraction or an explicit write supplies a description with agents
 
 A record that the identifier or revision is retired.
 
-Written: When a memory is forgotten.
+Written: When a memory or revision is forgotten, including revisions removed from a retained memory.
 
 [cols="3,2,3,6",options="header"]
 |===
@@ -3895,8 +3940,8 @@ Written: When a memory is forgotten.
 
 |`space`
 |STRING
-|always
-|Space affected.
+|on the original store
+|Space affected. A slice omits the space and requester.
 
 |`rev`
 |STRING
@@ -4276,7 +4321,7 @@ Written: When curation finds eligible memories. Review and erasure update the re
 |`decidedAt`
 |ZONED DATETIME
 |when applicable
-|When the latest decision was recorded.
+|When the item was approved or rejected.
 
 |`decidedBy`
 |STRING
@@ -4286,7 +4331,7 @@ Written: When curation finds eligible memories. Review and erasure update the re
 |`reason`
 |STRING
 |when applicable
-|Explanation for review, refusal or removal.
+|Explanation for review, approval or refusal. Removal and erasure clear this text.
 
 |`supportIds`
 |LIST<STRING>
@@ -4338,6 +4383,16 @@ Written: When curation finds eligible memories. Review and erasure update the re
 |when applicable
 |Redacted text of a summary offered for review.
 
+|`textFrom`
+|STRING
+|when a supporting fact supplies the wording, until removal or erasure
+|Member id that supplied the wording before redaction.
+
+|`textEditedBy`
+|STRING
+|when a reviewer edits a fact for publication
+|Id of the reviewer who supplied the text.
+
 |`sourceSpace`
 |STRING
 |when applicable
@@ -4351,12 +4406,77 @@ Written: When curation finds eligible memories. Review and erasure update the re
 |`previousBinding`
 |STRING
 |when applicable
-|Prior binding for restoration on demotion.
+|User binding to restore on demotion. If that user is forgotten, this holds the sole remaining supporting user or is absent for several users.
 
 |`priorPromotion`
 |STRING
 |when applicable
 |Previous promotion needed to restore a team item.
+
+|`previousConversation`
+|STRING
+|when a promoted item had a source conversation
+|Private source conversation id for erasure and restoration.
+
+|`previousMessageIndex`
+|INTEGER
+|when a promoted item had a message index
+|Private source message position for restoration.
+
+|`demotedAt`
+|ZONED DATETIME
+|after demotion
+|Time of withdrawal.
+
+|`demotedBy`
+|STRING
+|when supplied on demotion
+|Who withdrew the item.
+
+|`demotedByKind`
+|STRING
+|on demotion by a session
+|Kind of principal that withdrew the item.
+
+|`demotionReason`
+|STRING
+|after demotion until removal or erasure
+|Reason for withdrawal.
+
+|`removedAt`
+|ZONED DATETIME
+|after removal
+|Time of permanent removal.
+
+|`removedBy`
+|STRING
+|when supplied on removal
+|Who removed the item.
+
+|`removedByKind`
+|STRING
+|on removal by a session
+|Kind of principal that removed the item.
+
+|`removalReason`
+|STRING
+|after removal
+|Deletion reason for removal of the publication.
+
+|`erasedAt`
+|ZONED DATETIME
+|after erasure
+|Time the item lost its support or the published revision was erased.
+
+|`erasedBy`
+|STRING
+|when supplied on erasure
+|Who erased the source or revision.
+
+|`erasedByKind`
+|STRING
+|on erasure by a session
+|Kind of principal that requested erasure.
 
 |===
 
@@ -4529,7 +4649,7 @@ Written: A refused guarded write attempts duplicate keys. The transaction rolls 
 |By `long_term.add_relationship()`, by `merge_duplicate_entities()` and by the extract stage.
 
 |`ABOUT`
-|`Statement` → `Entity`
+|`Fact` or `Statement`, `Statement` → `Entity`
 |A statement is about an entity.
 |By `record_decision()` (with `entities`), the distill stage and `learn()`.
 
@@ -4540,7 +4660,7 @@ Written: A refused guarded write attempts duplicate keys. The transaction rolls 
 
 |`RESTATES`
 |`Statement` → `Statement`
-|Two statements of one agent express the same fact or decision.
+|Two statements express the same fact or decision. A link across agents after reassignment preserves history but does not count as corroboration.
 |When different users supply corroborating messages for an agent statement.
 
 |<<schema-rel-contradicts,`CONTRADICTS`>>
@@ -4611,7 +4731,7 @@ Written: A refused guarded write attempts duplicate keys. The transaction rolls 
 |`CONTRIBUTES_TO`
 |`EntityContribution` → `Entity`
 |The entity this contribution describes.
-|With each contribution.
+|For entity contributions, including writes of a name alone.
 
 |`HAS_VERDICT`
 |`Conversation` → `Verdict`
@@ -4628,10 +4748,17 @@ Written: A refused guarded write attempts duplicate keys. The transaction rolls 
 |The memory considered for publication.
 |From the proposal to its candidate.
 
+|`SUPPORTED_BY`
+|`EntityContribution` → `Entity` +
+`Proposal` → `Conversation`, `Statement`
+|Proposal evidence or the source entity of a shared relationship contribution.
+|From a proposal to each supporting statement and, during publication, to its saved conversation. The conversation link lets erasure find released statements. From a relationship contribution to its source entity, with a write position for each supplied property.
+
 |`TARGETS`
-|`Proposal` → `Statement`
-|An existing curated fact that could absorb the candidate.
-|From a proposal to a matching curated fact.
+|`EntityContribution` → `Entity` +
+`Proposal` → `Statement`
+|A matching curated fact or the destination of a shared relationship contribution.
+|From a proposal to a matching curated fact. From a relationship contribution to its destination entity, with the contributed property values.
 
 |`PROMOTED_FROM`
 |`Statement` → `Statement`
@@ -4830,6 +4957,11 @@ A relationship between two entities whose type is not on `long_term.allowed_rela
 |on relationships a stage derived
 |The messages it was derived from.
 
+|`mergedMessages`
+|LIST<STRING>
+|after a resolver merge with agents enabled
+|Source message ids added by the merge. Undo keeps evidence the survivor already had.
+
 |===
 
 [#schema-rel-entity-relations]
@@ -4880,6 +5012,11 @@ A relationship between two entities, with one of the types on `long_term.allowed
 |LIST<STRING>
 |on relationships a stage derived
 |The messages it was derived from.
+
+|`mergedMessages`
+|LIST<STRING>
+|after a resolver merge with agents enabled
+|Source message ids added by the merge. Undo keeps evidence the survivor already had.
 
 |===
 
@@ -5308,6 +5445,86 @@ A run selected when the set was created.
 |`idx_conversation_session`
 |`Conversation`
 |`sessionId`
+
+|`idx_entitycontribution_agentid`
+|`EntityContribution`
+|`agentId`
+
+|`idx_runset_agentid`
+|`RunSet`
+|`agentId`
+
+|`idx_marker_agentid`
+|`Marker`
+|`agentId`
+
+|`idx_distillationrun_agentid`
+|`DistillationRun`
+|`agentId`
+
+|`idx_conversation_agentid`
+|`Conversation`
+|`agentId`
+
+|`idx_message_agentid`
+|`Message`
+|`agentId`
+
+|`idx_reasoningtrace_agentid`
+|`ReasoningTrace`
+|`agentId`
+
+|`idx_agentstep_agentid`
+|`AgentStep`
+|`agentId`
+
+|`idx_toolcall_agentid`
+|`ToolCall`
+|`agentId`
+
+|`idx_observation_space`
+|`Observation`
+|`space`
+
+|`idx_skill_space`
+|`Skill`
+|`space`
+
+|`idx_memoryrevision_space`
+|`MemoryRevision`
+|`space`
+
+|`idx_memoryrevision_conversationid`
+|`MemoryRevision`
+|`conversationId`
+
+|`idx_statement_bounduserid`
+|`Statement`
+|`boundUserId`
+
+|`idx_memoryrevision_bounduserid`
+|`MemoryRevision`
+|`boundUserId`
+
+|`idx_memoryrevision_userid`
+|`MemoryRevision`
+|`userId`
+
+|`idx_entitycontribution_foruserid`
+|`EntityContribution`
+|`forUserId`
+
+|`idx_statement_foruserid`
+|`Statement`
+|`forUserId`
+
+|`idx_proposal_previousbinding`
+|`Proposal`
+|`previousBinding`
+
+|`idx_distillationrun_stage`
+|`DistillationRun`
+|`stage`
 
 |`idx_conversation_space`
 |`Conversation`

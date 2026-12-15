@@ -27,6 +27,10 @@ null where the variant is false (a node with a userId); the two differ only unde
 beside an OR, or as a returned value, and no statement of the query module uses a fragment so
 (`tests/test_scoped_bind.py` runs every one written and bound in the shared shapes and compares).
 
+All targeted Cypher rewrites go through `_rewrite`. An edit to a canned statement
+that would silently lose a guard must fail at import or before the statement runs,
+including with Python optimizations enabled.
+
 This module imports nothing of the package: the query module and the stores both depend on it.
 """
 
@@ -34,7 +38,26 @@ from __future__ import annotations
 
 import re
 from enum import Enum
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
+
+
+def _rewrite(text: str, old: str | re.Pattern[str], new: str | Callable[[re.Match[str]], str],
+             *, count: int = 1, at_least: int | None = None) -> str:
+    """Replace every match of a known target. Expect one unless an exact or minimum count is given."""
+    target = old if isinstance(old, str) else old.pattern
+    if isinstance(old, str) and isinstance(new, str):
+        found = text.count(old)
+        result = text.replace(old, new)
+    else:
+        try:
+            result, found = re.subn(old, new, text)
+        except KeyError as error:
+            raise RuntimeError(f"Unknown name {error} rewriting {target!r} in {text[:80]}") from error
+    valid = found == count if at_least is None else found >= at_least
+    if not valid:
+        expected = str(count) if at_least is None else f"at least {at_least}"
+        raise RuntimeError(f"Cypher rewrite expected {expected} matches of {target!r}, found {found} in {text[:80]}")
+    return result
 
 
 def in_user(v: str) -> str:
@@ -125,16 +148,24 @@ class ScopedStatement(str):
         key = (user, conversation)
         if key not in self._variants:
             text = str(self)
-            if user is not UserHalf.UNSENT:
-                text = USER_FRAGMENT.sub(_USER_FORMS[user], text)
-            if conversation is not ConversationHalf.UNSENT:
-                text = CONVERSATION_FRAGMENT.sub(_CONVERSATION_FORMS[conversation], text)
+            if user is not UserHalf.UNSENT and USER_FRAGMENT.search(text):
+                text = _rewrite(text, USER_FRAGMENT, _USER_FORMS[user], at_least=1)
+            if conversation is not ConversationHalf.UNSENT and CONVERSATION_FRAGMENT.search(text):
+                text = _rewrite(text, CONVERSATION_FRAGMENT, _CONVERSATION_FORMS[conversation], at_least=1)
             self._variants[key] = text
         return self._variants[key]
 
 
-def scoped(text: str) -> ScopedStatement:
-    """Declares a statement that holds a scope fragment, so the shipped stores bind it."""
+class ExactStatement(str):
+    """A dependency lookup scoped by an exact key already selected by the caller."""
+
+
+def scoped(text: str, *, exact: bool = False) -> ScopedStatement | ExactStatement:
+    """Declare a binding template or a fixed query scoped by a previously authorized key."""
+    if exact:
+        if holds_fragment(text) or "$" not in text:
+            raise ValueError("an exact dependency query must take a key and no scope fragments")
+        return ExactStatement(text)
     return ScopedStatement(text)
 
 
@@ -154,6 +185,11 @@ _VECTOR = re.compile(
     r"FOR \$embedding(?: WHERE [^)]*)? LIMIT \$fetch\) SCORE AS score "
 )
 _DIRECT = re.compile(r"(\w+)\.userId (?:= \$userId|IS NULL)")
+# Catch spacing changes even when the exact fragment patterns no longer match.
+_DIRECT_TARGET = re.compile(r"\.\s*userId(?:\s*=\s*\$userId|\s+(?i:IS\s+NULL))\b")
+_USER_TAIL = re.compile(r"\$userId\s+IS\s+NULL\s+AND\b")
+_USER_EQUALITY = re.compile(r"\buserId\s*=\s*\$userId\b")
+_USER_MAP = re.compile(r"\{\s*userId\s*:\s*\$userId\s*\}")
 _TYPED = re.compile(r"\((\w+):(\w+)")
 
 
@@ -249,22 +285,30 @@ class SpaceFilter:
         text = str(cypher)
         prefix = ""
         if vector := _VECTOR.match(text):
-            text = text[vector.end():]
+            text = _rewrite(text, vector[0], "")
             prefix = self._vector(vector, vector_keys)
-        text = USER_FRAGMENT.sub(lambda m: self.visible(m[_VARIABLE], labels[m[_VARIABLE]]), text)
-        text = _DIRECT.sub(lambda m: self.visible(m[1], labels[m[1]]), text)
-        if self.conversation is not None:
-            text = CONVERSATION_FRAGMENT.sub(_CONVERSATION_FORMS[ConversationHalf.ONE], text)
-        else:
-            text = CONVERSATION_FRAGMENT.sub(_CONVERSATION_FORMS[ConversationHalf.ANY], text)
+        if USER_FRAGMENT.search(text):
+            text = _rewrite(text, USER_FRAGMENT, lambda m: self.visible(m[_VARIABLE], labels[m[_VARIABLE]]), at_least=1)
+        # Check before _DIRECT can mistake the two halves of a leftover fragment for direct predicates.
+        _rewrite(text, _USER_TAIL, "", count=0)
+        # Count before binding. Observation and reflection guards can themselves add userId IS NULL.
+        expected = len(_DIRECT_TARGET.findall(text))
+        text = _rewrite(text, _DIRECT, lambda m: self.visible(m[1], labels[m[1]]), count=expected)
+        _rewrite(text, _USER_EQUALITY, "", count=0)
+        if CONVERSATION_FRAGMENT.search(text):
+            shape = ConversationHalf.ONE if self.conversation is not None else ConversationHalf.ANY
+            text = _rewrite(text, CONVERSATION_FRAGMENT, _CONVERSATION_FORMS[shape], at_least=1)
         if "SEARCH rt IN (FULLTEXT INDEX" in cypher and self.conversation is not None:
-            text = text.replace("hit.score AS score WHERE ", "hit.score AS score WHERE rt.conversationId = $conversationId AND ")
+            text = _rewrite(text, "hit.score AS score WHERE ", "hit.score AS score WHERE rt.conversationId = $conversationId AND ")
         if "SEARCH " in cypher:
             for var in ("s", "e"):
                 if labels.get(var) in ("Statement", "Entity"):
-                    text = text.replace(f"RETURN {var}.id AS id,", f"RETURN {var}.conflictId AS conflictId, {var}.id AS id,")
-                    text = text.replace(f"collect({{id: {var}.id,", f"collect({{conflictId: {var}.conflictId, id: {var}.id,")
-        return prefix + text
+                    # Paged searches collect maps. All other searches project columns.
+                    if " AS pageSize" in cypher:
+                        text = _rewrite(text, f"collect({{id: {var}.id,", f"collect({{conflictId: {var}.conflictId, id: {var}.id,")
+                    else:
+                        text = _rewrite(text, f"RETURN {var}.id AS id,", f"RETURN {var}.conflictId AS conflictId, {var}.id AS id,")
+        return _rewrite(prefix + text, USER_FRAGMENT, "", count=0)
 
     def seek_spaces(self, text: str, var: str, label: str) -> str:
         """Seek each exact key, preserving the bound-user guard and one global order and limit."""
@@ -273,8 +317,8 @@ class SpaceFilter:
         if not text.startswith(start) or not spaces or any(key.endswith(":*") for key in spaces):
             return text
         keys = ", ".join(self._parameter(key) for key in spaces)
-        return (f"UNWIND [{keys}] AS candidateSpace MATCH ({var}:{label} {{space: candidateSpace}}) "
-                f"WITH {var} WHERE " + text[len(start):])
+        return _rewrite(text, start, f"UNWIND [{keys}] AS candidateSpace MATCH ({var}:{label} {{space: candidateSpace}}) "
+                        f"WITH {var} WHERE ")
 
     def visible_ids(self, label: str) -> str:
         return f"{seek_ids('n', label)} WHERE {self.visible('n', label)} RETURN n.id AS id"
@@ -302,6 +346,12 @@ SUMMARY_VECTORS = {
 # A quarantined run retains its user id for retry. Check its current space
 # before paging it or exposing its existence through a verdict read.
 RUN_SPACE = "c.space = 'user:' + c.userId"
+
+
+PENDING_SKILL_JOBS = (
+    "MATCH (j:DistillationRun {stage:'selecting'}) "
+    "WHERE $agentId IS NULL OR j.agentId = $agentId RETURN j.id AS id ORDER BY j.createdAt, id"
+)
 
 
 def run_query(*, mode: str, exact: bool, wildcard: bool, agent: bool, after: bool) -> str:
@@ -335,22 +385,31 @@ def stage_space(cypher: str, *, statements: bool = False) -> str:
             return f"{var}.space = 'org:'"
         return f"{var}.space = $userId"
 
-    text = USER_FRAGMENT.sub(lambda m: owner(m[_VARIABLE]), str(cypher))
-    text = CONVERSATION_FRAGMENT.sub(_CONVERSATION_FORMS[ConversationHalf.ANY], text)
-    # Creation of a partition or an embedded path assigns its space once.
-    for v in ("p", "c"):
-        text = text.replace(f"{v}.userId = $userId, {v}.space = coalesce('user:' + $userId, 'org:')",
-                            f"{v}.space = $userId")
-    text = re.sub(r"(\w+)\.userId = \$userId", lambda m: owner(m[1]), text)
-    text = text.replace("{userId: $userId}", "{space: $userId}")
-    if "gds.graph.project" in text and "s:Statement|Entity|Message" in text:
-        if statements:
-            # Only an agent statement can introduce a workspace entity here.
-            text = text.replace("s:Statement|Entity|Message", "s:Statement")
-            text = text.replace("t:Statement|Entity|Message AND t.space = $userId",
-                                "((t:Statement AND t.space = $userId) OR "
-                                "(t:Entity AND t.space = 'org:' AND type(r) = 'ABOUT'))")
-            text = text[:text.index("UNION ALL")] + "} " + text[text.index("RETURN gds.graph.project"):]
-        else:
-            text = text.replace("Statement|Entity|Message", "Entity")
-    return text
+    text = str(cypher)
+    if USER_FRAGMENT.search(text):
+        text = _rewrite(text, USER_FRAGMENT, lambda m: owner(m[_VARIABLE]), at_least=1)
+    _rewrite(text, _USER_TAIL, "", count=0)
+    if CONVERSATION_FRAGMENT.search(text):
+        text = _rewrite(text, CONVERSATION_FRAGMENT, _CONVERSATION_FORMS[ConversationHalf.ANY], at_least=1)
+    # Only PATHS_WRITE and COMMUNITIES_WRITE create these partitions.
+    for v, label in (("p", "EntityPath"), ("c", "Community")):
+        assignment = f"{v}.userId = $userId, {v}.space = coalesce('user:' + $userId, 'org:')"
+        if f"MERGE ({v}:{label} " in text or assignment in text:
+            text = _rewrite(text, assignment, f"{v}.space = $userId")
+    projection = "gds.graph.project" in text and "Statement|Entity|Message" in text
+    if projection and statements:
+        # PROJECT_USER_ANALYSIS and PROJECT_USER_ANALYSIS_FEATURES both bind t as an Entity
+        # in the alias arm. Preserve their org target explicitly before dropping that arm.
+        text = _rewrite(text, "s:Statement|Entity|Message", "s:Statement")
+        text = _rewrite(text, "t:Statement|Entity|Message AND t.userId = $userId",
+                        "t:Statement|Entity|Message AND t.space = 'org:'")
+        text = _rewrite(text, re.compile(r"UNION ALL .*?(?=RETURN gds\.graph\.project)"), "} ")
+    elif projection:
+        text = _rewrite(text, "Statement|Entity|Message", "Entity", count=2)
+    if ".userId = $userId" in text:
+        text = _rewrite(text, re.compile(r"(\w+)\.userId = \$userId"), lambda m: owner(m[1]), at_least=1)
+    if "{userId: $userId}" in text:
+        text = _rewrite(text, "{userId: $userId}", "{space: $userId}", at_least=1)
+    _rewrite(text, USER_FRAGMENT, "", count=0)
+    _rewrite(text, _USER_EQUALITY, "", count=0)
+    return _rewrite(text, _USER_MAP, "", count=0)

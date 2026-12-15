@@ -35,7 +35,8 @@ def actor(scope: Scope, by: str | None, reason: str) -> tuple[str | None, str | 
             raise ValueError("by cannot be supplied through a session")
         principal = scope._session.principal
         return principal.id, principal.kind
-    if by is not None and (not isinstance(by, str) or not by):
+    keys.check_by(by)
+    if by is not None and not isinstance(by, str):
         raise ValueError("by must be a non-empty string")
     return by, None
 
@@ -103,10 +104,10 @@ def tombstone_id(origin: str, identifier: str, rev: str | None) -> str:
     return keys.derived_id("tombstone", origin, identifier, rev or "")
 
 
-def confirm_tombstone(origin: str, identifier: str, rev: str | None) -> Op:
-    """A confirmed deletion cannot be undone by discarding blocked work."""
-    return ("MATCH (t:Tombstone {id:$id}) REMOVE t.provisionalEntry",
-            {"id": tombstone_id(origin, identifier, rev)})
+def confirm_tombstone(tombstone: Op) -> Op:
+    """Confirm the imported tombstone atomically, even if it already exists."""
+    query, params = tombstone
+    return query + " WITH t REMOVE t.provisionalEntry", params
 
 
 def record_op(records: Iterable[Mapping[str, Any]], *, origin: str, reason: str, at: datetime,
@@ -126,28 +127,7 @@ def record_op(records: Iterable[Mapping[str, Any]], *, origin: str, reason: str,
 
 def remove_ops(label: str, identifier: str, *, history: bool = True) -> list[Op]:
     """Remove owned children before removing the node they are reached through."""
-    from neo4j_agent_memory.schema.v2 import MEMORY_LABELS
-
-    if label == "MemoryRevision":
-        return [("MATCH (r:MemoryRevision {identifier:$identifier}) DETACH DELETE r", {"identifier": identifier})]
-    if label not in MEMORY_LABELS:
-        raise ValueError("unknown memory label")
-    base = f"MATCH (n:{label} {{identifier:$identifier}})"
-    statements = []
-    summary_touch = {"Observation": Q.SUMMARY_TOUCH_OBSERVATION, "Reflection": Q.SUMMARY_TOUCH_REFLECTION}
-    if label in summary_touch:
-        statements.append(summary_touch[label])
-    if label == "Entity":
-        statements.append(base + "<-[:ALIAS_OF|CONTRIBUTES_TO]-(x) DETACH DELETE x")
-    if label == "Skill":
-        statements.extend([
-            base + "-[:HAS_VERSION]->(:SkillVersion)-[:HAS_STEP|HAS_COMPONENT]->(x) DETACH DELETE x",
-            base + "-[:HAS_VERSION]->(x:SkillVersion) DETACH DELETE x",
-        ])
-    if history:
-        statements.append(base + "-[:EARLIER_REVISION]->(x:MemoryRevision) DETACH DELETE x")
-    statements.append(base + " DETACH DELETE n")
-    return [(s, {"identifier": identifier}) for s in statements]
+    return [(s, {"identifier": identifier}) for s in Q.erase_owned(label, history=history)]
 
 
 def emptied(props: Mapping[str, Any]) -> dict[str, Any]:
@@ -166,12 +146,10 @@ def archived_skill(props: Mapping[str, Any]) -> dict[str, Any]:
 
 
 async def _revision_ops(memory: Memory, label: str, props: dict, rev: str) -> list[Op]:
-    from neo4j_agent_memory.write.contributions import _choice
-
     identifier = props["identifier"]
     params = {"identifier": identifier, "rev": rev}
     rows = await memory._read(
-        f"MATCH (n:{label} {{identifier:$identifier}})-[:EARLIER_REVISION|HAS_VERSION|CONTRIBUTES_TO]-(r) "
+        f"MATCH (n:{label} {{identifier:$identifier}})-[:EARLIER_REVISION|HAS_VERSION]-(r) "
         "RETURN properties(r) AS props, labels(r) AS labels", {"identifier": identifier})
     for row in rows:
         item = row["props"]
@@ -181,17 +159,13 @@ async def _revision_ops(memory: Memory, label: str, props: dict, rev: str) -> li
                            and item["id"] == props.get("latestVersionId"))
         if item.get("rev") != rev and not (current_version and rev == props["rev"]):
             continue
-        if "EntityContribution" in row["labels"]:
-            entity = (await memory._read(Q.ENTITY_CONTRIBUTIONS, {"key": props["key"]}))[0]
-            remaining = [r for r in entity["contributions"] if r["id"] != item["id"]]
-            return [(Q.CONTRIBUTIONS_DELETE, {"ids": [item["id"]]})] + await _choice(memory, props["key"], entity, remaining)
         if "SkillVersion" in row["labels"]:
             ops = [
                 ("MATCH (v:SkillVersion {id:$id})-[:HAS_STEP|HAS_COMPONENT]->(x) DETACH DELETE x", {"id": item["id"]}),
-                ("MATCH (v:SkillVersion {id:$id}) SET v = $props", {"id": item["id"], "props": emptied(item)}),
+                (Q.ERASE_VERSION, {"id": item["id"], "props": emptied(item)}),
             ]
             if current_version:
-                ops.append(("MATCH (s:Skill {identifier:$identifier}) SET s = $props",
+                ops.append((Q.ERASE_ARCHIVE,
                             {**params, "props": archived_skill(props)}))
             return ops
         return [("MATCH (r:MemoryRevision {identifier:$identifier, rev:$rev}) SET r = $props",
@@ -201,6 +175,10 @@ async def _revision_ops(memory: Memory, label: str, props: dict, rev: str) -> li
         # Keep only the routing state needed to protect earlier revisions,
         # erase them with their source and preserve the binding on a later edit.
         routing = {k: props[k] for k in ("boundUserId", "conversationId", "conflictId") if k in props}
+        if label == "Statement" and props.get("forUserId"):
+            # The empty head keeps the indexed erasure route to surviving
+            # revisions. Decode it before reading or reviving a statement.
+            routing["userId"] = props["forUserId"]
         if label in ("Observation", "Reflection") and props.get("userId") and props["space"].startswith("agent:"):
             routing["userId"] = props["userId"]
         if label in ("Observation", "Reflection") and props.get("curated"):
@@ -218,6 +196,18 @@ async def _revision_ops(memory: Memory, label: str, props: dict, rev: str) -> li
     raise ValueError("rev is not held or a parent of a held revision")
 
 
+def retire_proposal(context: dict, *, removal: bool = False) -> dict:
+    """Forget review material while preserving who took each action and when."""
+    fields = dict(inputs="{}", supportIds=[], supportRevs=[], comparisonRevs=[], score=None,
+                  reviewText=None, previousBinding=None, priorPromotion=None, previousConversation=None,
+                  previousMessageIndex=None, textFrom=None, reason=None, demotionReason=None)
+    if removal:
+        return dict(fields, status="removed", removedAt=context["at"], removedBy=context["by"],
+                    removedByKind=context["by_kind"], removalReason=context["reason"])
+    return dict(fields, status="erased", erasedAt=context["at"], erasedBy=context["by"],
+                erasedByKind=context["by_kind"])
+
+
 async def _forget_published_head(memory: Memory, label: str, props: dict, context: dict, ops: list[Op]) -> None:
     """Erase just this revision. Retain older revisions and independent members."""
     from neo4j_agent_memory.namespaces.curation import _ABORT
@@ -229,10 +219,7 @@ async def _forget_published_head(memory: Memory, label: str, props: dict, contex
     before = [
         (Q._FORGET_LOCK + owner + _ABORT, params),
         (owner + "MATCH (p:Proposal)-[:PROPOSES|TARGETS]->(n) "
-         "SET p.status='erased', p.inputs='{}', p.supportIds=[], p.supportRevs=[], "
-         "p.decidedAt=$at, p.decidedBy=$by, p.decidedByKind=$kind "
-         "REMOVE p.reviewText, p.previousBinding, p.priorPromotion, p.score, p.reason",
-         {**params, "at": context["at"], "by": context["by"], "kind": context["by_kind"]}),
+         "SET p += $changes" + Q._PRUNE_SUPPORT, {**params, "changes": retire_proposal(context)}),
     ]
     if label == "Statement":
         # These members have their own identifiers. Deleting the owner will
@@ -310,15 +297,22 @@ async def forget_memory(memory: Memory, scope: Scope, identifier: str, *, reason
             async with removal(memory, [dict(props, label=label)], context) as ops:
                 await memory._write_metadata(ops)
             return
+        if label == "Entity" and props["space"] == "org:":
+            from neo4j_agent_memory.write.remove_contributions import forget_entity
+
+            entity_ops = await forget_entity(memory, props, rev, context)
+            if entity_ops is not None:
+                await memory._write_metadata(entity_ops)
+                return
         ops = remove_ops(label, identifier) if rev is None else await _revision_ops(memory, label, props, rev)
         if (label in ("Statement", "Observation", "Reflection")
                 and props.get("space", "").startswith("agent:") and rev in (None, props["rev"])):
             # A review row can hold a redacted summary or name an unmerged
-            # supporter with no graph link. Forget those copies in this batch.
+            # supporter. Forget those copies in this batch.
             from neo4j_agent_memory._erase_levels import _proposals
 
             gone = {props["id"]}
-            ops.extend(await _proposals(memory, gone, gone, gone, [], None, scope.user_id, context))
+            ops.extend(await _proposals(memory, gone, gone, {}, [], None, scope.user_id, context))
         ops.append(record_op([{**props, "revision": rev}], **context))
         if props.get("curated") and label in ("Statement", "Observation", "Reflection") and rev == props["rev"]:
             await _forget_published_head(memory, label, props, context, ops)
@@ -338,12 +332,18 @@ def transaction_target_queries(ops: list):
     from neo4j_agent_memory._scope_filter import holds_fragment, scoped
 
     targets = {s.statement: (s.match, s.target) for s in Q.user_forget_steps() if s.revisions}
-    for query, var in ((Q.FORGET_DRAWN_USER_REFLECTIONS, "r"), (Q.DELETE_MESSAGE_USER_REFLECTIONS_DRAWN, "r"),
-                       (Q.DELETE_MESSAGE_CONVERSATION_REFLECTIONS_DRAWN, "r"), (Q.DELETE_MESSAGE_OBSERVATIONS_DRAWN, "o")):
-        targets[query] = (query.split("OPTIONAL MATCH")[0], var)
-    for query in (Q.FORGET_CONVERSATION_RULES, Q.DELETE_MESSAGE_RULES, Q.DELETE_MESSAGE_STATEMENTS):
-        targets[query] = (query.replace(Q._CUT_HISTORY, "WITH DISTINCT s ").removesuffix("DETACH DELETE s"), "s")
+    for query in (Q.FORGET_DRAWN_USER_REFLECTIONS, Q.DELETE_MESSAGE_USER_REFLECTIONS_DRAWN,
+                  Q.DELETE_MESSAGE_CONVERSATION_REFLECTIONS_DRAWN, Q.DELETE_MESSAGE_OBSERVATIONS_DRAWN,
+                  Q.FORGET_CONVERSATION_RULES, Q.DELETE_MESSAGE_RULES, Q.DELETE_MESSAGE_STATEMENTS):
+        if query not in Q.TRANSACTION_TARGETS:
+            raise RuntimeError(f"Cypher rewrite missing erasure target for {query:.80}")
+        targets[query] = Q.TRANSACTION_TARGETS[query]
+    history = {Q.FORGET_CONVERSATION_RULES: Q.FORGET_CONVERSATION_HISTORY,
+               Q.DELETE_MESSAGE_RULES: Q.DELETE_MESSAGE_HISTORY,
+               Q.CLEAR_SCOPE_COMMUNITY_SUMMARIES: Q.CLEAR_SCOPE_COMMUNITY_TARGETS}
     for query, params in ops:
+        if query in history:
+            yield history[query], params
         if query not in targets:
             continue
         match, var = targets[query]
@@ -351,12 +351,26 @@ def transaction_target_queries(ops: list):
         yield scoped(text) if holds_fragment(text) else text, params
 
 
-async def transaction_records(memory: Memory, ops: list, context: dict) -> list[Op]:
+async def record_targets(memory: Memory, targets: Iterable[tuple[str, Mapping[str, Any]]], context: dict) -> list[Op]:
+    """Read identifier, space and optional revision before the cut. Commit the result with the delete."""
     records = []
-    for query, params in transaction_target_queries(ops):
+    for query, params in targets:
         refs = await memory._read(query, params)
+        if query == Q.CLEAR_SCOPE_COMMUNITY_TARGETS:
+            # One candidate per community, even with multiple earlier revisions.
+            # The clearing statement shares this list with its target read.
+            for row in refs:
+                params["rows"].append({"id": row["id"], "at": context["at"], **keys.mint("communities")})
+                records.extend({**row, "revision": rev} for rev in row["history"])
+            refs = [r for r in refs if r["revision"]]
         records.extend(r for r in refs if r["identifier"])
+    whole = {r["identifier"] for r in records if not r.get("revision")}
+    records = [r for r in records if not r.get("revision") or r["identifier"] not in whole]
     return [record_op(records, **context)] if records else []
+
+
+async def transaction_records(memory: Memory, ops: list, context: dict) -> list[Op]:
+    return await record_targets(memory, transaction_target_queries(ops), context)
 
 
 async def message_deletion(memory: Memory, scope: Scope, params: dict, context: dict,

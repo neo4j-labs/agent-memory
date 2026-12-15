@@ -7,7 +7,7 @@ from typing import Any, Callable
 
 from neo4j_agent_memory import queries as Q
 from support.recording_flush import _BATCH, _recorded_call, _share_flush_discovery
-from support.recording_forget import outcome_admission, write_guard
+from support.recording_forget import erasure_calls, outcome_admission, write_guard
 from support.recording_statements import (
     _OVERFETCH_STATEMENTS,
     _UNRECORDED,
@@ -72,7 +72,7 @@ def _changed(recording: str, expected: Any, variant: str) -> Any:
 
 
 def _replacements(recording: str) -> dict[str, Replacement]:
-    assert recording in LEGACY_RECORDING_FILES, recording
+    assert recording in LEGACY_RECORDING_FILES or recording in ("default", "key_scope", "reasoning"), recording
     return {r.old: r for r in RECORDING_STATEMENTS if recording in r.recordings}
 
 
@@ -149,7 +149,7 @@ def translate(recording: str, expected: Any, at: tuple[str, ...] = ()) -> Any:
             tag, ops = call
             out.extend(["read", c, p] for cypher, params in ops for c, p in sent_before(Placed.READ, cypher, params))
             new = [op for cypher, params in ops for op in rewritten(cypher, params)]
-            if tag == _BATCH:
+            if tag == _BATCH and recording in LEGACY_RECORDING_FILES:
                 out.extend(write_guard(new))
             out.extend([[tag, [[c, p] for c, p in new]]] if tag == _BATCH else [[tag, c, p] for c, p in new])
             if tag != _BATCH:
@@ -158,6 +158,8 @@ def translate(recording: str, expected: Any, at: tuple[str, ...] = ()) -> Any:
         translated = _share_flush_discovery(out)
         return outcome_admission(translated) if recording == "outcome_v1" else translated
 
+    if recording in ("default", "key_scope", "reasoning"):
+        expected = _map_lists(expected, erasure_calls)
     added = _added(recording, expected, at)
     if isinstance(added, dict) and not at:
         translated = {}

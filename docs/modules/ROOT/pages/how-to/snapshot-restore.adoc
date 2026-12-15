@@ -75,6 +75,9 @@ include::example$snapshot-restore/copy_file.out[]
 Use an empty target. It may already hold metadata, tombstones and withdrawals.
 Existing deletion records must have the snapshot's origin.
 
+Graph snapshots include policy rules learned with `learn.rules` enabled.
+Each rule keeps both labels (`Statement` and `Rule`), its properties and its links to source messages (`GROUNDED_IN`) and to the skill versions and decisions it governs (`GOVERNED_BY`).
+
 [source,python]
 ----
 include::example$snapshot-restore/export_graph.py[tags=snapshot]
@@ -156,6 +159,7 @@ It excludes revisions kept in place with their content erased.
 
 Before importing text, recovery combines the tombstones, withdrawals and whole-user erasure records from the backup, target and supplied source.
 It skips retired memories, old or undated data of erased users and relationships to skipped nodes.
+These checks apply to learned rules just as they do to other statements.
 It empties forgotten historical revisions and rechecks the evidence for shared memories.
 When a deletion changes a proposal's evidence or removes the item it compares against, recovery omits that proposal and its review text.
 Unrelated proposals survive.
@@ -174,7 +178,15 @@ If the order is unknown the restore skips the item.
 ====
 An old backup alone cannot tell you what was forgotten later.
 Even with `forgotten`, recovery can apply only recorded erasures.
-Deleting an individual message or conversation leaves no tombstone for that message or conversation.
+Deleting a message or conversation records each earlier revision removed from a statement that survives.
+Recovery restores those revisions without their text.
+Forgetting a conversation also records the revisions of community summaries it clears.
+Recovery skips a community at such a revision along with its membership links.
+Run the communities stage again to rebuild the group from the remaining data.
+
+Deletions made before the store recorded those revisions left no evidence for recovery to use.
+An earlier backup can bring that text back.
+Even today, deleting an individual message or conversation leaves no tombstone for the message or conversation itself.
 An earlier backup can restore it.
 Use a snapshot taken after such deletions and manage older copies separately.
 ====

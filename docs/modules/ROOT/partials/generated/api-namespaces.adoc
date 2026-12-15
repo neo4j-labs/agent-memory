@@ -402,7 +402,7 @@ async def memory.short_term.delete_message(
 ) -> bool
 ----
 
-Deletes one message and what was derived only from it: statements, rules and summaries a stage drew from it and from no other message. Items that also rest on another message stay and lose their link to it.
+Deletes one message and the statements, rules and summaries derived solely from it. Items supported by another message stay and lose their link to the deleted message. Each earlier revision removed from a retained statement leaves a tombstone.
 
 A coroutine: call it with `await`.
 
@@ -431,7 +431,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|The requester id, if known. A session uses its own principal.
+|Optional requester id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -452,7 +452,7 @@ A coroutine: call it with `await`.
 |The store has no schema record, because `setup()` has not run on it. Nothing is written.
 
 |xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
-|The user's whole-user forget job is pending; write again after `forget()` returns.
+|A whole-user forget job is pending, the acting agent is retired or a readable message belongs to a conversation assigned to another agent.
 
 |`TypeError`
 |A scope or permission input has the wrong type.
@@ -555,7 +555,7 @@ async def memory.long_term.add_entity(
 ) -> Entity
 ----
 
-Stores an entity, or updates the one of the same type whose name normalises to the same text (lower case, without punctuation, a leading article or a company suffix). A different spelling of the name is kept as an alias. With agents off, a new description replaces the old one. With agents on, each agent can contribute a description.
+Stores an entity, or updates the one of the same type whose name normalises to the same text (lower case, without punctuation, a leading article or a company suffix). A different spelling of the name is kept as an alias. With agents off, a new description replaces the old one. With agents on, the store keeps one contribution per agent and served user. The chosen description is shared across the workspace. Forgetting the user removes their contribution.
 
 A coroutine: call it with `await`.
 
@@ -591,7 +591,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|An optional writer id from the program. A session supplies its own principal and refuses this argument.
+|Optional writer id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -636,7 +636,7 @@ A coroutine: call it with `await`.
 |The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
-|`name` or `entity_type` is empty once normalised, or the clock returned a naive `datetime`.
+|`name` or `entity_type` is empty once normalised, or the clock returned a naive `datetime`. An empty or whitespace-only `by` also raises this error.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
 |The caller cannot write a workspace entity directly.
@@ -810,7 +810,7 @@ async def memory.long_term.add_relationship(
 ) -> Relationship
 ----
 
-Stores a relationship from one entity to another. A type listed in `long_term.allowed_relations` becomes the relationship's type in the graph; any other is stored as `RELATED_TO`, with the name given in lower case in its `predicate`. Storing the same relationship again adds or replaces the properties given.
+Stores a relationship from one entity to another. A type listed in `long_term.allowed_relations` becomes the relationship's type in the graph; any other is stored as `RELATED_TO`, with the name given in lower case in its `predicate`. Storing the same relationship again adds or replaces the properties given. With agents on, forgetting a user removes their support and restores surviving property values.
 
 A coroutine: call it with `await`.
 
@@ -844,7 +844,7 @@ A coroutine: call it with `await`.
 |`+properties+` (keyword only)
 |`+Mapping[str, Any] \| None+`
 |`+None+`
-|Any further properties, stored on the relationship. `id`, `predicate`, `firstSeenAt` and `lastSeenAt` are set by the library and refused here.
+|Additional properties. The library reserves `space`, `createdByAgent`, `id`, `predicate`, `firstSeenAt`, `lastSeenAt`, `method`, `sourceMessages`, `mergedMessages`, `ontologyRevision`, `stage`, `prompt`, `model`, `principalId` and `principalKind` to protect the relationship’s identity, ownership and provenance. Supplying any of these names raises `ValueError` before the online call reads or writes the store.
 
 |===
 
@@ -965,7 +965,7 @@ Merges one entity into another: the target gains the source's relationships, and
 
 A coroutine: call it with `await`.
 
-*Scope.* Both entities must be live in the selected partition or, with agents enabled, in the workspace. A session needs write permission on the user or agent space. With agents enabled, direct writes without an end user or agent require `curation.direct_writes` and a session needs write permission on `org:`.
+*Scope.* With agents off, both entities must be live in the selected partition and a session needs `write` there. With agents on, both entities must be live in the workspace. A session needs `read` and `share` on `org:` regardless of `curation.direct_writes`. A trusted program can merge workspace entities with `Scope("U")`. A shared program scope without a user or agent requires `curation.direct_writes`.
 
 .Parameters of `merge_duplicate_entities()`
 [cols="2,3,2,6",options="header"]
@@ -975,7 +975,7 @@ A coroutine: call it with `await`.
 |`+scope+`
 |`+Scope+`
 |required
-|Whose entities they are.
+|A writable scope for the program. Omit it through a session.
 
 |`+source_id+`
 |`+str+`
@@ -995,7 +995,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|An optional writer id from the program. A session supplies its own principal and refuses this argument.
+|Optional writer id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -1028,10 +1028,10 @@ A coroutine: call it with `await`.
 |The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
-|The two ids are the same, either entity was already merged, or the clock returned a naive `datetime`.
+|The two ids are the same, either entity was already merged, or the clock returned a naive `datetime`. An empty or whitespace-only `by` also raises this error.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
-|A direct workspace merge with agents enabled requires `curation.direct_writes`.
+|The session lacks a required grant, the program used a wide scope, or its shared scope requires `curation.direct_writes`.
 
 |===
 
@@ -1099,7 +1099,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|An optional writer id from the program. A session supplies its own principal and refuses this argument.
+|Optional writer id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -1141,7 +1141,7 @@ A coroutine: call it with `await`.
 |The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
-|`statement_id` is empty or blank, longer than 1,024 characters, or holds a lone surrogate; or the clock returned a naive `datetime`.
+|`statement_id` is empty or blank, longer than 1,024 characters, or holds a lone surrogate; or the clock returned a naive `datetime`. An empty or whitespace-only `by` also raises this error.
 
 |===
 
@@ -1209,7 +1209,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|An optional writer id from the program. A session supplies its own principal and refuses this argument.
+|Optional writer id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -1248,7 +1248,7 @@ A coroutine: call it with `await`.
 |The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
-|`statement_id` is empty or blank, longer than 1,024 characters, or holds a lone surrogate; or the clock returned a naive `datetime`.
+|`statement_id` is empty or blank, longer than 1,024 characters, or holds a lone surrogate; or the clock returned a naive `datetime`. An empty or whitespace-only `by` also raises this error.
 
 |===
 
@@ -2130,7 +2130,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|An optional writer id from the program. A session supplies its own principal and refuses this argument.
+|Optional writer id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -2169,7 +2169,7 @@ A coroutine: call it with `await`.
 |The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
-|`chosen` is empty; an id names something of the wrong kind, a merged entity, or the decision itself; `decision_id` is empty or blank, names a decision a write stage wrote, is longer than 1,024 characters or holds a lone surrogate; or the clock returned a naive `datetime`.
+|`chosen` is empty; an id names something of the wrong kind, a merged entity, or the decision itself; `decision_id` is empty or blank, names a decision a write stage wrote, is longer than 1,024 characters or holds a lone surrogate; or the clock returned a naive `datetime`. An empty or whitespace-only `by` also raises this error.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
 |The session cannot write to the destination or read a supplied source.
@@ -2222,7 +2222,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|An optional writer id from the program. A session supplies its own principal and refuses this argument.
+|Optional writer id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -2258,7 +2258,7 @@ A coroutine: call it with `await`.
 |The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
-|`decision_id` is empty or blank, longer than 1,024 characters or holds a lone surrogate, names a statement of another kind, or names a decision a write stage wrote; or the clock returned a naive `datetime`.
+|`decision_id` is empty or blank, longer than 1,024 characters or holds a lone surrogate, names a statement of another kind, or names a decision a write stage wrote; or the clock returned a naive `datetime`. An empty or whitespace-only `by` also raises this error.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
 |The scope or session cannot write at this level.
@@ -2656,7 +2656,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Optional trusted program attribution. A session supplies its own principal.
+|Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -2668,7 +2668,7 @@ A coroutine: call it with `await`.
 |Error |When
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
-|A requested item is missing.
+|A requested item is missing or unreadable. The entire batch is unchanged.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The store is read-only.
@@ -2730,7 +2730,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Optional trusted program attribution. A session supplies its own principal.
+|Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -2742,7 +2742,7 @@ A coroutine: call it with `await`.
 |Error |When
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
-|A requested item is missing.
+|A requested item is missing or unreadable. The entire batch is unchanged.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The store is read-only.
@@ -2776,11 +2776,11 @@ async def memory.curation.demote_by_agent(
 ) -> int
 ----
 
-Withdraw workspace items supported by a particular agent. The cutoff applies to the creation time of the contributing item, including merged members.
+Withdraw workspace and team items supported by a particular agent. The cutoff applies to the creation time of the contributing item, including merged members.
 
 A coroutine: call it with `await`.
 
-*Scope.* Use a workspace scope or a session with read and share on the workspace.
+*Scope.* Use a workspace scope or a session with read and share on the workspace and every affected team. A missing grant prevents all withdrawals.
 
 .Parameters of `demote_by_agent()`
 [cols="2,3,2,6",options="header"]
@@ -2810,7 +2810,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Optional trusted program attribution. A session supplies its own principal.
+|Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -2884,7 +2884,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Optional trusted program attribution. A session supplies its own principal.
+|Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -2902,7 +2902,7 @@ A coroutine: call it with `await`.
 |A local cache cannot remove curated memories.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
-|A requested item is missing.
+|A requested item is missing or unreadable. The entire batch is unchanged.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The store is read-only.
@@ -2934,7 +2934,7 @@ A coroutine: call it with `await`.
 
 Class `ReviewMemory`, reached as `memory.review`.
 
-Review entity pairs, release statements and manage promotion proposals. Promotion and removal by agent require `curation.enabled`.
+With agents disabled, use only `pending` and `decide` for entity pairs belonging to one user. Enable agents for workspace review, history, bulk decisions, undo and release. Promotion and removal by agent also require `curation.enabled`.
 
 // end::ReviewMemory.head[]
 
@@ -2988,7 +2988,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Optional trusted program attribution. A session supplies its own principal.
+|Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -3034,7 +3034,7 @@ Lists undecided entity pairs or promotion proposals, newest first.
 
 A coroutine: call it with `await`.
 
-*Scope.* Use a workspace scope or a session with read and share permission on `org:`.
+*Scope.* With agents off, use a nonempty user scope. A session needs full read permission for that user. With agents on, use a workspace scope or a session with read and share permission on `org:`.
 
 .Parameters of `pending()`
 [cols="2,3,2,6",options="header"]
@@ -3071,7 +3071,7 @@ A coroutine: call it with `await`.
 |Error |When
 
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
-|Promotion review requires curation to be enabled.
+|Promotion review requires curation. Agent, team and wide scopes require agents.
 
 |`TypeError`
 |An argument has the wrong type.
@@ -3080,7 +3080,7 @@ A coroutine: call it with `await`.
 |An id, schema, decision or argument value is invalid.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
-|The caller lacks the required read or share permission.
+|The scope is shared or the caller lacks the required permissions.
 
 |===
 
@@ -3124,6 +3124,9 @@ A coroutine: call it with `await`.
 [cols="2,7",options="header"]
 |===
 |Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|Agents are disabled.
 
 |`TypeError`
 |An argument has the wrong type.
@@ -3172,6 +3175,9 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|Agents are disabled.
+
 |`TypeError`
 |An argument has the wrong type.
 
@@ -3199,14 +3205,16 @@ async def memory.review.decide(
     reason: str | None = None,
     by: str | None = None,
     level: str = 'workspace',
+    wording: str | None = None,
+    text: str | None = None,
 ) -> ReviewItem
 ----
 
-Confirms an entity pair, promotes a proposed memory or records a rejection.
+Confirms an entity pair, promotes a proposed memory or records a rejection. Approval requires read access to every supporting record. If `wordings_differ` is true, supply exactly one of `wording` and `text`.
 
 A coroutine: call it with `await`.
 
-*Scope.* Use a workspace scope or a session with read and share permission on `org:`.
+*Scope.* With agents off, use a nonempty user scope. A session needs write permission for that user. With agents on, use a workspace scope or a session with read and share permission on `org:`.
 
 .Parameters of `decide()`
 [cols="2,3,2,6",options="header"]
@@ -3236,12 +3244,22 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Actor id for a trusted program. A session supplies its own principal and refuses this argument.
+|Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |`+level+` (keyword only)
 |`+str+`
 |`+'workspace'+`
 |Destination level for a promotion. The default is `workspace`.
+
+|`+wording+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|For a fact promotion, the id of a member of `support` whose wording to publish. Omit both options for matching wordings to keep the representative's version.
+
+|`+text+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|For a fact promotion, an edited sentence. The structured fields stay fixed. A session identifies the editor. A trusted program supplies `by`.
 
 |===
 
@@ -3253,7 +3271,7 @@ A coroutine: call it with `await`.
 |Error |When
 
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
-|Promotion review requires curation to be enabled.
+|Promotion review requires curation. Agent, team and wide scopes require agents.
 
 |xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
 |An embedding produced during the merge has the wrong length.
@@ -3271,7 +3289,7 @@ A coroutine: call it with `await`.
 |The store has no schema record.
 
 |xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
-|The selected destination needs a team on the session.
+|The selected destination needs a team on the session or the user is being forgotten.
 
 |`TypeError`
 |An argument has the wrong type.
@@ -3280,10 +3298,10 @@ A coroutine: call it with `await`.
 |The store has an incompatible schema version or draft.
 
 |`ValueError`
-|The item was already decided or the decision value is invalid.
+|The item or evidence changed, the decision is invalid, or the wording choice or edit is missing or invalid. An empty or whitespace-only `by` also raises this error.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
-|The caller lacks the required read or share permission.
+|The scope is shared or the caller lacks the required permissions.
 
 |===
 
@@ -3333,7 +3351,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Actor id for a trusted program. A session supplies its own principal and refuses this argument.
+|Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -3343,6 +3361,9 @@ A coroutine: call it with `await`.
 [cols="2,7",options="header"]
 |===
 |Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|Agents are disabled.
 
 |xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
 |An embedding produced during the merge has the wrong length.
@@ -3363,7 +3384,7 @@ A coroutine: call it with `await`.
 |The store has an incompatible schema version or draft.
 
 |`ValueError`
-|An id, schema, decision or argument value is invalid.
+|An id, schema, decision or argument value is invalid. An empty or whitespace-only `by` also raises this error.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
 |The caller lacks the required read or share permission.
@@ -3410,7 +3431,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Actor id for a trusted program. A session supplies its own principal and refuses this argument.
+|Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -3419,6 +3440,9 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|Agents are disabled.
+
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The memory or its store is read-only.
 
@@ -3426,7 +3450,7 @@ A coroutine: call it with `await`.
 |An argument has the wrong type.
 
 |`ValueError`
-|The entity has no merge into a live survivor.
+|The entity has no merge into a live survivor. An empty or whitespace-only `by` also raises this error.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
 |The caller lacks the required read or share permission.
@@ -3473,7 +3497,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Actor id for a trusted program. A session supplies its own principal and refuses this argument.
+|Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -3483,6 +3507,9 @@ A coroutine: call it with `await`.
 [cols="2,7",options="header"]
 |===
 |Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|Agents are disabled.
 
 |xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
 |A local cache cannot perform this operation or the write is outside its slice.
@@ -3737,7 +3764,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Actor id for a trusted program. A session supplies its own principal and refuses this argument.
+|Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -3820,7 +3847,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Actor id for a trusted program. A session supplies its own principal and refuses this argument.
+|Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -4026,11 +4053,11 @@ async def memory.skills.distill(
 ) -> DistillJob
 ----
 
-Queue one draft for the requested agent. Run it with `engine.run_stage()`.
+Queue one draft for an active agent or Unassigned. Run it with `flush()` or `engine.run_stage()`.
 
 A coroutine: call it with `await`.
 
-*Scope.* Use `Scope.agent(id)`, a workspace scope with an explicit `agent_id`, or a session with read permission on the target agent. The worker runs the requested job separately with `engine.run_stage()`.
+*Scope.* Use `Scope.agent(id)`, a workspace scope with an explicit `agent_id`, or a session with read permission on the target agent. The requesting memory needs a usable structured-output model.
 
 .Parameters of `distill()`
 [cols="2,3,2,6",options="header"]
@@ -4071,11 +4098,14 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The requesting memory has no usable model for this stage.
+
 |xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
 |A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
-|The requested run, skill or job is missing or outside the readable spaces.
+|A named agent is unknown or retired, or a selected conversation is unavailable.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The memory or its store is read-only.
@@ -4437,7 +4467,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Optional actor. A session supplies its principal and refuses this argument.
+|Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -4514,7 +4544,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Optional actor. A session supplies its principal and refuses this argument.
+|Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -4622,7 +4652,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Editor id in a trusted program. A session supplies its principal.
+|Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |`+conversation_id+` (keyword only)
 |`+str \| None+`
@@ -4927,7 +4957,7 @@ A coroutine: call it with `await`.
 |The requested feature is disabled.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
-|The referenced agent or run is missing or inaccessible.
+|The run is missing or unreadable. A numbers-only wide grant covers runs in readable agent spaces.
 
 |`TypeError`
 |An argument has the wrong type.
@@ -5092,15 +5122,6 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
-|xref:reference/errors.adoc#api-configerror[`ConfigError`]
-|The requested feature is disabled.
-
-|`TypeError`
-|An argument has the wrong type.
-
-|`ValueError`
-|An id, time or argument value is invalid.
-
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
 |The caller lacks permission for this operation.
 
@@ -5146,9 +5167,6 @@ A coroutine: call it with `await`.
 [cols="2,7",options="header"]
 |===
 |Error |When
-
-|xref:reference/errors.adoc#api-configerror[`ConfigError`]
-|The requested feature is disabled.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The referenced agent or run is missing or inaccessible.
@@ -5660,7 +5678,7 @@ async def memory.runs.assign(
 ) -> int
 ----
 
-Moves runs and memories supported solely by them to one active agent in a single transaction.
+Moves runs and memories supported solely by them to one active agent in a single transaction. Facts and decisions with one supporting user in either agent become bound to that user. A release in the previous agent does not carry over.
 
 A coroutine: call it with `await`.
 
@@ -6463,7 +6481,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Editor id in a trusted program. A session supplies its principal.
+|Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |`+slug+` (keyword only)
 |`+str \| None+`
@@ -6551,7 +6569,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Editor id in a trusted program. A session supplies its principal.
+|Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |`+**changes+`
 |`+Any+`
@@ -6773,7 +6791,7 @@ A coroutine: call it with `await`.
 async def memory.agents.delete(scope: Scope, agent_id: str) -> Agent
 ----
 
-Retires the agent id. Its runs become Unassigned and its memories remain stored.
+Retires the agent id across all processes using the store. Its runs become Unassigned and its memories remain stored. The next call through a session naming this agent raises `ScopeError`.
 
 A coroutine: call it with `await`.
 
@@ -6894,7 +6912,7 @@ A coroutine: call it with `await`.
 |`+budget+` (keyword only)
 |`+SliceBudget \| None+`
 |`+None+`
-|Optional limits on workspace nodes and encoded bytes.
+|Optional limits on workspace nodes and encoded bytes. An explicit budget overrides the configured limits for a direct export.
 
 |`+pinned+` (keyword only)
 |`+Sequence[str]+`
@@ -6958,7 +6976,7 @@ async def memory.slices.apply(
 ) -> SliceInfo
 ----
 
-Validate a file before replacing cached nodes and derived results in one transaction. A successful apply deletes the file.
+Validate a file before replacing cached nodes and derived results in bounded transactions. A successful apply deletes the file. After interruption, apply the same valid file or a newer one.
 
 A coroutine: call it with `await`.
 
@@ -6990,7 +7008,7 @@ A coroutine: call it with `await`.
 |Local mode is off.
 
 |xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
-|The slice is invalid, expired, for another server or agent, or no newer than the held one.
+|The slice is invalid, expired, for another server or agent, too old, or contains a record too large for a local transaction.
 
 |xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
 |Set up the receiving store before applying a slice.
@@ -7037,12 +7055,12 @@ A coroutine: call it with `await`.
 |`+users+` (keyword only)
 |`+Sequence[str]+`
 |`+()+`
-|End users to include in the refresh.
+|End users to include in the refresh. A user id containing `*` raises `ValueError` before any pending writes are sent.
 
 |`+budget+` (keyword only)
 |`+SliceBudget \| None+`
 |`+None+`
-|Limits on the workspace selection. Omit for the server defaults.
+|Requested workspace limits. The reference server caps each at its configured value. Omit for the server defaults.
 
 |`+personal_vectors+` (keyword only)
 |`+bool+`
@@ -7119,7 +7137,7 @@ A coroutine: call it with `await`.
 |Error |When
 
 |xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
-|The cache has expired or contains conflicting slice records.
+|The cache has expired, has an unfinished refresh or contains conflicting slice records.
 
 |===
 

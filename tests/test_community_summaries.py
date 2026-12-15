@@ -225,8 +225,9 @@ async def test_forget_conversation_drops_summaries(store):
     recording.reset()
     await memory.forget(Scope("u1", conversation_id="c-other"))
     # Followed by the graph rows' deletes, sent whatever the switches say (10-salience-and-paths.md A12).
-    assert recording.writes[-1][1][-1 - len(Q.ANALYSIS_FORGET)] == Q.CLEAR_SCOPE_COMMUNITY_SUMMARIES
-    assert tuple(recording.writes[-1][1][-len(Q.ANALYSIS_FORGET):]) == Q.ANALYSIS_FORGET
+    tail = [Q.CLEAR_SCOPE_COMMUNITY_SUMMARIES, *Q.ANALYSIS_FORGET, Q.TOMBSTONE_RECORD]
+    assert recording.writes[-1][1][-len(tail):] == tail
+    assert len(await store.read("MATCH (t:Tombstone) RETURN t.rev", {})) == 2
     assert all("summary" not in p for p in (await summaries(store)).values())
     report = (await memory.flush()).stage("community_summaries")
     assert report.written == {"summaries": 2}
@@ -234,7 +235,8 @@ async def test_forget_conversation_drops_summaries(store):
     await memory.flush()
     recording.reset()
     await Memory(recording, config=CONFIG).forget(Scope("u1", conversation_id="c-u1"))
-    assert recording.writes[-1][1][-1 - len(Q.ANALYSIS_FORGET)] == Q.CLEAR_SCOPE_COMMUNITY_SUMMARIES
+    assert recording.writes[-1][1][-len(tail):] == tail
+    assert len(await store.read("MATCH (t:Tombstone) RETURN t.rev", {})) == 4
     assert all("summary" not in p for p in (await summaries(store)).values())
 
 

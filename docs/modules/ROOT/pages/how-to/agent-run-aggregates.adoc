@@ -55,6 +55,7 @@ The rate is `None` without calls.
 `tool_gaps()` counts failures and errors together, timeouts separately, and successes with empty answers.
 Empty answers include an empty object or string and, by default, objects containing `found: false` or an `error` key.
 Use `runs.empty_answer_keys` to change the keys.
+When you record a tool output as JSON text, `tool_gaps()` checks the value it encodes and uses the original JSON text for snippets.
 Tools with problems appear in decreasing problem count, with the affected run ids.
 When empty answers equal or exceed failures and timeouts combined the diagnosis is `missing_or_unspecific`, otherwise `unreliable`.
 Only a reader of run text sees output snippets.

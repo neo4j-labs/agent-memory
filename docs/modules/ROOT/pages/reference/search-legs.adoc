@@ -20,7 +20,7 @@ Every configuration value is shown with its default and described in xref:refere
 `hits`:: The rows the leg returned, after the scope and every filter. A leg that `ran` with fewer hits than asked for found no more among the rows it read, which is not always the same as no more matching (see the note below).
 `reason`:: Why the leg was skipped or off; for some reports, a note on a leg that ran, such as a fulltext query that was cut or a leg that may have been crowded. `None` otherwise.
 `thresholded`:: For the vector leg of `search()`, the hits `threshold` removed. 0 otherwise.
-`crowded`:: For a fulltext leg that ran, or the vector leg over skills in `recall_procedures()`, `True` when it kept fewer rows than asked for although its index returned every row it was asked for, so other rows may have crowded the scope's matches out. `False` otherwise. For the application only: whoever reads it and chooses the query and `k` can count other users' matching rows, so the memory tools and retrievers leave it out (see the note below).
+`crowded`:: For a fulltext leg that ran, or the vector leg over skills in `recall_procedures()` or `context()`, `True` when it kept fewer rows than asked for although its index returned every row it was asked for, so other rows may have crowded the scope's matches out. `False` otherwise. For the application only: whoever reads it and chooses the query and `k` can count other users' matching rows, so the memory tools and retrievers leave it out (see the note below).
 `cut`:: For a fulltext leg that ran, `True` when its query was cut to the most terms its index accepts (see the note on long queries below). `False` otherwise. For the application only, like `crowded`: the memory tools and retrievers leave it out.
 
 `SearchResult.skipped()` returns the reports whose status is not `ran`, and `SearchResult.crowded()` the reports with `crowded` set.
@@ -52,7 +52,8 @@ include::partial$known-limits/tie-order-relate.adoc[]
 include::partial$known-limits/relate-vector-scan.adoc[]
 
 `context()` searches two kinds of its own: `message`, as above, and `statement`, every readable statement whatever its label.
-`recall_procedures()` and `reasoning.get_precedents()` run the same two legs over skills, rules and decisions.
+The Skills section of `context()` and `recall_procedures()` use the vector and fulltext legs for the skills, rules and decisions selected by `procedures.slots`.
+`reasoning.get_precedents()` also searches decisions.
 
 This query counts what each kind covers in the sample store, per user:
 
@@ -122,6 +123,9 @@ How many rows a leg asks for:
 
 |`context()` statement legs
 |`context.statements_depth`; the fulltext and vector indexes `context.statements_depth` times `search.fulltext_overfetch`
+
+|`context()` Skills section
+|`procedures.pool` per leg for each required search kind
 
 |`context()` trace leg
 |`context.traces_pool`, its index `context.traces_pool` times `search.fulltext_overfetch`

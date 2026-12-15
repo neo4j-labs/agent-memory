@@ -135,6 +135,46 @@ async def test_a_round_trip_keeps_counts_and_search_results(backend, tmp_path, c
         await restored.close()
 
 
+async def test_learned_rule_round_trip_preserves_properties_and_links(store, tmp_path):
+    from test_recall_procedures import learned
+
+    await learned(store)
+    before = await dump(store)
+    [rule] = [props for labels, props in before["nodes"] if labels == ["Rule", "Statement"]]
+    path = tmp_path / "rules.jsonl"
+    info = await snapshot_graph(store, path)
+    header, *rows = map(json.loads, path.read_text().splitlines())
+    assert header["nodes"] == info.nodes == sum(row.get("t") == "node" for row in rows)
+    assert header["relationships"] == info.relationships == len(before["relationships"])
+    assert [row["sourceLabel"] for row in rows
+            if row.get("source") == rule["id"] and row["type"] == "GROUNDED_IN"] == ["Statement", "Statement"]
+    assert [row["targetLabel"] for row in rows
+            if row.get("target") == rule["id"] and row["type"] == "GOVERNED_BY"] == ["Statement"]
+
+    await store.write("MATCH (n) WHERE NOT n:PipelineMeta DETACH DELETE n", {})
+    assert await restore_graph(store, path) == info
+    assert await dump(store) == before
+
+
+@pytest.mark.parametrize("erase", ["user", "rule"])
+async def test_recovery_skips_a_forgotten_learned_rule(store, tmp_path, recovery_store, erase):
+    from test_recall_procedures import learned
+
+    memory = await learned(store)
+    [rule] = await store.read("MATCH (s:Statement) WHERE s:Rule RETURN s.id AS id, s.identifier AS identifier", {})
+    path = tmp_path / "rules.jsonl"
+    await snapshot_graph(store, path)
+    if erase == "user":
+        await memory.forget(Scope("u1"))
+    else:
+        await memory.forget_memory(Scope("u1"), rule["identifier"], reason="user_request")
+
+    restored = await restore_graph(recovery_store, path, forgotten=store)
+    assert restored.skipped > 0
+    assert not await recovery_store.read("MATCH (s:Statement {id: $id}) RETURN s.id", {"id": rule["id"]})
+    assert not await recovery_store.read("MATCH (s:Rule) RETURN s.id", {})
+
+
 async def test_restoring_twice_is_refused_not_duplicated(store, config, tmp_path):
     memory = Memory(store, embedder=VocabEmbedder(), config=config)
     await populate(memory)
@@ -393,6 +433,19 @@ async def recovery_store(tmp_path, config):
         await store.close()
 
 
+async def test_recovery_adds_membership_to_an_older_version_two_snapshot(store, config, tmp_path, recovery_store):
+    from test_curation_proposals import pair
+
+    _, proposal = await pair(store, config)
+    await store.write("MATCH (:Proposal)-[r:SUPPORTED_BY]->() DELETE r", {})
+    before = tmp_path / "before.jsonl"
+    await snapshot_graph(store, before)
+    await restore_graph(recovery_store, before)
+    assert await recovery_store.read(
+        "MATCH (p:Proposal)-[:SUPPORTED_BY]->(s:Statement) RETURN s.id AS id ORDER BY id", {}
+    ) == [{"id": i} for i in sorted(row["id"] for row in proposal.support)]
+
+
 @pytest.mark.parametrize("lost", ["candidate", "supporter"])
 async def test_recovery_cannot_restore_stale_review_evidence(store, config, tmp_path, recovery_store, lost):
     from test_curation_proposals import W, pair
@@ -404,7 +457,7 @@ async def test_recovery_cannot_restore_stale_review_evidence(store, config, tmp_
         await memory.forget(Scope("sam"))
         survivor = proposal.support[1]["id"]
     else:
-        # An unmerged supporter occurs only in the proposal's arrays and inputs.
+        # An unmerged supporter has no PROPOSES edge.
         [item] = await store.read(
             "MATCH (s:Statement {id:$id}) RETURN s.identifier AS identifier, s.rev AS rev",
             {"id": proposal.support[1]["id"]})
@@ -487,10 +540,80 @@ async def test_recovery_accounts_for_merged_support(store, config, tmp_path, rec
         await memory.forget(Scope("u"))
     await restore_graph(recovery_store, before, forgotten=store)
     assert not await recovery_store.read("MATCH (p:Proposal) RETURN p.id", {})
-    query = ("MATCH (m:Statement)-[:PROMOTED_FROM]->(s:Statement) "
-             "RETURN m.id AS member, m.mergedInto AS owner, s.id AS id, s.conversationId AS run")
-    expected = [] if remove_group else [{"member": member.id, "owner": owner.id, "id": owner.id, "run": None}]
+    query = "MATCH (s:Statement) RETURN s.id AS id, s.mergedInto AS owner, s.boundUserId AS user"
+    expected = [] if remove_group else [{"id": member.id, "owner": None, "user": "v"}]
     assert await store.read(query, {}) == expected
     assert await recovery_store.read(query, {}) == expected
-    if remove_group:
-        assert not await recovery_store.read("MATCH (s:Statement) RETURN s.id", {})
+
+
+async def test_recovery_does_not_restore_an_erased_private_conversation(store, config, tmp_path, recovery_store):
+    from test_curation_proposals import W, evidence
+
+    memory = Memory(store, config=config.with_values({"agents.enabled": True, "curation.enabled": True}))
+    await memory.setup()
+    fact = await memory.long_term.add_fact(Scope("u", "private-run", agent_id="a"), "Pier", "opens", "Monday",
+                                           level="agent")
+    await memory.review.release(W, [fact.id])
+    await memory.flush()
+    [proposal] = await memory.review.pending(W, kind="promotion")
+    await memory.review.decide(W, proposal.id, "promote")
+    await evidence(memory, "v", "a", run="remaining")
+    await store.write("MATCH (s:Statement {id:$id}), (m:Message {id:'m-remaining'}) "
+                      "CREATE (s)-[:EXTRACTED_FROM]->(m)", {"id": fact.id})
+    before = tmp_path / "before.jsonl"
+    await snapshot_graph(store, before)
+    await memory.forget(Scope("u"))
+    await restore_graph(recovery_store, before, forgotten=store)
+    for database in (store, recovery_store):
+        assert await database.read("MATCH (s:Statement) RETURN s.id AS id", {}) == [{"id": fact.id}]
+        assert not await database.read("MATCH (p:Proposal) WHERE p.previousConversation IS NOT NULL RETURN p", {})
+
+
+@pytest.mark.parametrize("erased", [False, True])
+async def test_team_history_restores_with_private_erasure_route(store, config, tmp_path, recovery_store, erased):
+    memory = Memory(store, config=config.with_values({"agents.enabled": True}))
+    await memory.setup()
+    owner = Scope("alice", team_id="t")
+    other = Scope("bob", team_id="t")
+    fact = await memory.long_term.add_fact(owner, "Desk", "uses", "rail", level="team")
+    decision = await memory.reasoning.record_decision(owner, chosen="bus", level="team")
+    edited = await memory.reasoning.set_decision_outcome(other, decision.id, "late")
+    await memory.forget_memory(owner, decision.identifier, rev=edited.rev, reason="error")
+    before = tmp_path / "before.jsonl"
+    await snapshot_graph(store, before)
+    if erased:
+        await memory.forget(Scope("alice"))
+    await restore_graph(recovery_store, before, forgotten=store)
+    if not erased:
+        recovered = Memory(recovery_store, config=memory.config)
+        await recovered.setup()
+        [live] = await recovered.lookup(other, fact.identifier)
+        [earlier] = await recovered.lookup(other, decision.identifier, rev=decision.rev)
+        assert live.item.id == fact.id and earlier.item.chosen == "bus"
+        assert "alice" not in repr((live, earlier))
+        await recovered.forget(Scope("alice"))
+    assert not await recovery_store.read("MATCH (s:Statement) RETURN s.id", {})
+    assert not await recovery_store.read("MATCH (r:MemoryRevision) RETURN r.rev", {})
+
+
+async def test_restore_rechecks_entity_and_relationship_support(store, config, tmp_path, recovery_store):
+    memory = Memory(store, config=config.with_values({"agents.enabled": True}))
+    await memory.setup()
+    alice, bob = Scope("alice", agent_id="a"), Scope("bob", agent_id="a")
+    first = await memory.long_term.add_entity(bob, "First", "person", description="Shared")
+    second = await memory.long_term.add_entity(bob, "Second", "person")
+    await memory.long_term.add_entity(alice, "First", "person", description="Private")
+    link = memory.long_term.add_relationship
+    await link(bob, first.id, second.id, "KNOWS", properties={"note": "Retain"})
+    await link(alice, first.id, second.id, "KNOWS", properties={"note": "Private"})
+    await link(alice, first.id, second.id, "met", properties={"extra": "Private"})
+    before = tmp_path / "before.jsonl"
+    await snapshot_graph(store, before)
+    await memory.forget(Scope("alice"))
+    await restore_graph(recovery_store, before, forgotten=store)
+    assert "Private" not in str(await dump(recovery_store))
+    assert await recovery_store.read(
+        "MATCH (:Entity)-[r]->(:Entity) RETURN type(r) AS kind, r.note AS note", {}) == [
+            {"kind": "KNOWS", "note": "Retain"}]
+    assert await recovery_store.read("MATCH (e:Entity {id:$id}) RETURN e.description AS d",
+                                     {"id": first.id}) == [{"d": "Shared"}]

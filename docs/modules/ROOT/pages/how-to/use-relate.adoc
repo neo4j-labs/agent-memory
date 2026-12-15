@@ -10,7 +10,7 @@ You need the library installed with the `relate` extra (xref:install.adoc[]).
 == Open, use and close a store file
 
 From async code, open the file with `await RelateStore.open(path)`, which creates it if it does not exist and does the opening work without blocking the event loop (where `sys.platform` is `"emscripten"`, it blocks the loop until the file is open).
-Close the memory when you are done: that closes the store and releases the file.
+Use `async with` to close the memory and release the file when the block ends, even if `setup()` or a later call raises.
 Save this as `open_store.py`:
 
 [source,python]
@@ -62,6 +62,20 @@ include::example$use-relate/in_memory.py[tags=in-memory]
 include::example$use-relate/in_memory.out[]
 ----
 
+== Reopen a file in a notebook
+
+The kernel keeps `memory` alive between cells, so running the opening cell again can fail with `storage locked`.
+If you need the same memory across several cells, close the previous one before reopening the file.
+Run this cell each time you want to open it.
+
+[source,python]
+----
+include::example$use-relate/notebook.py[tags=cell,indent=0]
+----
+
+Run `await memory.close()` in the last cell to release the file.
+For a throwaway session, use `":memory:"` in place of `"./memory.rl"` to start with an empty store each time.
+
 == Open a file from one process at a time
 
 A store file has one writer, and Relate locks it while it is open.
@@ -93,8 +107,10 @@ So:
 
 == Close the store on every path
 
-Close the memory in a `finally` block, as the examples do, so that an exception does not leave the store open.
-When a program ends on an exception with a store still open, relate-db can print a panic message as the process shuts down.
+Use `async with` or call `await memory.close()` in a `finally` block to release the file promptly.
+At normal interpreter shutdown, including after an uncaught exception, an exit hook closes any remaining Relate stores on their owner threads before Python shuts those threads down.
+This prevents a native panic from relate-db during interpreter cleanup.
+Killing the process can bypass the hook.
 Opening a file runs any recovery Relate needs first, for example after a process was killed with the store open.
 
 A store can also stop serving calls without being closed.

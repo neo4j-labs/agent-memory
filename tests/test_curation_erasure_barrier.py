@@ -1,10 +1,16 @@
 """A pending whole-user erasure excludes all proposals relying on that user's evidence."""
 
+from datetime import timedelta, timezone
+
 import pytest
 
-from neo4j_agent_memory import Memory, Scope, engine, queries as Q
+from neo4j_agent_memory import Memory, Scope, VisibilityError, engine, queries as Q
 from neo4j_agent_memory.write import curation
-from test_curation_proposals import W, evidence, pair, scripted
+from support.curation_scenarios import W, evidence, reviewer, scripted
+from support.recording import dump, unchanged
+from test_curation_exit import reader
+from test_curation_moves import setup
+from test_curation_proposals import ORG, pair
 from write_fakes import ScriptedLLM
 
 
@@ -15,6 +21,205 @@ async def test_forget_still_starts_without_a_store_origin(store):
     await store.write(Q.FORGET_JOB_START, job)
     assert await store.read(Q.FORGET_JOB, job) == [{"nextStatement": 3}]
     assert not await store.read("MATCH (p:PipelineMeta {id:'store'}) RETURN p", {})
+
+
+@pytest.mark.parametrize("erasing", ["alice", "other"])
+async def test_team_promotion_checks_served_user_before_redaction(store, config, erasing):
+    seen = []
+
+    def redact(text):
+        seen.append(text)
+        return text
+
+    memory = await setup(store, config, **{"context.statements": True, "curation.redact": redact})
+    fact = await memory.long_term.add_fact(Scope("alice", team_id="red"), "Pier", "opens", "Monday", level="team")
+    assert await store.read(
+        "MATCH (s:Statement) RETURN s.forUserId AS served, s.boundUserId AS bound, s.userId AS owner, "
+        "s.conversationId AS run", {}) == [dict(served="alice", bound=None, owner=None, run=None)]
+    assert fact.id in (await reader(memory, "red").context("Pier")).sources
+    other = reader(memory)
+    assert fact.id not in (await other.context("Pier")).sources
+
+    await store.write(Q.FORGET_JOB_START, {"jobId": "forget:" + erasing})
+    if erasing == "alice":
+        async with unchanged(store):
+            with pytest.raises(ValueError, match="no longer available"):
+                await memory.curation.promote(W, [fact.id])
+        assert not seen
+        assert fact.id not in (await other.context("Pier")).sources
+    else:
+        assert await memory.curation.promote(W, [fact.id]) == 1
+        assert "Pier" in seen
+        assert fact.id in (await other.context("Pier")).sources
+
+
+async def test_pending_served_member_hides_comparison_and_review(store, config):
+    from test_curation_agent_erasure import _compared
+
+    memory, row = await _compared(store, config, False)
+    member = await memory.long_term.add_fact(Scope("alice", team_id="red"), "Acme", "is", "open", level="team")
+    await store.write(Q.CURATION_MERGE_MEMBERS, {"id": row.target_id, "ids": [member.id]})
+    assert await memory.review.pending(W, kind="promotion")
+    await store.write(Q.FORGET_JOB_START, {"jobId": "forget:alice"})
+    async with unchanged(store):
+        assert not await memory.review.pending(W, kind="promotion")
+        for action in ("promote", "reject"):
+            with pytest.raises(ValueError, match="no longer pending"):
+                await memory.review.decide(W, row.id, action)
+    report = await engine.run_stage(memory, "curation", W)
+    assert report.dropped == {"the user is being forgotten": 1}
+
+
+async def _offset_erasure(memory):
+    # Older records stored the UTC offset directly. Newer forget jobs read
+    # their request back first, which can already give it a named UTC zone.
+    [job] = await curation._jobs(memory, {"alice"})
+    await memory.store.write("MATCH (j:PipelineMeta {id:$id}) SET j.erasedAt=$at",
+                             {"id": job["id"], "at": job["erasedAt"].astimezone(timezone.utc)})
+
+
+@pytest.mark.parametrize("event", ["pending", "completed", "instant", "equivalent"])
+async def test_team_batch_rechecks_served_users_at_commit(store, config, monkeypatch, event):
+    memory = await setup(store, config)
+    await memory.forget(Scope("alice"))
+    await _offset_erasure(memory)
+    facts = [await memory.long_term.add_fact(Scope(user, team_id="red"), subject, "opens", "Monday", level="team")
+             for user, subject in (("bob", "Museum"), ("alice", "Pier"))]
+    original = memory._write_metadata
+    before = []
+
+    async def race(ops):
+        if ops[0][0] == curation._CHECK_JOBS:
+            jobs = ops[0][1]["jobs"]
+            assert [job["id"] for job in jobs] == ["forget:alice", "forget:bob"]
+            at = jobs[0]["erasedAt"]
+            if event in ("pending", "completed"):
+                await store.write(Q.FORGET_JOB_START, {"jobId": "forget:alice"})
+                if event == "completed":
+                    # Keep both the instant and the statements unchanged to isolate the generation check.
+                    await store.write(Q.FORGET_JOB_DELETE, dict(jobId="forget:alice", at=at, reason="legal",
+                                                                by="admin", byKind="human"))
+            else:
+                at = at + timedelta(microseconds=1) if event == "instant" else at.astimezone(timezone(timedelta(hours=3)))
+                await store.write("MATCH (j:PipelineMeta {id:'forget:alice'}) SET j.erasedAt=$at", {"at": at})
+            before.append(await dump(store))
+        await original(ops)
+
+    monkeypatch.setattr(memory, "_write_metadata", race)
+    ids = [fact.id for fact in facts]
+    if event == "equivalent":
+        assert await memory.curation.promote(W, ids) == 2
+        assert len(before) == 1
+    else:
+        with pytest.raises(ValueError, match="changed before promotion"):
+            await memory.curation.promote(W, ids)
+        assert before == [await dump(store)]
+
+
+async def test_served_target_erasure_blocks_proposal_and_review_charge(store, config, monkeypatch):
+    memory = await setup(store, config)
+    agent = Scope("bob", "run", agent_id="a")
+    await memory.long_term.add_entity(agent, "Pier", "Place")
+    fact = await memory.long_term.add_fact(Scope("alice", team_id="red"), "Pier", "opens", "Monday", level="team")
+    assert await memory.curation.promote(W, [fact.id]) == 1
+    await memory.long_term.add_fact(agent, "Pier", "opens", "Monday", level="agent")
+    original = memory._write_metadata
+    charged = []
+
+    async def race(ops):
+        if any(Q.QUOTA_CHARGE in query for query, _ in ops):
+            charged.extend(job["id"] for job in ops[0][1]["jobs"])
+            await store.write(Q.FORGET_JOB_START, {"jobId": "forget:alice"})
+        await original(ops)
+
+    monkeypatch.setattr(memory, "_write_metadata", race)
+    report = await engine.run_stage(memory, "curation", W)
+    assert charged == ["forget:alice", "forget:bob"]
+    assert not report.written
+    assert not await store.read("MATCH (p:Proposal {status:'proposed'}) RETURN p", {})
+    assert not await store.read("MATCH (q:PipelineMeta) WHERE q.used IS NOT NULL RETURN q", {})
+
+
+async def _new_run_after_forget(store, config, *, offset=False):
+    memory = Memory(store, config=config.with_values({"agents.enabled": True, "curation.enabled": True}))
+    await memory.setup()
+    fact = ("Blender B9", "lid_seal_part_is", "S-12")
+    await memory.long_term.add_fact(Scope("alice", "c1", agent_id="a"), *fact, level="agent")
+    await memory.forget(Scope("alice"))
+    if offset:
+        await _offset_erasure(memory)
+    new = await memory.long_term.add_fact(Scope("alice", "c2", agent_id="a"), *fact, level="agent")
+    return memory, new
+
+
+@pytest.mark.parametrize("offset", [False, True])
+async def test_curation_after_forget_proposes_and_promotes_new_fact(store, config, offset):
+    memory, fact = await _new_run_after_forget(store, config, offset=offset)
+    result = await memory.flush()
+    assert not result.failed and result.stage("curation").written == {"proposals": 1}
+    [row] = await memory.review.pending(W, kind="promotion")
+    assert row.item_id == fact.id
+    with pytest.raises(VisibilityError):
+        await reviewer(memory, ORG).review.decide(row.id, "promote")
+    human = reviewer(memory)
+    assert await human.review.pending(kind="promotion") == [row]
+    approved = await human.review.decide(row.id, "promote")
+    assert (approved.status, approved.decided_by) == ("promoted", "curator")
+
+
+async def test_job_comparison_matches_read_back_instant(store, config):
+    memory, _ = await _new_run_after_forget(store, config, offset=True)
+    jobs = await curation._jobs(memory, {"alice"})
+    assert jobs and jobs[0]["erasedAt"] is not None
+    assert await store.read(
+        "UNWIND $jobs AS row MATCH (j:PipelineMeta {id:row.id, workspaceId:''}) "
+        f"RETURN {Q._erasure_unchanged('row.erasedAt')} AS same", {"jobs": jobs}) == [{"same": True}]
+
+
+@pytest.mark.parametrize("event", ["forget", "generation", "instant", "failure"])
+async def test_curation_after_forget_rechecks_job_at_commit(store, config, monkeypatch, event):
+    memory, _ = await _new_run_after_forget(store, config)
+    original = memory._write_metadata
+    observed = []
+
+    async def race(ops):
+        if ops[0][0] == curation._CHECK_JOBS:
+            [job] = ops[0][1]["jobs"]
+            observed.append(job["id"])
+            if event == "forget":
+                peer = Memory(store, config=memory.config)
+                await peer.setup()
+                await peer.forget(Scope("alice"))
+            elif event == "generation":
+                await store.write("MATCH (j:PipelineMeta {id:$id}) SET j.eraseGeneration=j.eraseGeneration+1", job)
+            elif event == "instant":
+                await store.write("MATCH (j:PipelineMeta {id:$id}) SET j.erasedAt=$at",
+                                  {"id": job["id"], "at": job["erasedAt"] + timedelta(microseconds=1)})
+            else:
+                raise RuntimeError("unrelated write failure")
+        await original(ops)
+
+    monkeypatch.setattr(memory, "_write_metadata", race)
+    if event == "failure":
+        with pytest.raises(RuntimeError, match="unrelated write failure"):
+            await memory.flush()
+    else:
+        result = await memory.flush()
+        assert not result.failed and not result.stage("curation").written
+    assert observed == ["forget:alice"]
+    assert not await store.read("MATCH (p:Proposal) RETURN p.id", {})
+
+
+async def test_leased_flush_writes_new_conversation_after_forget(store, config):
+    memory = await scripted(store, config, extra={"extract.enabled": False, "curation.enabled": False})
+    await evidence(memory, "alice", "a", run="c1")
+    await memory.forget(Scope("alice"))
+    await _offset_erasure(memory)
+    await evidence(memory, "alice", "a", run="c2")
+    result = await memory.flush()
+    assert result.complete and result.stage("distill").written == {"facts": 1}
+    assert await store.read("MATCH (f:Fact)-[:EXTRACTED_FROM]->(m:Message) RETURN m.conversationId AS run",
+                            {}) == [{"run": "c2"}]
 
 
 async def _candidates(store, config):

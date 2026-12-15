@@ -292,7 +292,7 @@ The messages a write stage sends to the language model in one call: a run of a c
 One store. With agents enabled, the key `org:` identifies workspace memory and `Scope.workspace()` gives a trusted program a wide read.
 The optional `workspace_id` is metadata. Use separate databases to isolate workspaces.
 
-[[glossary-write-stage]]write stage (`distill`, `extract`, `resolve`, `reconcile`, `summarize`, `outcome`)::
+[[glossary-write-stage]]write stage (`distill`, `extract`, `resolve`, `reconcile`, `summarize`, `outcome`, `curation`)::
 One kind of processing that `flush()` runs over stored messages, traces or conversations, writing what it derives.
 Each is off by default and is turned on by its section's `enabled` value. `distill`, `extract`, `summarize` and `outcome` call a language model. `reconcile` calls one while `reconcile.judge` is on, as it is by default, and decides by rules alone otherwise; `resolve` decides by rules and calls one only while `resolve.judge` is on, which it is not by default:
 +
@@ -301,6 +301,7 @@ Each is off by default and is turned on by its section's `enabled` value. `disti
 * `resolve`: finds entities that are the same and merges them;
 * `reconcile`: links statements that replace or contradict each other (<<glossary-reconciliation,reconciliation>>);
 * `summarize`: writes observations and reflections;
-* `outcome`: judges whether traces and conversations succeeded.
+* `outcome` judges whether traces and conversations succeeded.
+* `curation` compares agent memories for publication. Promotions and demotions record this stage on the new revision, except that an edited fact records `review` and the editor.
 +
 _Also called_: stage.

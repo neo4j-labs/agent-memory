@@ -177,10 +177,10 @@ async def test_unbound_tool_call_never_reads_a_trace(store, config, monkeypatch)
     for changes in [dict(user_id="unbound"), dict(agent_id="other"), dict(team_id="other")]:
         forged = replace(call, scope={**call.scope, **changes})
         assert await apply(memory, AGENT, GRANTS, [forged]) == [Ack("1", "rejected", "forbidden")]
-    for user in ["*", "   ", "partial*"]:
+    for user, reason in [("*", "invalid"), ("   ", "forbidden"), ("partial*", "invalid")]:
         forged = replace(call, scope={**call.scope, "user_id": user})
         assert await apply(memory, AGENT, (Grant("user:*", "write"),), [forged]) == [
-            Ack("1", "rejected", "forbidden")]
+            Ack("1", "rejected", reason)]
 
 
 async def test_bad_step_blocks_other_conversations_on_the_trace_and_dependent_tools(store, config):
@@ -208,3 +208,93 @@ async def test_run_start_and_old_and_future_bounds(store, config):
     for i, time in enumerate((NOW - timedelta(days=30), NOW + timedelta(seconds=300)), start=2):
         assert await apply(memory, AGENT, GRANTS, [event(i, cid=f"other-{i}", created_at=time.isoformat())]) == [
             Ack(str(i), "applied")]
+
+
+async def test_relationship_properties_are_checked_before_replaying_references(store, config):
+    memory = await server(store, config)
+    before = await dump(store)
+    args = dict(source_id="a", target_id="b", relationship_type="KNOWS", references={"a": "x", "b": "y"})
+    # A valid property map reaches the missing endpoints. Reserved fields fail at decoding.
+    ordinary = event(1, "long_term.add_relationship", properties={"since": 2024}, **args)
+    assert await apply(memory, AGENT, GRANTS, [ordinary]) == [Ack("1", "rejected", "unknown_identifier")]
+    for name in (*sorted(keys.RESERVED_RELATIONSHIP_PROPERTIES), "journalId", "syncState", "priorSpace",
+                 "sliceId", "pulledAt", "pendingLinks", "curated", "promotedFrom", "identifier", "rev", "parentRevs",
+                 "origin", "by", "scope", "session_id", "agent_id", "user_id", "workspace_id", "team_id"):
+        entry = event(1, "long_term.add_relationship", properties={name: None}, **args)
+        assert await apply(memory, AGENT, GRANTS, [entry]) == [Ack("1", "rejected", "invalid")], name
+    assert await dump(store) == before
+
+
+async def test_seal_disappears_from_all_three_caches_after_erasure(store, config, tmp_path):
+    from contextlib import AsyncExitStack
+    from types import SimpleNamespace
+
+    from neo4j_agent_memory import Principal, SessionContext
+    from neo4j_agent_memory.spaces import grants_user_agent
+    from support.sync_cases import local_cache
+
+    now = NOW
+
+    def clock():
+        nonlocal now
+        now += timedelta(milliseconds=1)
+        return now
+
+    source = await server(store, config.with_values({"agents.enabled": True, "curation.direct_writes": True}), clock=clock)
+    private = "Replacement lid seal for the Blender B9"
+
+    class Peer:
+        def __init__(self, user, agent, team):
+            self.principal = Principal(agent, "agent")
+            self.grants = grants_user_agent(user, agent, team)
+            self.scope = Scope(user, "chat-" + agent, agent_id=agent, team_id=team)
+
+        async def identify(self):
+            return SimpleNamespace(origin=source.origin, agent_id=self.principal.id)
+
+        async def push(self, batch):
+            return await apply(source, self.principal, self.grants, batch, team_id=self.scope.team_id)
+
+        async def pull(self, request, path):
+            info = await source.slices.export(self.principal.id, principal=self.principal, grants=self.grants,
+                                              users=request.users, pinned=request.pinned, budget=request.budget,
+                                              personal_vectors=request.personal_vectors, path=path)
+            assert "forUserId" not in path.read_text()
+            return info
+
+    async with AsyncExitStack() as stack:
+        peers = [Peer("alice", "support", "care"), Peer("bob", "research", "care"),
+                 Peer("alice", "billing", "finance")]
+        caches = []
+        for peer in peers:
+            cache = await local_cache(config, tmp_path / (peer.principal.id + ".rl"), clock=clock, outbox=True)
+            caches.append(await stack.enter_async_context(cache))
+        cache, peer = caches[0], peers[0]
+        await cache.slices.pull(peer, users=["alice"])
+        support = cache.session(SessionContext("chat-support", "alice", "support", cache.origin, peer.principal,
+                                               peer.grants, team_id="care"))
+        sole = await support.long_term.add_entity("Seal S-12", "product", description=private)
+        await support.long_term.add_entity("Pump", "product", description="Private pump")
+        await support.long_term.add_entity("Cap", "product", description="Private cap")
+        pushed = await cache.outbox.push(peer)
+        assert pushed.applied == 3, pushed.failures
+        assert await store.read(
+            "MATCH (c:EntityContribution {entityId:$id}) RETURN c.forUserId AS served, c.agentId AS agent, "
+            "c.runIds AS runs", {"id": sole.id}) == [dict(served="alice", agent="support", runs=["chat-support"])]
+        await source.long_term.add_entity(peers[1].scope, "Pump", "product", description="Bob's pump")
+        await source.long_term.add_entity(Scope(""), "Cap", "product", description="Official cap")
+        for erased in (False, True):
+            if erased:
+                await source.forget(Scope("alice"))
+            for cache, peer in zip(caches, peers):
+                await cache.slices.pull(peer, users=[peer.scope.user_id])
+            for memory in [source, *caches]:
+                found = await memory.store.read("MATCH (e:Entity) RETURN e.name AS name, e.description AS value", {})
+                expected = {"Pump": "Bob's pump", "Cap": "Official cap"}
+                if not erased:
+                    expected["Seal S-12"] = private
+                assert {row["name"]: row["value"] for row in found} == expected
+                if erased:
+                    assert private not in str(await dump(memory.store))
+                    assert not await memory.store.read(
+                        "MATCH (c:EntityContribution {forUserId:'alice'}) RETURN c.id", {})

@@ -7,7 +7,7 @@ include::partial$generated/search-context-numbers.adoc[]
 
 `Memory.context()` assembles the memory relevant to a query into *sections*, each a list of lines, and renders them as one text.
 This page lists every section.
-With the default configuration only `excerpts` is on; each other section is switched on by its own value.
+With the default configuration only `excerpts` is on. Enabling agents also enables `skills` unless you set `context.skills=False`.
 
 The tables are generated from the code; the descriptions are checked against it.
 Every configuration value is shown with its default and described in xref:reference/configuration.adoc#config-context[The `context` values].
@@ -25,7 +25,7 @@ Every configuration value is shown with its default and described in xref:refere
 
 Each line is a `ContextLine`:
 
-`text`:: The line as rendered. Stored text in it is quoted, so only the line's own start is at the left margin. A message, a statement, an entity's description or a community summary that holds line breaks (any that Python's `str.splitlines()` splits on) has every line after its first indented by four spaces; a name, a type, an alias, a category, a role or a tool name has its line breaks replaced by spaces; a trace line or an outline line collapses its stored values onto one line. A text with no line break is shown as it was stored.
+`text`:: The line as rendered. Stored text in it is quoted, so only the line's own start is at the left margin. A message, a statement, an entity's description or a community summary that holds line breaks (any that Python's `str.splitlines()` splits on) has every line after its first indented by four spaces; a name, a type, an alias, a category, a role or a tool name has its line breaks replaced by spaces; the Skills, Traces and Outline sections collapse stored values onto one line. A text with no line break is shown as it was stored.
 `kind`:: What the line shows, one of the line kinds below.
 `sources`:: The ids of the stored items behind the line, the item the line is about first.
 `whole`:: `False` when the line holds an excerpt or a shortened rendering of its item.
@@ -47,15 +47,27 @@ With no budget, there are no shares: each section takes every line it selects, u
 
 With a budget:
 
-. The sections are filled in the order above, guidance first and excerpts last.
-. The guidance note is taken first, when it fits. With `context.guidance_compose` on, the longest note the configuration can need is held, then replaced by the note for the sections present, which is never longer. The note is dropped when no other section has a line.
+. The memory sections fill in the order above, with excerpts last.
+. With `context.guidance` on, each line must fit together with the note for all the lines selected so far, including that line. The first line pays for the general rules. Each new kind of line or mark adds its explanation only when it appears, including in the excerpts. The note counts against the whole budget only. It appears first in the text and is absent if no memory fits.
 . Each section from `instructions` to `outline` takes its lines in its own order of priority, while each line fits both what is left of the budget and the section's *share*: its value `context.<section>_share` times the budget, in tokens, counting only that section's lines. The share is of the whole budget, not of what is left, and each is checked on its own, so the shares can add up to more than the budget (the defaults add up to {context-share-sum}). For the Outline section the share is `context.outline_share` for a query judged broad and `context.outline_detail_share` (0, so no section) otherwise.
 . While those sections fill, `context.excerpts_share` times the budget is held back for the excerpts (0 by default: nothing is held back).
 . The excerpts take what is left, in rank order, at most `context.max_items` messages, leaving out the messages the Timeline section shows (and, with `context.statements_replace_excerpts` on, the source messages of the statements the Statements section shows).
 
 A section stops at the first line that does not fit: a shorter line ranked after it is not tried, and a section whose first line does not fit its share has no line.
 What is cut first is therefore the excerpts, which fill last, and within each section its lowest-ranked lines.
-Lines are shortened only where a section's values say so: excerpts to `context.user_excerpt_chars` and `context.assistant_excerpt_chars` characters, timeline turns to `context.timeline_chars`, trace lines to `context.traces_chars`.
+Lines are shortened only where a section's values say so: excerpts to `context.user_excerpt_chars` and `context.assistant_excerpt_chars` characters, timeline turns to `context.timeline_chars`, Skills lines to `procedures.char_budget`, trace lines to `context.traces_chars`.
+
+A shortened procedure keeps the first steps that fit with a note naming any missing steps and completion criteria.
+If there is no room for the opening text and the note, the line ends with an ellipsis.
+See xref:how-to/distill-skills.adoc#_check_for_missing_steps[Check for missing steps].
+
+A past run numbers only steps with an action or a tool call.
+If `context.traces_steps` or the character limit leaves steps out, the remaining steps keep their numbers.
+For example, `Steps (2 of 3 shown)` can introduce steps 2 and 3.
+To fit the character limit, the line first shortens or drops the model's reason, then drops steps from the front, then shortens the task and outcome.
+If the line still exceeds the limit, it ends with an ellipsis.
+`whole` is `False` whenever the line omits a step or shortens text, even if just one field reaches its own limit.
+Warnings about failed runs show no steps.
 
 `Context.tokens` is never above the budget.
 A budget too small for any line gives an empty `text` and no section.
@@ -88,7 +100,9 @@ include::partial$generated/context-sections.adoc[tag=general]
 
 == Line kinds
 
-`ContextLine.kind` is one of: `guidance`, `statement`, `trace`, `message`, `contradiction`, `entity`, `path`, `community`, `summary`.
+The Skills section preserves the `ContextLine.kind` values from `recall_procedures()`.
+They are `procedure`, `anti_pattern`, `success_criteria`, `rule` and `precedent`.
+The other sections use `guidance`, `statement`, `trace`, `message`, `contradiction`, `entity`, `path`, `community` and `summary`.
 `statement` lines come from the Instructions and Statements sections, `message` lines from the Timeline and Excerpts sections; each other kind belongs to one section, as the table above gives.
 
 == Related

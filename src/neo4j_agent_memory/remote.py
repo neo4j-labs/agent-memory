@@ -9,6 +9,8 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Mapping, Protocol, Self, Sequence, runtime_checkable
 
+from neo4j_agent_memory.scope import _literal_id
+
 if TYPE_CHECKING:
     from neo4j_agent_memory.outbox import JournalEntry
     from neo4j_agent_memory.slices import SliceBudget, SliceInfo
@@ -37,6 +39,8 @@ class PullRequest:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "users", _ids("users", self.users))
+        for user in self.users:
+            _literal_id(user)
         object.__setattr__(self, "pinned", _ids("pinned", self.pinned))
         if not isinstance(self.personal_vectors, bool):
             raise ValueError("personal_vectors must be a boolean")
@@ -78,6 +82,10 @@ class RemoteInfo:
         for name in ("library_version", "api_revision", "origin", "agent_id"):
             if not isinstance(getattr(self, name), str) or not getattr(self, name):
                 raise ValueError(f"{name} must be a nonempty string")
+        _literal_id(self.agent_id)
+        for user in self.users:
+            if user != "*":  # Metadata may describe an explicit wildcard grant.
+                _literal_id(user)
         for value in (self.schema_version, self.embedding_dimensions):
             if type(value) is not int or value <= 0:
                 raise ValueError("expected a positive schema version and embedding dimensions")

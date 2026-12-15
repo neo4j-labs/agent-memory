@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Iterable, Mapping, Sequence
 
@@ -15,7 +15,7 @@ from neo4j_agent_memory.checks import check_count
 from neo4j_agent_memory.errors import ScopeError
 from neo4j_agent_memory.models import Conversation, Message, SearchResult, encode_json
 from neo4j_agent_memory.namespaces._args import _aware, _conversation
-from neo4j_agent_memory.namespaces._conversations import ConversationOwner
+from neo4j_agent_memory.namespaces._conversations import ConversationOwner, check_agent
 from neo4j_agent_memory.namespaces._ids import id_text
 from neo4j_agent_memory.scope import Scope, _SessionScope
 
@@ -208,10 +208,11 @@ class ShortTermMemory:
         else:
             check_count(limit, "limit", minimum=0)
             query, messages_params = Q.CONVERSATION_RECENT_MESSAGES, {**params, "limit": limit}
-        rows = await self._m._read_scoped(scope, Q.CONVERSATION_GET, params)
+        reader = self._m._reader(scope, ("message",))
+        rows = await self._m._read_scope(scope, lambda: reader._read(Q.CONVERSATION_GET, params), hidden=[])
         if not rows:
             return None
-        messages = await self._m._reader(scope, ("message",))._read(query, messages_params)
+        messages = await reader._read(query, messages_params)
         judged = await self._judgements([rows[0]["id"]])
         return Conversation.from_row(rows[0], tuple(Message.from_row(row) for row in messages), judged.get(rows[0]["id"]))
 
@@ -270,11 +271,16 @@ class ShortTermMemory:
         from neo4j_agent_memory._write_batch import CommitCondition, WriteOutcome
         forgetting.actor(scope, by, reason)
         find_params: dict[str, Any] = {**scope.params(), "messageId": message_id}
-        async with self._m._flush_lock(), self._m._scoped_write(scope) as commit:
+        # Check the run's agent only after finding the message in this user's conversation.
+        check_run = scope.agent_id and scope.conversation_id
+        admission = replace(scope, conversation_id=None) if check_run else scope
+        async with self._m._flush_lock(), self._m._scoped_write(admission) as commit:
             while True:
                 found = await self._m._read(Q.DELETE_MESSAGE_FIND, find_params)
                 if not found:
                     return False
+                if check_run:
+                    await check_agent(self._m._read, scope, Q.CONVERSATION_AGENT, scope.params())
                 context = await forgetting.deletion_context(self._m, scope, reason, by)
                 row = found[0]
                 params = {**find_params, "conversationId": row["conversationId"], "messageIndex": row["index"],
@@ -305,10 +311,8 @@ class ShortTermMemory:
         user_reflections: list[str] = []
         if observations:
             params = {**scope.params(), "conversationId": row["conversationId"]}
-            for r in await self._m._read(Q.DELETE_MESSAGE_REFLECTIONS, params):
-                sources = [s for s in r["sources"] or () if s]
-                if sources and set(sources) <= set(observations):
-                    reflections.append(r["id"])
+            rows = await self._m._read(Q.DELETE_MESSAGE_REFLECTIONS, {**params, "drawnObservations": observations})
+            reflections = [row["id"] for row in rows]
             gone = set(observations) | set(reflections)
             rows = await self._m._read(Q.DELETE_MESSAGE_USER_REFLECTIONS, {**params, "ids": sorted(gone)})
             targets = {r["id"]: {t for t in r["targets"] or () if t} for r in rows}

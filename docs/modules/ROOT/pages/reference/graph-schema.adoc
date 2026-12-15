@@ -23,7 +23,7 @@ A property whose value would be `null` is not stored at all, so a missing proper
 * *Type* is the Cypher type of the stored value.
 Lists of floats are embeddings; their length is `embedding.dimensions`.
 Maps and other structured values are stored as JSON text in a `STRING` property.
-* Some labels, relationship types and indexes belong to the schema without being written by this library: they keep a store compatible with stores that the hosted Neo4j Agent Memory Service writes.
+* Some relationship types and indexes keep a store compatible with stores that the hosted Neo4j Agent Memory Service writes.
 They are listed and marked as never written.
 
 == The schema at a glance
@@ -54,6 +54,13 @@ live-cypher::example$cypher/graph-schema-relationships.cypher[]
 == Labels
 
 There are {schema-label-count} labels in the schema, of which this library writes {schema-written-label-count}.
+The labels marked as written in this table define which nodes belong to the library for `counts()` and xref:how-to/forget-and-delete.adoc#wipe[workspace wipes].
+One matching label suffices, even when a different application wrote the node.
+For example, `Entity:Customer` counts once under `Entity` and is deleted along with all its relationships.
+A node with only `Customer` stays outside the inventory and survives a wipe.
+The inventory omits `PipelineMeta` nodes.
+Both forms of wipe keep the schema, store origin, model evidence and erasure records under `PipelineMeta`, plus `Tombstone` and `Withdrawal`.
+The default also keeps `Agent`, `CriteriaRevision`, `Ontology` and `OntologyRevision`.
 
 include::partial$generated/graph-schema.adoc[tag=labels]
 

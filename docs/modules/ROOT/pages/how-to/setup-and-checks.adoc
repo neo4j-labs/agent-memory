@@ -56,7 +56,11 @@ On a store already set up, `setup()` reads the schema record, the indexes and th
 . that `embedding.model`, when both the configuration and the store name one, is the recorded model;
 . that every index and constraint of that schema version exists, by name, and that no such index failed to build; on Neo4j it waits for one still being built, as it does after creating them.
 
-It also scans each keyed label for nodes missing any key property.
+It checks stored user, agent and team ids for asterisks, even when agents are disabled or the store is read-only.
+When locating affected records, check which agents created revisions or reviewed matches, even if the agents no longer have registry entries.
+A human name or a free-form attribution can still contain an asterisk.
+
+`setup()` also scans each keyed label for nodes missing any key property.
 Uniqueness constraints alone permit missing properties. If `setup()` raises `SchemaError` with a label and count, check the original source of those records and restore the missing keys before you retry.
 On a writable store it records an unrecorded embedding model and adds missing constraints for additional types in `long_term.allowed_relations`.
 
@@ -132,6 +136,10 @@ All of these are `SchemaError`s:
 | See xref:how-to/choose-embedding-dimensions.adoc[].
 
 | `SchemaError`
+| A stored user, agent or team id contains `*`.
+| Stop using the store. Have an operator move the affected records to valid ids or erase them, then retry setup. The library does not rename ids automatically.
+
+| `SchemaError`
 | The store is at this library's schema version, but an index or constraint of that version is missing or failed to build.
 | Create it, as the previous section shows, then call `setup()` again.
 
@@ -163,6 +171,7 @@ After checking keys, the second step also normalizes shared owners and copies mi
 On success, each memory has an identifier and a first revision.
 Personal records enter `user:<userId>` and children without their own user follow the parent.
 Shared records enter `org:`. Shared statements become workspace memory without curation, so review their contents before granting workspace access.
+Authorized agents can read them online and receive them in xref:explanation/local-stores-and-sync.adoc[slices] within the workspace budget.
 Entity keys gain a level prefix. The migration keeps internal ids, conversation suffixes and identifying qualifiers.
 It fills in alias and relationship ids and rebuilds all nine vector indexes over the existing embeddings.
 Search can miss results until the indexes come online.

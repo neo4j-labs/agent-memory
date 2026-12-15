@@ -172,16 +172,12 @@ class ContextConfig:
     # Label each excerpt with its conversation's ordinal and its place in it, as the
     # timeline's lines are: `[YYYY-MM-DD, session N, turn M] role: content`.
     session_labels: bool = False
-    # The Guidance section (ADR 0065): a fixed note on how to
-    # read the context, at its head.
+    # The Guidance section (ADR 0065) describes the admitted lines at the head of the context.
     guidance: bool = False
-    # With the guidance on: whether the note keeps its third sentence, on memories that
-    # disagree (`context.GUIDANCE`), or ends after the second
-    # (`context.GUIDANCE_WITHOUT_DISAGREEMENT`). Read only when `guidance` is on.
+    # Keep the sentence on memories that disagree.
     guidance_disagreement: bool = True
-    # With the guidance on: compose the note from one fixed sentence per kind of section present
-    # (`context.composed_note`); a context of Excerpts alone keeps the note above. Under
-    # ADR 0065. Read only when `guidance` is on.
+    # Explain session labels even for an otherwise unmarked message-only Timeline.
+    # Contexts with other kinds or marks always get a composed note.
     guidance_compose: bool = False
     # The Instructions section: the
     # user's standing instructions and preferences, whatever the query. Kinds in priority order.
@@ -303,6 +299,10 @@ class ContextConfig:
     entities_superseded: str = "show"
     anchor_names: bool = False
     instructions_complete: bool = False
+    # Reuse procedure recall in context. None follows agents.enabled.
+    skills: bool | None = None
+    skills_share: float = 0.2
+    skills_max: int = 3
 
     def __post_init__(self) -> None:
         for name, modes in (("statements_superseded", STATEMENT_SUPERSEDED_MODES),
@@ -333,9 +333,11 @@ class ContextConfig:
             if not isinstance(getattr(self, name), bool):
                 raise ConfigError(f"context.{name} must be true or false, got {getattr(self, name)!r}")
         _string_tuple("context", self, "instructions_kinds", INSTRUCTION_KINDS)
-        _check_positive("context", self, "instructions_max", "statements_depth", "statements_max", "entities_max",
+        if self.skills is not None and not isinstance(self.skills, bool):
+            raise ConfigError(f"context.skills must be true, false or None, got {self.skills!r}")
+        _check_positive("context", self, "skills_max", "instructions_max", "statements_depth", "statements_max", "entities_max",
                         "entities_from_hits", "entity_relations", "entity_facts")
-        for name in ("instructions_share", "statements_share", "entities_share"):
+        for name in ("instructions_share", "skills_share", "statements_share", "entities_share"):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value <= 1:
                 raise ConfigError(f"context.{name} must be a number above 0 and at most 1, got {value!r}")
@@ -1487,8 +1489,8 @@ def resolve_graph_enabled(config: MemoryConfig) -> bool:
 
 
 def any_flush_work(config: MemoryConfig) -> bool:
-    """True when `flush()` has anything to run: a window stage, or a step after them."""
-    return any_stage_enabled(config) or any_analysis_enabled(config) or config.curation.enabled
+    """Include requested skill jobs even when there is no window or analysis work."""
+    return config.agents.enabled or any_stage_enabled(config) or any_analysis_enabled(config) or config.curation.enabled
 
 
 @dataclass(frozen=True, slots=True)
@@ -1575,6 +1577,7 @@ class CurationConfig:
     direct_writes: bool = False
     max_auto_per_agent_per_day: int = 50
     redact: Callable[[str], str] | None = None
+    max_review_per_agent_per_day: int = 50
 
     def __post_init__(self) -> None:
         _check_bool("curation", "enabled", self.enabled)
@@ -1585,9 +1588,10 @@ class CurationConfig:
         if (isinstance(self.promote_at, bool) or not isinstance(self.promote_at, (int, float))
                 or not math.isfinite(self.promote_at) or self.promote_at < self.review_at):
             raise ConfigError("curation.promote_at must be finite and at least curation.review_at")
-        cap = self.max_auto_per_agent_per_day
-        if type(cap) is not int or cap < 0:
-            raise ConfigError("curation.max_auto_per_agent_per_day must be a non-negative integer")
+        for name in ("max_auto_per_agent_per_day", "max_review_per_agent_per_day"):
+            cap = getattr(self, name)
+            if type(cap) is not int or cap < 0:
+                raise ConfigError(f"curation.{name} must be a non-negative integer")
         if self.redact is not None and not callable(self.redact):
             raise ConfigError("curation.redact must be callable or None")
 

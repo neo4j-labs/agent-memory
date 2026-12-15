@@ -5,8 +5,8 @@ import re
 
 import pytest
 
-from neo4j_agent_memory import Memory, SchemaError, Scope, queries as Q
-from neo4j_agent_memory.schema import v2
+from neo4j_agent_memory import Memory, SchemaError, Scope, keys, queries as Q
+from neo4j_agent_memory.schema import slices, v1, v2
 from support.recording import RecordingStore
 
 
@@ -107,7 +107,7 @@ def test_pair_writers_merge_on_endpoints_without_properties():
                    HAS_OBSERVATION HAS_REFLECTION IN_COMMUNITY HAS_VERSION SUPERSEDES HAS_COMPONENT
                    DISTILLED_FROM HAS_CRITERIA HAS_VERDICT CONTRIBUTES_TO ALIAS_OF CHOSE REJECTED
                    GOVERNED_BY HAS_PRECEDENT STRUCT_SIMILAR SUGGESTED_RELATION SAME_AS SUPERSEDED_BY
-                   PROPOSES TARGETS PROMOTED_FROM
+                   PROPOSES SUPPORTED_BY TARGETS PROMOTED_FROM
                    RESTATES CONTRADICTS INFLUENCED HAS_REVISION USES_ONTOLOGY""".split())
     written = set()
     link = re.compile(r"(CREATE|MERGE)\s*\(\w+\)\s*-\[\w*:([A-Z_]+)([^\]]*)\]->\(\w+\)")
@@ -119,3 +119,9 @@ def test_pair_writers_merge_on_endpoints_without_properties():
                         assert (operation, props) == ("MERGE", ""), name
                         written.add(kind)
     assert pairs <= written
+
+
+def test_reserved_properties_cover_every_entity_relationship_in_slices():
+    kinds = (*v1.NAMS_DEFAULT_ALLOWED_RELATIONS, v1.NAMS_FALLBACK_RELATION)
+    fields = {name for kind in kinds for name in slices.RELATIONSHIPS[kind]}
+    assert keys.RESERVED_RELATIONSHIP_PROPERTIES == fields | set(keys.STAMP_PROPERTIES) | {"mergedMessages"}

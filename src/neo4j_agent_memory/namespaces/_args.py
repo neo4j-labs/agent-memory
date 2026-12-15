@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Sequence
 
+from neo4j_agent_memory import keys
 from neo4j_agent_memory.scope import Scope
 
 
@@ -21,6 +22,12 @@ def _text_arg(value: Any, name: str) -> str | None:
     if not isinstance(value, str):
         raise TypeError(f"{name} must be a string, got {type(value).__name__}")
     return value.strip() or None
+
+
+def _by_arg(by: str | None) -> str | None:
+    """Keep the workbench's trimming rule, but never turn a blank actor into an omission."""
+    keys.check_by(by)
+    return _text_arg(by, "by")
 
 
 def _list_arg(values: Any, name: str, *, fold: bool = False) -> tuple[str, ...]:

@@ -71,6 +71,10 @@ class _Registry:
         if self._holdable(store):
             self._stores.add(store)
 
+    def discard(self, store: GraphStore) -> None:
+        if self._holdable(store):
+            self._stores.discard(store)
+
     def __contains__(self, store: GraphStore) -> bool:
         return self._holdable(store) and store in self._stores
 
@@ -110,13 +114,40 @@ async def uses_level_keys(store: GraphStore) -> bool:
     return enabled
 
 
+async def reset_pending(store: GraphStore) -> bool:
+    """Only an explicit reset permits fresh setup alongside surviving data."""
+    return bool(await store.read(
+        "MATCH (m:PipelineMeta {id:'schema:reset', workspaceId:''}) WHERE m.schemaVersion = $version "
+        "RETURN 1 AS found", {"version": CURRENT_VERSION}))
+
+
+async def reset(store: GraphStore) -> None:
+    """Invalidate write admission before the first drop. An interrupted reset can be repeated."""
+    _SET_UP.discard(store)
+    _BATCH_GUARDS.discard(store)
+    await store.write(
+        "MATCH (m:PipelineMeta {id:'schema', workspaceId:''}) SET m.id = 'schema:reset' "
+        "REMOVE m.embeddingDimensions, m.embeddingModel", {})
+    for obj in await current.library_objects(store):
+        await store.write(obj.drop_statement(), {})
+
+
+_ERASURE_INDEXES = frozenset(o.name for o in current.ERASURE_INDEXES)
+
+
+def _require_erasure_indexes(names: frozenset[str]) -> None:
+    if _ERASURE_INDEXES - names:
+        raise UpgradeRequiredError("The version 2 store lacks the erasure indexes",
+                                   "migrate() to backfill proposal support and create the erasure indexes")
+
+
 async def require_schema_record(store: GraphStore) -> None:
     """Refuse a write to a store with no schema record, or one recorded at another schema
     version or draft than this library's: such a write would leave data that setup() then refuses,
     or that the store's schema was not made for. A store the hosted service provisioned and that
     has not been migrated gets no exemption (ADR 0252). Raises SchemaError for no record, and the
     UpgradeRequiredError setup() would raise for another version or draft, before anything is
-    written. One read the first time a store object is checked, none once setup() or migrate() has
+    written. Check the record and indexes on first use, then cache the result once setup() or migrate() has
     completed on it or a check has found its record current."""
     if store in _SET_UP:
         return
@@ -130,6 +161,9 @@ async def require_schema_record(store: GraphStore) -> None:
     refusal = _version_refusal(version, record.draft, CURRENT_VERSION)
     if refusal is not None:
         raise UpgradeRequiredError(f"{refusal.found}; nothing was written", refusal.required)
+    indexes = await store.read(Q.SHOW_INDEXES, {})
+    if indexes:
+        _require_erasure_indexes(frozenset(row["name"] for row in indexes))
     _SET_UP.add(store)
 
 
@@ -282,6 +316,7 @@ class _StoreState:
     record: _SchemaRecord | None  # None when the store has no schema record
     vector_indexes: dict[str, tuple[tuple[str, ...], int | None]]  # name -> (filterable properties, dimensions)
     has_data: bool
+    reset: bool
     index_states: dict[str, _IndexState]  # every index, by name
     constraint_names: frozenset[str]
 
@@ -293,7 +328,9 @@ class _StoreState:
         """What the current schema version declares and the store lacks or is still building."""
         present = current.DECLARED_INDEXES & self.index_names
         return _SchemaGaps(
-            missing_indexes=tuple(sorted(current.DECLARED_INDEXES - self.index_names)),
+            # The skill job index was added to schema 2 later. Existing jobs
+            # stay readable without it and setup() must not alter existing stores.
+            missing_indexes=tuple(sorted(current.DECLARED_INDEXES - self.index_names - {current.SKILL_JOB_INDEX.name})),
             missing_constraints=tuple(sorted(current.DECLARED_CONSTRAINTS - self.constraint_names)),
             failed_indexes=tuple(sorted(n for n in present if self.index_states[n] == _IndexState.FAILED)),
             building_indexes=tuple(sorted(n for n in present if self.index_states[n] not in _SETTLED)),
@@ -341,8 +378,15 @@ async def setup(
         await current.ensure_relationship_keys(store, config.long_term.allowed_relations)
         await _await_indexes(store, index_timeout)
         await current.create_origin(store)
-        remember_key_format(store, False)
-        await _write_record(store, CURRENT_VERSION, config.embedding.model, config.embedding.dimensions)
+        if state.reset:
+            # Reuse the original store identity and its entity key format.
+            await store.write(
+                "MATCH (m:PipelineMeta {id:'schema:reset', workspaceId:''}) SET m.id = 'schema', "
+                "m.embeddingModel = $model, m.embeddingDimensions = $dimensions",
+                {"model": config.embedding.model, "dimensions": config.embedding.dimensions})
+        else:
+            remember_key_format(store, False)
+            await _write_record(store, CURRENT_VERSION, config.embedding.model, config.embedding.dimensions)
         applied = await _run(store, config, CURRENT_VERSION, target, migrations, config.embedding.model, index_timeout)
         _BATCH_GUARDS.add(store)
         _SET_UP.add(store)
@@ -363,7 +407,9 @@ async def setup(
     _check_embedding(state, config)
     dimensions = record.embedding_dimensions if record.embedding_dimensions is not None else config.embedding.dimensions
     if version == CURRENT_VERSION:
+        _require_erasure_indexes(state.index_names)
         await _check_declared(store, state, index_timeout)
+        await current.check_literal_ids(store)
         if not read_only:
             await ensure_batch_guard(store, state.constraint_names)
         await current.check_node_keys(store)
@@ -415,6 +461,17 @@ async def migrate(
     if not applied:
         if not is_read_only(store):
             await ensure_batch_guard(store, state.constraint_names)
+        if version == CURRENT_VERSION and _ERASURE_INDEXES - state.index_names:
+            if is_read_only(store):
+                raise ReadOnlyError("migrate() needs a writable store to upgrade the erasure indexes")
+            # Install the indexes last. Until then the store still requires
+            # migration, even after a crash partway through the backfill.
+            await current.backfill_support(store)
+            for index in current.ERASURE_INDEXES:
+                if index.name not in state.index_names:
+                    await store.write(index.statement(), {})
+            await _await_indexes(store, index_timeout)
+            applied = ("Backfill proposal support and add the version 2 erasure indexes.",)
         model = await _pin_model(store, state.record, config, version, config.embedding.dimensions)
     else:
         _BATCH_GUARDS.add(store)
@@ -475,6 +532,7 @@ async def _inspect(store: GraphStore) -> _StoreState:
         record=record,
         vector_indexes=vectors,
         has_data=has_data,
+        reset=record is None and await reset_pending(store),
         index_states={row["name"]: _IndexState.of(row["state"]) for row in indexes},
         constraint_names=constraints,
     )
@@ -487,7 +545,7 @@ def _classify(state: _StoreState) -> int | None:
         return version
     if state.stale_vector_indexes():
         return PRE_VERSION
-    if state.has_data:
+    if state.has_data and not state.reset:
         if state.index_names & _NAMS_INDEX_NAMES:
             return PRE_VERSION
         raise SchemaError(

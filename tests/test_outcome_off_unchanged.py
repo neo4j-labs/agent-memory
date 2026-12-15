@@ -10,7 +10,8 @@ recording (`_judge_by_hand`), with the property names the stage writes, so the s
 reads past them too. Do not rewrite the recording to make this test pass: a difference is a change
 in what the library does with the stage off. Every model is a scripted fake; none is called.
 
-The recording includes the complete summary and distill statement sequences."""
+The recording includes the complete summary and distill statement sequences.
+Only the cut steps in two short recall lines are translated for #557."""
 
 from __future__ import annotations
 
@@ -26,6 +27,7 @@ from neo4j_agent_memory import EmbeddingConfig, Memory, MemoryConfig, Scope
 from neo4j_agent_memory.write import runner
 from support.recording import RecordingStore, plain
 from write_fakes import ScriptedLLM, distill_reply, targets
+from support.recording_trace_outputs import mark_trace_cuts
 from support.recording_flush import before_leases, stage_claims
 from support.recording_compatibility import assert_as_recorded, raw_recording
 
@@ -231,6 +233,8 @@ async def record(backend: Any, monkeypatch: Any) -> dict[str, Any]:
 async def test_with_the_outcome_stage_off_everything_is_byte_identical_to_the_recording(store, monkeypatch):
     recording = await record(store, monkeypatch)
     expected = raw_recording(FIXTURE, recording, "NAM_RECORD_OUTCOME_FIXTURE", type(store).__name__)
+    for scope in ("u1", "u1-c1"):
+        mark_trace_cuts(expected[f"recall/short/{scope}"])
     assert_as_recorded(recording, expected)
     # The script exercises what it claims: model calls were made, and every kind of trace line shown.
     assert expected["flush-stages"]["requests"]

@@ -306,3 +306,86 @@ async def test_a_bound_keyword_statement_still_gets_its_term_limits(store, monke
                                       distinct(limit + 1), 10)
     assert sent == [cypher] and isinstance(sent[0], ScopedStatement)
     assert report.reason == f"query cut to {limit} of {limit + 1} terms" and [row["id"] for row in rows] == ["x"]
+
+
+@pytest.mark.parametrize("workspace", [False, True], ids=["user-agent", "workspace"])
+def test_each_space_variant_guards_the_intended_variables(workspace):
+    from neo4j_agent_memory import Scope
+    from neo4j_agent_memory._levels import filters, variant
+    from neo4j_agent_memory._scope_filter import USER_FRAGMENT
+    from neo4j_agent_memory.spaces import readable
+    from support.space_queries import space_reads
+
+    scope = Scope.workspace() if workspace else Scope("u", "c", agent_id="a")
+    targets = {
+        "SUMMARY_NODES_USER SUMMARY_NODES_SHARED": "x:Observation",
+        "OUTLINE_USER_SUMMARIES": "r:Reflection",
+        "RETENTION_OF_OBSERVATIONS": "o:Observation",
+        "RETENTION_LIST[Observation]": "n:Observation",
+        "RECALL_DECISIONS": "s:Statement",
+        "STATEMENT_SOURCE_MESSAGES": "s:Statement m:Message",
+        "RECALL_STATEMENT_LINKS DECISION_FULLTEXT_PAGED DECISION_VECTOR_SEARCH_USER DECISION_VECTOR_SEARCH_SHARED":
+            "x:Statement x:Message x:Entity",
+        "RECALL_SKILL_MEMBERS": "rt:ReasoningTrace",
+        "RECALL_SKILL_STEPS": "a:AgentStep b:AgentStep",
+        "STATEMENT_SUPERSESSION": "o:Statement n:Statement s:Statement later:Statement",
+        "STATEMENT_CONTRADICTIONS": "e:Statement l:Statement later:Statement",
+        "STATEMENT_VECTOR_SEARCH_CURRENT_SHARED STATEMENT_VECTOR_SEARCH_CURRENT_USER CURRENT_STATEMENT_FULLTEXT_PAGED":
+            "later:Statement",
+        "CONVERSATION_GET CONVERSATIONS_LIST CONVERSATION_JUDGEMENTS": "c:Conversation",
+        "STANDING_KIND_PAGE_SHARED STANDING_STATEMENTS_SHARED STANDING_UNDATED_PAGE_SHARED "
+        "STANDING_KIND_PAGE_USER STANDING_STATEMENTS_USER STANDING_UNDATED_PAGE_USER": "s:Statement",
+        "RETENTION_LIST[Statement]": "n:Statement",
+        "ENTITIES_BY_NAME": "e:Entity",
+        "ANCHOR_NORM_ENTITIES": "x:Entity",
+        "COMMUNITY_LARGEST": "c:Community",
+        "CONVERSATION_MESSAGES CONVERSATION_RECENT_MESSAGES CONVERSATION_STARTS": "m:Message c:Conversation",
+        "TRACE_STEPS TRACES_STEPS": "rt:ReasoningTrace s:AgentStep tc:ToolCall",
+        "TOOL_STATS": "tc:ToolCall",
+        "STATEMENT_ENTITIES": "s:Statement x:Entity t:Entity",
+        "MESSAGE_ENTITIES": "m:Message x:Entity t:Entity",
+        "BRIDGE_OF_MESSAGES BRIDGE_OF_STATEMENTS": "x:Entity t:Entity",
+        "ENTITY_LINK_COUNTS_SHARED ENTITY_LINK_COUNTS_USER": "x:Entity m:Message s:Statement",
+        "GdsGraph.PROJECT_USER_GRAPH": "s:Message s:Statement s:Entity t:Message t:Statement t:Entity",
+        "GdsGraph.PAGERANK_STREAM": "e:Entity n:Message n:Statement n:Entity",
+        "TRACE_FULLTEXT_PAGED CONTEXT_TRACES_FULLTEXT_PAGED CONTEXT_TRACES_FULLTEXT_JUDGED_PAGED": "rt:ReasoningTrace",
+    }
+    catalog = space_reads()
+    for names, guards in targets.items():
+        for name in names.split():
+            f = filters(readable(scope), set(), scope.conversation_id)
+            query = catalog[name]
+            text = variant(f, query, ("agent:a",))
+            assert text != query and not USER_FRAGMENT.search(text), name
+            for guard in guards.split():
+                var, label = guard.split(":")
+                assert f.visible(var, label) in text, (name, guard)
+            if query in (Q.CONVERSATION_GET, Q.CONVERSATIONS_LIST):
+                assert "m.space = c.space" in text and "c.agentId AS agentId" in text
+            if query == Q.RECALL_DECISIONS:
+                assert "s.curated AS curated, s.promotedFrom AS agent" in text
+            if query == Q.STATEMENT_CONTRADICTIONS:
+                assert text.count(f.visible("later", "Statement")) == 2
+            if "SEARCH rt IN (FULLTEXT INDEX" in query:
+                assert ("rt.conversationId = $conversationId" in text) == (not workspace)
+
+
+@pytest.mark.parametrize("agent", [False, True], ids=["entities", "statements"])
+def test_stage_partition_guards(agent):
+    from neo4j_agent_memory._scope_filter import stage_space
+
+    for query, var in ((Q.COMMUNITIES_WRITE, "c"), (Q.PATHS_WRITE, "p")):
+        text = stage_space(query, statements=agent)
+        assert f"ON CREATE SET {var}.space = $userId," in text
+        assert f"WHERE {var}.space = $userId" in text
+        assert ("e.space = 'org:'" if agent else "e.space = $userId") in text
+    for query in (Q.GdsGraph.PROJECT_USER_ANALYSIS, Q.GdsGraph.PROJECT_USER_ANALYSIS_FEATURES):
+        text = stage_space(query, statements=agent)
+        assert "{userId: $userId}" not in text and "userId = $userId" not in text
+        assert ("UNION ALL" in text) == (not agent)
+        if agent:
+            assert "MATCH (s:Statement {space: $userId})" in text
+            assert "t:Statement|Entity|Message AND t.space = 'org:'" in text
+        else:
+            assert "MATCH (s:Entity {space: $userId})" in text
+            assert "t:Entity AND t.space = $userId" in text

@@ -80,6 +80,8 @@ The same program on Neo4j 2026.x changes only the store: `Memory(Neo4jStore.conn
 
 `Memory(store, embedder=None, config=None, read_only=False, *, llm=None, calls=None, clock=None)` is the one object a caller uses. It holds no global connection: it is given a store, which is the only thing that touches a database, and optionally an embedder, an LLM and a configuration.
 
+Use `async with Memory(store) as memory:` to close the store when the block ends, even if it raises. Call `await memory.setup()` inside the block. For a Relate file shared across notebook cells, [close the previous memory before reopening the file](docs/modules/ROOT/pages/how-to/use-relate.adoc).
+
 | Store | Backend | Notes |
 |---|---|---|
 | `RelateStore(path, *, read_only=False)`, or `await RelateStore.open(path, *, read_only=False)` from async code | Embedded Relate, one file | No server and no network. A writable open holds the file alone: another open, read-only or not, fails with `storage locked`; several read-only opens can be held together. No GDS, so the GDS features are unavailable. |
@@ -91,6 +93,7 @@ Both run the same Cypher (a portable subset with no APOC) against the same schem
 
 Pass a `Scope(user_id, conversation_id=None, workspace_id=None, agent_id=None, team_id=None)` to each operation, or bind the caller and conversation with `memory.session(SessionContext(...))`.
 
+- User, agent and team ids cannot contain `*`. Colons, spaces and non-Latin text are allowed. Use the [named grant sets](docs/modules/ROOT/partials/grant-sets.adoc) to build grants from ids.
 - With the default configuration, each user has a partition. `Scope("")` selects the shared partition.
 - A `conversation_id` selects a conversation for messages, runs and traces. Message search and `list_traces` stay in that conversation. Facts, preferences and entities can span conversations. With agents off, trace search and recall span conversations too. With agents on, the selected conversation limits trace retrieval unless a wide grant allows run text across users.
 - The store's database isolates workspaces. The `workspace_id` property is metadata.
@@ -101,7 +104,7 @@ With agents on, `Scope("")` reads only the workspace's shared memory. `Scope.age
 
 With agents enabled, set `distill.prompt` to `distill-v3` when using distillation. The worker keeps statements about the speaker personal. A domain fact that two users corroborate becomes readable by that agent’s other users. Shared entity descriptions retain one contribution per agent. Set `agents.max_items_per_day` to limit agent statements and contributions per agent per UTC day.
 
-With `agents.enabled` and `curation.enabled`, `flush()` compares agent memories across runs. Inspect `memory.review.pending(Scope.workspace(), kind="promotion")` and pass the proposal id to `review.decide` with `"promote"` or `"reject"`. The default threshold of 1.01 keeps every promotion under human review. Promotion widens access to the item's content. A domain fact can still contain personal details. Configure `curation.redact` to process text before publication and skill drafts before storage. Direct workspace writes require a separate switch, `curation.direct_writes`, and a session needs `write` on `org:`. They bypass review and redaction.
+With `agents.enabled` and `curation.enabled`, `flush()` compares agent memories across runs. Inspect `memory.review.pending(Scope.workspace(), kind="promotion")` and pass the proposal id to `review.decide` with `"promote"` or `"reject"`. Approval requires read access to all supporting items. When `wordings_differ` is true, choose a member id with `wording=` or edit the sentence with `text=` and identify the editor through the session or `by=`. The default threshold of 1.01 keeps every promotion under human review. Promotion widens access to the item's content. A domain fact can still contain personal details. Configure `curation.redact` to process text before publication and skill drafts before storage. Direct workspace writes require a separate switch, `curation.direct_writes`, and a session needs `write` on `org:`. They bypass review and redaction.
 
 Request draft skills with `memory.skills.distill(Scope.agent("a"))` and run the job with `engine.run_stage(memory, "skills", Scope.agent("a"), [job.id])`. Check `memory.skills.job` for progress. A workspace reviewer can inspect the draft with `memory.skills.get` and `memory.skills.list`, then call `publish` with an `agent` or `workspace` audience. Only published skills appear in `memory.skills.recall`. `check_drift` checks later tool results. `unpublish` stops recall. The [skill guide](docs/modules/ROOT/pages/how-to/distill-skills.adoc) describes the grants and selection rules. `learn()` requires agents to be disabled.
 
@@ -162,6 +165,8 @@ Use the [session grant sets](docs/modules/ROOT/partials/grant-sets.adoc) as star
 
 `remember()` stores messages and never calls an LLM; with an embedder it embeds them. Processing is a separate, resumable step run by `flush(scope=None)`, made of *write stages*: each stage (distill, extract, resolve, reconcile, summarize, outcome) reads the messages it has not yet processed and writes what it derives, such as statements, entities or summaries. `flush()` runs every enabled stage, records their progress in the graph and returns when nothing is pending, a ceiling stops the call, or a peer holds the remaining work. Calling it again resumes from the recorded progress. A user scope selects that user’s conversations and retention. A conversation scope processes only that existing conversation and reports deferred analyses. With agents off, graph analyses are per user and `Scope("")` selects shared memory. With agents on, graph analyses cover workspace entities and agent statements. An omitted or `None` scope processes the whole store. With the default configuration every stage is off and `flush()` returns an empty `FlushResult` at once.
 
+With agents enabled, `flush()` also runs [requested skill jobs](docs/modules/ROOT/pages/how-to/distill-skills.adoc) between the message stages and analyses. A scope naming an agent selects its jobs. A user or shared scope without an agent selects none. An unscoped flush selects all jobs. The wide scopes `Scope.agent(id)` and `Scope.workspace()` process only jobs, for the selected agent or for all agents respectively. The worker claims each pending job once, including when racing `engine.run_stage()`. Without a usable model, a flush leaves jobs pending and reports their count in the `skills` stage notes.
+
 `search()` runs a fulltext leg and, with an embedder, a vector leg for each kind asked for, merges the legs rank by rank, and reports every leg that could not run. `context()` uses the same legs, assembles what they find into named sections within a token budget, and renders them as text. Neither calls a model beyond embedding the query.
 
 ```mermaid
@@ -183,7 +188,7 @@ flowchart LR
 | Reasoning: traces, steps and tool calls | `ReasoningTrace`, `AgentStep`, `ToolCall`, `Tool` | `reasoning.*`, the `traced` decorator, the trace tools | `reasoning.list_traces`, `get_similar_traces`, `recall_traces`; the Traces section |
 | Reasoning: decisions | `Statement:Decision` | `reasoning.record_decision`; the distill stage | `reasoning.get_precedents` |
 | Procedural: skills and policy rules | `Skill`, `SkillVersion`, `SkillStep`, `SkillComponent`, `Statement:Rule` | `learn` | `recall_procedures` |
-| Workbench skills | `DistillationRun`, `Skill`, `SkillVersion` | `skills.distill`, the skills stage and `skills.publish` | `skills.list`, `skills.get`, `skills.recall` |
+| Workbench skills | `DistillationRun`, `Skill`, `SkillVersion` | `skills.distill`, the skills stage and `skills.publish` | `skills.list`, `skills.get`, `skills.recall`, the Skills section of `context` and `memory_context` |
 | Summaries | `Observation`, `Reflection`, `Community` | the summarize and communities stages | the Outline and Communities sections |
 
 The default configuration stores explicit writes. Enable processing, optional context sections and the workbench as needed.
@@ -194,9 +199,9 @@ The default configuration stores explicit writes. Enable processing, optional co
 |---|---|
 | Storing messages, entities, relationships, facts, preferences, traces and decisions as the caller writes them | The write stages: `distill.enabled`, `extract.enabled`, `resolve.enabled`, `reconcile.enabled`, `summarize.enabled`, `outcome.enabled` |
 | Fulltext search, and vector search when an embedder is given (`search.fulltext`, `search.vector`) | `learn.enabled`: skills distilled from traces |
-| `context()` with one section, `excerpts`: the top 20 messages of the search, oldest first | The other context sections: `context.instructions`, `statements`, `entities`, `timeline`, `traces`, `contradictions`, `outline`, `communities`, `paths`, `guidance` |
+| `context()` with one section, `excerpts`: the top 20 messages of the search, oldest first | The other context sections: `context.instructions`, `skills` (on with agents), `statements`, `entities`, `timeline`, `traces`, `contradictions`, `outline`, `communities`, `paths`, `guidance` |
 | `forget`, `delete_message`, read-only mode, schema setup and checks | Graph legs and steps, most of them needing GDS: `context.pagerank_leg`, `context.spread_leg`, `communities.enabled`, `salience.enabled`, `structural.enabled`, `path_embeddings.enabled`, `link_prediction.enabled`, `betweenness.enabled` |
-| | Workbench spaces, runs, review, ontologies and skill jobs require `agents.enabled`. |
+| | Workbench spaces, runs, workspace review, ontologies and skill jobs require `agents.enabled`. |
 | | Publication review uses `curation.enabled`. Direct workspace writes require `curation.direct_writes`. Both require `agents.enabled`. |
 | | Embedded caches use `local.enabled` with `agents.enabled`. Sending offline writes also requires `outbox.enabled`. |
 | | Retention, which demotes and archives old or covered memory without deleting it: `retention.enabled` |
@@ -255,20 +260,21 @@ Everything here is exported from `neo4j_agent_memory` unless a module is named.
 
 | Call | Returns | What it does |
 |---|---|---|
-| `setup()` | `SchemaStatus` | Creates the current schema (version 2) in an empty store, or verifies one. On a writable store it also records an unrecorded embedding model and creates constraints for additional types in `long_term.allowed_relations`. Raises `UpgradeRequiredError` (a store at another version or draft, or one NAMS provisioned), `EmbeddingMismatchError`, `SchemaError` (a missing node key or a missing or failed schema object) or `ReadOnlyError` (a read-only `Memory` over an empty store). |
+| `setup()` | `SchemaStatus` | Creates the current schema (version 2) in an empty store, or verifies one. On a writable store it also records an unrecorded embedding model and creates constraints for additional types in `long_term.allowed_relations`. Raises `UpgradeRequiredError` (a store at another version or draft, or one NAMS provisioned), `EmbeddingMismatchError`, `SchemaError` (a stored user, agent or team id containing `*`, a missing node key or a missing or failed schema object) or `ReadOnlyError` (a read-only `Memory` over an empty store). |
+| `reset()` | `None` | Drops the library's schema and deletes its data, including workbench records, to [start over with new embedding settings](docs/modules/ROOT/pages/how-to/choose-embedding-dimensions.adoc#reset). Keeps the store origin, model evidence, erasure records, tombstones and withdrawals. Requires exclusive application access. Sessions cannot reset the store. |
 | `session(context)` | `neo4j_agent_memory.session.MemorySession` | Bind the scoped operations to a `SessionContext`. The factory is synchronous. |
 | `remember(scope, messages)` | `list[Message]` | Stores messages in the scope's conversation, creating it on first use. Each is a mapping with `role` (`user`, `assistant`, `system` or `tool`) and `content`, and optionally `metadata`, `created_at` (timezone-aware), `id`, `after_step_id` and `token_count`. |
-| `flush(scope=None)` | `FlushResult` | Runs enabled write stages in the selected user, conversation or shared scope until drained or deferred by a ceiling or another worker’s lease. `None` selects the whole store. A conversation scope only reports per-user after-pass analyses. Raises `ProcessingError`, carrying the result, after doing what it can. |
+| `flush(scope=None)` | `FlushResult` | Runs enabled write stages in the selected user, conversation or shared scope until drained or deferred by a ceiling or another worker’s lease. `None` selects the whole store. A conversation scope only reports per-user after-pass analyses. With agents enabled, also runs pending skill jobs as described above. Raises `ProcessingError`, carrying the result, after doing what it can. |
 | `search(query, scope, *, kinds=("message", "fact", "preference", "entity"), k=10, threshold=None)` | `SearchResult` | Hits per kind, each with the legs that found it and their scores. `"trace"` is also a kind. |
 | `lookup(scope, identifier, *, rev=None, origin=None)` | `list[LookupResult]` | Reads each visible head or one held revision. Missing, forgotten and unreadable memories all raise `NotFoundError`. |
 | `context(query, scope, token_budget=None)` | `Context` | The memory relevant to `query`, in named sections, rendered as `text`, within `token_budget` estimated tokens. |
-| `learn(scope)` | `FlushResult` | With agents off, distils skills from completed traces when `learn.enabled` is on. Pass a scope without a conversation. A session always has one. With agents on, this raises `ConfigError` even when learning is disabled. Use `skills.distill` instead. |
+| `learn(scope)` | `FlushResult` | With agents off, distils skills from completed traces when `learn.enabled` is on. Pass a scope without a conversation. A session needs write access to its user’s space and learns across that user’s conversations. With agents on, this raises `ConfigError` even when learning is disabled. Use `skills.distill` instead. |
 | `recall_procedures(task, scope, k=3, char_budget=None)` | `Context` | The learned skills and policy rules that fit `task`. |
 | `recall_traces(task, scope, k=3, char_budget=None)` | `Context` | The user's past runs most similar to `task`, successful ones first. An embedder adds vector matching to keyword search. |
 | `forget_memory(scope, identifier, *, reason, rev=None, by=None)` | `None` | Forgets a memory or a single revision. The store retains a content-free tombstone. |
 | `forget(scope, *, reason="user_request", by=None)` | `None` | Deletes a conversation in one transaction. Forgetting a whole user runs as a bounded, resumable job by default. With agents enabled, a program can also erase an agent's private memory with `Scope.agent(id)`. |
-| `counts(scope)` | `Counts` | Inventories the workspace. Requires agents and a workspace scope or a session with `share` on `org:`. |
-| `wipe(scope, *, keep_workbench=True)` | `int` | Deletes workspace data in batches and returns the number of nodes removed. Requires agents and a workspace scope or a session with both `read` and `forget` on `org:`. Keeps agents, criteria and ontologies by default. |
+| `counts(scope)` | `Counts` | Counts library nodes excluding `PipelineMeta`, relationships between library nodes and library indexes. Requires agents and a workspace scope or a session with `share` on `org:`. |
+| `wipe(scope, *, keep_workbench=True)` | `int` | Deletes nodes with any [library label](docs/modules/ROOT/pages/reference/graph-schema.adoc#labels) and their relationships in batches. Returns the number of nodes removed. Requires agents and a workspace scope or a session with both `read` and `forget` on `org:`. Keeps agents, criteria and ontologies by default. |
 | `close()` | `None` | Closes the store. |
 
 After `setup()`, `memory.origin` identifies the store. Facts, preferences, decisions and entities expose a public `identifier` alongside their original `id`, and a `rev` for the current content. An edit keeps the identifier and changes the revision.
@@ -277,7 +283,7 @@ Each `LookupResult` contains the memory in `item`, its revision and parents, and
 
 A deletion reason is one of `user_request`, `legal`, `retention_expiry` and `error`. A user's erasure also removes memories supported only by that user in other spaces. Memories still supported by others can retain text from the deleted sources. The store keeps deletion records, including the local space key and the user id on a whole-user erasure.
 
-The package also exports `setup(store, config)` and `migrate(store, config)` as functions; `migrate` moves a store forward to the current schema version, a version 1 store and a store NAMS provisioned included, and is never run implicitly. Earlier version 2 drafts require rebuilding the store. Migration checks for duplicate node and relationship keys before writing, including keys it would derive. Pass `convert_judgements=True` to `migrate` to create verdicts from stored conversation judgements. Shared records become workspace memory without curation. Every write through a `Memory` into a store with no schema record, or one at another schema version or draft, is refused before anything is written. Identifier lookup, graph snapshots, slice export and slice import also require a current store. Other reads can still run. A search needs its indexes.
+The package also exports `setup(store, config)` and `migrate(store, config)` as functions; `migrate` moves a store forward to the current schema version, a version 1 store and a store NAMS provisioned included, and is never run implicitly. Existing version 2 stores without the erasure indexes need an explicit `migrate(store, config)` to backfill proposal support links and add the indexes. Stop writers, take a native backup and retry with the same configuration if interrupted. Earlier version 2 drafts require rebuilding the store. Migration checks for duplicate node and relationship keys before writing, including keys it would derive. Pass `convert_judgements=True` to `migrate` to create verdicts from stored conversation judgements. Shared records become workspace memory without curation. Every write through a `Memory` into a store with no schema record, or one at another schema version or draft, is refused before anything is written. Identifier lookup, graph snapshots, slice export and slice import also require a current store. Other reads can still run. A search needs its indexes.
 
 ### Individual stages, analyses and forget jobs
 
@@ -326,7 +332,7 @@ A relationship type on `long_term.allowed_relations` (by default NAMS's eight: `
 
 ### Workbench namespaces
 
-Set `agents.enabled` to use the workbench. With the default of `False`, accessing any of these namespaces raises `ConfigError`.
+Set `agents.enabled` to use the workbench. With agents off, only personal entity-pair review is available here. Use `await memory.review.pending(Scope("alice"))` and `await memory.review.decide(Scope("alice"), item.id, "confirm")` or `"reject"`. Both entities must belong to Alice. A session needs full user read access to list pairs and user write permission to decide.
 A program can pass a scope directly. For sessions the same methods use the bound identity and grants and omit the scope argument.
 
 | Namespace | Methods | Access |
@@ -339,7 +345,7 @@ A program can pass a scope directly. For sessions the same methods use the bound
 | `memory.review` | `pending`, `history`, `counts`, `decide`, `decide_many`, `unmerge`, `release`, `remove_by_agent` | [Review entity pairs](docs/modules/ROOT/pages/how-to/review-entity-pairs.adoc) with `read` and `share` on `org:`. Releasing a bound statement also requires access to that statement. |
 | `memory.curation` | `promote`, `demote`, `remove`, `demote_by_agent` | [Manage shared memory](docs/modules/ROOT/pages/how-to/curate-organizational-memory.adoc) with `curation.enabled`. Pass internal item ids. |
 | `memory.ontologies` | `list`, `get`, `revisions`, `create`, `revise`, `assign`, `set_default` | Workspace reviewers can [manage ontologies](docs/modules/ROOT/pages/how-to/ontologies-per-agent.adoc). Agent-wide readers see assigned revisions. |
-| `memory.skills` | `distill`, `job`, `list`, `get`, `check_drift`, `recall`, `publish`, `unpublish` | [Distill and review skills](docs/modules/ROOT/pages/how-to/distill-skills.adoc). Publication requires read access to the current space and share permission on the destination. Withdrawal requires both on the current space. |
+| `memory.skills` | `distill`, `job`, `list`, `get`, `check_drift`, `recall`, `publish`, `unpublish` | [Distill and review skills](docs/modules/ROOT/pages/how-to/distill-skills.adoc). Requests require a usable structured-output model and an active agent or the Unassigned bucket. Both jobs and `learn()` require a successful trace per family. Set `learn.judged_outcomes=True` to count a current judged success when the caller left the outcome unset. Publication requires read access to the current space and share permission on the destination. Withdrawal requires both on the current space. |
 
 ### Offline work
 
@@ -401,7 +407,7 @@ Store, schema, configuration and processing errors are `AgentMemoryError`s. A ca
 | `ConfigError` (also a `ValueError`) | A configuration value is invalid or unknown, or a stage cannot run with the models given. |
 | `VisibilityError` | The operation requires another permission or a different scope. Exact reads can instead hide unreadable items with `NotFoundError`. |
 | `QuotaError` | An agent exceeds its configured daily limit. |
-| `LocalStoreError` | A slice fails validation, the local cache has expired or a local operation is outside its scope. |
+| `LocalStoreError` | A slice fails validation, a refresh is unfinished, the local cache has expired or a local operation is outside its scope. |
 | `RemoteError` | An HTTP request fails or the remote service returns an invalid response. Check `status` for the HTTP status code when available. |
 | `ScopeError` | A write targets something that belongs to another scope, such as a conversation id another user has. |
 | `IdConflictError` (a `ScopeError`) | A caller-supplied id the scope already holds is given again with other values. Nothing is written. |
@@ -429,7 +435,7 @@ assert config.distill.enabled
 assert config.to_dict()["context.statements"] is True  # every value under its dotted name
 ```
 
-Multiple workers can flush the same store. A flush leases each pending conversation per stage and each analysis per user. `FlushResult.held` lists the skipped `(stage, conversation_id)` or `(step, user_or_space)` pairs. `flush.lease_seconds` defaults to 300. Keep clocks aligned and allow enough time for a pass, including model retries. A crashed worker’s claims expire. Whole-user erasure waits for that user’s live claims from other workers. Coordinate `learn()`, direct `engine` calls and other writers separately.
+Multiple workers can flush the same store. A flush leases each pending conversation per stage and each analysis per user. `FlushResult.held` lists the skipped `(stage, conversation_id)` or `(step, user_or_space)` pairs. `flush.lease_seconds` defaults to 300. Keep clocks aligned and allow enough time for a pass, including model retries. A crashed worker’s claims expire. Whole-user erasure waits for that user’s live claims from other workers. Skill jobs use a separate one-time claim. Coordinate `learn()`, other direct `engine` calls and other writers separately.
 
 The comments in `src/neo4j_agent_memory/config.py` describe each value. In the `forget` section, `forget.batch_nodes` defaults to 10,000 and caps the nodes of one label deleted by one execution of a whole-user forget statement; the [forget guide](docs/modules/ROOT/pages/how-to/forget-and-delete.adoc) explains the bounded job. `flush.max_model_calls`, `flush.max_input_tokens` and `flush.deadline_seconds` default to `None`, leaving a flush's fresh chat calls, input tokens and elapsed time unbounded; the flush checks ceilings before starting further work. An admitted round or batch can pass a ceiling. While `result.deferred` is true, call `flush()` again with the same scope. Wait between calls when `result.held` lists work another worker holds. `flush.call_timeout_seconds` and `embedding.timeout_seconds` also default to `None`, leaving each stage chat call and embedding call to the model client's own timeout. The [flush guide](docs/modules/ROOT/pages/how-to/flush.adoc) covers scoped processing and deferred results, and [timeouts and limits](docs/modules/ROOT/pages/how-to/timeouts-and-limits.adoc) covers all five ceilings and timeouts.
 
@@ -580,6 +586,10 @@ with SyncMemory(Memory(RelateStore("./memory.rl"))) as memory:
     tools = memory_tools(memory, chat)  # neo4j-graphrag Tool objects
     print([t.get_name() for t in tools], tools[2].execute(question="What does Alice eat?"))
 ```
+
+With `agents.enabled`, `context()` and the default `memory_context` tool include the [Skills section](docs/modules/ROOT/pages/how-to/context-sections.adoc) after instructions and before traces. They use the same ranking and readable spaces as `recall_procedures()`. Only published skills can appear, even for reviewers. The defaults allow three lines (`context.skills_max`) and 20% of the token budget (`context.skills_share`). The tool also limits each Skills line to `TOOL_TEXT_CHARS` characters.
+
+By default `context.skills=None` follows `agents.enabled`. Set `context.skills=False` to skip these reads or `True` to include procedures with agents off. This works independently of `learn.enabled`. The library leaves `procedures.recall` as a hint for application code.
 
 `call_tool` is the same over an async `Memory`. Reads run over the scope's user by default (`read="user"`), or within its conversation (`read="conversation"`).
 

@@ -533,8 +533,8 @@ A summary of part of a conversation.
 |The summary text.
 
 |[[api-observation-conversation-id]]`conversation_id`
-|`+str+`
-|The conversation it summarizes.
+|`+str \| None+`
+|The conversation it summarizes, or `None` on a promoted observation.
 
 |[[api-observation-start-time]]`start_time`
 |`+datetime \| None+`
@@ -577,7 +577,7 @@ A summary across observations or periods.
 
 |[[api-reflection-conversation-id]]`conversation_id`
 |`+str \| None+`
-|The conversation, or `None` for a user-level reflection.
+|The conversation, or `None` for a user-level or promoted reflection.
 
 |[[api-reflection-kind]]`kind`
 |`+str \| None+`
@@ -1096,7 +1096,7 @@ What one search leg did for one kind of item.
 
 |[[api-legreport-crowded]]`crowded`
 |`+bool+`
-|`True` for a fulltext leg, or the vector leg over skills in `recall_procedures()`, that may have missed matches: it kept fewer than `k` hits although the index returned every row asked for, so other rows (another user's, or another conversation's) may have filled the page. Its `status` stays `ran`, and `reason` says so. For the application only: with the query and `k` in a caller's hands it tells how many rows of other users match the query, so the memory tools and the retrievers never pass it on, and neither should your code.
+|`True` for a fulltext leg, or the vector leg over skills in `recall_procedures()` or `context()`, that may have missed matches: it kept fewer than `k` hits although the index returned every row asked for, so other rows (another user's, or another conversation's) may have filled the page. Its `status` stays `ran`, and `reason` says so. For the application only: with the query and `k` in a caller's hands it tells how many rows of other users match the query, so the memory tools and the retrievers never pass it on, and neither should your code.
 
 |[[api-legreport-cut]]`cut`
 |`+bool+`
@@ -1203,11 +1203,11 @@ One rendered line of a context section, and the stored items behind it.
 
 |[[api-contextline-kind]]`kind`
 |`+str+`
-|The kind of item it renders.
+|The xref:reference/context-sections.adoc#_line_kinds[line kind]. Skills and procedure recall use `procedure`, `anti_pattern`, `success_criteria`, `rule` or `precedent`.
 
 |[[api-contextline-whole]]`whole`
 |`+bool+`
-|`False` when the line holds only an excerpt of its item.
+|`False` when the line holds only an excerpt or omits part of its item, such as a procedure step.
 
 |[[api-contextline-conflict-id]]`conflict_id`
 |`+str \| None+`
@@ -1370,7 +1370,7 @@ What one write stage, after-pass step or `learn()` did in one `flush()` or `lear
 
 |[[api-stagereport-windows]]`windows`
 |`+int+`
-|Windows of messages (or other units of work) it wrote.
+|Windows or other work units written. For `skills`, the number of jobs claimed.
 
 |[[api-stagereport-model-calls]]`model_calls`
 |`+int+`
@@ -1386,7 +1386,7 @@ What one write stage, after-pass step or `learn()` did in one `flush()` or `lear
 
 |[[api-stagereport-failed]]`failed`
 |`+tuple[str, ...]+`
-|One line per window that failed in this call.
+|One line per failed window or one code per failed skill job.
 
 |[[api-stagereport-skipped]]`skipped`
 |`+tuple[str, ...]+`
@@ -1448,7 +1448,7 @@ What `flush()` or `learn()` did.
 @property failed -> bool
 ----
 
-`True` when a window of some stage failed.
+`True` when a stage reports a failure, including a failed skill job.
 
 // end::FlushResult.failed[]
 
@@ -2042,11 +2042,11 @@ An entity match or a proposal to publish a memory, with any recorded decision.
 
 |[[api-reviewitem-inputs]]`inputs`
 |`+dict[str, Any]+`
-|Evidence totals and reasons a promotion was blocked.
+|Evidence totals and a `blocked` list. Each code alone blocks automatic promotion. `structured_fact` means no complete fact triple, `about` no workspace entity and `sources` a matched entity without source messages. `wording` means the supporting fields differ and the reviewer must choose or edit the wording. `agents` and `users` mean fewer than two distinct supporting agents or source users respectively. `trusted` means missing sources, a role other than user or assistant, or a source from another agent. `contradicts_curated` flags a conflict with a curated fact. `daily_cap` means a supporting agent exhausted its automatic promotion allowance.
 
 |[[api-reviewitem-support]]`support`
 |`+tuple[dict[str, Any], ...]+`
-|Supporting item ids, contributing agents, run and verdict counts and readable text.
+|Supporting item ids, agent ids, run and verdict counts and quoted text. Differing wordings include the subject, predicate and object. Unreadable content is `None`.
 
 |[[api-reviewitem-target-space]]`target_space`
 |`+str \| None+`
@@ -2059,6 +2059,10 @@ An entity match or a proposal to publish a memory, with any recorded decision.
 |[[api-reviewitem-rule]]`rule`
 |`+str \| None+`
 |Automatic decision rule when one was used.
+
+|[[api-reviewitem-wordings-differ]]`wordings_differ`
+|`+bool+`
+|True if supporting facts differ in subject, predicate, object or text after Unicode NFC normalization. Case and spacing count.
 
 |===
 
@@ -2418,19 +2422,19 @@ A workspace inventory, including tombstones and withdrawals.
 
 |[[api-counts-nodes]]`nodes`
 |`+int+`
-|All nodes excluding `PipelineMeta`.
+|Nodes with at least one library label, counted once each, excluding `PipelineMeta`.
 
 |[[api-counts-relationships]]`relationships`
 |`+int+`
-|All relationships.
+|Relationships whose two endpoints each carry a library label.
 
 |[[api-counts-indexes]]`indexes`
 |`+int+`
-|Index count including constraint-backed indexes.
+|Library indexes present, including indexes backing library constraints. Excludes database lookup indexes.
 
 |[[api-counts-by-label]]`by_label`
 |`+dict[str, int]+`
-|Node count for each label. A node with multiple labels contributes once to each.
+|Node count for each library label. A node contributes once to each library label it carries.
 
 |===
 

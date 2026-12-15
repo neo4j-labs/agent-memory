@@ -171,39 +171,16 @@ class View:
     def message_mark(self, i: str) -> str:
         return MARK if self.mode == "include" and self.state("message", i) == ARCHIVED else ""
 
-    def archived_shown(self, sections: Sequence[Any]) -> bool:
-        """Under "include", whether a line of these sections carries the mark: a statement or
-        message line whose first source is archived, or a contradiction line with an archived side.
-        Decided from the states this view read, never from the text, so stored text cannot add the
-        guidance note's sentence for the mark."""
-        if self.mode != "include":
-            return False
-        for section in sections:
-            for line in section.lines:
-                if not line.sources:
-                    continue
-                if line.kind == "message":
-                    marked = [("message", line.sources[0])]
-                elif line.kind == "statement":
-                    marked = [("statement", line.sources[0])]
-                elif line.kind == "contradiction":
-                    marked = [("statement", i) for i in line.sources[:2]]
-                else:
-                    # An entity line's facts and the Outline's lines carry no archived mark, so
-                    # they never call for its sentence.
-                    continue
-                if any(self.state(kind, i) == ARCHIVED for kind, i in marked):
-                    return True
-        return False
-
     def count_marks(self, sections: Sequence[Any]) -> None:
         """Under "include", the lines marked, by the kind of their first source."""
         if self.mode != "include":
             return
         for section in sections:
             for line in section.lines:
-                if line.text.endswith(MARK):
-                    kind = "statement" if line.kind == "statement" else "message"
+                # A statement's publication mark can follow the archive mark.
+                kind = "statement" if line.kind == "statement" else "message"
+                marked = self.is_archived(kind, line.sources[0]) if kind == "statement" else line.text.endswith(MARK)
+                if marked:
                     self.marked[kind] = self.marked.get(kind, 0) + 1
 
     def reports(self) -> list[LegReport]:

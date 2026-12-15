@@ -38,7 +38,8 @@ async def main():
     # The same through the Memory API, with no embedder and no LLM.
     memory = Memory(await RelateStore.open(os.path.join(tempfile.mkdtemp(), "memory.rl")), config=config)
     try:
-        for name in ("agents", "runs", "verdicts", "run_sets", "skills", "review", "ontologies"):
+        assert "neo4j_agent_memory.namespaces.review" not in sys.modules
+        for name in ("agents", "runs", "verdicts", "run_sets", "skills", "ontologies"):
             try:
                 getattr(memory, name)
             except neo4j_agent_memory.ConfigError:

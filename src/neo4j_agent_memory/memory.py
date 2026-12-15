@@ -34,7 +34,7 @@ from neo4j_agent_memory.model_calls import ModelCaller
 from neo4j_agent_memory.models import Counts, Context, FlushResult, Message, SearchResult
 from neo4j_agent_memory.schema import SchemaStatus
 from neo4j_agent_memory.schema import manager as _schema
-from neo4j_agent_memory.scope import Scope, SessionContext
+from neo4j_agent_memory.scope import Scope, SessionContext, _SessionScope
 from neo4j_agent_memory.session import MemorySession, _session_scope
 from neo4j_agent_memory.stores.base import GraphStore, is_read_only
 
@@ -93,6 +93,8 @@ class Memory:
             llm = _check_llm(llm)
         self.store = store
         self.origin: str | None = None
+        # Only local deletes are known to synchronous session(). A snapshot at
+        # setup would reject ids that a peer subsequently wipes and recreates.
         self._retired_agents: set[str] = set()
         self.embedder = embedder
         self.config = config if config is not None else MemoryConfig()
@@ -154,8 +156,6 @@ class Memory:
     @property
     def review(self):
         """Review entity matches and release bound statements."""
-        if not self.config.agents.enabled:
-            raise ConfigError("review requires agents.enabled")
         from neo4j_agent_memory.namespaces.review import ReviewMemory
 
         return self._workbench("review", ReviewMemory(self))
@@ -236,10 +236,23 @@ class Memory:
             from neo4j_agent_memory._expiry import check
 
             await check(self, maintenance=True)
-        if self.config.agents.enabled:
-            retired = await self._read("MATCH (a:Agent {status: 'deleted'}) RETURN a.id AS id", {})
+        if self._retired_agents:
+            retired = await self._read(Q.RETIRED_AGENTS, {"agentIds": sorted(self._retired_agents)})
             self._retired_agents = {row["id"] for row in retired}
         return status
+
+    @local_unsupported
+    async def reset(self) -> None:
+        """Clear library data and schema for a new setup. Requires exclusive application access."""
+        from neo4j_agent_memory import _workspace
+
+        self._writable()
+        async with self._flush_lock():
+            if not await _schema.reset_pending(self.store):
+                await _schema.require_schema_record(self.store)
+                await _workspace.clear(self, keep_workbench=False)
+            await _schema.reset(self.store)
+            self.origin = None
 
     @local_messages
     async def remember(self, scope: Scope, messages: Sequence[Mapping[str, Any]]) -> list[Message]:
@@ -264,17 +277,19 @@ class Memory:
         `None` processes the whole store; a Scope processes one
         user's conversations, one conversation, or the shared scope. A conversation
         scope must name an existing conversation of its user. After-pass analyses are
-        per user, so a conversation scope only reports them with a note. With every
-        stage off (the default) it returns an empty FlushResult at once without touching
-        the store. Raises ProcessingError, after doing what it can, when a window failed
+        per user, so a conversation scope only reports them with a note. With agents
+        enabled a wide scope runs only pending skill jobs. With every stage and agents
+        off (the default) it returns an empty FlushResult at once without touching
+        the store. Raises ProcessingError, after doing what it can, when a window or skill job failed
         or some messages in the selected scope cannot be processed (`neo4j_agent_memory.write`)."""
         self._writable()
         if scope is not None and not isinstance(scope, Scope):
             raise TypeError(f"scope must be a Scope or None, got {type(scope).__name__}")
         self._check_agent_stages()
         if scope is not None:
-            scope._check_write(self.config)
-            await self._refuse_forgetting(scope)
+            scope._check_enabled(self.config)
+            if not scope._wide:
+                await self._refuse_forgetting(scope)
         if not any_flush_work(self.config):
             return FlushResult((), 0, 0)
         from neo4j_agent_memory.write import runner  # nothing of the write path is imported otherwise
@@ -319,12 +334,7 @@ class Memory:
         (default: `context.token_budget`). How it is assembled is the `context`
         section of the configuration (`neo4j_agent_memory.context`). No model is
         called beyond the query embedding."""
-        context = await _context.assemble(self._reader(scope), query, scope, token_budget)
-        if not self.config.agents.enabled:
-            return context
-        from neo4j_agent_memory._lookup import annotate
-
-        return await annotate(self, scope, context)
+        return await _context.assemble(self._reader(scope), query, scope, token_budget)
 
     @local_maintenance
     async def learn(self, scope: Scope) -> FlushResult:
@@ -485,16 +495,27 @@ class Memory:
         params["conversationFound"] = found
         from neo4j_agent_memory import forgetting
         from neo4j_agent_memory._erase_levels import across_levels
-        ops = [(statement, params) for statement in Q.forget_statements(scope)]
+        ops = [(statement, {**params, "rows": []} if statement == Q.CLEAR_SCOPE_COMMUNITY_SUMMARIES else params)
+               for statement in Q.forget_statements(scope)]
         if context is None:
             context = await forgetting.deletion_context(self, scope, "user_request", None)
-        if found:
+        # An explicit entity contribution can name a conversation without
+        # having written a message or created a Conversation node.
+        if found or scope.user_id:
             extra = [op for batch in await across_levels(self, scope, context) for op in batch]
-            ops = extra + ops + await forgetting.transaction_records(self, ops, context)
+            ops = extra + ops
+        if found:
+            ops += await forgetting.transaction_records(self, ops, context)
         return ops
 
     async def close(self) -> None:
         await self.store.close()
+
+    async def __aenter__(self) -> Memory:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        await self.close()
 
     # --- internals -----------------------------------------------------------------
 
@@ -516,8 +537,7 @@ class Memory:
         from neo4j_agent_memory._levels import SpaceReader
 
         reader = copy(self)
-        reader.store = SpaceReader(self.store, self._forget, scope, kinds, retired=self._retired_agents,
-                                   curated=self.config.curation.enabled)
+        reader.store = SpaceReader(self.store, self._forget, scope, kinds, curated=self.config.curation.enabled)
         return reader
 
     async def _read_scope(self, scope: Scope, read: Callable[[], Awaitable[_T]], *, hidden: _T) -> _T:
@@ -600,12 +620,10 @@ class Memory:
         """Admit a direct operation before preparation and bind its commit to that admission."""
         self._writable()
         scope._check_write(self.config)
-        if scope.agent_id:
-            from neo4j_agent_memory.namespaces.agents import agent_record
-            agent = await agent_record(self, scope.agent_id)
-            if agent and agent["status"] == "deleted":
-                self._retired_agents.add(scope.agent_id)
-                raise ScopeError("the agent is retired")
+        if scope.agent_id and not (isinstance(scope, _SessionScope) and scope._retired is not None):
+            from neo4j_agent_memory.spaces import _check_agents
+
+            await _check_agents(self.store, scope.agent_id)
         if scope.agent_id and scope.conversation_id:
             from neo4j_agent_memory.namespaces._conversations import check_agent
 

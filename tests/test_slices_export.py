@@ -43,6 +43,28 @@ async def test_budget_and_pin(store, config, tmp_path):
         assert entity.id in path.read_text()
 
 
+def test_remote_budget_uses_the_smaller_limit_independently(config):
+    from neo4j_agent_memory._slice_export import remote_budget
+
+    limits = config.with_values({"slices.max_items": 5, "slices.max_bytes": 100}).slices
+    assert remote_budget(limits, None) == SliceBudget(5, 100)
+    assert remote_budget(limits, SliceBudget(8, 50)) == SliceBudget(5, 50)
+    assert remote_budget(limits, SliceBudget(3, 200)) == SliceBudget(3, 100)
+    assert remote_budget(limits, SliceBudget(0, 0)) == SliceBudget(0, 0)
+
+
+async def test_direct_export_keeps_explicit_budget(store, config, tmp_path):
+    memory = await server(store, config.with_values({"slices.max_items": 1, "slices.max_bytes": 1}))
+    for name in ("Acme", "Delta"):
+        await memory.long_term.add_entity(A, name, "organization")
+    path = tmp_path / "slice"
+    await memory.slices.export("desk", principal=Principal("desk", "agent"),
+                               grants=grants_user_agent("sam", "desk"), path=path, budget=SliceBudget(2, 10_000))
+    header, _ = read(path)
+    assert header["budget"] == {"max_items": 2, "max_bytes": 10_000}
+    assert header["budgetedNodes"] == 2
+
+
 async def test_program_export_requires_bound_agent_and_current_grants(store, config, tmp_path, monkeypatch):
     from neo4j_agent_memory import ScopeError
 
@@ -156,6 +178,21 @@ def test_slice_vocabulary_tracks_schema():
             if item["name"] in allowed:
                 declared = {p["name"] for p in item["properties"]} - excluded
                 assert declared <= set(allowed[item["name"]]), item["name"]
+
+
+async def test_workspace_budget_ranks_unmarked_and_curated_statements_together(store, config, tmp_path):
+    writer = Memory(store, config=config, clock=lambda: NOW)
+    await writer.setup()
+    for key in ("a", "c"):
+        await writer.long_term.add_fact(Scope(""), "Shop", "stocks", key, statement_id=key)
+    source = await server(store, config.with_values({"agents.enabled": True, "curation.direct_writes": True}))
+    await source.long_term.add_fact(Scope(""), "Shop", "stocks", "b", statement_id="b")
+    # Equal timestamps leave the statement id to break ties across both kinds.
+    path = tmp_path / "slice"
+    await session(source).slices.export(path=path, budget=SliceBudget(2, 10000))
+    header, records = read(path)
+    assert header["budgetedNodes"] == 2
+    assert {r["key"]: r["props"].get("curated") for r in records} == {"a": None, "b": True}
 
 
 async def test_entity_budget_never_separates_curated_claim(store, config, tmp_path):
@@ -306,3 +343,45 @@ async def test_shared_content_only_names_readable_source_runs(store, config, tmp
         assert all(fact.get("conversationId") == (private.conversation_id if users else None)
                    for fact in facts.values())
         assert (private.conversation_id in path.read_text()) == bool(users)
+
+
+async def test_reassigned_statement_requires_named_user_on_export_and_apply(store, config, tmp_path):
+    from support.sync_cases import local_cache
+    from test_runs_assign import matching_runs
+
+    memory = await matching_runs(store, config)
+    await memory.runs.assign(Scope.workspace(), ["r2"], "b")
+    path = tmp_path / "slice"
+    cache = await local_cache(config, tmp_path / "moved.rl", clock=memory._now)
+    try:
+        for user in ("u2", "u3"):
+            grants = grants_user_agent(user, "b")
+            await memory.slices.export("b", principal=Principal("b", "agent"), grants=grants,
+                                       users=[user], path=path)
+            statements = [r["props"] for r in read(path)[1] if "Statement" in r.get("labels", ())]
+            assert {s["text"] for s in statements} == ({"Delta is open", "Build now"} if user == "u2" else set())
+            assert all(s["boundUserId"] == user for s in statements)
+            await cache.slices.apply(path)
+            facts = await cache.long_term.search_facts(Scope(user, agent_id="b"), "Delta")
+            assert [h.item.text for h in facts.hits] == (["Delta is open"] if user == "u2" else [])
+    finally:
+        await cache.close()
+
+
+async def test_literal_pull_users_precede_store_and_remote_access(store, config, tmp_path, monkeypatch):
+    from neo4j_agent_memory.remote import PullRequest
+    from support.recording import dump
+    from support.sync_cases import local_cache
+
+    memory = await server(store, config)
+    before = await dump(store)
+    assert PullRequest(("user:V", "旅 行"), pinned=("p*n",)).users == ("user:V", "旅 行")
+    with pytest.raises(ValueError, match=r"^an id cannot contain '\*'$"):
+        PullRequest.from_dict({"users": ["ok", "x*"]})
+    with pytest.raises(ValueError, match=r"^an id cannot contain '\*'$"):
+        await session(memory).slices.export(path=tmp_path / "out", users=["x*"])
+    assert await dump(store) == before
+    async with await local_cache(config, tmp_path / "cache.rl", outbox=True) as cache:
+        monkeypatch.setattr(cache.store, "read", lambda *args: pytest.fail("read for invalid pull"))
+        with pytest.raises(ValueError, match=r"^an id cannot contain '\*'$"):
+            await cache.slices.pull(None, users=["*"])

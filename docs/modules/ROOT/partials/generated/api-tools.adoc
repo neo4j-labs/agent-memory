@@ -37,7 +37,7 @@ Every tool's specification, framework-neutral: its `name`, its `description` for
 
 From `neo4j_agent_memory.tools`. Value: `+1000+`.
 
-Characters of each hit's text that `memory_search` returns at most, and of each past run's line that `memory_recall_traces` returns, so that one long item cannot fill a tool result.
+Maximum characters per search hit in `memory_search`, past run in `memory_recall_traces` and Skills line in `memory_context`.
 
 // end::tools.TOOL_TEXT_CHARS[]
 
@@ -425,7 +425,7 @@ Any other argument is refused.
 
 In the default set (`MEMORY_TOOLS`); it reads.
 
-Runs `context()` with the model's question.
+Runs `context()` with the model’s question. When the Skills section is enabled, this includes readable published skills and related items that fit the budget. Each Skills line is limited to `TOOL_TEXT_CHARS` characters.
 
 The description the model sees:
 

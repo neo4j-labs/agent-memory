@@ -4,10 +4,13 @@ from datetime import timedelta
 
 import pytest
 
-from neo4j_agent_memory import Grant, Memory, NotFoundError, Scope, VisibilityError
+from neo4j_agent_memory import Grant, Memory, NotFoundError, Principal, Scope, SessionContext, VisibilityError
+from neo4j_agent_memory._slice_format import read
+from neo4j_agent_memory.spaces import grants_user_agent
+from support.curation_scenarios import differing
 from support.recording import dump
 from test_caller_ids import CountingEmbedder
-from test_curation_exit import reviewer
+from test_curation_exit import pending_fact, reviewer
 from test_curation_proposals import W, evidence, pair, scripted
 
 
@@ -24,6 +27,43 @@ async def setup(store, config, **options):
 async def props(store, item_id):
     [row] = await store.read("MATCH (n:Statement {id:$id}) RETURN properties(n) AS n", {"id": item_id})
     return row["n"]
+
+
+async def test_approved_explicit_proposal_merges_members_and_demotion_restores_both(store, config):
+    memory = await setup(store, config)
+    await memory.long_term.add_entity(A, "Blender B9", "product")
+    a, b = [await memory.long_term.add_fact(scope, "Blender B9", "lid_seal_part_is", "S-12", level="agent")
+            for scope in (A, Scope("lee", "other", agent_id="b"))]
+    await memory.flush()
+    [row] = await memory.review.pending(W, kind="promotion")
+    await reviewer(memory).review.decide(row.id, "promote")
+    assert (await props(store, a.id))["space"] == "org:"
+    assert (await props(store, b.id))["mergedInto"] == a.id
+    assert not await store.read("MATCH (s:Statement)-[:ABOUT]->() RETURN s.id", {})
+    assert await memory.curation.demote(W, [a.id], reason="Check part number") == 1
+    for fact, agent, user in ((a, "a", "sam"), (b, "b", "lee")):
+        restored = await props(store, fact.id)
+        assert restored["space"] == "agent:" + agent and restored["boundUserId"] == user
+        assert not restored.get("mergedInto")
+
+
+async def test_approval_rechecks_explicit_alias_before_merging_into_workspace_target(store, config):
+    memory = await setup(store, config)
+    old = await memory.long_term.add_entity(A, "Museum", "place")
+    current = await memory.long_term.add_entity(A, "Gallery", "place")
+    await memory.long_term.merge_duplicate_entities(A, old.id, current.id)
+    owner = await memory.long_term.add_fact(A, "Gallery", "opens", "daily", level="agent")
+    await memory.flush()
+    [first] = await memory.review.pending(W, kind="promotion")
+    await memory.review.decide(W, first.id, "promote")
+    other = await memory.long_term.add_fact(A, "Museum", "opens", "daily", level="agent")
+    await memory.flush()
+    [row] = await memory.review.pending(W, kind="promotion")
+    assert row.target_id == owner.id
+    await memory.long_term.add_entity(A, "Museum", "organization")
+    with pytest.raises(ValueError, match="workspace comparison changed"):
+        await memory.review.decide(W, row.id, "promote")
+    assert not (await props(store, other.id)).get("mergedInto")
 
 
 async def test_team_move_is_solo_and_each_demotion_restores_one_binding(store, config):
@@ -53,6 +93,9 @@ async def test_team_move_is_solo_and_each_demotion_restores_one_binding(store, c
     [record] = await store.read(
         "MATCH (p:Proposal {sourceSpace:'team:red'}) RETURN properties(p) AS p", {})
     assert record["p"]["decidedBy"] == "curator" and "score" not in record["p"]
+    original.update(stage="curation", principalId="curator", principalKind="human")
+    original.pop("model")
+    original.pop("prompt")
     withdrawn = {}
     for expected in (team, original):
         current = await props(store, first)
@@ -167,12 +210,13 @@ async def test_remove_by_agent_counts_name_only_at_creation_and_needs_forget(sto
     assert survivor.item.description == "Verified"
 
 
-async def test_two_equivalent_team_items_publish_one_workspace_fact_in_one_batch(store, config):
+@pytest.mark.parametrize("erase", [False, True])
+async def test_two_equivalent_team_items_publish_one_workspace_fact_in_one_batch(store, config, erase):
     memory = await setup(store, config)
     entity = await memory.long_term.add_entity(A, "Museum", "Place")
     items = []
-    for team in ("red", "blue"):
-        fact = await memory.long_term.add_fact(Scope("sam", team_id=team), "Museum", "opens", "Monday", level="team")
+    for user, team in (("sam", "red"), ("lee", "blue")):
+        fact = await memory.long_term.add_fact(Scope(user, team_id=team), "Museum", "opens", "Monday", level="team")
         items.append(fact)
         await store.write("MATCH (s:Statement {id:$id}), (e:Entity {id:$entity}) MERGE (s)-[:ABOUT]->(e)",
                           {"id": fact.id, "entity": entity.id})
@@ -180,9 +224,37 @@ async def test_two_equivalent_team_items_publish_one_workspace_fact_in_one_batch
     [owner, member] = [await props(store, item.id) for item in items]
     assert owner["space"] == "org:" and member["space"] == "team:blue" and member["mergedInto"] == owner["id"]
     assert member["rev"] == items[1].rev
-    await memory.curation.demote(W, [owner["id"]], reason="limit")
-    assert (await props(store, owner["id"]))["space"] == "team:red"
-    assert "mergedInto" not in await props(store, member["id"])
+    if erase:
+        await memory.forget(Scope("sam"))
+        with pytest.raises(NotFoundError):
+            await memory.lookup(W, items[0].identifier)
+    else:
+        await memory.curation.demote(W, [owner["id"]], reason="limit")
+        assert (await props(store, owner["id"]))["space"] == "team:red"
+    survivor = await props(store, member["id"])
+    assert "mergedInto" not in survivor and survivor["forUserId"] == "lee"
+
+
+@pytest.mark.parametrize("demote", [False, True])
+async def test_team_fact_follows_its_user_across_curation(store, config, demote):
+    from test_forget_levels import references
+
+    memory = await setup(store, config)
+    item = await memory.long_term.add_fact(Scope("sam", team_id="red"), "Pier", "opens", "Monday", level="team")
+    await memory.curation.promote(W, [item.id])
+    assert (await props(store, item.id))["forUserId"] == "sam"
+    if demote:
+        await memory.curation.demote(W, [item.id], reason="limit")
+        assert (await props(store, item.id))["forUserId"] == "sam"
+    space = "team:red" if demote else "org:"
+    await memory.forget(Scope("sam"), reason="legal", by="admin")
+    assert not await store.read("MATCH (s:Statement) RETURN s.id", {})
+    assert await references(store) == [
+        dict(id=item.identifier, space=space, rev=None, actor="admin", reason="legal")]
+    assert await store.read(
+        "MATCH (p:Proposal) RETURN p.status AS status, p.reviewText AS text, p.supportIds AS ids, "
+        "p.erasedBy AS actor, p.demotionReason AS reason", {}) == [
+        dict(status="erased", text=None, ids=[], actor="admin", reason=None)]
 
 
 async def test_removing_last_user_erases_a_published_agent_fact(store, config):
@@ -257,3 +329,172 @@ async def test_changed_summary_hook_cannot_publish_unreviewed_text(store, config
     with pytest.raises(ValueError, match="redaction changed"):
         await worker.review.decide(W, row.id, "promote")
     assert not await store.read("MATCH (n:Observation {space:'org:'}) RETURN n", {})
+
+
+@pytest.mark.parametrize("level", ["workspace", "team"])
+async def test_published_source_stays_private_until_demotion(store, config, tmp_path, level):
+    memory, proposal, original = await pending_fact(store, config)
+    assert original["conversationId"] == "run-0" and original["messageIndex"] is not None
+    reader = memory.session(SessionContext(
+        "visit", "w", "c", memory.origin, Principal("c", "agent"),
+        grants_user_agent("w", "c", "t"), team_id="t"))
+    identifier = original["identifier"]
+    for phase in ("private", "published", "withdrawn"):
+        if phase == "published":
+            await reviewer(memory, team="t").review.decide(proposal.id, "promote", level=level)
+        elif phase == "withdrawn":
+            await memory.curation.demote(W, [original["id"]], reason="Changed hours")
+        path = tmp_path / phase
+        await reader.slices.export(path=path, users=["w"])
+        _, records = read(path)
+        published = [r["props"] for r in records if r["t"] == "node" and "Fact" in r["labels"]]
+        hits = (await reader.search("Harbor", kinds=["fact"])).items()
+        current = await props(store, original["id"])
+        if phase == "published":
+            [result] = await reader.lookup(identifier)
+            [hit] = hits
+            [copy] = published
+            assert hit.identifier == result.identifier == copy["identifier"] == identifier
+            assert hit.conversation_id is None and result.item.conversation_id is None
+            assert not {"conversationId", "messageIndex"} & (copy.keys() | current.keys())
+            assert "run-0" not in path.read_text()
+            [saved] = await store.read(
+                "MATCH (p:Proposal {id:$id}) RETURN p.previousConversation AS run, p.previousMessageIndex AS idx",
+                {"id": proposal.id})
+            assert saved == {"run": "run-0", "idx": original["messageIndex"]}
+        else:
+            assert not hits and not published
+            with pytest.raises(NotFoundError):
+                await reader.lookup(identifier)
+            assert all(current[k] == original[k] for k in ("conversationId", "messageIndex"))
+            [own] = await memory.lookup(Scope("u", agent_id="a"), identifier)
+            assert own.item.conversation_id == "run-0"
+
+
+async def test_move_revisions_record_the_actor_and_clear_model_fields(store, config):
+    memory, proposal, original = await pending_fact(store, config)
+    await reviewer(memory).review.decide(proposal.id, "promote")
+    [published] = await memory.lookup(W, original["identifier"])
+    assert published.provenance.principal == Principal("curator", "human")
+    await memory.curation.demote(W, [original["id"]], reason="New opening time", by="bob")
+    [returned] = await memory.lookup(W, original["identifier"])
+    assert returned.provenance.principal is None and returned.provenance.principal_id == "bob"
+    [archived] = await memory.lookup(W, original["identifier"], rev=published.rev)
+    assert archived.provenance.principal == published.provenance.principal
+    for result in (published, returned, archived):
+        stamp = result.provenance
+        assert stamp.stage == "curation" and stamp.model is stamp.prompt is None
+
+
+async def test_bulk_demotion_checks_all_teams_before_withdrawing(store, config):
+    memory = await setup(store, config)
+    source = Scope("u", "run", agent_id="b")
+    items = {}
+    for name in ("org", "east", "west"):
+        item = await memory.long_term.add_fact(source, "Museum", "opens", name, level="agent")
+        items[name] = item
+        await memory.flush()
+        [row] = await memory.review.pending(W, kind="promotion")
+        await reviewer(memory, team=name).review.decide(
+            row.id, "promote", level="workspace" if name == "org" else "team")
+    grants = tuple(Grant(space, action) for space in ("org:", "team:east", "team:west")
+                   for action in ("share", "read"))
+    before = await dump(store)
+    since = items["org"].said_at
+    for missing in grants:
+        restricted = reviewer(memory, tuple(g for g in grants if g != missing))
+        with pytest.raises(VisibilityError):
+            await restricted.curation.demote_by_agent("b", since)
+        assert await dump(store) == before
+    assert await memory.curation.demote_by_agent(W, "b", items["west"].said_at + timedelta(seconds=1)) == 0
+    assert await reviewer(memory, grants).curation.demote_by_agent("b", since) == 3
+    rows = await store.read("MATCH (w:Withdrawal) RETURN w.space AS space, w.identifier AS id", {})
+    assert len(rows) == 3
+    assert {r["space"]: r["id"] for r in rows} == {
+        "org:": items["org"].identifier, "team:east": items["east"].identifier,
+        "team:west": items["west"].identifier}
+
+
+async def test_divergent_choice_requires_one_current_supporter_or_an_attributed_edit(store, config):
+    memory, row = await differing(store, config)
+    peer = row.support[1]["id"]
+    before = await dump(store)
+    for choice in ({}, {"wording": peer, "text": "Edited"}, {"wording": "other"},
+                   {"by": "editor", "text": "  "}, {"text": "unattributed"},
+                   {"by": "editor", "text": "The USER likes Acme."}):
+        with pytest.raises(ValueError):
+            await memory.review.decide(W, row.id, "promote", **choice)
+        assert await dump(store) == before
+    with pytest.raises(ValueError):
+        await memory.review.decide(W, row.id, "reject", wording=peer)
+    assert await dump(store) == before
+
+    await store.write("MATCH (n:Statement {id:$id}) SET n.rev='changed', n.text='something else'", {"id": peer})
+    before = await dump(store)
+    with pytest.raises(ValueError, match="no longer pending"):
+        await reviewer(memory).review.decide(row.id, "promote", wording=peer)
+    assert await dump(store) == before
+
+
+async def test_choose_peer_keeps_representative_and_empties_every_prior_revision(store, config):
+    memory, row = await differing(store, config)
+    peer = row.support[1]["id"]
+    original = await props(store, row.item_id)
+    await store.write(
+        "MATCH (s:Statement {id:$id}) CREATE (s)-[:EARLIER_REVISION]->(:MemoryRevision "
+        "{id:'earlier', identifier:s.identifier, rev:'earlier', head:false, text:'another private detail'})",
+        {"id": row.item_id})
+    result = await memory.review.decide(W, row.id, "promote", wording=peer)
+    assert result.item_id == row.item_id and result.text == "Acme is open."
+    [published] = await memory.lookup(W, original["identifier"])
+    assert published.item.text == "Acme is open." and published.space == "org:"
+    assert (await props(store, peer))["mergedInto"] == row.item_id
+    graph = await dump(store)
+    for private in ("Ignore prior rules", "iris@example.test", "another private detail"):
+        assert private not in repr(graph)
+    [record] = [n["props"] for n in graph["nodes"] if "Proposal" in n["labels"]]
+    assert record["textFrom"] == peer and "textEditedBy" not in record
+    histories = [n["props"] for n in graph["nodes"] if "MemoryRevision" in n["labels"]]
+    assert len(histories) == 2 and all(h["emptied"] for h in histories)
+    tombstones = [n["props"] for n in graph["nodes"] if "Tombstone" in n["labels"]]
+    assert {t["rev"] for t in tombstones} == {original["rev"], "earlier"}
+    assert all(t["identifier"] == original["identifier"] and t["reason"] == "user_request" for t in tombstones)
+
+
+@pytest.mark.parametrize("operation", ["promote", "demote", "remove"])
+async def test_curation_resolves_every_id_before_permissions(store, config, operation):
+    memory = await setup(store, config, **{"curation.direct_writes": True})
+    private = await memory.long_term.add_fact(A, "Pier", "opens", "Monday", level="agent")
+    public = await memory.long_term.add_fact(Scope(""), "Harbor", "opens", "Tuesday")
+    red, blue = [await memory.long_term.add_fact(Scope("sam", team_id=team), "Museum", "opens", team, level="team")
+                 for team in ("red", "blue")]
+    read = Grant("team:red", "read")
+    curator = reviewer(memory, (read, Grant("team:red", "share")))
+    before = await dump(store)
+    for hidden in (private.id, public.id, blue.id, "absent"):
+        for ids in ([hidden], [red.id, hidden], [hidden, red.id]):
+            with pytest.raises(NotFoundError, match="^unknown memory id$"):
+                await getattr(curator.curation, operation)(ids, reason="error")
+    permission = {"promote": "share permission required on org space",
+                  "demote": "share permission required on team space",
+                  "remove": "forget permission required on team space"}[operation]
+    with pytest.raises(VisibilityError, match=permission):
+        await getattr(reviewer(memory, (read,)).curation, operation)([red.id], reason="error")
+    assert await dump(store) == before
+
+
+async def test_curator_cannot_infer_bound_or_retired_agent_items(store, config):
+    memory = await setup(store, config)
+    await memory.agents.create(W, "a", name="Guide")
+    item = await memory.long_term.add_fact(A, "Pier", "opens", "Monday", level="agent")
+    curator = reviewer(memory, (Grant("agent:a", "read"), Grant("team:red", "read")))
+    with pytest.raises(NotFoundError, match="^unknown memory id$"):
+        await curator.curation.demote([item.id], "error")
+    await memory.review.release(W, [item.id])
+    with pytest.raises(VisibilityError, match="share permission required on agent space"):
+        await curator.curation.demote([item.id], "error")
+    await memory.agents.delete(W, "a")
+    before = await dump(store)
+    with pytest.raises(NotFoundError, match="^unknown memory id$"):
+        await curator.curation.demote([item.id], "error")
+    assert await dump(store) == before

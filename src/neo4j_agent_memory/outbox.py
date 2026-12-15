@@ -418,9 +418,9 @@ async def pull(memory: Memory, remote: MemoryRemote, *, users: Sequence[str] = (
     from neo4j_agent_memory import slices
     from neo4j_agent_memory.remote import PullRequest
 
+    request = PullRequest(tuple(users), personal_vectors=personal_vectors, budget=budget)
     report = await memory.outbox.push(remote) if memory.config.outbox.enabled else None
-    pins = tuple(await slices.pinned(memory))
-    request = PullRequest(tuple(users), personal_vectors=personal_vectors, pinned=pins, budget=budget)
+    request = replace(request, pinned=tuple(await slices.pinned(memory)))
     with TemporaryDirectory() as directory:
         path = Path(directory) / "memory.jsonl"
         await remote.pull(request, path)

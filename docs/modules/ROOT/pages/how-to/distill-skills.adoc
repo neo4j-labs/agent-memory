@@ -5,8 +5,17 @@ include::partial$unreleased.adoc[]
 
 Turn a sequence of successful tool calls into a reusable procedure.
 Set `agents.enabled` to `True`, configure a structured-output chat model and record completed traces with steps.
-The worker uses the prompt and model from `learn`.
-While agents are enabled, calling `learn()` raises `ConfigError`.
+The worker uses `learn.prompt` and `learn.model` even with `learn.enabled` off.
+The selected traces must include at least one success.
+By default only a trace with `success=True` qualifies.
+Set `learn.judged_outcomes=True` to also accept a current `succeeded` judgement on a trace with no recorded success or failure.
+A recorded outcome takes precedence.
+
+With agents enabled, calling `learn()` raises `ConfigError`.
+With agents disabled, `learn.enabled` defaults to `False`.
+Turn it on and call `memory.learn()` with a user or shared scope without a conversation.
+A session with write access to its user space can call `session.learn()` across that user's conversations.
+Each task family needs at least `learn.min_traces` traces (one by default) and at least one success under the same rule.
 
 == Try the publication cycle
 
@@ -61,19 +70,37 @@ include::example$workbench-models/distill_skills.out[]
 Call `memory.skills.distill()` with `Scope.agent(a)` for agent `a`.
 A workspace reviewer uses `Scope.workspace()` and supplies `agent_id`.
 To draw from the Unassigned bucket, use the empty agent id.
-The call returns a job id and stage without waiting for the model.
+Register a named agent first.
+An unknown or retired agent raises `NotFoundError`.
+Without a usable structured-output model, the request raises `ConfigError`.
+Neither refusal creates a job.
+An accepted request returns a job id and stage without waiting for the model.
 Supply `conversation_ids` to choose the runs.
 Otherwise the worker takes the agent's newest completed runs.
 It selects up to `max_runs`, at most twelve, skipping runs in held-out sets.
 
 == Run the job
 
-Pass the memory, the stage name `skills`, the scope and a list containing the job id to `neo4j_agent_memory.engine.run_stage()`.
-A worker can make this call separately.
-Use `memory.skills.job()` to check progress through selection, grounding, derivation and linting.
-A completed job returns a skill id.
-A failed job returns an error code.
-If a source user is erased while the model is working, the job fails with `source_erased` and saves no draft.
+Call xref:how-to/flush.adoc#_run_pending_skill_jobs[`memory.flush()`] to run all pending jobs or pass the agent scope to run just that agent's jobs.
+To run selected jobs on demand, pass the memory, the stage name `skills`, the scope and the job ids to `neo4j_agent_memory.engine.run_stage()`.
+Both workers claim a job only while it is at `selecting`.
+Use `memory.skills.job()` to check progress through `grounding`, `deriving` and `linting`.
+A job at `done` returns a skill id.
+
+A job at `failed` reports one of these codes.
+
+* `no_completed_traces` means no eligible completed trace with steps remained after selection.
+* `no_grounded_skill` means the traces lacked a success or the draft had no usable grounded steps.
+* `source_erased` means a source user was erased while the worker was preparing the draft.
+* `no_model` means an explicit `run_stage()` worker had no usable model. It marks the named pending jobs failed and raises `ConfigError`. A model-free `flush()` leaves jobs pending and reports their count instead.
+* An exception class name, such as `ModelCallError`, `OutputError` or `ValueError`, identifies another processing failure. The job stores no exception message or model output in this field.
+
+[NOTE]
+.Known limit
+====
+A job claim has no expiry.
+After a worker crashes mid-job, check that the worker has stopped and submit a new request.
+====
 
 == Review and publish
 
@@ -91,5 +118,26 @@ Call `skills.unpublish()` to stop recall.
 For this call a session needs read and share permission on the current space.
 Withdrawing a workspace publication moves the same skill back to the agent's space.
 If you forget the current version, the skill disappears from reads and cannot be published again.
+
+== Use the published skill
+
+Ask `context()` or the default xref:how-to/memory-tools.adoc[`memory_context` tool] about a matching task.
+With agents enabled, both can return a skill published for the agent or for its workspace.
+The caller needs read access to the publication space.
+Drafts stay out of the results even for a reviewer.
+Withdrawing the publication or forgetting its current version removes it from future results.
+
+The xref:how-to/context-sections.adoc#_include_published_skills[Skills section] takes the highest-ranked lines that fit.
+Set `context.skills=False` to omit it while keeping direct recall available.
+
+== Check for missing steps
+
+Before using a procedure from `context()` or `recall_procedures()`, check the line’s `whole` field.
+Each item has a limit of 800 characters by default.
+If the last two steps of a four-step procedure and its completion criteria do not fit, the line can end with `[steps 3 to 4 and "Done when" left out]`.
+If even the opening text and the note cannot fit together, the line ends with `…`.
+
+When `whole` is `False`, call `recall_procedures()` again with a larger limit, such as `char_budget=3000`.
+To change the default for all calls, set `procedures.char_budget`.
 
 See xref:reference/namespaces.adoc#api-skills[the method reference] for the arguments and xref:explanation/memory-model.adoc[] for the visibility rules.

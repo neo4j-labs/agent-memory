@@ -54,6 +54,9 @@ If `long_term.allowed_relations` includes extra types, it creates any missing co
 Action `verified`.
 If the store has no `embeddingModel` and `embedding.model` is set, it records the model, so that a later run with another model is refused.
 
+|At version 2 without the erasure indexes
+|Raises `UpgradeRequiredError`. Stop writers, back up the database and run the <<erasure-upgrade,erasure upgrade>>.
+
 |At version 2 with a development draft number
 |Raises `UpgradeRequiredError`. Rebuild the store with `setup()` and reload your data.
 
@@ -102,12 +105,12 @@ It moves the store forward one version at a time, to the library's version, and 
 It returns a `SchemaStatus` whose `action` is `migrated`, with the steps it ran in `applied`, or `current` when there was nothing to do.
 
 * On an empty store it does what `setup()` does.
-* On a store at the library's version it changes nothing, except that it records the embedding model as `setup()` does.
+* On an existing version 2 store it applies the <<erasure-upgrade,erasure upgrade>> if needed and records the embedding model as `setup()` does.
 * On a store at a newer version, or at the library's version with another draft, it raises `UpgradeRequiredError`, as `setup()` does.
 * On a store opened read-only it raises `ReadOnlyError` before it writes anything, when there is a step to run.
 * It checks the embedding configuration as `setup()` does before running any step.
 
-Two steps exist.
+Two steps change the version number.
 
 The first brings a store written by the hosted Neo4j Agent Memory Service to version 1.
 It removes the empty `userId` the service gives shared items, copies each conversation's `userId` onto its messages, drops and re-creates the service's seven vector indexes with the filterable properties version 1 needs, and adds this library's constraints and indexes.
@@ -124,6 +127,22 @@ If the hosted writer omitted `Entity.key`, migration derives it from owner, type
 How 1.0 relates to the hosted service, and what is and is not known about using such a store after the step, is in xref:explanation/hosted-service-and-0-8.adoc[].
 
 == Version 2
+
+[#erasure-upgrade]
+=== Upgrading erasure lookups within version 2
+
+For an existing version 2 store without the erasure indexes, stop all writers and make a native backup.
+Run `migrate(store, config)` with the store open for writing, then verify it with `setup()`.
+If interrupted, repeat the migration with the same configuration.
+The schema version stays at 2.
+
+The upgrade adds a `SUPPORTED_BY` relationship from each proposal to each existing statement in its support list.
+A missing statement has no endpoint to link.
+`PROPOSES` still identifies only the representative.
+After rebuilding those links, the migration adds the range indexes for user bindings, emptied revision heads, agent spaces and assignments listed in the xref:reference/graph-schema.adoc[graph schema].
+A graph restore also rebuilds missing support links from older version 2 snapshots.
+
+=== Changes from version 1
 
 The schema version of this release.
 With the default configuration, an empty store gets {schema-index-count} indexes and {schema-constraint-count} constraints.
@@ -145,7 +164,12 @@ Activating an ontology creates constraints for its relationship types. These con
 * `Alias.id`, made from the alias's entity and normalised name, and `Alias.userId`, the user of that entity, on every alias the library writes; forgetting a user removes the aliases of the user's entities, whatever their own `userId`, and the aliases holding the user's `userId`, even when their entity is gone; aliases are still looked up through their entity;
 * the skill vector index rebuilt without a namespace filter. Migration removes `Skill.namespace` in batches and logs a warning with each affected skill's id, user and former namespace. A published skill becomes eligible for recall in all of its owner's conversations. Writers must stop setting this property because recall ignores it.
 * stage results assigned by space, including `boundUserId` on single-user domain statements;
-* `EntityContribution` with a unique id and a `CONTRIBUTES_TO` link, and daily item counts in `PipelineMeta.used`;
+* Explicit team facts, preferences and decisions carry `Statement.forUserId` for erasure. The range index `idx_statement_foruserid` finds them even after promotion to the workspace. The field stays out of returned records and sync slices.
+* When the current revision of a team statement is erased on its own, the empty head uses the indexed `MemoryRevision.userId` to find surviving revisions during whole-user erasure. The id remains private.
+* `EntityContribution` has a unique id per entity, agent and served user. A `CONTRIBUTES_TO` link identifies the entity. Explicit contributions record the source conversation in `runIds` when available. The optional `forUserId` property has a range index for erasure. Neither reads nor slices expose the attribution.
+* For shared relationship writes, a separate `EntityContribution` links to the source with `SUPPORTED_BY` and the destination with `TARGETS`. The store tracks the order and values of property updates separately for each contributor.
+* Migration does not infer missing user ids. Older contributions remain unless existing evidence ties them to an erasure. See xref:how-to/forget-and-delete.adoc[manual removal].
+* Daily item counts in `PipelineMeta.used` track agent quotas.
 * `DistillationRun` job fields, step dependencies, coverage, quality warnings and skill drift and publication records;
 * Attribution fields on memory writes and their revisions identify the writer and model when known.
 * `Tombstone` and `Withdrawal` have unique ids. Tombstones are indexed by memory identifier. An erased revision can retain its ancestry with `emptied` set. Whole-user erasures retain their cutoff and requester on `PipelineMeta`.
@@ -154,6 +178,8 @@ Activating an ontology creates constraints for its relationship types. These con
 Graph snapshots preserve delivery state and omit temporary leases. See xref:how-to/snapshot-restore.adoc#recovery[Recover a sync store].
 * Entity keys gain an owner prefix. Migration preserves entity ids and all key qualifiers.
 * Optionally, `migrate` converts conversation judgements into `Verdict` nodes.
+
+include::partial$known-limits/older-team-statements.adoc[]
 
 include::partial$known-limits/migration-history.adoc[]
 

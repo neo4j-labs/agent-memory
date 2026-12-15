@@ -2,18 +2,23 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Sequence
 
 from neo4j_agent_memory._local_policy import local_unsupported
+from neo4j_agent_memory._lookup import _visible
+from neo4j_agent_memory._scope_filter import SpaceFilter, seek_ids
 from neo4j_agent_memory import forgetting, keys, queries as Q, revisions
 from neo4j_agent_memory.errors import NotFoundError, VisibilityError
 from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.scope import Scope, _SessionScope
+from neo4j_agent_memory.search import _used
 from neo4j_agent_memory.spaces import check
-from neo4j_agent_memory.write.curation import LABELS
+from neo4j_agent_memory.write.curation import LABELS, WORDING_FIELDS, wordings_differ
+from neo4j_agent_memory.write.distill import speaker_reference
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -40,15 +45,24 @@ def _ids(ids: Sequence[str]) -> list[str]:
     return list(dict.fromkeys(required_id(i, "id") for i in ids))
 
 
-async def _items(memory: Memory, ids: Sequence[str]) -> list[dict]:
-    """Require an unambiguous internal id. Only fixed label names enter the queries."""
+def _item_query(label: str, allowed: SpaceFilter | None) -> str:
+    query = seek_ids("n", label)
+    if allowed is not None:
+        query += " WHERE " + _visible(label, allowed, exact=True)
+    return query + " RETURN properties(n) AS props, labels(n) AS labels"
+
+
+async def _items(memory: Memory, ids: Sequence[str], *, scope: Scope | None = None) -> list[dict]:
+    """Resolve caller ids before checking permissions. Internal batches need all affected items."""
     wanted = _ids(ids)
+    allowed = await memory._reader(scope, ("statement",)).store.visibility() if scope is not None else None
     found = {}
     for label in dict.fromkeys(LABELS.values()):
-        rows = await memory._read(
-            f"UNWIND $ids AS id MATCH (n:{label} {{id:id}}) RETURN properties(n) AS props, labels(n) AS labels",
-            {"ids": wanted},
-        )
+        if allowed is not None and not allowed.keys[label]:
+            continue
+        query = _item_query(label, allowed)
+        params = _used(query, allowed.params) if allowed is not None else {}
+        rows = await memory._read(query, {**params, "ids": wanted})
         for row in rows:
             item = row["props"]
             if item["id"] in found:
@@ -65,13 +79,16 @@ def _decided(scope: Scope, by: str | None, reason: str | None, status: str, now:
     return dict(status=status, decidedAt=now, decidedBy=actor, decidedByKind=kind, reason=reason)
 
 
-def _revision(item: dict, fields: dict, now: datetime) -> Op:
+def _revision(item: dict, fields: dict, decision: dict) -> Op:
     """Capture the previous head before changing its space. No member gets a revision."""
+    stage = "review" if decision.get("textEditedBy") else "curation"
+    fields.update(stage=stage, prompt=None, model=None, principalId=decision["decidedBy"],
+                  principalKind=decision["decidedByKind"])
     label = item["label"]
     archive = revisions.archive_statement("n", item["itemKind"].title(), "true") if label == "Statement" else ""
     return (f"MATCH (n:{label} {{id:$id}}) WHERE n.rev=$previous " + archive +
             "SET n += $fields, n.parentRevs=[$previous], n.revAt=$now",
-            dict(id=item["id"], previous=item["rev"], now=now, fields=fields))
+            dict(id=item["id"], previous=item["rev"], now=decision["decidedAt"], fields=fields))
 
 
 def _merge_members(owner: str, members: list[str]) -> list[Op]:
@@ -100,7 +117,7 @@ async def _failure(memory: Memory, proposal: dict, reason: str) -> None:
     raise ValueError(reason) from None
 
 
-async def check_promotion(memory: Memory, proposal: dict) -> None:
+async def check_promotion(memory: Memory, proposal: dict) -> list[dict]:
     """Refuse a changed group or an unresolved head before publishing any text."""
     from neo4j_agent_memory.write.curation import admitted, current
 
@@ -108,8 +125,11 @@ async def check_promotion(memory: Memory, proposal: dict) -> None:
             or not await admitted(memory, proposal)):
         raise ValueError("review item is no longer pending")
     items = await _items(memory, proposal["supportIds"])
+    if [item["rev"] for item in items] != proposal["supportRevs"]:
+        raise ValueError("review item is no longer pending")
     if any(item.get("conflictId") for item in items):
         await _failure(memory, proposal, "resolve the conflicting revisions before promotion")
+    return items
 
 
 async def _empty_history(memory: Memory, item: dict, context: dict) -> list[Op]:
@@ -165,11 +185,8 @@ async def removal(memory: Memory, items: Sequence[dict], context: dict) -> Async
         "WHERE r.closed=true RETURN DISTINCT s.id AS id", {"owners": owners})
     ops: list[Op] = [(
         "MATCH (p:Proposal) WHERE p.itemId IN $ids OR p.targetId IN $owners "
-        "SET p.status=$status, p.decidedAt=$at, p.decidedBy=$by, p.decidedByKind=$kind, "
-        "p.inputs='{}', p.supportIds=[], p.supportRevs=[], p.reason=$reason "
-        "REMOVE p.reviewText, p.previousBinding, p.priorPromotion, p.score",
-        dict(ids=ids, owners=owners, status="removed", by=context["by"], kind=context["by_kind"],
-             reason=context["reason"], at=context["at"]),
+        "SET p += $changes" + Q._PRUNE_SUPPORT,
+        dict(ids=ids, owners=owners, changes=forgetting.retire_proposal(context, removal=True)),
     )]
     for item in targets:
         ops.extend(forgetting.remove_ops(item["label"], item["identifier"]))
@@ -205,13 +222,22 @@ def _pending(proposal: dict) -> Op:
                  ids=proposal["supportIds"]))
 
 
-async def _redacted(memory: Memory, item: dict, proposal: dict) -> dict:
+def _check_wording(item: dict, edited: bool) -> None:
+    if (any(speaker_reference(item.get(k)) for k in ("subject", "object"))
+            or edited and any(speaker_reference(word) for word in re.findall(r"\w+", item["text"]))):
+        raise ValueError("cannot publish a fact about the speaker")
+
+
+async def _redacted(memory: Memory, item: dict, proposal: dict, replacement: dict, edited: bool) -> dict:
     hook = memory.config.curation.redact
-    if hook is None:
+    if not replacement and hook is None:
         return {}
+    candidate = {**item, **replacement}
+    if replacement:
+        _check_wording(candidate, edited)
 
     def apply(text: str) -> str:
-        result = hook(text)
+        result = hook(text) if hook is not None else text
         if not isinstance(result, str):
             raise TypeError("curation.redact must return text")
         return result
@@ -219,7 +245,7 @@ async def _redacted(memory: Memory, item: dict, proposal: dict) -> dict:
     fields = {}
     try:
         for name in revisions._CONTENT[item["itemKind"].title()]:
-            value = item.get(name)
+            value = candidate.get(name)
             if isinstance(value, str):
                 fields[name] = apply(value)
             elif isinstance(value, (list, tuple)):
@@ -228,7 +254,9 @@ async def _redacted(memory: Memory, item: dict, proposal: dict) -> dict:
         await _failure(memory, proposal, "redaction failed during promotion")
     if "reviewText" in proposal and fields.get("content") != proposal["reviewText"]:
         await _failure(memory, proposal, "redaction changed, refresh the review queue")
-    if any(value != item.get(name) for name, value in fields.items()):
+    if hook is not None and item["itemKind"] == "fact":
+        _check_wording(fields, edited)
+    if replacement or any(value != item.get(name) for name, value in fields.items()):
         # Drop a stale vector even when this Memory has no embedder.
         fields["embedding"], = await memory._embed([fields.get("text", fields.get("content"))])
         return fields
@@ -236,12 +264,18 @@ async def _redacted(memory: Memory, item: dict, proposal: dict) -> dict:
 
 
 async def _promotion(memory: Memory, scope: Scope, proposal: dict, item: dict, *, target: str,
-                     reason: str | None, by: str | None, automatic: bool, team_source: bool) -> list[Op]:
+                     reason: str | None, by: str | None, automatic: bool, team_source: bool,
+                     wording: dict | None = None, text: str | None = None) -> list[Op]:
     from neo4j_agent_memory.write.curation import charges
 
     now = memory._now()
     decision = _decided(scope, by, reason, "promoted", now)
-    changes = await _redacted(memory, item, proposal)
+    replacement = {}
+    if text is not None:
+        replacement["text"] = text
+    elif wording and wording["id"] != item["id"]:
+        replacement = {k: wording[k] for k in WORDING_FIELDS}
+    changes = await _redacted(memory, item, proposal, replacement, text is not None)
     ops = []
     if team_source:
         ops.append((f"MATCH (n:{item['label']} {{id:$itemId}}) CREATE (p:Proposal) SET p=$props "
@@ -264,45 +298,69 @@ async def _promotion(memory: Memory, scope: Scope, proposal: dict, item: dict, *
         # A team decision covers only the representative. Leave the rest
         # available to the scorer and never close a workspace comparison.
         owner = None
-        decision.update(targetId=None, supersedesId=None, comparisonRevs=[], closeEarlier=False, supportIds=[item["id"]], supportRevs=[item["rev"]])
+        decision.update(targetId=None, supersedesId=None, comparisonRevs=[], closeEarlier=False)
+        if not replacement:
+            decision.update(supportIds=[item["id"]], supportRevs=[item["rev"]])
         ops.append(("MATCH (p:Proposal {id:$id})-[r:TARGETS]->() DELETE r", {"id": proposal["id"]}))
     else:
         ops.extend(_merge_members(owner or item["id"], [i for i in proposal["supportIds"]
                                                       if owner or i != item["id"]]))
     if not owner:
+        # Joining an existing workspace fact does not publish new wording.
+        if text is not None:
+            decision["textEditedBy"] = decision["decidedBy"]
+        elif item["itemKind"] == "fact" and not team_source:
+            decision["textFrom"] = wording["id"] if wording else item["id"]
         rev = keys.new_rev()
-        decision.update(promotedRev=rev, previousBinding=item.get("boundUserId") or item.get("userId"))
+        decision.update(promotedRev=rev, previousBinding=item.get("boundUserId") or item.get("userId"),
+                        previousConversation=item.get("conversationId"), previousMessageIndex=item.get("messageIndex"))
         fields = dict(changes, rev=rev, space=target, agentId=None, boundUserId=None, userId=None,
+                      conversationId=None, messageIndex=None,
                       teamId=target[5:] if target.startswith("team:") else None, curated=True,
                       promotedFrom=item.get("promotedFrom", item.get("agentId")), promotedAt=now)
-        ops.append(_revision(item, fields, now))
+        ops.append(_revision(item, fields, decision))
         if changes and item["label"] == "Statement":
             context = await forgetting.deletion_context(memory, scope, "user_request", by)
             ops.extend(await _empty_history(memory, item, context))
         if target == "org:" and proposal.get("closeEarlier"):
             ops.extend(_supersede(proposal["supersedesId"], item["id"], decision, undo=False))
     ops.append(("MATCH (p:Proposal {id:$id}) SET p += $decision", {"id": proposal["id"], "decision": decision}))
+    if item["label"] == "Statement" and (team_source or not owner):
+        ops.append((Q.PROPOSAL_SUPPORT, {"ids": [proposal["id"]]}))
     return ops
 
 
 async def move(memory: Memory, scope: Scope, proposal: dict, *, target: str,
-               reason: str | None, by: str | None, automatic: bool = False) -> None:
+               reason: str | None, by: str | None, automatic: bool = False,
+               wording: str | None = None, text: str | None = None) -> None:
     """Run hooks without a database lock. Admit exactly this review at commit."""
     from neo4j_agent_memory.write.curation import commit
 
-    await check_promotion(memory, proposal)
+    items = await check_promotion(memory, proposal)
+    if wordings_differ(items) and wording is None and text is None:
+        raise ValueError("choose a wording or supply edited text")
+    members = {item["id"]: item for item in items}
     if target == "org:" and proposal["kind"] == "fact" and not automatic:
         from neo4j_agent_memory.write.curation import _catalogue, equivalence
 
         candidates, curated = await _catalogue(memory)
         candidate = candidates.get(proposal["itemId"])
         key = equivalence(candidate) if candidate and candidate["entities"] else None
+        if candidate and not candidate["sourced"]:
+            if len(members) > 1 and (not key or any(
+                i not in candidates or equivalence(candidates[i]) != key for i in members
+            )):
+                raise ValueError("support changed, refresh the review queue")
+            if proposal.get("targetId") and not any(
+                other["id"] == proposal["targetId"] and key and equivalence(other) == key for other in curated
+            ):
+                raise ValueError("workspace comparison changed, refresh the review queue")
         if key and any(other["id"] not in (proposal.get("targetId"), proposal.get("supersedesId"))
                        and (other_key := equivalence(other)) and other_key[:-1] == key[:-1] for other in curated):
             raise ValueError("workspace comparison changed, refresh the review queue")
-    [item] = await _items(memory, [proposal["itemId"]])
-    ops = await _promotion(memory, scope, proposal, item, target=target, reason=reason, by=by,
-                           automatic=automatic, team_source=False)
+    ops = await _promotion(memory, scope, proposal, members[proposal["itemId"]], target=target, reason=reason,
+                           by=by, automatic=automatic, team_source=False,
+                           wording=members[wording] if wording is not None else None, text=text)
     if not await commit(memory, dict(proposal, _publishing=True), ops):
         raise ValueError("review item is no longer pending")
 
@@ -325,6 +383,8 @@ async def _demotion(memory: Memory, item: dict, decision: dict) -> list[Op]:
     previous = proposal.get("previousBinding")
     fields = dict(rev=rev, space=source, agentId=source[6:] if agent else None,
                   teamId=None if agent else source[5:], curated=None, promotedAt=None, promotedFrom=None,
+                  conversationId=proposal.get("previousConversation", item.get("conversationId")),
+                  messageIndex=proposal.get("previousMessageIndex", item.get("messageIndex")),
                   boundUserId=previous if item["label"] == "Statement" else None,
                   userId=previous if item["label"] != "Statement" else None)
     ops = [("MATCH (p:Proposal {id:$id, status:'promoted', promotedRev:$rev}) " + _ABORT,
@@ -336,15 +396,17 @@ async def _demotion(memory: Memory, item: dict, decision: dict) -> list[Op]:
             "MATCH (p:Proposal {id:$id, status:'promoted'}) RETURN properties(p) AS p", {"id": prior})
         fields.update(curated=True, promotedAt=record["p"]["decidedAt"], promotedFrom=record["p"]["agentId"])
         ops.append(("MATCH (p:Proposal {id:$id}) SET p.promotedRev=$rev", {"id": prior, "rev": rev}))
-    ops.append(_revision(item, fields, now))
+    ops.append(_revision(item, fields, decision))
     if item["label"] == "Statement":
         ops.append(("MATCH (m:Statement)-[r:PROMOTED_FROM]->(:Statement {id:$id}) "
                     "REMOVE m.mergedInto DELETE r", {"id": item["id"]}))
         if proposal.get("closeEarlier"):
             ops.extend(_supersede(proposal["supersedesId"], item["id"], decision, undo=True))
     ops.append(("MATCH (p:Proposal) WHERE (p.id=$proposal OR p.targetId=$id) AND p.status='promoted' "
-                "SET p += $fields REMOVE p.previousBinding",
-                dict(proposal=proposal["id"], id=item["id"], fields=decision)))
+                "SET p.status='demoted', p.demotedAt=$at, p.demotedBy=$by, p.demotedByKind=$kind, "
+                "p.demotionReason=$reason" + Q._PRUNE_SUPPORT,
+                dict(proposal=proposal["id"], id=item["id"], at=now, by=decision["decidedBy"],
+                     kind=decision["decidedByKind"], reason=decision["reason"])))
     ops.append(await forgetting.withdrawal_op(memory, identifier=item["identifier"], space=item["space"],
                                               rev=item["rev"], by=decision["decidedBy"],
                                               by_kind=decision["decidedByKind"]))
@@ -367,7 +429,7 @@ async def remove_by_agent(memory: Memory, scope: Scope, agent_id: str, since: da
     context = await forgetting.deletion_context(memory, scope, reason, by)
     async with memory._flush_lock():
         rows = await memory._read(
-            "MATCH (c:EntityContribution {agentId:$agent}) WHERE c.source <> 'admin' "
+            "MATCH (c:EntityContribution {agentId:$agent})-[:CONTRIBUTES_TO]->(:Entity) WHERE c.source <> 'admin' "
             "RETURN properties(c) AS props", params)
         # Compare instants in Python. Cypher also orders equal instants
         # by zone representation, which may change on a driver round trip.
@@ -388,15 +450,13 @@ class CurationMemory:
         from neo4j_agent_memory.write.curation import team_proposals, commit_many
 
         _workspace(scope)
-        if isinstance(scope, _SessionScope):
-            check(scope, "share", "org:")
         forgetting.actor(scope, by, "error")
         self._m._writable()
         async with self._m._flush_lock():
-            items = await _items(self._m, ids)
+            items = await _items(self._m, ids, scope=scope)
+            if isinstance(scope, _SessionScope):
+                check(scope, "share", "org:")
             for item in items:
-                if isinstance(scope, _SessionScope):
-                    check(scope, "read", item["space"])
                 if (not item["space"].startswith("team:") or not item["itemKind"]
                         or item.get("mergedInto") or item.get("conflictId") or item.get("validUntil")):
                     raise ValueError("promotion requires current team items")
@@ -418,13 +478,13 @@ class CurationMemory:
         _workspace(scope)
         self._m._writable()
         async with self._m._flush_lock():
-            return await self._demote(scope, ids, reason, by)
+            items = await _items(self._m, ids, scope=scope)
+            return await self._demote(scope, items, reason, by)
 
-    async def _demote(self, scope: Scope, ids: Sequence[str], reason: str, by: str | None) -> int:
+    async def _demote(self, scope: Scope, items: list[dict], reason: str, by: str | None) -> int:
         from neo4j_agent_memory.write.curation import commit_many
 
         decision = _decided(scope, by, required_id(reason, "reason"), "demoted", self._m._now())
-        items = await _items(self._m, ids)
         groups, ops = [], []
         for item in items:
             _require(scope, "share", item["space"])
@@ -437,19 +497,18 @@ class CurationMemory:
     @local_unsupported
     async def demote_by_agent(self, scope: Scope, agent_id: str, since: datetime, *,
                               reason: str = "error", by: str | None = None) -> int:
-        """Demote workspace items supported by this agent at or after the cutoff."""
+        """Demote workspace and team items supported by this agent at or after the cutoff."""
         _require(scope, "share", "org:")
         self._m._writable()
         params = _cutoff(agent_id, since)
         async with self._m._flush_lock():
             ids = []
-            for label in dict.fromkeys(LABELS.values()):
-                rows = await self._m._read(
-                    f"MATCH (n:{label} {{space:'org:', curated:true}})<-[:PROMOTED_FROM*0..1]-(m:{label}) "
-                    "WHERE coalesce(m.agentId,m.promotedFrom)=$agent "
-                    "RETURN n.id AS id, coalesce(m.createdAt,m.saidAt) AS created", params)
+            for query in Q.CURATION_BY_AGENT.values():
+                rows = await self._m._read(query, {"agentId": params["agent"]})
                 ids.extend(r["id"] for r in rows if r["created"] and r["created"] >= since)
-            return await self._demote(scope, ids, reason, by)
+            # These ids come from the store. Require grants on every affected team.
+            items = await _items(self._m, ids)
+            return await self._demote(scope, items, reason, by)
 
     @local_unsupported
     async def remove(self, scope: Scope, ids: Sequence[str], *, reason: str = "error", by: str | None = None) -> int:
@@ -458,7 +517,7 @@ class CurationMemory:
         self._m._writable()
         context = await forgetting.deletion_context(self._m, scope, reason, by)
         async with self._m._flush_lock():
-            items = await _items(self._m, ids)
+            items = await _items(self._m, ids, scope=scope)
             for item in items:
                 _require(scope, "forget", item["space"])
                 if not item.get("curated") or not item["space"].startswith(("org:", "team:")):

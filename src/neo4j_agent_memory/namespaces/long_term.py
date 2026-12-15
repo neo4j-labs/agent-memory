@@ -13,20 +13,20 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.checks import check_count
 from neo4j_agent_memory.config import any_stage_enabled
 from neo4j_agent_memory.errors import AgentMemoryError, NotFoundError, ScopeError, VisibilityError
-from neo4j_agent_memory.keys import derived_id, entity_key, normalise_name, relation_type, sanitise_relation, mint
+from neo4j_agent_memory.keys import (
+    check_by, derived_id, entity_key, mint, normalise_name, relation_type, sanitise_relation,
+)
 from neo4j_agent_memory.models import Entity, Fact, Preference, Relationship, SearchResult
 from neo4j_agent_memory.namespaces._conversations import ensure_conversation
 from neo4j_agent_memory.namespaces._ids import FACT, PREFERENCE, IdRule, RecordIO, Values, caller_id, write_once
 from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
-from neo4j_agent_memory.scope import Scope
-from neo4j_agent_memory._relationships import relationship_batch, relationship_row
+from neo4j_agent_memory.scope import Scope, _SessionScope
+from neo4j_agent_memory._relationships import (
+    check_relationship_properties, copied_properties, relationship_batch, relationship_row, support_ops,
+)
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory, _Commit
-
-
-# Kept by the core on every entity relationship; callers cannot set them.
-_RESERVED_RELATIONSHIP_PROPERTIES = frozenset({"space", "createdByAgent", "id", "predicate", "firstSeenAt", "lastSeenAt"})
 
 
 def fact_content(subject: str, predicate: str, obj: str) -> dict[str, str]:
@@ -59,7 +59,7 @@ class LongTermMemory:
     @local_write(check=check_entity)
     async def add_entity(self, scope: Scope, name: str, entity_type: str, *,
                          description: str | None = None, by: str | None = None) -> Entity:
-        """With agents enabled, create or replace the calling agent's contribution.
+        """With agents enabled, create or replace this agent's contribution for the served user.
         The returned entity shows the chosen description, possibly another agent's.
 
         By default create the entity, or update the one with the same type and
@@ -101,7 +101,8 @@ class LongTermMemory:
                     from neo4j_agent_memory.write.contributions import prepare
 
                     now = self._m._now()
-                    contributions = await prepare(self._m, [row], agent or "", now, admin=admin)
+                    contributions = await prepare(self._m, [row], agent or "", now, admin=admin, explicit=True,
+                                                  user=writer.user_id, run_id=writer.conversation_id)
                     canonical = row.pop("canonical", name)
                     text = f"{canonical}: {row['description']}" if row["description"] else canonical
                 row["embedding"] = (await self._m._embed([text]))[0]
@@ -179,21 +180,21 @@ class LongTermMemory:
         otherwise RELATED_TO with the name in `predicate`."""
         self._m._writable()
         self._workspace_write(scope)
+        props = dict(properties or {})
+        check_relationship_properties(props)
         async with self._m._scoped_write(scope) as commit:
             agent = scope.agent_id
+            writer = scope
             if self._m.config.agents.enabled:
                 scope = Scope("", workspace_id=scope.workspace_id, agent_id=agent)
-            props = dict(properties or {})
-            reserved = sorted(_RESERVED_RELATIONSHIP_PROPERTIES & props.keys())
-            if reserved:
-                raise ValueError(f"relationship properties {reserved} are set by the core")
             kind, predicate = relation_type(relationship_type, self._allowed)
             for entity_id in (source_id, target_id):
                 # The write skips a merged-away end, where the edge would be invisible; say why instead.
                 merged_into = (await self._get_entity(scope, entity_id)).merged_into
                 if merged_into:
                     raise ValueError(f"entity {entity_id} was merged into {merged_into}; relate {merged_into} instead")
-            await self._write_relationships(scope, commit, [(source_id, target_id, kind, predicate, "explicit", props)])
+            await self._write_relationships(scope, commit, [(source_id, target_id, kind, predicate, "explicit", props)],
+                                            writer=writer)
             rows = await self._m._read(
                 Q.RELATIONSHIP_GET,
                 {**scope.params(), "sourceId": source_id, "targetId": target_id, "type": kind, "predicate": predicate},
@@ -201,7 +202,8 @@ class LongTermMemory:
             if not rows:
                 raise NotFoundError(f"entity {source_id} or {target_id} is not a live entity in this scope")
             row = rows[0]
-            extra = {k: v for k, v in row["properties"].items() if k not in ("id", "predicate", "space", "createdByAgent")}
+            extra = {k: v for k, v in row["properties"].items()
+                     if k not in ("id", "predicate", "space", "createdByAgent", "mergedMessages")}
             if self._m.config.local.enabled:
                 extra.pop("journalId", None)
                 extra.pop("syncState", None)
@@ -242,7 +244,8 @@ class LongTermMemory:
         """Merge source into target: the target gains the source's relationships
         and names. The merged-away entity points to the target via `mergedInto`."""
         self._m._writable()
-        self._workspace_write(scope)
+        if not isinstance(scope, _SessionScope):
+            self._workspace_write(scope)
         async with self._m._scoped_write(scope) as commit:
             writer = scope
             if self._m.config.agents.enabled:
@@ -261,8 +264,7 @@ class LongTermMemory:
                 if row["otherId"] == target_id:
                     continue
                 ends = (target_id, row["otherId"]) if row["outgoing"] else (row["otherId"], target_id)
-                props = {k: v for k, v in row["properties"].items() if k not in _RESERVED_RELATIONSHIP_PROPERTIES}
-                props.pop("method", None)
+                props = copied_properties(row["properties"])
                 copies.append((*ends, row["type"], row["predicate"], "merge", props))
             merge = (
                 Q.ENTITY_MERGE,
@@ -275,7 +277,8 @@ class LongTermMemory:
                     "now": self._m._now(),
                 },
             )
-            await self._write_relationships(scope, commit, copies, extra=[merge, (Q.ENTITY_MERGE_REPOINT, merge[1])])
+            await self._write_relationships(scope, commit, copies, merged=merge[1],
+                                            extra=[merge, (Q.ENTITY_MERGE_REPOINT, merge[1])])
             return await self._get_entity(scope, target_id)
 
     async def _write_relationships(
@@ -284,6 +287,8 @@ class LongTermMemory:
         commit: _Commit,
         edges: Sequence[tuple[str, str, str, str | None, str, dict[str, Any]]],
         *,
+        writer: Scope | None = None,
+        merged: Mapping[str, Any] | None = None,
         extra: Sequence[tuple[str, Mapping[str, Any]]] = (),
     ) -> None:
         rows = []
@@ -292,8 +297,16 @@ class LongTermMemory:
             if kind != NAMS_FALLBACK_RELATION and kind not in self._allowed:
                 raise ValueError(f"relationship type {kind!r} is not on long_term.allowed_relations")
             rows.append(relationship_row(source, target, kind, predicate, method, props, agent=agent))
-        ops = relationship_batch(scope, self._m._now(), rows)
-        await commit([*ops, *extra], effects=WriteEffects(marks={"relationship": [row["id"] for row in rows]}))
+        now = self._m._now()
+        merge_target = merged["targetId"] if merged and self._m.config.agents.enabled else None
+        ops = relationship_batch(scope, now, rows, merge_target=merge_target)
+        marks = {"relationship": [row["id"] for row in rows]}
+        if self._m.config.agents.enabled:
+            support = await support_ops(self._m, rows, now, writer=writer, merged=merged)
+            ops.extend(support)
+            marks["EntityContribution"] = [r["item"]["id"] for query, data in support
+                                           if query == Q.RELATION_CONTRIBUTIONS_WRITE for r in data["rows"]]
+        await commit([*ops, *extra], effects=WriteEffects(marks=marks))
 
     @local_write(target=ArgumentTarget("Statement", "statement_id"), defaults=GeneratedFields(id="statement_id"))
     async def add_fact(
@@ -343,6 +356,7 @@ class LongTermMemory:
         self._m._writable()
         space = scope._statement_space(self._m.config, level, preference=rule is PREFERENCE)
         placement = scope._statement_properties(space) if self._m.config.agents.enabled else {}
+        check_by(by)  # A replay can return before minting a new revision.
         statement_id = caller_id(statement_id, "statement_id")
         async with self._m._scoped_write(scope) as commit:
             given = {**props, "conversationId": scope.conversation_id}

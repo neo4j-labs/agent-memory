@@ -43,6 +43,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._quote import collapse, quote_block, quote_line
+from neo4j_agent_memory._relationships import copied_properties, merge_copies, relationship_batch, support_ops
 from neo4j_agent_memory.context import excerpt, query_terms
 from neo4j_agent_memory.keys import alias_id, derived_id, key_parts, normalise_name, mint, relationship_id
 from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
@@ -181,8 +182,6 @@ PROPERTIES_PROMPT = {"judge-v1": "judge-properties-v1", "judge-v2": "judge-prope
 DETAIL_LINES = 10  # known details shown per entry at most (`resolve.properties`)
 
 EXCERPT_CHARS = 300
-# Relationship properties the core keeps itself; not copied by a merge.
-_RESERVED = frozenset({"space", "createdByAgent", "id", "predicate", "firstSeenAt", "lastSeenAt", "method", "sourceMessages"})
 
 
 def render_entry(label: str, row: Mapping[str, Any], messages: Sequence[Mapping[str, Any]], known: Sequence[str] | None,
@@ -605,7 +604,8 @@ class ResolveStage:
             identity = (mint("resolve", self.same_name if best.held else self.prompt, run.model)
                         if reviewed_by == "judge" else mint("resolve"))
         now = memory._now()
-        ops, alias_count = await merge_ops(memory, scope, source, target, identity, now)
+        ops, alias_count = await merge_ops(memory, scope, source, target, identity, now,
+                                           workspace_merge=memory.config.agents.enabled)
         if review is not None:
             # A human decision keeps the exact evidence and confidence of the pending pair.
             props = {**review, "status": "confirmed", "mergedAt": now, "reviewedAt": now}
@@ -698,35 +698,39 @@ class ResolveStage:
 
 
 async def merge_ops(memory: Memory, scope: Scope, source: Mapping[str, Any], target: Mapping[str, Any],
-                    identity: Mapping[str, Any], now: Any) -> tuple[list[tuple[str, dict[str, Any]]], int]:
+                    identity: Mapping[str, Any], now: Any, *,
+                    workspace_merge: bool) -> tuple[list[tuple[str, dict[str, Any]]], int]:
     """Copy relations and aliases, then retain provenance on the merged-away entity.
 
-    Used by resolution and by assignment when the destination key is already held.
+    Assignment also uses the shared scope for agent-local key collisions.
+    Only workspace merges copy private support and edges to merged endpoints.
     The caller commits these operations atomically with the enclosing decision.
     """
     params = scope.params()
     relation_types = [*memory.config.long_term.allowed_relations, NAMS_FALLBACK_RELATION]
     rows = await memory._read(Q.ENTITY_RELATIONSHIPS, {**params, "entityId": source["id"], "relationTypes": relation_types})
-    typed, fallback, sources = [], [], []
+    copies, sources = [], []
     for row in rows:
         if row["otherId"] == target["id"]:
             continue
         ends = (target["id"], row["otherId"]) if row["outgoing"] else (row["otherId"], target["id"])
-        props = {k: v for k, v in row["properties"].items() if k not in _RESERVED}
+        props = copied_properties(row["properties"])
         copy = {"sourceId": ends[0], "targetId": ends[1], "type": row["type"], "predicate": row["predicate"],
                 "id": relationship_id(ends[0], row["type"], row["predicate"], ends[1]),
                 "method": "merge", "props": props}
-        (fallback if row["type"] == NAMS_FALLBACK_RELATION else typed).append(copy)
+        copies.append(copy)
         messages = row["properties"].get("sourceMessages")
         if messages:
+            if workspace_merge:
+                copy["sourceMessages"] = list(messages)
             sources.append({**copy, "sourceMessages": list(messages)})
-    ops: list[tuple[str, dict[str, Any]]] = [
-        (statement, {**params, "now": now, "relationships": copies})
-        for statement, copies in ((Q.RELATIONSHIPS_WRITE, typed), (Q.RELATED_TO_WRITE, fallback)) if copies
-    ]
+    merge_target = target["id"] if workspace_merge else None
+    ops = relationship_batch(scope, now, copies, merge_target=merge_target)
     if sources:
         ops.append((Q.MERGED_RELATION_SOURCES_WRITE, {**params, "relationships": sources}))
     merge = {**params, **identity, "sourceId": source["id"], "targetId": target["id"], "canonicalName": None, "now": now}
+    if workspace_merge:
+        ops.extend(await support_ops(memory, copies, now, merged=merge))
     ops += [(Q.ENTITY_MERGE, merge), (Q.ENTITY_MERGE_REPOINT, merge)]
     target_norm = _norm_name(target)
     norms = _norms([source["name"], *(source["aliases"] or ())], exclude=target_norm)
@@ -768,33 +772,32 @@ async def unmerge(memory: Memory, scope: Scope, source_id: str, *, review: dict[
         if not found or found[0]["mergedInto"]:
             raise ValueError(f"entity {source_id} was merged into {source['mergedInto']}, which is not a live entity")
         target = found[0]
-        others = [t for t in await memory._read(Q.RESOLVE_TOMBSTONES, {**params, "entityId": target["id"]})
-                  if t["id"] != source_id]
-        kept_names = {n for t in others for n in [t["name"], *(t["aliases"] or ())] if isinstance(n, str)}
-        removed = [n for n in dict.fromkeys([source["name"], *(source["aliases"] or ())])
-                   if isinstance(n, str) and n != target["name"] and n not in kept_names]
-        aliases = [a for a in target["aliases"] or () if a not in removed]
-        norms = sorted({normalise_name(n) for n in removed} - {""})
-        relation_types = [*memory.config.long_term.allowed_relations, NAMS_FALLBACK_RELATION]
-
-        async def own(entity_id: str) -> set[tuple[str, str | None, str, bool]]:
-            rels = await memory._read(Q.ENTITY_RELATIONSHIPS, {**params, "entityId": entity_id, "relationTypes": relation_types})
-            return {(r["type"], r["predicate"], r["otherId"], r["outgoing"]) for r in rels if r["otherId"] != target["id"]}
-
-        others_rels: set[tuple[str, str | None, str, bool]] = set()
-        for t in others:
-            others_rels |= await own(t["id"])
-        copies = []
-        for kind, predicate, other, outgoing in sorted(await own(source_id) - others_rels, key=repr):
-            ends = (target["id"], other) if outgoing else (other, target["id"])
-            copies.append({"sourceId": ends[0], "targetId": ends[1], "type": kind, "predicate": predicate})
         now = memory._now()
-        ops: list[tuple[str, dict[str, Any]]] = [(Q.UNMERGE_TARGET_ALIASES, {**(identity or mint("review", scope=scope)), **params, "targetId": target["id"],
-                                                                             "aliases": aliases, "now": now})]
-        if norms:
-            ops.append((Q.DELETE_UNMERGED_ALIASES, {**params, "targetId": target["id"], "norms": norms}))
-        if copies:
-            ops.append((Q.DELETE_MERGED_RELATIONS, {**params, "relationships": copies}))
+        identity = identity or mint("review", scope=scope)
+        if memory.config.agents.enabled:
+            from neo4j_agent_memory.forgetting import deletion_context
+            from neo4j_agent_memory.write.remove_contributions import read_entities, separate_member
+
+            context = await deletion_context(memory, scope, "error", (review or {}).get("reviewedBy"))
+            context["by_kind"] = (review or {}).get("reviewedByKind")
+            entities = await read_entities(memory, {source_id, target["id"]})
+            ops = await separate_member(memory, entities, source_id, context, review=identity)
+        else:
+            others = [t for t in await memory._read(Q.RESOLVE_TOMBSTONES, {**params, "entityId": target["id"]})
+                      if t["id"] != source_id]
+            kept_names = {n for t in others for n in [t["name"], *(t["aliases"] or ())] if isinstance(n, str)}
+            removed = [n for n in dict.fromkeys([source["name"], *(source["aliases"] or ())])
+                       if isinstance(n, str) and n != target["name"] and n not in kept_names]
+            aliases = [a for a in target["aliases"] or () if a not in removed]
+            norms = sorted({normalise_name(n) for n in removed} - {""})
+            ops = [(Q.UNMERGE_TARGET_ALIASES, {**identity, **params, "targetId": target["id"],
+                                               "aliases": aliases, "now": now})]
+            if norms:
+                ops.append((Q.DELETE_UNMERGED_ALIASES, {**params, "targetId": target["id"], "norms": norms}))
+            copies, others_rels = await merge_copies(memory, scope, source_id, target["id"], [t["id"] for t in others])
+            unshared = [copy for key, (copy, _) in copies.items() if key not in others_rels]
+            if unshared:
+                ops.append((Q.DELETE_MERGED_RELATIONS, {**params, "relationships": unshared}))
         ops.append((Q.ENTITY_UNMERGE, {**params, "sourceId": source_id, "targetId": target["id"], "now": now}))
         rejected = {"status": "rejected", "reviewedAt": now, **(review or {"reviewedBy": "undo"})}
         same_as = {**params, "fromId": source_id, "toId": target["id"], "sameAs": rejected, "now": now}

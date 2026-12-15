@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 640" width="960" height="640" role="img" aria-labelledby="cs-title cs-desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 678" width="960" height="678" role="img" aria-labelledby="cs-title cs-desc">
   <title id="cs-title">The sections of a context and the token budget</title>
-  <desc id="cs-desc">The eleven sections a context can render, in their fixed order, with each section's default ceiling as a share of the token budget: 1 Guidance, taken first, with no share; 2 Instructions, 10 percent; 3 Traces, 30 percent; 4 Statements, 30 percent; 5 Timeline, 25 percent; 6 Contradictions, 10 percent; 7 Entities, 15 percent; 8 Paths, 10 percent; 9 Communities, 15 percent; 10 Outline, 20 percent; 11 Excerpts, whatever remains. Only the Excerpts are on by default. With a budget, the sections fill in this order, each up to its share of the whole budget and only while the budget has room, and the Excerpts fill last; the shares are ceilings, checked one at a time, and may add up to more than the budget. With no budget, the default, a context holds up to 20 whole excerpts.</desc>
+  <desc id="cs-desc">Guidance appears first and costs only what the selected lines need. Instructions can use up to 10 percent of the token budget, Skills 20 percent, Traces 30 percent, Statements 30 percent, Timeline 25 percent, Contradictions 10 percent, Entities 15 percent, Paths 10 percent, Communities 15 percent and Outline 20 percent. Excerpts use the remaining space. Enabling agents also enables Skills by default.</desc>
   <style>
     .bg { fill: #ffffff; stroke: #d0d7de; }
     text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-size: 13px; fill: #1f2328; }
@@ -38,7 +38,7 @@
     </marker>
   </defs>
 
-  <rect class="bg" x="0.5" y="0.5" width="959" height="639" rx="8"/>
+  <rect class="bg" x="0.5" y="0.5" width="959" height="677" rx="8"/>
   <text class="title" x="20" y="30">A context's sections, in the order they are rendered, and their share of the budget</text>
 
   <text class="col" x="60" y="64">Section</text>
@@ -47,14 +47,14 @@
   <text class="col" x="880" y="64">Default</text>
 
   <!-- Render order arrow -->
-  <line class="line" x1="24" y1="84" x2="24" y2="494" marker-end="url(#cs-a)"/>
+  <line class="line" x1="24" y1="84" x2="24" y2="532" marker-end="url(#cs-a)"/>
 
   <!-- 1 Guidance -->
   <rect class="row" x="36" y="74" width="914" height="34" rx="4"/>
   <text class="num" x="54" text-anchor="end" y="96">1</text>
   <text class="h" x="60" y="96">Guidance</text>
-  <text class="muted" x="190" y="96">a fixed note on how the lines are arranged</text>
-  <text class="muted" x="560" y="96">taken first; dropped if nothing else is in the context</text>
+  <text class="muted" x="190" y="96">a note explaining the lines and marks shown</text>
+  <text class="muted" x="560" y="96">charged with the lines it describes</text>
   <text class="off" x="880" y="96">off</text>
 
   <!-- 2 Instructions 0.10 -->
@@ -67,9 +67,20 @@
   <text x="808" y="134">10%</text>
   <text class="off" x="880" y="134">off</text>
 
-  <!-- 3 Traces 0.30 -->
+  <!-- 3 Skills 0.20 -->
   <rect class="row" x="36" y="150" width="914" height="34" rx="4"/>
   <text class="num" x="54" text-anchor="end" y="172">3</text>
+  <text class="h" x="60" y="172">Skills</text>
+  <text class="muted" x="190" y="172">published skills, rules and past decisions</text>
+  <rect class="track" x="560" y="160" width="240" height="14"/>
+  <rect class="bar" x="560" y="160" width="48" height="14"/>
+  <text x="808" y="172">20%</text>
+  <text class="off" x="866" y="172">with agents</text>
+
+  <g transform="translate(0,38)">
+  <!-- 4 Traces 0.30 -->
+  <rect class="row" x="36" y="150" width="914" height="34" rx="4"/>
+  <text class="num" x="54" text-anchor="end" y="172">4</text>
   <text class="h" x="60" y="172">Traces</text>
   <text class="muted" x="190" y="172">past runs of tasks like the query</text>
   <rect class="track" x="560" y="160" width="240" height="14"/>
@@ -77,9 +88,9 @@
   <text x="808" y="172">30%</text>
   <text class="off" x="880" y="172">off</text>
 
-  <!-- 4 Statements 0.30 -->
+  <!-- 5 Statements 0.30 -->
   <rect class="row" x="36" y="188" width="914" height="34" rx="4"/>
-  <text class="num" x="54" text-anchor="end" y="210">4</text>
+  <text class="num" x="54" text-anchor="end" y="210">5</text>
   <text class="h" x="60" y="210">Statements</text>
   <text class="muted" x="190" y="210">facts, preferences and decisions that match</text>
   <rect class="track" x="560" y="198" width="240" height="14"/>
@@ -87,9 +98,9 @@
   <text x="808" y="210">30%</text>
   <text class="off" x="880" y="210">off</text>
 
-  <!-- 5 Timeline 0.25 -->
+  <!-- 6 Timeline 0.25 -->
   <rect class="row" x="36" y="226" width="914" height="34" rx="4"/>
-  <text class="num" x="54" text-anchor="end" y="248">5</text>
+  <text class="num" x="54" text-anchor="end" y="248">6</text>
   <text class="h" x="60" y="248">Timeline</text>
   <text class="muted" x="190" y="248">the user's own turns that match, by conversation</text>
   <rect class="track" x="560" y="236" width="240" height="14"/>
@@ -97,9 +108,9 @@
   <text x="808" y="248">25%</text>
   <text class="off" x="880" y="248">off</text>
 
-  <!-- 6 Contradictions 0.10 -->
+  <!-- 7 Contradictions 0.10 -->
   <rect class="row" x="36" y="264" width="914" height="34" rx="4"/>
-  <text class="num" x="54" text-anchor="end" y="286">6</text>
+  <text class="num" x="54" text-anchor="end" y="286">7</text>
   <text class="h" x="60" y="286">Contradictions</text>
   <text class="muted" x="190" y="286">both sides of recorded disagreements</text>
   <rect class="track" x="560" y="274" width="240" height="14"/>
@@ -107,9 +118,9 @@
   <text x="808" y="286">10%</text>
   <text class="off" x="880" y="286">off</text>
 
-  <!-- 7 Entities 0.15 -->
+  <!-- 8 Entities 0.15 -->
   <rect class="row" x="36" y="302" width="914" height="34" rx="4"/>
-  <text class="num" x="54" text-anchor="end" y="324">7</text>
+  <text class="num" x="54" text-anchor="end" y="324">8</text>
   <text class="h" x="60" y="324">Entities</text>
   <text class="muted" x="190" y="324">entities named or mentioned, with their links</text>
   <rect class="track" x="560" y="312" width="240" height="14"/>
@@ -117,9 +128,9 @@
   <text x="808" y="324">15%</text>
   <text class="off" x="880" y="324">off</text>
 
-  <!-- 8 Paths 0.10 -->
+  <!-- 9 Paths 0.10 -->
   <rect class="row" x="36" y="340" width="914" height="34" rx="4"/>
-  <text class="num" x="54" text-anchor="end" y="362">8</text>
+  <text class="num" x="54" text-anchor="end" y="362">9</text>
   <text class="h" x="60" y="362">Paths</text>
   <text class="muted" x="190" y="362">chains of relationships between named entities</text>
   <rect class="track" x="560" y="350" width="240" height="14"/>
@@ -127,9 +138,9 @@
   <text x="808" y="362">10%</text>
   <text class="off" x="880" y="362">off</text>
 
-  <!-- 9 Communities 0.15 -->
+  <!-- 10 Communities 0.15 -->
   <rect class="row" x="36" y="378" width="914" height="34" rx="4"/>
-  <text class="num" x="54" text-anchor="end" y="400">9</text>
+  <text class="num" x="54" text-anchor="end" y="400">10</text>
   <text class="h" x="60" y="400">Communities</text>
   <text class="muted" x="190" y="400">summaries of groups of related entities</text>
   <rect class="track" x="560" y="388" width="240" height="14"/>
@@ -137,9 +148,9 @@
   <text x="808" y="400">15%</text>
   <text class="off" x="880" y="400">off</text>
 
-  <!-- 10 Outline 0.20 -->
+  <!-- 11 Outline 0.20 -->
   <rect class="row" x="36" y="416" width="914" height="34" rx="4"/>
-  <text class="num" x="54" text-anchor="end" y="438">10</text>
+  <text class="num" x="54" text-anchor="end" y="438">11</text>
   <text class="h" x="60" y="438">Outline</text>
   <text class="muted" x="190" y="438">summaries of conversations and periods</text>
   <rect class="track" x="560" y="426" width="240" height="14"/>
@@ -147,9 +158,9 @@
   <text x="808" y="438">20%</text>
   <text class="off" x="880" y="438">off</text>
 
-  <!-- 11 Excerpts: the rest -->
+  <!-- 12 Excerpts: the rest -->
   <rect class="on-row" x="36" y="454" width="914" height="34" rx="4"/>
-  <text class="num" x="54" text-anchor="end" y="476">11</text>
+  <text class="num" x="54" text-anchor="end" y="476">12</text>
   <text class="h" x="60" y="476">Excerpts</text>
   <text class="muted" x="190" y="476">the messages search finds, oldest first</text>
   <rect class="rest" x="560" y="464" width="240" height="14"/>
@@ -158,8 +169,9 @@
 
   <!-- How the budget is spent -->
   <text class="h" x="36" y="524">How a budget is spent</text>
-  <text x="36" y="546">Guidance first; then each section that is on, in this order, line by line, while a line fits both what is left</text>
-  <text x="36" y="564">and the section's own share; the Excerpts last, with whatever remains. A share is a ceiling, not a reservation:</text>
-  <text x="36" y="582">shares are checked one at a time and may add up to more than the budget (context.excerpts_share keeps some back).</text>
+  <text x="36" y="546">Each line must fit its section’s share. Together, the selected lines and their guidance must fit the whole budget.</text>
+  <text x="36" y="564">Excerpts come last and use whatever remains. The other sections have separate ceilings.</text>
+  <text x="36" y="582">Shares are checked one at a time and may add up to more than the budget (context.excerpts_share keeps some back).</text>
   <text class="muted" x="36" y="610">With no budget, the default, a context holds up to 20 whole excerpts (context.max_items). Sizes are estimated at four characters a token.</text>
+  </g>
 </svg>

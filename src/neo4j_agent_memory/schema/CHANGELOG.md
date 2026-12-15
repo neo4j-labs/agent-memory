@@ -47,7 +47,7 @@ Added 2026-11-27 without a version change (ADR 0094; ADR 0059), for entity commu
 
 Added 2026-11-27 without a version change (ADR 0099; ADR 0059), for procedural memory, decision traces and skill grounding, written only while `learn.enabled` is on:
 
-- A `Rule` label on `Statement` nodes (`v1.RULE_LABEL`): a verbatim policy rule, user-level (no `conversationId`), with `text`, `category`, `saidAt`, `createdAt`, `updatedAt`, `embedding`. Found by the existing statement indexes. Kept out of `v1.CORE_LABELS`, so the snapshot's queries do not change; `snapshot_graph` refuses a store that holds rules.
+- A `Rule` label on `Statement` nodes (`v1.RULE_LABEL`): a verbatim policy rule, user-level (no `conversationId`), with `text`, `category`, `saidAt`, `createdAt`, `updatedAt`, `embedding`. Found by the existing statement indexes.
 - On `Skill` (NAMS's label; the core writes NAMS's own properties too): `userId`, `origin: 'learn'`, `leaderTraceId`, `intent`, `topics`, `toolChain`, `retiredAt`, `retiredReason` (`v1.LEARN_SKILL_PROPERTIES`). In version 1 the library left `namespace` unset and refused `Scope.namespace`.
 - On `SkillVersion`: `settingsDigest`, `prompt`, `model`, `memberCount`, `laterSuccesses`, `laterFailures`, `checkedAt` (`v1.LEARN_SKILL_VERSION_PROPERTIES`); and NAMS's `groundingScore` and `provenanceJson` (node ids, not NAMS's claim map) with `learn.grounding`.
 - On `Statement:Decision`: `outcome`, `traceId`, `origin: 'learn'`, `precedentCheckedAt` (`v1.LEARN_DECISION_PROPERTIES`).
@@ -83,6 +83,17 @@ store a digest of each operation. Graph recovery retains this metadata and
 excludes temporary worker leases.
 The final schema record and graph snapshot header omit `schemaDraft`.
 Rebuild development stores. Restoring a development draft is refused.
+
+2026-12-14 (ADR 0448). Graph snapshots now include `Rule` in
+`queries.SNAPSHOT_LABELS` with `Statement` as the primary label.
+Earlier graph snapshots restore unchanged because the exporter refused
+stores with rules. No DDL, schema version change, migration or NAMS
+change is required. See [snapshot tests](../../../tests/test_snapshot.py).
+
+2026-12-14 (ADR 0464). On existing stores, `setup()` checks for
+asterisks in stored user, agent and team ids. Move or erase affected
+records before retrying setup. No DDL, version change or automatic
+migration. Wildcard grants retain their meaning.
 
 **Reaching version 2.** Call `setup()` on an empty store. Stop writers and
 take a native backup before calling `migrate()` on an existing store.
@@ -354,6 +365,47 @@ Rebuild earlier draft stores. Migration from version 1 checks proposal ids
 and creates the constraint and its backing index. NAMS writers that support
 curation must maintain proposal ids and preserve the review and merge links.
 
+On 2026-12-14, erasing a curated fact clears `mergedInto` on surviving
+members. A retained publication's `Proposal.previousBinding` now follows
+its surviving evidence if the previous user was forgotten. Each discarded
+earlier revision of a retained statement in an agent, team or workspace
+space gets a revision tombstone. These are existing fields and records.
+No backfill, DDL, workspace migration or NAMS change is required.
+See [ADR 0449](../../../docs/adr/ADR/0449.md).
+
+### Publication history and private sources (2026-12-15, schema version 2)
+
+`Proposal.previousConversation` and `previousMessageIndex` hold source fields
+removed from a shared memory. A private `SUPPORTED_BY` link to its conversation
+lets erasure find a published statement even after release. Links to statements
+continue to track `supportIds`. Demotion restores the source fields and removes
+the conversation link.
+
+A proposal keeps its original decision. Demotion adds `demotedAt`, `demotedBy`,
+`demotedByKind` and `demotionReason`. Removal adds `removedAt`, `removedBy`,
+`removedByKind` and `removalReason`. Erasure adds `erasedAt`, `erasedBy` and
+`erasedByKind`. Removal and erasure clear private content and earlier reasons.
+Promotion and demotion stamp the new revision with `curation`.
+
+No new label, relationship type, index, constraint or migration is required.
+NAMS writers supporting curation must preserve the optional audit fields and
+maintain the private source link. Existing publications may still expose source
+fields. Earlier demotions, removals and erasures can have overwritten the
+approver. There is no backfill. See [ADR 0456](../../../docs/adr/ADR/0456.md)
+and [the move tests](../../../tests/test_curation_moves.py).
+
+### Published wording (2026-12-15, schema version 2)
+
+An approved fact proposal records the member id in `textFrom` or the editor
+in `textEditedBy`. A reviewer edit uses the existing `stage` property with
+value `review`. Member links let erasure find a publication that took its
+wording from another member. Removal and erasure clear `textFrom`.
+
+Both proposal properties are optional. No DDL, backfill or migration is
+required. NAMS writers supporting curation must preserve the source fields
+and links for erasure. See [ADR 0459](../../../docs/adr/ADR/0459.md)
+and the [erasure tests](../../../tests/test_curation_agent_erasure.py).
+
 ### Additive sync and processing fields (2026-12-13)
 
 Local journal entries retain `stepId` and `traceId` for dependency checks and
@@ -380,3 +432,127 @@ for a store using the batch protocol. Pending erase jobs carry `erasePage`
 to guard the selected page and write its progress with deletion evidence.
 Observations and conversation reflections carry an internal
 `summaryInputVersion` to detect changed text under an existing source ID.
+
+The version 2 inventory `v2.LIBRARY_LABELS` identifies the labels the library
+writes for workspace counts and wipes. Snapshots retain their primary label
+order, handle `PipelineMeta` separately and exclude the transaction guard
+label. No labels, properties, indexes or constraints change. No migration or
+NAMS change is required. See [ADR 0450](../../../docs/adr/ADR/0450.md) and
+[the shared database tests](../../../tests/test_workspace.py).
+
+Local Relate caches use optional `PipelineMeta.applying` on `slice:<agent>`
+for the identity, digest, pins and time of an unfinished refresh. Temporary
+`refresh-link:` metadata records use this field for local links awaiting
+reconnection. See [ADR 0453](../../../docs/adr/ADR/0453.md) and the
+[interruption tests](../../../tests/test_slice_refresh.py). No labels, DDL,
+workspace migration or NAMS changes are required.
+
+### Bounded erasure lookups (2026-12-15, schema version 2)
+
+`Proposal` links to every existing statement in `supportIds` with
+`SUPPORTED_BY`. The single `PROPOSES` edge still identifies the representative.
+Writers update these links and the list atomically. Reverse list membership
+requires a label scan on Neo4j and Relate. An exact statement seek and reverse
+traversal also finds nonrepresentative supporters.
+
+The erasure queries use single-property range indexes on the following fields.
+
+- `agentId` on EntityContribution, RunSet, Marker, DistillationRun, Conversation,
+  Message, ReasoningTrace, AgentStep and ToolCall.
+- `space` on Observation, Skill and MemoryRevision.
+- `conversationId`, `boundUserId` and `userId` on MemoryRevision.
+- `boundUserId` on Statement and `previousBinding` on Proposal.
+
+The EXPLAIN tests cover these lookups on both engines. The existing composite
+Conversation index excludes assignments without a start time. The composite
+MemoryRevision key serves history deletion with a non-null revision predicate.
+
+**Upgrade and cost to NAMS.** Stop writers, take a native backup and call
+`migrate(store, config)` on an existing version 2 store. The upgrade pages
+through proposal ids, merging links to live supporters and skipping missing
+endpoints. It installs the indexes after the links so a retry repeats the
+backfill safely. Repeat with the same options after an interruption and run
+`setup()` before resuming writes. A current store needs no further migration.
+Fresh stores and upgrades from version 1 include the indexes. Graph restoration
+also builds missing links. Allow time and storage for the builds and one edge
+per live statement membership. Writers that edit proposals must maintain both
+representations.
+
+### Pending skill jobs (ADR 0454, proposed)
+
+New version 2 stores and upgrades from version 1 include `idx_distillationrun_stage`, a range index on `DistillationRun(stage)`. Both engines can find jobs at `selecting` with one indexed read. The existing `status` index covers a different property. Earlier version 2 stores remain usable without this index. An operator can add it to improve discovery without rewriting any job. No migration, NAMS change or new property is required.
+
+### Served users of workspace contributions (ADR 0457, proposed)
+
+Version 2 adds optional `EntityContribution.forUserId` and the range index
+`idx_entitycontribution_foruserid` to the erasure indexes. Without it the
+Neo4j plan scans the contribution label. The existing erasure upgrade installs
+it. No missing user id is inferred or backfilled. Older records stay unless
+existing evidence ties them to the erasure. Use `forget_memory` with the
+entity identifier and contribution revision for a known legacy description.
+
+Writers key entity contributions by entity, agent and served user. Explicit
+writes use `runIds` for their source conversation when present. The
+`relationship` variant records an edge id in `entityId` and separates
+contributors by conversation. Its `SUPPORTED_BY` link to the source entity
+holds the write order for each caller property. Its `TARGETS` link to the
+destination holds the values. A merge keys each copy by destination edge id
+and original contribution id so undo can distinguish it from an independent
+assignment by the same writer. The optional `copiedSource` and `copiedTarget`
+hold the original contribution id across successive merges at each endpoint.
+When both ends merge, copies retain both markers so either merge can be undone first.
+On the survivor's relationship, `mergedMessages` lists only the source message
+ids added by a resolver merge. Undo preserves earlier observations of the same
+message. The library reserves this field and omits it from slices.
+Earlier copies cannot be distinguished from independent assignments by writer
+alone. No user id, copy identity or message provenance is backfilled.
+These private records and links cost additional storage. NAMS writers must
+retain this support when editing or copying an edge. Readers and slice
+exporters omit the attribution. See
+[ADR 0457](../../../docs/adr/ADR/0457.md).
+
+### Explicit team statements (ADR 0460, proposed)
+
+Version 2 adds optional `Statement.forUserId` for the end user served by an
+explicit team fact, preference or decision. The erasure upgrade adds the
+range index `idx_statement_foruserid`. Without it Relate scans statements.
+Writers must preserve the field across promotion and demotion. Readers and
+slice exporters omit it. Whole-user erasure removes the statement in its
+current space, even without a source conversation. An emptied statement head
+uses the existing indexed `MemoryRevision.userId` for the private erasure
+route to retained history. Lookup and revival recover the private field
+before projecting the statement.
+
+Migration leaves older statements unattributed. They remain unless other
+evidence ties them to the erasure. Use `forget_memory` with the public
+identifier for individual removal. See
+[ADR 0460](../../../docs/adr/ADR/0460.md).
+
+### Daily review admissions (ADR 0466, proposed)
+
+When curation admits a new unscored review, each supporting agent's
+`PipelineMeta` record with id `curation-review:<UTC date>:<agent>` and empty
+`workspaceId` increments `used` in the proposal transaction. The date uses
+`YYYY-MM-DD`. This reuses the version 2 quota fields and compound key.
+No new label, property, index, constraint or migration is required.
+See [ADR 0466](../../../docs/adr/ADR/0466.md).
+
+### In-place reset (ADR 0467, proposed)
+
+`Memory.reset()` temporarily changes the version record's `PipelineMeta.id`
+from `schema` to `schema:reset` and removes its embedding settings. This marks
+a deliberate rebuild even when unrelated data and erasure evidence remain.
+Reset drops the library's declared indexes and constraints, including keys
+for additional relationship types. The next `setup()` restores the schema
+record with the new embedding settings and keeps the origin and key format.
+No new labels, properties, schema version, migration or NAMS changes are required.
+See [ADR 0467](../../../docs/adr/ADR/0467.md).
+
+### Erased history (2026-12-14, ADR 0468, proposed)
+
+Deleting a message or conversation records each revision cut from a retained
+statement. Clearing a community's name or summary replaces its `rev`, sets
+`revAt` and lists the old revision in `parentRevs`. That old revision and
+any discarded history each leave a revision tombstone in the same transaction.
+Version 2 already has these fields. No DDL, migration or NAMS change is required.
+Earlier deletions cannot be backfilled. See [ADR 0468](../../../docs/adr/ADR/0468.md).

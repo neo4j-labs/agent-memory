@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from neo4j_agent_memory import ConfigError, Grant, Memory, Principal, Scope, ScopeError, SessionContext
+from neo4j_agent_memory import ConfigError, Grant, Memory, Principal, Scope, ScopeError, SessionContext, VisibilityError
 from neo4j_agent_memory.session import MemorySession
 from neo4j_agent_memory.spaces import grants_user
 
@@ -129,6 +129,53 @@ async def test_every_scoped_call_has_a_session_form_and_nothing_can_override_the
         await session.search("train", Scope("other"))
 
 
+async def test_session_merge_stays_in_its_user_partition(store, config):
+    memory = Memory(store, config=config)
+    await memory.setup()
+    ctx = _context(memory)
+    alice = memory.session(ctx).long_term
+    source = await alice.add_entity("Bristol", "City")
+    target = await alice.add_entity("Bristol UK", "City")
+    bob = memory.session(_context(memory, user="bob")).long_term
+    other = await bob.add_entity("Bristol", "City")
+    reader = memory.session(replace(ctx, grants=(Grant("user:alice", "read"),)))
+    with pytest.raises(VisibilityError, match="write.*user"):
+        await reader.long_term.merge_duplicate_entities(source.id, target.id)
+    await alice.merge_duplicate_entities(source.id, target.id)
+    assert (await alice.get_entity(source.id)).merged_into == target.id
+    assert (await bob.get_entity(other.id)).merged_into is None
+
+
+async def test_session_learns_only_for_its_user_across_conversations(store):
+    from support.recording import dump
+    from test_learn import BOOKING, make, record, skills
+
+    memory = await make(store)
+    for user, cid in (("alice", "older"), ("alice", "weekend"), ("bob", "private")):
+        await record(memory, user, cid, "Change booking", BOOKING)
+    ctx = _context(memory)
+    before = await dump(store)
+    for grants in ((), (Grant("user:alice", "read"),), (Grant("user:bob", "write"),)):
+        with pytest.raises(VisibilityError, match="write"):
+            await memory.session(replace(ctx, grants=grants)).learn()
+    assert await dump(store) == before
+    assert not memory.llm.calls
+    result = await memory.session(replace(ctx, grants=(Grant("user:alice", "write"),))).learn()
+    assert result.stage("learn").model_calls == 1
+    assert [r["userId"] for r in await skills(memory)] == ["alice"]
+    assert await store.read("MATCH (:SkillVersion)-[:DISTILLED_FROM]->(t:ReasoningTrace) "
+                            "RETURN t.conversationId AS cid ORDER BY cid", {}) == [{"cid": "older"}, {"cid": "weekend"}]
+    assert (await memory.learn(Scope("alice"))).stage("learn").written == {"unchanged": 1}
+
+
+async def test_session_learn_directs_agent_callers_to_jobs(store, config):
+    memory = Memory(store, config=config.with_values({"agents.enabled": True}))
+    await memory.setup()
+    for grants in ((), grants_user("alice")):
+        with pytest.raises(ConfigError, match="skills.distill"):
+            await memory.session(replace(_context(memory), grants=grants)).learn()
+
+
 async def test_delegation_and_conversation_ownership(store, config):
     memory = Memory(store, config=config)
     await memory.setup()
@@ -143,8 +190,7 @@ async def test_delegation_and_conversation_ownership(store, config):
     assert await session.recall_procedures("train") == await memory.recall_procedures("train", CHAT)
     assert await session.recall_traces("train") == await memory.recall_traces("train", CHAT)
     assert await session.flush() == await memory.flush(CHAT)
-    with pytest.raises(ValueError, match="conversation_id"):
-        await session.learn()
+    assert await session.learn() == await memory.learn(Scope("alice"))
     trace = await session.reasoning.start_trace("buy a ticket")
     step = await session.reasoning.add_step(trace.id, action="request")
     await session.reasoning.record_tool_call(step.id, "prices", {"route": "Bristol"})
@@ -180,3 +226,13 @@ async def test_sessions_do_not_share_state_or_forget_the_whole_user(store, confi
     await sessions[0].forget()
     assert await sessions[0].short_term.get_conversation() is None
     assert (await sessions[1].short_term.get_conversation()).id == "tomorrow"
+
+
+def test_literal_session_ids():
+    for identity in ({"user_id": "*"}, {"agent_id": "a*"}, {"team_id": "*t"}):
+        with pytest.raises(ValueError, match=r"^an id cannot contain '\*'$"):
+            replace(CONTEXT, grants=(Grant("user:*", "write"),), **identity)
+    with pytest.raises(ValueError, match=r"^an id cannot contain '\*'$"):
+        Principal("a*b", "agent")
+    ctx = replace(CONTEXT, session_id="*", user_id="user:V", agent_id="a:b", team_id="旅 行")
+    assert (ctx.session_id, ctx.user_id, ctx.agent_id, ctx.team_id) == ("*", "user:V", "a:b", "旅 行")

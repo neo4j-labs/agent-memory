@@ -12,6 +12,11 @@ Each grant gives one principal one permission in an exact space or all spaces of
 For example, `agent:*` includes the Unassigned bucket and deleted agents.
 The library stores no grant list.
 
+Use the xref:reference/scope.adoc#grant-sets[named grant sets] to build grants from ids.
+Never pass a session a grant you built by formatting an id your application did not issue into a space key.
+For example, inserting `*` after `user:` produces `user:*`, which covers every user.
+The named sets reject that id.
+
 * `read` permits retrieval.
 On a user space, the application can limit it to `runs` (conversations, messages, traces, steps, tool calls and verdicts) or `numbers` (run numbers without text).
 Neither restriction permits reading personal statements.
@@ -45,7 +50,7 @@ For an exact lookup, an unreadable identifier and a missing identifier both rais
 |Store a fact, preference or decision, or set its outcome
 |`write` on the destination space. A direct team write uses the team on the session, even if the session can read several teams. Linking a decision to personal sources requires a full read on the user's space. Linking workspace entities requires a read of `org:`.
 
-|Contribute an entity, relationship or merge
+|Contribute an entity or relationship
 |`write` on the user's or the agent's space. A direct administrator write needs `curation.direct_writes` and `write` on `org:`. With agents on, contributions go into shared workspace memory. This is an exception to the draft's rule that derived memory stays within its narrowest input.
 
 |Register, update, list or retire agents, assign runs or add timeline markers
@@ -84,6 +89,9 @@ For an exact lookup, an unreadable identifier and a missing identifier both rais
 |Export a run set
 |`read` including run text on every member's user space.
 
+|Merge duplicate entities
+|With agents on, `read` and `share` on `org:`, regardless of `curation.direct_writes`. With agents off, `write` on the selected user or shared partition.
+
 |Review entity pairs, undo a merge or release a statement
 |`read` and `share` on `org:`. A reviewer can release only a statement they can already read.
 
@@ -103,7 +111,7 @@ For an exact lookup, an unreadable identifier and a missing identifier both rais
 |`read` and `share` on the space it leaves.
 
 |Demote by source agent
-|`read` and `share` on `org:`.
+|`read` and `share` on `org:` and every affected team. Missing any grant prevents the entire withdrawal.
 
 |Remove a curated memory or remove entity contributions by agent
 |`read` and `forget` on the curated memory's space or on `org:` for contributions. Removal includes the merged members.

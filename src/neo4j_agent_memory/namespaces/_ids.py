@@ -21,7 +21,7 @@ from typing import Any, Awaitable, Callable, Mapping
 from neo4j_agent_memory import keys
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.errors import IdConflictError, ScopeError
-from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.scope import Scope, _literal_id
 
 Row = dict[str, Any]
 Read = Callable[[str, Mapping[str, Any]], Awaitable[list[Row]]]
@@ -52,6 +52,8 @@ def required_id(value: object, name: str) -> str:
         raise TypeError(f"{name} must be a string, got {type(value).__name__}")
     if not value.strip():
         raise ValueError(f"{name} must not be empty or blank")
+    if name == "agent_id":
+        _literal_id(value)
     return id_text(value, name)
 
 

@@ -13,11 +13,11 @@ import test_off_means_unchanged as default_calls
 import test_off_means_unchanged_reasoning as reasoning_calls
 
 
-def reader(memory, team=None):
+def reader(memory, team=None, *, user="u"):
     # Agent b served v, so its own corroborating fact is invisible to user u.
     return memory.session(SessionContext(
-        "visit", "u", "b", memory.origin, Principal("b", "agent"),
-        grants_user_agent("u", "b", team=team), team_id=team,
+        "visit", user, "b", memory.origin, Principal("b", "agent"),
+        grants_user_agent(user, "b", team=team), team_id=team,
     ))
 
 
@@ -59,6 +59,9 @@ async def test_two_agents_and_users_reach_review_by_default_and_promote_at_point
         assert fact.text == "Harbor Museum opens at nine."
         [result] = await memory.lookup(W, fact.identifier)
         assert result.space == "org:"
+        assert result.provenance.stage == "curation"
+        assert result.provenance.principal is result.provenance.principal_id is None
+        assert result.provenance.prompt is result.provenance.model is None
 
 
 async def test_a_fact_and_its_negation_never_corroborate(store, config):
@@ -103,8 +106,15 @@ def restored(graph, original, promoted_rev):
 
 async def test_promote_then_demote_restores_the_store(store, config):
     memory, proposal, original = await pending_fact(store, config)
+    assert original["conversationId"] == "run-0" and original["messageIndex"] is not None
     before = await dump(store)
     identifier = original["identifier"]
+    # Demotion writes its own revision. Expect the new writer explicitly
+    # without excluding any additional fields from the dump comparison.
+    [expected] = [node["props"] for node in before["nodes"] if node["props"].get("identifier") == identifier]
+    expected.update(stage="curation")
+    expected.pop("prompt")
+    expected.pop("model")
     await promote(memory, proposal)
     [published] = await memory.lookup(W, identifier)
     assert published.parent_revs == (original["rev"],)
@@ -209,6 +219,51 @@ async def test_another_agents_session_reads_a_fact_only_while_promoted(store, co
     await visibility(other, original, "org:")
     await memory.curation.demote(W, [original["id"]], reason="Changed hours")
     await visibility(other, original, None)
+
+
+@pytest.mark.parametrize("automatic", [False, True], ids=["review", "automatic"])
+async def test_forgetting_the_published_source_restores_only_the_other_agents_fact(store, config, automatic):
+    config = config.with_values({"context.statements": True})
+    if automatic:
+        memory = await run_case(store, config.with_values({"curation.promote_at": .6}), BY_ID["agents-2-users-2"])
+    else:
+        memory, proposal, _ = await pending_fact(store, config)
+        await promote(memory, proposal)
+    [group] = await store.read(
+        "MATCH (m:Fact)-[:PROMOTED_FROM]->(s:Fact)<-[:PROPOSES]-(p:Proposal) "
+        "RETURN properties(s) AS owner, properties(m) AS member, p.id AS decision", {})
+    owner, member = group["owner"], group["member"]
+    other = reader(memory)
+    await visibility(other, owner, "org:")
+    assert owner["id"] in (await other.context("Harbor")).sources
+
+    await memory.forget(Scope("u"), reason="legal", by="operator")
+    await visibility(other, owner, None)
+    assert owner["id"] not in (await other.context("Harbor")).sources
+    for scope in (Scope(""), Scope("u", agent_id="a"), Scope("u", agent_id="b"), W):
+        assert owner["id"] not in {h.id for h in (await memory.search("Harbor", scope, kinds=["fact"])).hits}
+        assert owner["id"] not in (await memory.context("Harbor", scope)).sources
+        with pytest.raises(NotFoundError):
+            await memory.lookup(scope, owner["identifier"])
+    assert await store.read("MATCH (p:Proposal) RETURN p.status AS status", {}) == [{"status": "erased"}]
+    assert await store.read(
+        "MATCH (t:Tombstone {identifier:$id}) RETURN t.rev AS rev, t.reason AS reason, t.forgottenBy AS actor",
+        {"id": owner["identifier"]}) == [{"rev": None, "reason": "legal", "actor": "operator"}]
+    assert not await store.read("MATCH (w:Withdrawal) RETURN w", {})
+
+    await visibility(reader(memory, user="v"), member, "agent:b")
+    with pytest.raises(NotFoundError):
+        await other.lookup(member["identifier"])
+    with pytest.raises(NotFoundError):
+        await memory.curation.demote(W, [owner["id"]], reason="Too late")
+    assert await memory.curation.demote_by_agent(W, "a", owner["saidAt"]) == 0
+    await engine.run_stage(memory, "curation", W)
+    [fresh] = await memory.review.pending(W, kind="promotion")
+    assert fresh.item_id == member["id"] and fresh.id != group["decision"]
+    await promote(memory, fresh)
+    await visibility(other, member, "org:")
+    with pytest.raises(NotFoundError):
+        await memory.lookup(W, owner["identifier"])
 
 
 async def test_without_workspace_share_a_session_cannot_promote_or_demote(store, config):

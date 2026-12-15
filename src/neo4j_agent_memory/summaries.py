@@ -22,7 +22,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
 
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._quote import collapse
@@ -138,27 +138,26 @@ def _words(text: str) -> list[str]:
     return re.findall(r"[^\W_]+", text)
 
 
-def section(ranked: Sequence[_Summary], config: ContextConfig, budget: Any, share: Any) -> ContextSection:
+def section(ranked: Sequence[_Summary], config: ContextConfig, budget: Any, share: Any,
+            annotate: Callable[[ContextLine], ContextLine] = lambda line: line) -> ContextSection:
     """The Outline's lines: walked in rank order while they fit, covered ones skipped, then
     rendered by kind in `outline_kinds` order, oldest first within each."""
-    chosen: list[_Summary] = []
+    chosen: list[tuple[_Summary, ContextLine]] = []
     covered: set[str] = set()
     for s in ranked:
         if len(chosen) >= config.outline_max:
             break
         if s.id in covered:
             continue
-        line = s.render()
-        if not (budget.fits(line) and share.fits(line)):
+        line = annotate(ContextLine(s.render(), (s.id, *s.sources), kind=SUMMARY))
+        if not budget.admit(OUTLINE, line.text, share):
             break
-        budget.take(line)
-        share.take(line)
-        chosen.append(s)
+        chosen.append((s, line))
         if s.kind in ("conversation", "period"):
             covered |= set(s.sources)
     position = {kind: n for n, kind in enumerate(config.outline_kinds)}
-    chosen.sort(key=lambda s: (position[s.kind], s.start.timestamp() if s.start else 0.0, s.id))
-    return ContextSection(OUTLINE, tuple(ContextLine(s.render(), (s.id, *s.sources), kind=SUMMARY) for s in chosen))
+    chosen.sort(key=lambda pair: (position[pair[0].kind], pair[0].start.timestamp() if pair[0].start else 0.0, pair[0].id))
+    return ContextSection(OUTLINE, tuple(line for _, line in chosen))
 
 
 def leg_message_ids(ranked: Sequence[_Summary], limit: int) -> list[str]:

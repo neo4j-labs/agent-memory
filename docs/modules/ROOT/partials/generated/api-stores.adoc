@@ -147,6 +147,7 @@ Neo4jStore(
     *,
     owns_driver: bool = False,
     read_only: bool = False,
+    notifications_min_severity: str | None = 'OFF',
 )
 ----
 
@@ -176,6 +177,11 @@ Wraps a driver you created. Creating the store does not connect.
 |`+bool+`
 |`+False+`
 |`True`: refuse `write()` and `write_batch()` with `ReadOnlyError` before anything is sent, and open every session in read access mode (`read()` is a read transaction either way). A `Memory` over the store is read-only. Other sessions of the same driver, and other drivers with the same credentials, can still write.
+
+|`+notifications_min_severity+` (keyword only)
+|`+str \| None+`
+|`+'OFF'+`
+|Minimum severity of server query notifications on the store’s sessions. Use `"OFF"` to disable them, `"WARNING"` or `"INFORMATION"` to receive them, or `None` to inherit the driver’s setting.
 
 |===
 
@@ -807,7 +813,7 @@ A coroutine: call it with `await`.
 async def RelateStore.close() -> None
 ----
 
-Closes the store file, also after a batch has left it unusable. Closing twice does nothing. A `close()` that is cancelled still waits for the file to be closed.
+Closes the store file, also after a batch has left it unusable. Closing twice does nothing. A `close()` that is cancelled still waits for the file to be closed. At normal interpreter shutdown, an exit hook closes any remaining open stores on their owner threads.
 
 A coroutine: call it with `await`.
 
@@ -911,7 +917,7 @@ A coroutine: call it with `await`.
 |`read_only` is `True` and the store is empty.
 
 |xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
-|The store holds data but no schema record, nodes lack required key properties, a required schema object is missing, an index failed to come online within `index_timeout`, or `migrations` is inconsistent.
+|A stored user, agent or team id contains `*`, the store holds data but no schema record, nodes lack required key properties, a required schema object is missing, an index failed to come online within `index_timeout`, or `migrations` is inconsistent.
 
 |xref:reference/errors.adoc#api-storeerror[`StoreError`]
 |The store declares a `read_only` that is not a bool.
@@ -1175,7 +1181,7 @@ async def snapshot_graph(
 
 From `neo4j_agent_memory.snapshot`.
 
-Writes every node and relationship of any store, a Neo4j database included, to a JSON-lines file, through Cypher, readable and writable by its owner only (mode 600 on Linux and macOS). The file's header records the store's schema version and embedding settings. Do not write to the store meanwhile. A store holding a node with a label the snapshot format does not know, such as a policy rule, is refused.
+Writes every node and relationship of any store, a Neo4j database included, to a JSON-lines file, through Cypher, readable and writable by its owner only (mode 600 on Linux and macOS). The file's header records the store's schema version and embedding settings. Do not write to the store meanwhile. The snapshot includes learned policy rules. Export fails if a node has an unknown label.
 
 A coroutine: call it with `await`.
 

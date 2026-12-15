@@ -6,8 +6,10 @@ from typing import Any, Iterator
 
 from neo4j_agent_memory import _lookup, queries as Q
 from neo4j_agent_memory._levels import filters, variant
-from neo4j_agent_memory._scope_filter import PERSONAL_ENTITY, SUMMARY_VECTORS, distinct_spaces, vector_label
+from neo4j_agent_memory._scope_filter import PENDING_SKILL_JOBS, PERSONAL_ENTITY, SUMMARY_VECTORS, distinct_spaces, vector_label
+from neo4j_agent_memory.namespaces.curation import _item_query
 from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.write import curation
 from neo4j_agent_memory.spaces import readable
 from support.query_catalog import sample_params, statements
 from support.run_queries import run_targets
@@ -31,6 +33,15 @@ def space_reads() -> dict[str, str]:
 def space_targets() -> Iterator[tuple[str, str, str, dict[str, Any]]]:
     """Every distinct text. Wildcards use two sample keys and all scope values are parameters."""
     yield from run_targets()
+    for agent in (None, "a"):
+        yield "PENDING_SKILL_JOBS", "agent" if agent else "workspace", PENDING_SKILL_JOBS, {"agentId": agent}
+    yield "CLAIM_SKILL_JOB", "as written", Q.WorkbenchSkills.CLAIM, {"id": "job1", "agentId": "a"}
+    yield "CHECK_SKILL_TRACES", "as written", Q.WorkbenchSkills.CHECK_TRACES, {
+        "sources": [{"id": "u1-c1-t0", "conversationId": "u1-c1", "userId": "u1"}], "agentId": "a", "workspace": False,
+    }
+    yield "GUARD_ERASURE_JOBS", "as written", curation._GUARD_JOBS, {
+        "jobs": [{"id": "forget:u1", "generation": 0, "erasedAt": None}],
+    }
     for name in ("EXISTING", "RECORD", "OUTCOME", "READ", "LINKS"):
         text = getattr(Q.PlacedDecision, name)
         yield f"PLACED_DECISION_{name}", "as written", text, sample_params(name, text, {"personalSpace": "user:u1"})
@@ -57,8 +68,9 @@ def space_targets() -> Iterator[tuple[str, str, str, dict[str, Any]]]:
         ("pending", Scope.workspace()),
         ("org", Scope("")),
     ):
-        def visibility():
-            return filters(readable(scope), {"u3"} if shape == "pending" else set(), scope.conversation_id)
+        def visibility(*, curated=False):
+            excluded = {"u3"} if shape == "pending" else set()
+            return filters(readable(scope), excluded, scope.conversation_id, curated=curated)
 
         def emit(name, text, args):
             if text not in seen:
@@ -74,6 +86,10 @@ def space_targets() -> Iterator[tuple[str, str, str, dict[str, Any]]]:
             yield from emit(f"LOOKUP[{label}]", _lookup.match(label, f), f.params)
             if label != "Skill":
                 yield from emit(f"CONTEXT_CONFLICT[{label}]", _lookup.conflicts(label, f), f.params)
+        for label in ("Statement", "Observation", "Reflection"):
+            f = visibility(curated=True)
+            if f.keys[label]:
+                yield from emit(f"CURATION_ITEMS[{label}]", _item_query(label, f), f.params)
         for label in ("Message", "Observation", "Reflection"):
             f = visibility()
             if not f.keys[label]:

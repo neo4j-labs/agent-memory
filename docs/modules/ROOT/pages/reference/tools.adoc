@@ -23,7 +23,11 @@ So does an error from below the library, of the database engine or of the embedd
 
 include::partial$known-limits/long-queries.adoc[]
 
-`memory_context` assembles its context within the `token_budget` your program passes to `call_tool()`, or the configuration's, which is none by default:
+`memory_context` assembles its context within the `token_budget` your program passes to `call_tool()`, or the configuration's, which is none by default.
+When the xref:reference/context-sections.adoc#section-skills[Skills section] is on, the tool returns its selected lines in the same order as `context()`.
+Each Skills line longer than `TOOL_TEXT_CHARS` is shortened with an ellipsis and `tokens` reflects the text returned.
+The section follows `agents.enabled` unless you set `context.skills`.
+Only published skills in spaces readable by the bound scope or session can appear.
 
 include::partial$known-limits/no-token-budget.adoc[]
 

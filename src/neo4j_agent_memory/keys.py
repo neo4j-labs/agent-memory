@@ -59,11 +59,23 @@ def new_origin() -> str:
 
 
 STAMP_PROPERTIES = ("stage", "prompt", "model", "principalId", "principalKind")
+# Core fields must never enter the caller property map applied after a relationship MERGE.
+RESERVED_RELATIONSHIP_PROPERTIES = frozenset({
+    "space", "createdByAgent", "id", "predicate", "firstSeenAt", "lastSeenAt",
+    "method", "sourceMessages", "mergedMessages", "ontologyRevision", *STAMP_PROPERTIES,
+})
+
+
+def check_by(by: str | None) -> None:
+    """Reject a blank actor without changing a supplied identifier."""
+    if isinstance(by, str) and not by.strip():
+        raise ValueError("by must be a non-empty string")
 
 
 def mint(stage: str | None = None, prompt: str | None = None, model: str | None = None,
          *, scope: Scope | None = None, by: str | None = None) -> dict:
     """Candidates for a write. Cypher keeps the existing values on replay."""
+    check_by(by)
     candidate = {"identifier": new_identifier(), "rev": new_rev()}
     if stage is None:  # Migration cannot infer the writer.
         return {**candidate, "stamp": {}}

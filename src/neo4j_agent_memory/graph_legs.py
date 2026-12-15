@@ -351,7 +351,7 @@ class GraphRead:
 
     async def section(self, budget: Any, reports: list[LegReport]) -> ContextSection:
         """The summaries of the communities a broad query's first hits touch."""
-        from neo4j_agent_memory.context import _share
+        from neo4j_agent_memory.context import _annotations, _share
 
         config = self.config
         if _shared_partition(self.memory, self.scope):
@@ -389,17 +389,17 @@ class GraphRead:
             for row in await _read(self.memory, Q.COMMUNITY_MEMBERS, {**self.params, "communityIds": [r["id"] for r in rows]}):
                 if not is_user(row):
                     names.setdefault(row["communityId"], []).append(row)
+        annotate = await _annotations(self.memory, Community=(row["id"] for row in rows))
         share = _share(budget, config.communities_share)
         lines: list[ContextLine] = []
         for row in rows:
             named = sorted(names.get(row["id"], ()), key=lambda m: (-int(m.get("mentionCount") or 0),
                                                                      str(m.get("name") or ""), m["id"]))[:NAMED_MEMBERS]
-            line = render_community(row, [str(m.get("name") or "") for m in named])
-            if not (budget.fits(line) and share.fits(line)):
+            text = render_community(row, [str(m.get("name") or "") for m in named])
+            line = annotate(ContextLine(text, (row["id"], *(m["id"] for m in named)), kind=COMMUNITY))
+            if not budget.admit(COMMUNITIES, line.text, share):
                 break
-            budget.take(line)
-            share.take(line)
-            lines.append(ContextLine(line, (row["id"], *(m["id"] for m in named)), kind=COMMUNITY))
+            lines.append(line)
         reports.append(LegReport(COMMUNITY, ROUTE, "ran", len(lines), reason=f"broad: {why}"))
         return ContextSection(COMMUNITIES, tuple(lines))
 
@@ -554,10 +554,8 @@ async def connecting_paths(memory: Memory, scope: Scope, config: ContextConfig, 
     lines: list[ContextLine] = []
     for row in chosen[:config.paths_max]:
         text = render_path(row["nodes"], row["rels"])
-        if not (budget.fits(text) and share.fits(text)):
+        if not budget.admit(PATHS, text, share):
             break
-        budget.take(text)
-        share.take(text)
         sources = (*(n["id"] for n in row["nodes"]), *(r["id"] for r in row["rels"] if r.get("id")))
         lines.append(ContextLine(text, tuple(dict.fromkeys(sources)), kind=PATH))
     if lines:

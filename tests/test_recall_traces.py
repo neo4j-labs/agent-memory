@@ -85,7 +85,8 @@ async def test_char_budget_bounds_each_line_and_defaults_to_traces_chars(store):
     [cut] = section_lines(await memory.recall_traces(QUERY, Scope("u1"), char_budget=90))
     assert len(cut.text) <= 90 and not cut.whole
     [roomy] = section_lines(await memory.recall_traces(QUERY, Scope("u1"), char_budget=5000))
-    assert roomy.whole and len(roomy.text) > 150
+    # The line fits, but the task and outcome still exceed their individual limits.
+    assert not roomy.whole and len(roomy.text) > 150 and roomy.text.count("…") == 2
 
 
 async def test_the_lines_are_the_context_sections_lines(store):

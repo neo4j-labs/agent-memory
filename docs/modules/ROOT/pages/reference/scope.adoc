@@ -4,7 +4,8 @@
 include::partial$unreleased.adoc[]
 
 Calls that read or write memory take a `Scope`. Agents are off by default, so calls use the user partition unless you enable `agents.enabled`.
-`flush()` also accepts `None` to process every user's pending messages; with a `Scope`, it processes only that user, conversation, or the shared items.
+Pass `None` to `flush()` to process every user's pending messages, or supply a scope to limit message processing.
+With agents enabled, see xref:how-to/flush.adoc#_run_pending_skill_jobs[how scopes select pending skill jobs].
 The `Tool` nodes are the other exception to user partitioning: there is one per tool name, shared by every user.
 A scope is a small, frozen value: create one per user, or per user and conversation, and pass it to each call.
 xref:explanation/scope-and-isolation.adoc[] explains the design.
@@ -12,6 +13,16 @@ xref:explanation/scope-and-isolation.adoc[] explains the design.
 include::partial$generated/api-scope.adoc[tag=Scope.head]
 
 Pass a `Scope` object: a plain string where a scope is expected raises `AttributeError`.
+
+User, agent and team ids cannot contain an asterisk (`*`) anywhere, even with agents disabled.
+An asterisk in place of an id in a grant means every space of that kind.
+Only the first colon separates the kind from the id. An id can contain colons, spaces and non-Latin text, as in `user:V` or `旅 行`.
+This restriction leaves conversation, session, message and memory ids unchanged.
+
+An invalid id raises `ValueError` before store access, including on workbench calls that name a target agent and on slice requests that name users.
+The reference server rejects a journal entry with such a scope as `invalid`.
+If an existing store contains one of these ids, even read-only `setup()` raises `SchemaError`.
+An operator must xref:how-to/setup-and-checks.adoc[move or erase the affected records] before retrying.
 
 Use `agent_id` and `team_id` only with agents enabled. They select the acting agent and the destination of a team write.
 A program scope naming a user can read the team it names.
@@ -34,9 +45,13 @@ Passing a `Scope` or a keyword named `scope`, `user_id`, `space`, `team_id`, `se
 The same rule applies to `agent_id` except on workbench methods that declare it as a target.
 For example, `session.runs.assign(ids, agent_id="planner")` selects the agent receiving the runs.
 It leaves the session's identity and grants unchanged.
+With agents enabled, each call checks the acting agent in the store before accessing user data.
+If that agent has been xref:how-to/manage-agents.adoc[retired], the call raises `ScopeError` with the message `the agent is retired`.
 
-The session narrows `flush()` and `forget()` to its conversation.
-With agents off, `learn()` requires a scope without a conversation, so a session with write access gets `ValueError`.
+The session narrows message processing in `flush()` and deletion in `forget()` to its conversation.
+With agents enabled, a session flush can also run pending skill jobs for its named agent when it can read that agent.
+With agents off, `session.learn()` requires write access to the session user's own space and reads that user's traces across conversations.
+It cannot select a different user or the shared partition.
 With agents on, `learn()` raises `ConfigError`. Use xref:how-to/distill-skills.adoc[skill distillation].
 The application keeps responsibility for setup and closing the memory.
 

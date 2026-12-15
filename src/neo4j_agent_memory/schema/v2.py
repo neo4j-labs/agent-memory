@@ -78,7 +78,7 @@ for _label in SPACE_LABELS:
     ADDED_PROPERTIES[_label] = (*ADDED_PROPERTIES.get(_label, ()), "space")
 for _label in ("Conversation", "Message", "Statement", "ReasoningTrace", "AgentStep", "ToolCall"):
     ADDED_PROPERTIES[_label] += ("agentId",)
-ADDED_PROPERTIES["Statement"] += ("boundUserId", "teamId")
+ADDED_PROPERTIES["Statement"] += ("boundUserId", "teamId", "forUserId")
 ADDED_PROPERTIES["Entity"] += ("createdByAgent",)
 ADDED_PROPERTIES["Observation"] += ("summaryGeneration", "summaryInputVersion")
 ADDED_PROPERTIES["Reflection"] += ("summaryInputVersion",)
@@ -88,15 +88,26 @@ for _label in ("Observation", "Reflection", "Community", "EntityPath", "Skill", 
 ADDED_PROPERTIES["PipelineMeta"] += ("used",)
 ADDED_PROPERTIES["EntityContribution"] = (
     "id", "entityId", "agentId", "source", "description", "runIds", "createdAt", "updatedAt", "rev", "parentRevs", "revAt",
+    "forUserId", "copiedSource", "copiedTarget",
 )
 WORKBENCH_LABELS = ("Ontology", "OntologyRevision", "Agent", "CriteriaRevision", "Marker", "EntityContribution", "Tombstone", "Withdrawal")
 WORKBENCH_LABELS += ("Verdict", "RunSet", "JournalEntry", "Proposal")
+
+# Labels the library writes, in snapshot primary-label order (ADR 0450).
+# PipelineMeta is handled separately in snapshots. WriteGuardAbort rolls back.
+LIBRARY_LABELS = (
+    *v1.NAMS_LABELS, *v1.CORE_LABELS, v1.RULE_LABEL, v1.COMMUNITY_LABEL, v1.ENTITY_PATH_LABEL,
+    "Ontology", "OntologyRevision", MEMORY_REVISION_LABEL, "Agent", "CriteriaRevision", "Marker",
+    "EntityContribution", "Tombstone", "Withdrawal", "Verdict", "RunSet", "Proposal", "JournalEntry",
+    GUARD_ABORT_LABEL,
+)
+
 ADDED_PROPERTIES["JournalEntry"] = (
     "id", "seq", "op", "scope", "args", "createdAt", "state", "ackedAt", "ackResult", "error",
     "conversationId", "identifier", "createdHere", "deliveryUncertain", "stepId", "traceId", "runProjection",
 )
 ADDED_PROPERTIES["PipelineMeta"] += (
-    "seq", "digest", "sliceId", "issuedAt", "expiresAt", "agent", "users", "spaces", "expired", "unitState",
+    "seq", "digest", "sliceId", "issuedAt", "expiresAt", "agent", "users", "spaces", "expired", "applying", "unitState",
     "eraseGeneration", "erasePage", "eraseRequestedAt", "eraseRequestedReason", "eraseRequestedBy", "eraseRequestedByKind",
 )
 WORKBENCH_RELATIONSHIPS = ("HAS_REVISION", "USES_ONTOLOGY", "INFLUENCED", "HAS_CRITERIA", "CONTRIBUTES_TO", "HAS_VERDICT", "INCLUDES")
@@ -105,11 +116,15 @@ ADDED_PROPERTIES["Verdict"] = (
     "id", "source", "value", "score", "rationale", "criteria", "criteriaRevisionId",
     "model", "prompt", "by", "byKind", "createdAt",
 )
-WORKBENCH_RELATIONSHIPS += ("PROPOSES", "TARGETS", "PROMOTED_FROM")
+WORKBENCH_RELATIONSHIPS += ("PROPOSES", "SUPPORTED_BY", "TARGETS", "PROMOTED_FROM")
 ADDED_PROPERTIES["Proposal"] = (
     "id", "kind", "itemId", "agentId", "score", "inputs", "band", "status", "rule", "stage",
     "targetSpace", "createdAt", "decidedAt", "decidedBy", "reason", "supportIds", "targetId",
     "supportRevs", "comparisonRevs", "closeEarlier", "decidedByKind", "autoAgents", "autoAt", "supersedesId", "reviewText", "sourceSpace", "promotedRev", "previousBinding", "priorPromotion",
+    "previousConversation", "previousMessageIndex", "textFrom", "textEditedBy",
+    "demotedAt", "demotedBy", "demotedByKind", "demotionReason",
+    "removedAt", "removedBy", "removedByKind", "removalReason",
+    "erasedAt", "erasedBy", "erasedByKind",
 )
 for _label in ("Statement", "Observation", "Reflection"):
     ADDED_PROPERTIES[_label] += ("curated", "promotedAt", "promotedFrom")
@@ -125,6 +140,8 @@ ADDED_PROPERTIES["Conversation"] += (
     "task", "outcome", "success", "kind", "subject", "startedAt", "completedAt", "durationMs",
     "tokenCount", "summarizeRequestedAt", "formerAgentId",
 )
+for _label in ("Message", "ReasoningTrace", "AgentStep", "ToolCall"):
+    ADDED_PROPERTIES[_label] += ("formerAgentId",)
 ADDED_PROPERTIES["Message"] += ("afterStepId", "tokenCount")
 ADDED_PROPERTIES["INFLUENCED"] = ("source", "createdAt")
 ADDED_PROPERTIES["Agent"] = (
@@ -250,7 +267,26 @@ REPLACED_INDEXES: dict[str, tuple[SchemaObject, ...]] = {
 # Draft 2 adds the trace task's fulltext index.
 # Draft 7: the labels whose space equality removes a scan on both engines.
 SPACE_INDEX_LABELS = ("Conversation", "ReasoningTrace", "Message", "Statement", "Entity", "Reflection", "Community")
+# Independent equality seeks serve different erasure routes. A composite
+# key would omit records missing any one field, e.g. released statements.
+ERASURE_INDEXES = tuple(
+    SchemaObject(f"idx_{label.lower()}_{prop.lower()}", SchemaKind.RANGE, label, (prop,), "n")
+    for prop, labels in (
+        ("agentId", ("EntityContribution", "RunSet", "Marker", "DistillationRun", "Conversation",
+                     "Message", "ReasoningTrace", "AgentStep", "ToolCall")),
+        ("space", ("Observation", "Skill", "MemoryRevision")),
+        ("conversationId", ("MemoryRevision",)),
+        ("boundUserId", ("Statement", "MemoryRevision")),
+        ("userId", ("MemoryRevision",)),
+        ("forUserId", ("EntityContribution", "Statement")),
+        ("previousBinding", ("Proposal",)),
+    )
+    for label in labels
+)
+SKILL_JOB_INDEX = SchemaObject("idx_distillationrun_stage", SchemaKind.RANGE, "DistillationRun", ("stage",), "j")
 ADDED_INDEX_OBJECTS: tuple[SchemaObject, ...] = (
+    *ERASURE_INDEXES,
+    SKILL_JOB_INDEX,
     *(SchemaObject(f"idx_{label.lower()}_space", SchemaKind.RANGE, label, ("space",), "n")
       for label in SPACE_INDEX_LABELS),
     SchemaObject("idx_tombstone_identifier", SchemaKind.RANGE, "Tombstone", ("identifier",), "t"),
@@ -286,6 +322,47 @@ FULLTEXT_PROPERTIES: dict[str, tuple[str, ...]] = {
 }
 
 
+async def library_objects(store: GraphStore) -> list[SchemaObject]:
+    """Match the catalog against declarations, including keys installed by earlier ontologies."""
+    declared = {obj.name: obj for obj in SCHEMA_OBJECTS}
+    rows = await store.read(
+        "SHOW INDEXES YIELD name, type, entityType, labelsOrTypes, properties, owningConstraint "
+        "WHERE owningConstraint IS NULL RETURN *", {})
+    rows += await store.read("SHOW CONSTRAINTS YIELD name, type, entityType, labelsOrTypes, properties RETURN *", {})
+    owned = []
+    for row in rows:
+        obj = declared.get(row["name"])
+        if obj is None:
+            if row["type"] != "RELATIONSHIP_PROPERTY_UNIQUENESS" or row["properties"] != ["id"]:
+                continue
+            try:
+                obj = _relationship_key(row["labelsOrTypes"][0])
+            except SchemaError:  # Other applications can use types outside the library's vocabulary.
+                continue
+        # Names alone could select another application's schema after an index was replaced.
+        entity = "RELATIONSHIP" if obj.relationship else "NODE"
+        kind = entity + "_PROPERTY_UNIQUENESS" if obj.constraint else obj.kind.upper()
+        if (row["name"] == obj.name and row["type"] == kind and row["entityType"] == entity
+                and row["labelsOrTypes"] == [obj.label] and row["properties"] == [*obj.properties, *obj.filters]):
+            owned.append(obj)
+    return owned
+
+
+async def backfill_support(store: GraphStore) -> None:
+    """Rebuild proposal links in restartable pages. Missing members have no endpoint."""
+    from neo4j_agent_memory import queries as Q
+
+    after = None
+    while True:
+        rows = await store.read(
+            "MATCH (p:Proposal) WHERE $after IS NULL OR p.id > $after RETURN p.id AS id ORDER BY id LIMIT $limit",
+            {"after": after, "limit": BACKFILL_BATCH})
+        if not rows:
+            return
+        await store.write(Q.PROPOSAL_SUPPORT, {"ids": [r["id"] for r in rows]})
+        after = rows[-1]["id"]
+
+
 def fresh_store_statements(dimensions: int) -> tuple[str, ...]:
     """Schema version 2 for an empty store."""
     return statements_of(SCHEMA_OBJECTS, dimensions)
@@ -310,6 +387,60 @@ def _missing_node_keys(*, before_backfill: bool = False) -> str:
 
 MISSING_NODE_KEYS = _missing_node_keys()
 MISSING_LEGACY_KEYS = _missing_node_keys(before_backfill=True)
+
+
+async def check_literal_ids(store: GraphStore) -> None:
+    """Reject ambiguous legacy owners before setup can change the store."""
+    import json
+
+    from neo4j_agent_memory._workspace import _owned
+    from neo4j_agent_memory.schema.erasure_records import ERASURE_PREFIX
+    from neo4j_agent_memory.schema.sync_records import SLICE
+    from neo4j_agent_memory.scope import _literal_id
+
+    # Session attribution can survive the agent. A human or an untyped
+    # program-supplied name is ordinary text, even when it contains '*'.
+    agent_attribution = " OR ".join(
+        f"(n.{field}Kind = 'agent' AND n.{field} CONTAINS '*')"
+        for field in ("by", "createdBy", "decidedBy", "demotedBy", "removedBy", "erasedBy",
+                      "eraseRequestedBy", "releasedBy", "publishedBy", "forgottenBy", "withdrawnBy")
+    )
+    # A grant pattern must never double as a stored identity. Record ids such
+    # as conversation and message ids, in contrast, may contain asterisks.
+    rows = await store.read(
+        f"MATCH (n) WHERE {_owned('n')} AND ("
+        "any(value IN [n.userId, n.agentId, n.teamId, n.space, n.boundUserId, n.formerAgentId, "
+        "n.forUserId, n.createdByAgent, n.promotedFrom, n.priorSpace, n.sourceSpace, n.targetSpace, "
+        "n.previousBinding] "
+        "WHERE value CONTAINS '*') OR (n:Agent AND n.id CONTAINS '*') "
+        f"OR {agent_attribution} "
+        "OR (n.principalKind = 'agent' AND n.principalId CONTAINS '*') "
+        "OR (n:Proposal AND any(agent IN n.autoAgents WHERE agent CONTAINS '*')) "
+        "OR (n:PipelineMeta AND ((n.id CONTAINS '*' AND any(prefix IN $prefixes WHERE n.id STARTS WITH prefix)) "
+        "OR n.agent CONTAINS '*' OR any(user IN n.users WHERE user CONTAINS '*') "
+        "OR any(space IN n.spaces WHERE space CONTAINS '*')))) RETURN 1 AS invalid LIMIT 1",
+        {"owned": list(LIBRARY_LABELS),
+         "prefixes": [ERASURE_PREFIX, v1.ANALYSIS_ID_PREFIX, SLICE.prefix, "quota:", "curation:", "curation-review:"]},
+    )
+    message = "A stored user, agent or team id contains '*'. Please move or erase the affected records before setup()."
+    if rows or await store.read(
+        "MATCH (:Entity)-[r]->(:Entity) WHERE r.createdByAgent CONTAINS '*' OR r.space CONTAINS '*' "
+        "OR (type(r) = 'SAME_AS' AND r.reviewedByKind = 'agent' AND r.reviewedBy CONTAINS '*') "
+        "OR (r.principalKind = 'agent' AND r.principalId CONTAINS '*') RETURN 1 AS invalid LIMIT 1", {},
+    ):
+        raise SchemaError(message)
+
+    # Journal scopes are serialized as JSON. Asterisks in conversation
+    # and workspace ids must not prevent an otherwise valid cache reopening.
+    for row in await store.read(
+        "MATCH (j:JournalEntry) WHERE j.scope CONTAINS '*' RETURN DISTINCT j.scope AS scope", {},
+    ):
+        scope = json.loads(row["scope"])
+        try:
+            for field in ("user_id", "agent_id", "team_id"):
+                _literal_id(scope.get(field))
+        except ValueError:
+            raise SchemaError(message) from None
 
 
 async def check_node_keys(store: GraphStore) -> None:

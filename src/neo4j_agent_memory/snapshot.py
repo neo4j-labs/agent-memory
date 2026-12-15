@@ -37,6 +37,7 @@ from neo4j_agent_memory.schema import manager, v1
 from neo4j_agent_memory.schema.erasure_records import ERASURE_PREFIX
 from neo4j_agent_memory.schema.sync_records import SYNC_RECORDS
 from neo4j_agent_memory.schema.manager import META_WORKSPACE
+from neo4j_agent_memory.spaces import sole_supporting_user
 from neo4j_agent_memory.stores.base import GraphStore, is_read_only
 
 FORMAT = "neo4j-agent-memory-snapshot"
@@ -279,14 +280,18 @@ async def restore_graph(store: GraphStore, path: str | os.PathLike[str], *,
     try:
         await ledger.write(store)
         found = await _load(store, source, ledger)
-        if origin is not None and ledger.complete(found, header):
+        complete = ledger.complete(found, header)
+        if complete:
+            # Older version 2 snapshots predate the reverse membership links.
+            await manager.current.backfill_support(store)
+        if complete and origin is not None:
             level_keys = header.get("levelEntityKeys") is True
             await store.write(Q.META_WRITE, {"id": "store", "workspaceId": META_WORKSPACE,
                                              "meta": {"origin": origin, "levelEntityKeys": level_keys or None}})
             manager.remember_key_format(store, level_keys)
     except Exception as error:
         raise SnapshotError(f"the restore failed part way ({error}); the target holds a partial restore, so wipe it before retrying") from error
-    if not ledger.complete(found, header):
+    if not complete:
         raise SnapshotError(
             f"restored {found[0]} nodes and {found[1]} relationships, the snapshot holds {header['nodes']} and "
             f"{header['relationships']}; the target holds a partial restore, so wipe it before retrying"
@@ -331,13 +336,22 @@ async def _load(store: GraphStore, source: Path, ledger: _Ledger) -> tuple[int, 
     for record in _records(source):
         if record.get("t") != "rel":
             continue
+        if record["type"] == "ABOUT" and (record["sourceLabel"], record["targetLabel"]) == ("Statement", "Entity"):
+            pair = record["source"], record["target"]
+            record["target"] = ledger.fact_targets.pop(pair, record["target"])
         if ((record["sourceLabel"], record["source"]) in ledger.skip
                 or (record["targetLabel"], record["target"]) in ledger.skip):
             ledger.links += 1
             continue
         group = (record["sourceLabel"], record["targetLabel"])
+        props = _decode(record["props"])
+        if group[0] != "EntityContribution":
+            ledger.clean_sources(props)
+        if group == ("Entity", "Entity") and not ledger.restore_relationship(props):
+            ledger.links += 1
+            continue
         pending[group].append({"source": record["source"], "target": record["target"], "type": record["type"],
-                               "props": ledger.clean_sources(_decode(record["props"]))})
+                               "props": props})
         relationships += 1
         if relationships % BATCH == 0:
             await _flush(store, pending, Q.snapshot_relationships_write)
@@ -377,7 +391,6 @@ class _Grounding:
         self.spaces: dict[_NodeKey, str] = {}
         self.sources: dict[_NodeKey, set[_NodeKey]] = defaultdict(set)
         self.peers: dict[_NodeKey, set[_NodeKey]] = defaultdict(set)
-        self.members: dict[_NodeKey, set[_NodeKey]] = defaultdict(set)
         self.changed: set[str] = set()
         self.history: set[_NodeKey] = set()
 
@@ -387,10 +400,13 @@ class _Grounding:
             self.users[identifier] = props.get("userId")
         if run := props.get("conversationId"):
             self.runs[key] = run
+        if label == "Proposal" and props.get("status") == "promoted" and props.get("kind") in ("fact", "decision"):
+            # The direct source of a published statement lives on its private
+            # proposal. A release can leave this as the only link to the user.
+            if run := props.get("previousConversation"):
+                self.runs[("Statement", props["itemId"])] = run
         if label in ("Statement", "Reflection", "SkillVersion"):
             self.spaces[key] = props.get("space", "")
-        if label == "Statement" and props.get("mergedInto"):
-            self.members["Statement", props["mergedInto"]].add(key)
         if label == "MemoryRevision" and props.get("head") is False:
             self.history.add(key)
 
@@ -414,11 +430,6 @@ class _Grounding:
             label, _ = key
             sources = set(self.sources.get(key, ()))
             if label == "Statement":
-                # A curated owner retains the evidence of its surviving merged
-                # members. A member cannot borrow evidence from its owner.
-                for member in self.members.get(key, ()):
-                    if member not in ledger.skip:
-                        sources.update(self.sources.get(member, ()))
                 # Corroboration is through another statement in the same space.
                 for peer in self.peers.get(key, ()):
                     if self.spaces.get(peer) == space:
@@ -445,12 +456,12 @@ class _Grounding:
             if lost_direct:
                 ledger.updates[key]["conversationId"] = None
             if space.startswith("agent:"):
-                owners = {self.users.get(run) for run in remaining}
                 field = "userId" if label == "Reflection" else "boundUserId"
-                ledger.updates[key][field] = next(iter(owners)) if len(owners) == 1 else None
+                ledger.updates[key][field] = sole_supporting_user({self.users.get(run) for run in remaining})
             if label == "Statement":
-                # Live erasure prunes historical text with no independent provenance.
-                ledger.skip.update(self.history.intersection(children.get(key, ())))
+                # Keep content-free revision shells when explicitly tombstoned.
+                # Older erasures left no such record, so still prune their history.
+                ledger.skip.update(self.history.intersection(children.get(key, ())) - ledger.empty)
 
 
 class _Ledger:
@@ -462,7 +473,9 @@ class _Ledger:
         self.erased: dict[str, dict] = {}
         self.skip: set[tuple[str, str]] = set()
         self.empty: set[tuple[str, str]] = set()
-        self.rechoose: set[tuple[str, str]] = set()
+        self.rechoose: list[tuple[dict, list[dict]]] = []
+        self.fact_targets: dict[tuple[str, str], str] = {}
+        self.relations: dict[str, tuple[dict, bool]] = {}
         self.archive: set[tuple[str, str]] = set()
         self.updates: dict[_NodeKey, dict] = defaultdict(dict)
         self.links = 0
@@ -514,6 +527,9 @@ class _Ledger:
         # Do not leave owned child nodes (such as an alias or a skill step) orphaned.
         children = defaultdict(list)
         owners, versions, parent = {}, {}, {}
+        merged: dict[str, str] = {}
+        changed_entities: set[str] = set()
+        support = defaultdict(dict)
         proposals: dict[_NodeKey, set[str]] = {}
         grounding = _Grounding() if self.erased else None
         for row in _records(source):
@@ -525,6 +541,10 @@ class _Ledger:
                     parent[b] = a
                 elif row["type"] == "CONTRIBUTES_TO":
                     parent[a] = b
+                elif a[0] == "EntityContribution" and row["type"] in ("SUPPORTED_BY", "TARGETS"):
+                    field = "positions" if row["type"] == "SUPPORTED_BY" else "values"
+                    support[a][field] = _decode(row["props"])
+                    children[b].append(a)
                 if row["type"] in ("HAS_VERSION", "HAS_STEP", "HAS_COMPONENT", "HAS_VERDICT", "HAS_MESSAGE",
                                    "HAS_TRACE", "HAS_OBSERVATION", "HAS_REFLECTION", "USED_TOOL", "EARLIER_REVISION"):
                     children[a].append(b)
@@ -556,8 +576,18 @@ class _Ledger:
             identifier, rev = p.get("identifier"), p.get("rev")
             if label in ("Entity", "Skill"):
                 owners[key] = identifier, p.get("latestVersionId")
+                if label == "Entity" and p.get("space") == "org:" and p.get("mergedInto"):
+                    merged[key[1]] = p["mergedInto"]
             elif label in ("SkillVersion", "EntityContribution"):
                 versions[key] = rev
+                if p.get("source") == "relationship":
+                    support[key]["item"] = p
+                    if (p["entityId"], rev) in retired:
+                        self.skip.add(key)
+                if p.get("forUserId") in self.erased:
+                    written = p.get("updatedAt") or p.get("createdAt")
+                    if not written or written < self.erased[p["forUserId"]]["erasedAt"]:
+                        self.skip.add(key)
             if (identifier, None) in retired:
                 self.skip.add(key)
             elif (identifier, rev) in retired:
@@ -590,12 +620,12 @@ class _Ledger:
             if owner not in owners or owner in self.skip:
                 continue
             identifier, latest = owners[owner]
-            if (child not in self.empty and (identifier, rev) not in retired
+            if (child not in self.skip and child not in self.empty and (identifier, rev) not in retired
                     and not (owner in self.archive and child[1] == latest)):
                 continue
             if child[0] == "EntityContribution":
                 self.skip.add(child)
-                self.rechoose.add(owner)
+                changed_entities.add(owner[1])
             else:
                 self.empty.add(child)
                 self.skip.update(children[child])
@@ -607,6 +637,13 @@ class _Ledger:
                 if child not in self.skip:
                     self.skip.add(child)
                     queue.append(child)
+        # An older restore could have removed the target without unmerging
+        # its members. They no longer have a group to consult.
+        for member, target in list(merged.items()):
+            if ("Entity", target) not in owners:
+                self.updates["Entity", member].update(mergedInto=None, mergedAt=None)
+                del merged[member]
+        self._repair_entities(source, merged, changed_entities, children)
         if proposals:
             # Never import a stale review, even during a partial restore.
             # Surviving evidence can be considered anew by the curation stage.
@@ -614,9 +651,111 @@ class _Ledger:
             if grounding:
                 changed.update(grounding.changed)
             self.skip.update(key for key, ids in proposals.items() if not ids.isdisjoint(changed))
+        if support:
+            from neo4j_agent_memory._relationships import surviving_properties
+
+            by_edge = defaultdict(list)
+            for c in support.values():
+                by_edge[c["item"]["entityId"]].append(c)
+            for edge, entries in by_edge.items():
+                lost = {c["item"]["id"] for c in entries if ("EntityContribution", c["item"]["id"]) in self.skip}
+                if lost:
+                    self.relations[edge] = surviving_properties(entries, lost), len(lost) == len(entries)
+
+    def _repair_entities(self, source: Path, merged: dict[str, str], changed: set[str],
+                         children: dict[_NodeKey, list[_NodeKey]]) -> None:
+        """Retired owners still identify copies on the other members of their group."""
+        from neo4j_agent_memory.write.remove_contributions import survivor_choices
+
+        gone = {i for label, i in self.skip if label == "Entity"}
+        targets = {merged.get(i, i) for i in changed}
+        targets.update(t for i, t in merged.items() if i in gone or t in gone)
+        if not targets:
+            return
+        groups = {t: [t] for t in targets}
+        for member, target in merged.items():
+            if target in groups:
+                groups[target].append(member)
+
+        # Read only affected groups into memory, after indexing all ownership
+        # links. Do not keep vectors or the text of unrelated entities.
+        ids = {i for group in groups.values() for i in group}
+        needed = {("Entity", i) for i in ids}
+        needed.update(child for i in ids for child in children.get(("Entity", i), ())
+                      if child[0] in ("Alias", "EntityContribution"))
+        records, facts, about = {}, set(), set()
+        for row in _records(source):
+            if row.get("t") == "node":
+                if gone and "Fact" in row["labels"]:
+                    facts.add(row["key"])
+                key = Q.primary_label(row["labels"]), row["key"]
+                if key in needed:
+                    props = _decode(row["props"])
+                    props.pop("embedding", None)
+                    records[key] = props
+            elif gone and row.get("type") == "ABOUT" and row["target"] in ids:
+                about.add((row["source"], row["target"]))
+
+        entities, remaining = {}, {}
+        for i in ids:
+            key = "Entity", i
+            contributions = [child for child in children.get(key, ()) if child[0] == "EntityContribution"]
+            entities[i] = records[key]
+            entities[i]["contributions"] = [records[c] for c in contributions]
+            if i in gone:
+                remaining[i] = None
+            elif i in changed:
+                remaining[i] = [records[c] for c in contributions if c not in self.skip]
+
+        redirects = {}
+        for target, group in groups.items():
+            kept = survivor_choices(entities, group, remaining)
+            if not kept:
+                continue
+            survivor = target if target in kept else min(kept)
+            redirects.update({i: survivor for i in group if i in gone})
+            for i, selection in kept.items():
+                key = "Entity", i
+                if target in gone:
+                    self.updates[key].update(mergedInto=None, mergedAt=None)
+                if selection.aliases is not None:
+                    self.updates[key]["aliases"] = selection.aliases
+                for child in children.get(key, ()):
+                    if child[0] == "Alias" and records[child].get("norm") in selection.removed_norms:
+                        self.skip.add(child)
+                if selection.choices is not None:
+                    # Never import stale text or its embedding, even if the
+                    # restore stops before run verdicts are available to rank.
+                    self.updates[key].update(description=None, embedding=None)
+                    if selection.choices:
+                        entity = entities[i]
+                        clean = {"key": entity["key"], "name": entity["name"], "description": None}
+                        self.rechoose.append((clean, selection.choices))
+
+        # Live deletion merges each fact link onto the surviving identity.
+        for fact, old in sorted(about):
+            target = redirects.get(old)
+            if fact in facts and target and (fact, target) not in about:
+                self.fact_targets[fact, old] = target
+                about.add((fact, target))
+
+    def restore_relationship(self, props: dict) -> bool:
+        """Repair a shared edge before importing any of its erased properties."""
+        changes, unsupported = self.relations.get(props.get("id"), ({}, False))
+        if unsupported:
+            if not props.get("sourceMessages"):
+                return False
+            props["method"] = "llm"
+        for name, value in changes.items():
+            if value is None:
+                props.pop(name, None)
+            else:
+                props[name] = value
+        return True
 
     def clean_sources(self, props: dict) -> dict:
-        for field, labels in (("sourceMessages", ("Message",)), ("sourceMsgIds", ("Message",)),
+        for field, labels in (("sourceMessages", ("Message",)), ("mergedMessages", ("Message",)),
+                              ("sourceMsgIds", ("Message",)),
                               ("sourceObsIds", ("Observation",)), ("sourceIds", ("Observation", "Reflection")),
                               ("runIds", ("Conversation",)), ("conversationIds", ("Conversation",)),
                               ("traceIds", ("ReasoningTrace",))):
@@ -635,11 +774,8 @@ class _Ledger:
                     if field in props:
                         shell[field] = props[field]
             return shell
-        if key in self.rechoose:
-            # Never import the deleted contributor's materialized text or its vector,
-            # even if recovery stops before the surviving description is selected.
-            for field in ("description", "embedding"):
-                props.pop(field, None)
+        if key[0] == "Statement" and ("Statement", props.get("mergedInto")) in self.skip:
+            props.pop("mergedInto", None)
         if key in self.archive:
             from neo4j_agent_memory.forgetting import archived_skill
             return archived_skill(props)
@@ -657,15 +793,10 @@ class _Ledger:
         from neo4j_agent_memory.write.contributions import _choice
 
         memory = Memory(store)
-        for _, identifier in self.rechoose:
-            rows = await store.read("MATCH (e:Entity {id:$id}) RETURN e.key AS key", {"id": identifier})
-            if not rows:
-                continue
-            key = rows[0]["key"]
-            for row in await store.read(Q.ENTITY_CONTRIBUTIONS, {"key": key}):
-                ops = await _choice(memory, key, row, row["contributions"])
-                if ops:
-                    await store.write_batch(ops)
+        for entity, choices in self.rechoose:
+            ops = await _choice(memory, entity["key"], entity, [self.clean_sources(c) for c in choices])
+            if ops:
+                await store.write_batch(ops)
 
     async def write(self, store: GraphStore) -> None:
         groups = defaultdict(list)

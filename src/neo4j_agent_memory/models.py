@@ -250,7 +250,7 @@ class Rule:
 class Observation:
     id: str
     content: str
-    conversation_id: str
+    conversation_id: str | None
     start_time: datetime | None
     end_time: datetime | None
     created_at: datetime
@@ -683,6 +683,7 @@ class ReviewItem:
     target_space: str | None = None
     stage: str | None = None
     rule: str | None = None
+    wordings_differ: bool = False
 
 
 @dataclass(frozen=True, slots=True)

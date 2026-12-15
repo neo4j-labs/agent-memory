@@ -4,11 +4,12 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from neo4j_agent_memory import Memory, Principal, Scope, SessionContext
+from neo4j_agent_memory import Memory, Principal, Scope, SessionContext, VisibilityError, keys
 from neo4j_agent_memory import engine
 from neo4j_agent_memory.spaces import grants_user_agent
 from neo4j_agent_memory.write.contributions import remove
-from write_fakes import ScriptedLLM, item, items_reply
+from support.recording import RecordingStore, dump
+from write_fakes import ScriptedLLM, ent, extract_reply, item, items_reply, rel
 
 S = Scope("u", "c")
 WRITER = Principal("editor", "human")
@@ -92,3 +93,42 @@ async def test_replay_with_a_different_model_preserves_the_previous_writer(store
             assert current.parent_revs == (initial.rev,)
             assert current.provenance.model == "second"
             assert (await updated.lookup(S, key, rev=initial.rev))[0].provenance.model == "first"
+
+
+@pytest.mark.parametrize("agents", [False, True])
+async def test_relationship_provenance_is_reserved_before_store_access(store, config, agents):
+    recording = RecordingStore(store)
+    scope = Scope("u", "c", agent_id="a") if agents else S
+    cfg = config.with_values({"agents.enabled": agents, "extract.enabled": True})
+    reply = extract_reply([ent("Ada"), ent("Amy")], [rel("Ada", "Amy", "KNOWS")])
+    memory = Memory(recording, config=cfg, llm=ScriptedLLM(reply))
+    await memory.setup()
+    await memory.remember(scope, [{"id": "m", "role": "user", "content": "Ada knows Amy."}])
+    await memory.flush()
+    [edge] = await store.read(
+        "MATCH (s:Entity)-[r:KNOWS]->(t:Entity) RETURN s.id AS s, t.id AS t, r.method AS method, "
+        "r.sourceMessages AS sources", {})
+    assert (edge["method"], edge["sources"]) == ("llm", ["m"])
+    source, target = edge["s"], edge["t"]
+    editor = session(memory)
+    denied = memory.session(SessionContext("c", "u", "a", memory.origin, WRITER))
+    before = await dump(store)
+    recording.calls.clear()
+    with pytest.raises(VisibilityError):
+        await denied.long_term.add_relationship(source, target, "KNOWS", properties={"method": "other"})
+    for caller, args in ((memory.long_term, (scope,)), (editor.long_term, ())):
+        with pytest.raises(ValueError, match="method.*ontologyRevision.*sourceMessages"):
+            await caller.add_relationship(*args, target, source, "works with", properties={
+                "method": "llm", "sourceMessages": ["other"], "ontologyRevision": "x",
+            })
+        for name in sorted(keys.RESERVED_RELATIONSHIP_PROPERTIES):
+            with pytest.raises(ValueError, match=name):
+                await caller.add_relationship(*args, source, target, "KNOWS", properties={
+                    name: ["other"] if name == "sourceMessages" else "other", "since": 2024,
+                })
+    assert recording.calls == []
+    assert await dump(store) == before
+    await memory.long_term.add_relationship(scope, source, target, "KNOWS", properties={"since": 2024})
+    updated = await editor.long_term.add_relationship(source, target, "KNOWS", properties={"since": 2025})
+    assert updated.properties["since"] == 2025
+    assert (updated.properties["method"], updated.properties["sourceMessages"]) == ("llm", ["m"])

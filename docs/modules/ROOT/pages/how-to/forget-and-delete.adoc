@@ -60,7 +60,8 @@ Choose a `reason` of `user_request`, `legal`, `retention_expiry` or `error`.
 It is required for `forget_memory()`.
 Conversation, message and user deletion default to `user_request`.
 The curation and entity removal operations default to `error`.
-A program can supply a writer id with `by`.
+A program can supply the requester's id with `by` or omit it when unknown.
+An empty or whitespace-only `by` raises `ValueError` before anything is written.
 A session records its own principal and rejects `by`.
 
 Forgetting the current revision does not promote an older version.
@@ -95,6 +96,26 @@ include::example$forget-and-delete/forget_team_memory.py[]
 include::example$forget-and-delete/forget_team_memory.out[]
 ----
 
+To erase a user, call `forget(Scope(user))` on the central store without naming a team.
+This removes every explicit team fact, preference and decision written for the user, including writes without a conversation.
+The team loses that knowledge even if another member updated a decision's outcome.
+The deletion follows the item through promotion to the workspace and demotion back to the team.
+It leaves a whole-memory tombstone in the item's current space.
+Then xref:how-to/pull-and-push.adoc[refresh each cache].
+
+include::partial$known-limits/older-team-statements.adoc[]
+
+== Remove a user's contributions to shared entities
+
+With agents enabled, call `forget(Scope(user))` on the central store, then xref:how-to/pull-and-push.adoc[refresh each cache].
+The store removes the user's descriptions across agents and restores the remaining contributors' relationship properties.
+Another user served by the same agent keeps their own contribution.
+An entity or relationship that loses its last support disappears.
+To remove just the contributions from one conversation, include its id in the scope.
+Deleting a message leaves explicit contributions alone because they record no source message.
+
+include::partial$known-limits/older-entity-contributions.adoc[]
+
 == Withdraw or remove a curated memory
 
 To undo one promotion, use `curation.demote()` with a list of item ids and a reason.
@@ -105,8 +126,12 @@ The curated item and each deleted member leave separate whole-memory tombstones.
 Use `review.remove_by_agent()` to remove a source agent's contributions to the shared entity graph since a given time.
 See xref:how-to/curate-organizational-memory.adoc#remove[Remove incorrect information] for a runnable example and the required permissions.
 
-When forgetting a user, the library follows the evidence into team and workspace memory even if curation is now off.
-It removes curated memories that relied solely on that user and cuts that user's links from those with independent support.
+Forgetting a user or a conversation, or deleting a message, follows the evidence into team and workspace memory even if curation is now off.
+The library checks the published fact and each merged fact separately.
+If the publication loses its last source, the library deletes it and its history and marks the proposal as `erased`.
+Surviving merged facts become visible again in their original spaces under their own access rules.
+Run curation again to consider them for a new proposal.
+If only a merged fact loses its evidence, the publication keeps its text and history.
 Check for text that another memory quoted without keeping a source link.
 
 == Forget a conversation or a user
@@ -159,12 +184,16 @@ live-cypher::example$cypher/forget-and-delete-user-level.cypher[]
 `forget()` removes what any write stage or `learn()` wrote for the scope, whether or not that feature is on now: distilled statements, summaries, stage progress, learned skills, and the results of the graph analyses for the user, which the next `flush()` computes again.
 It returns nothing; an unknown or already forgotten scope is not an error.
 
-By default, forgetting a whole user writes a job before deleting anything. While that job is pending, public reads return their empty result (search legs are `skipped` with reason `the user is being forgotten`), and public writes raise `ScopeError` with `this user is being forgotten; write again after forget() returns`.
+Forgetting a whole user saves the request time, reason and requester, when known, before deleting anything.
+While that job is pending, public reads return their empty result (search legs are `skipped` with reason `the user is being forgotten`), and public writes raise `ScopeError` with `this user is being forgotten; write again after forget() returns`.
 Before deleting progress the job waits for other workers to release the user's flush leases or for those leases to expire.
 The same `Memory` discards its own in-flight work for the user without waiting for model calls.
 Calling `forget()` for the same user resumes its job.
 `neo4j_agent_memory.engine.reclaim(memory)` finishes every pending job and returns how many it finished.
-Completion clears the progress marker and keeps the job record as evidence of erasure.
+Both paths use the original request for every remaining tombstone and for the final erasure record.
+A retry cannot change the reason or requester, even if the original call used the defaults.
+If an older job has no saved request, recovery uses `user_request` with no requester.
+Completion clears the progress marker and the pending request fields.
 
 == Know what remains
 
@@ -172,9 +201,20 @@ Each forgotten memory or revision leaves a xref:reference/glossary.adoc#glossary
 It records the public identifier, the revision for a revision-only deletion, the origin, the space, the reason, the time and the caller when known.
 It contains no memory text, memory kind or internal memory id.
 A tombstone for a personal memory retains the user id in its local `user:<id>` space key.
-The completed erasure record also retains the user id, the time, the reason and the requester when known.
+The completed erasure record retains the user id, the request time, the reason and the requester when known.
+After completion, another whole-user `forget()` starts a new request.
+When it finishes, its time, reason and requester replace the previous values together.
+Omitting `by` on the new request clears the previous requester.
 These records survive a workspace wipe.
-A new write for that user with a supplied time earlier than the erasure is refused with `ScopeError`.
+A message or trace dated before the erasure raises `ScopeError`.
+You can write a new message or start a new trace without supplying a date.
+With agents off, the same rules apply after erasing the shared partition with `forget(Scope(""))`.
+
+When deleting a message or conversation removes earlier revisions from a statement that survives, each removed revision leaves its own tombstone.
+Forgetting a conversation also clears the user's community summaries.
+Each affected community keeps its identifier and gets a new revision whose parent is the cleared revision.
+The store records tombstones for that parent and any earlier revisions it removes.
+See xref:how-to/snapshot-restore.adoc#recovery[recovery from an older backup] for the limits of these records.
 
 When agents are enabled, deletion follows the sources of memories into other spaces.
 The caller only needs the appropriate permissions on the user's space for a conversation or message deletion.
@@ -193,7 +233,7 @@ See xref:explanation/forgetting-and-retention.adoc#shared-erasure[How deletion a
 | The user's entities, their aliases and relationships; the user's preferences and facts written without that conversation in the scope.
 
 | `forget` with a user
-| Shared tool names, deletion records and memories still supported by other users. Each skill version needs its own remaining evidence.
+| Shared tool names, deletion records and derived memories still supported by other users. Each skill version needs its own remaining evidence.
 
 | Any of them
 | Copies outside the store: snapshots, backups, caches of model calls you configured, and whatever the models' providers keep.
@@ -217,8 +257,7 @@ Bounded whole-user erasure does not wait for the flush lock.
 Setting `forget.batch_nodes` to `None` uses the same lock as `flush()` and `learn()`.
 The library first records a job marker so a peer cannot publish new results while it finds dependent memories.
 It then commits all data deletion, tombstones and completion in one transaction.
-Finish pending jobs before changing to this mode. If interrupted, retry the same whole-user forget to clear the marker.
-This mode bypasses automatic job recovery and leaves the previous data readable until deletion commits.
+If interrupted, retry the same whole-user `forget()` or call `engine.reclaim(memory)` in either mode.
 Forgetting a conversation and deleting an individual message also use one transaction under that lock.
 A read-only memory refuses both with `ReadOnlyError`.
 On a store with no schema record, `forget()` raises `SchemaError` before deleting anything. Call `setup()` first.
@@ -230,8 +269,13 @@ include::partial$known-limits/forget-one-transaction.adoc[]
 == Wipe a workspace
 
 With agents enabled, use `counts` to inspect the workspace before emptying it.
-It counts nodes other than `PipelineMeta` and counts each label on a node separately.
-It includes relationships and all indexes, including the ones that enforce constraints.
+It counts each library node once, excluding `PipelineMeta`, and reports each library label on it separately.
+It includes relationships with two library endpoints and the library's indexes, including those that enforce constraints.
+
+Check the xref:reference/graph-schema.adoc#labels[labels the library writes] before sharing a database.
+Any one of these labels makes a node eligible for deletion, even if another application created it.
+For example, a wipe removes an `Entity:Customer` node and all its relationships.
+A node labeled only `Customer` survives, as do its relationships to other surviving nodes.
 
 Use `Scope.workspace()` in a trusted program.
 For sessions, `counts()` requires `share` on `org:` and `wipe()` requires both `read` and `forget` on `org:`.
@@ -239,6 +283,8 @@ The workbench member grants allow counting. The administrator grants in `grants_
 Stop other writers first.
 The operation deletes nodes in batches while holding this memory's flush lock.
 Repeat it after an interruption to finish.
+
+This example checks that a customer's order survives in the same database.
 
 [source,python]
 ----

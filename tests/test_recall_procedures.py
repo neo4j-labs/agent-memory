@@ -73,14 +73,37 @@ async def test_the_char_budget_drops_steps_from_the_end_and_cuts_a_rule(store):
     memory = await learned(store)
     small = await memory.recall_procedures("change my booking", Scope("u1"), char_budget=140)
     procedure, rule = small.sections[0].lines[:2]
-    assert len(procedure.text) <= 140 and not procedure.whole and "1. use find_booking" in procedure.text
-    assert "2. use change_booking" not in procedure.text
+    assert rule.whole
+    assert not procedure.whole and procedure.text.endswith(' [steps 1 to 2 and "Done when" left out]')
+    assert "1. use find_booking" not in procedure.text and len(procedure.text) <= 140
+    larger = await memory.recall_procedures("change my booking", Scope("u1"), char_budget=157)
+    first = larger.sections[0].lines[0]
+    assert "1. use find_booking" in first.text and first.text.endswith(' [step 2 and "Done when" left out]')
+    assert len(first.text) == 157 and not first.whole
     tiny = await memory.recall_procedures("change my booking", Scope("u1"), char_budget=30)
     assert all(len(line.text) <= 30 and not line.whole for line in tiny.sections[0].lines)
     with pytest.raises(ValueError):
         await memory.recall_procedures("x", Scope("u1"), char_budget=0)
     with pytest.raises(ValueError):
         await memory.recall_procedures("x", Scope("u1"), k=0)
+
+
+async def test_published_skill_marks_only_reach_authorized_readers(store, config):
+    from neo4j_agent_memory import Grant, VisibilityError
+    from neo4j_agent_memory.spaces import grants_user_agent
+    from support.skill_scenarios import W, draft_skill, session
+
+    memory, skill, _ = await draft_skill(store, config, agent="a", conversations=["one", "two"])
+    await memory.skills.publish(W, skill, audience="agent")
+    direct = await memory.recall_procedures("booking", Scope("u", agent_id="a"), char_budget=100)
+    authorized = session(memory, grants_user_agent("u", "a"))
+    assert (await authorized.recall_procedures("booking", char_budget=100)).sections == direct.sections
+    assert direct.text.endswith(" [step 2 left out]") and not direct.sections[0].lines[0].whole
+    assert not (await memory.recall_procedures("booking", Scope("u", agent_id="b"), char_budget=100)).sections
+    restricted = session(memory, (Grant("user:u", "read"),))
+    assert not (await restricted.recall_procedures("booking", char_budget=100)).sections
+    with pytest.raises(VisibilityError):
+        await session(memory, ()).recall_procedures("booking", char_budget=100)
 
 
 async def test_no_embedder_reports_the_vector_legs_and_still_uses_fulltext(store):
@@ -104,7 +127,7 @@ def test_slots_reserve_one_item_per_kind_then_the_best():
              Item("precedent", "d", 0.95, ["d"], ("d",))]
     chosen = choose(items, ("procedure", "rule", "anti_pattern"), 4)
     assert [(i.kind, i.id) for i in chosen] == [("procedure", "a"), ("rule", "r"), ("anti_pattern", "a"), ("procedure", "b")]
-    assert render(["head", " one", " two"], 8) == ("head one", False)
+    assert render(["head", " one", " two"], 8) == ("head…", False)
     assert render(["head", " one"], 100) == ("head one", True)
 
 

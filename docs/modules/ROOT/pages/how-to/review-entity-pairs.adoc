@@ -3,8 +3,30 @@
 
 include::partial$unreleased.adoc[]
 
-Review possible duplicates in the workspace graph before combining their aliases and relationships.
-Set `agents.enabled` to `True`.
+Review possible duplicates before combining their aliases and relationships.
+
+[#personal]
+== Review one user's pairs with agents off
+
+Call `await memory.review.pending(Scope("alice"))` for possible matches from the resolver.
+Both entities must belong to Alice. Shared, agent and workspace scopes cannot select her pairs.
+A session needs full read access to Alice's space to list pairs and write permission there to decide.
+Access limited to runs or numbers is insufficient.
+
+* Compare the names, types and evidence. Call `await memory.review.decide(Scope("alice"), item.id, "confirm")` to let the resolver select the survivor. Use `"reject"` to keep the two entities separate.
+* If unsure, leave the pair pending. It changes no memory read.
+* To choose which entity survives, use `await memory.long_term.merge_duplicate_entities(Scope("alice"), source_id, target_id)`. The target survives. This manual merge leaves the link's status unchanged, but the merged pair leaves the pending queue.
+
+With direct database access you can also inspect the `SAME_AS` links with `status = 'pending'`.
+Use the same user on both ends and exclude entities already merged.
+The sample graph has no pending pairs.
+Direct Cypher bypasses session permissions and the library's checks for users being forgotten.
+
+live-cypher::example$cypher/pending-entity-pairs.cypher[]
+
+== Review workspace pairs with agents enabled
+
+Set `agents.enabled` to `True` for workspace review, history, bulk decisions, undo and statement release.
 Use `Scope.workspace()` or a session with both read and share permission on `org:`.
 A session records its principal and refuses a `by` argument.
 A trusted program without a session can supply a reviewer with `by` or leave the reviewer absent.
@@ -79,6 +101,9 @@ To apply one decision across the queue, use `decide_many()` with a minimum simil
 Each pair is decided in its own write, highest confidence first.
 A pair invalidated by an earlier merge is skipped.
 
+If you know both entity ids, a workbench member's session can also xref:how-to/write-entities-facts-preferences.adoc[merge the entities directly] with `session.long_term.merge_duplicate_entities(source_id, target_id)`.
+This requires the same `read` and `share` permissions on `org:` as undoing a merge, even when `curation.direct_writes` is off.
+
 == Undo a merge
 
 Look up the pair's two entity ids with `memory.long_term.get_entity()`.
@@ -86,6 +111,8 @@ The merged-away entity's `merged_into` points to the survivor.
 Pass the merged-away entity's id to `unmerge()`.
 The entity becomes live again, and the pair is marked rejected.
 Earlier merges into that entity stay with the survivor, as do relationships extracted after this merge.
+Undo removes the relationship contributions copied by this merge.
+If the survivor already had the relationship, it keeps its own source messages and the latest remaining value of each property.
 A name both entities already had may be removed from the survivor.
 
 == Release an agent statement

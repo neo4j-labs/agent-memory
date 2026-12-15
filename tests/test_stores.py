@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 from datetime import date, datetime, timedelta, timezone
+from unittest.mock import AsyncMock
 
 import pytest
 
 from conftest import DIM, axis
-from neo4j_agent_memory import StoreError, setup
-from neo4j_agent_memory.stores import GraphStore, to_native
+from neo4j_agent_memory import Memory, StoreError, setup
+from neo4j_agent_memory.stores import GraphStore, Neo4jStore, to_native
 
 WHEN = datetime(2026, 11, 24, 12, 30, 15, 250000, tzinfo=timezone.utc)
 
@@ -93,7 +94,34 @@ async def test_a_closed_store_refuses_calls(store):
     await store.close()  # closing twice is harmless
 
 
+async def test_memory_context_closes_the_store(store):
+    memory = Memory(store)
+    async with memory as opened:
+        assert opened is memory
+        assert await store.read("RETURN 1 AS x", {}) == [{"x": 1}]
+    with pytest.raises(StoreError, match="closed"):
+        await store.read("RETURN 1 AS x", {})
+    await memory.close()
+
+
+async def test_memory_context_closes_the_store_on_error(store):
+    with pytest.raises(RuntimeError, match="script failed"):
+        async with Memory(store):
+            raise RuntimeError("script failed")
+    with pytest.raises(StoreError, match="closed"):
+        await store.read("RETURN 1 AS x", {})
+
+
 # --- Neo4jStore specifics ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("owns_driver", [True, False])
+async def test_memory_context_respects_driver_ownership(owns_driver):
+    driver = AsyncMock()
+    async with Memory(Neo4jStore(driver, owns_driver=owns_driver)) as memory:
+        pass
+    await memory.close()
+    assert driver.close.await_count == int(owns_driver)
 
 
 async def test_neo4j_reads_run_in_read_only_transactions(neo4j_store):

@@ -13,8 +13,8 @@ from support.recording import RecordingStore, dump
 from test_levels_read import Embedder
 
 
-def session(memory, grants, team="other"):
-    return memory.session(SessionContext("work", "u", "a", memory.origin, Principal("editor", "human"), grants, team))
+def session(memory, grants, team="other", *, user="u"):
+    return memory.session(SessionContext("work", user, "a", memory.origin, Principal("editor", "human"), grants, team))
 
 
 @pytest.fixture
@@ -74,14 +74,50 @@ async def test_explicit_team_forget_and_tombstone(memory):
     assert not [t async for t in tombstones(m, spaces=["team:other"])]
 
 
-async def test_team_erasure_trims_only_unsupported_content(memory):
+async def test_team_attribution_is_private_and_survives_an_outcome_edit(memory):
+    from test_forget_levels import references
+
+    grants = grants_team_writer("north")
+    writer = session(memory, grants, "north", user="customer")
+    editor = session(memory, grants, "north", user="another")
+    denied = session(memory, grants_user("customer"), "north", user="customer")
+    fact = await writer.long_term.add_fact("Desk", "uses", "rail", level="team")
+    preference = await writer.long_term.add_preference("routing", "rail", level="team")
+    decision = await writer.reasoning.record_decision(chosen="rail", level="team")
+    items = (fact, preference, decision)
+    for item in items:
+        [record] = await editor.lookup(item.identifier)
+        assert record.item.id == item.id and record.provenance.user_id is None
+        assert "customer" not in repr((item, record)) and "forUserId" not in repr((item, record))
+        with pytest.raises(NotFoundError):
+            await denied.lookup(item.identifier)
+    with pytest.raises(NotFoundError):
+        await denied.reasoning.set_decision_outcome(decision.id, "denied")
+    edited = await editor.reasoning.set_decision_outcome(decision.id, "confirmed")
+    assert edited.outcome == "confirmed" and "customer" not in repr(edited)
+    rows = await memory.store.read(
+        "MATCH (s:Statement) RETURN s.forUserId AS served, s.boundUserId AS bound, s.userId AS owner", {})
+    assert rows == [dict(served="customer", bound=None, owner=None)] * 3
+    await memory.forget(Scope("customer"), reason="legal", by="admin")
+    assert not await memory.store.read("MATCH (s:Statement) RETURN s.id", {})
+    assert not await memory.store.read("MATCH (r:MemoryRevision) RETURN r.id", {})
+    assert await references(memory.store) == [
+        dict(id=key, space="team:north", rev=None, actor="admin", reason="legal")
+        for key in sorted(item.identifier for item in items)]
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+async def test_team_erasure_trims_only_unsupported_content(memory, legacy):
     m = memory
     for user in ("u", "v"):
         await m.remember(Scope(user, "case-" + user), [{"role": "user", "content": "ticket", "id": "msg-" + user}])
     writer = session(m, grants_team_writer("north"), "north")
     shared = await writer.long_term.add_fact("Transit", "uses", "rail", level="team")
     single = await writer.long_term.add_fact("Transit", "uses", "road", level="team")
-    # A future promotion can attach support from more than one user.
+    # Independent evidence keeps a legacy statement. An explicit write
+    # attributed to u goes with u even if another user corroborated it.
+    if legacy:
+        await m.store.write("MATCH (s:Statement) REMOVE s.forUserId", {})
     await m.store.write(
         "MATCH (u:Message {id:'msg-u'}), (v:Message {id:'msg-v'}), (a:Statement {id:$shared}), (b:Statement {id:$single}) "
         "CREATE (a)-[:EXTRACTED_FROM]->(v), (a)-[:EXTRACTED_FROM]->(u), (b)-[:EXTRACTED_FROM]->(u)",
@@ -89,9 +125,10 @@ async def test_team_erasure_trims_only_unsupported_content(memory):
     await m.forget(Scope("u"))
     assert await m.store.read(
         "MATCH (s:Statement {space:'team:north'})-[:EXTRACTED_FROM]->(m:Message) "
-        "RETURN s.id AS id, s.boundUserId AS bound, m.id AS support", {}) == [
-            dict(id=shared.id, bound=None, support="msg-v")]
-    assert [t.identifier async for t in tombstones(m, spaces=["team:north"])] == [single.identifier]
+        "RETURN s.id AS id, s.boundUserId AS bound, m.id AS support", {}) == (
+            [dict(id=shared.id, bound=None, support="msg-v")] if legacy else [])
+    erased = {single.identifier} if legacy else {single.identifier, shared.identifier}
+    assert {t.identifier async for t in tombstones(m, spaces=["team:north"])} == erased
 
 
 @pytest.mark.parametrize("separate", [False, True])

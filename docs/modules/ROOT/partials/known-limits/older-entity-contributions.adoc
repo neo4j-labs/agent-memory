@@ -1,0 +1,8 @@
+[NOTE]
+.Known limit
+====
+Older contributions can lack a served user id.
+The library keeps them unless recorded evidence links them to the erasure.
+An authorized reviewer can use `forget_memory()` with the entity identifier and contribution revision to remove a known description.
+Omitting the revision removes the entire entity and its incident relationships, including other contributors' data.
+====

@@ -1,8 +1,11 @@
 """Requested distillation, visibility and publication, with scripted models on each engine."""
 
+from datetime import timedelta, timezone
+
 import pytest
 
-from neo4j_agent_memory import ConfigError, Grant, Memory, NotFoundError, Scope, VisibilityError, engine
+from neo4j_agent_memory import (ConfigError, Grant, Memory, NotFoundError, ProcessingError, Scope, ScopeError,
+                                VisibilityError, engine, queries as Q)
 from neo4j_agent_memory.spaces import grants_agent_wide, grants_user_agent, grants_workspace
 from support.recording import dump
 from support.skill_scenarios import A, W, finish, run, session, setup
@@ -160,11 +163,14 @@ async def test_retirement_hides_private_skill_from_existing_users(store, config)
     await memory.skills.publish(W, sid, audience="agent")
     assert (await user.skills.get(sid)).name == "booking"
     await memory.agents.delete(W, "a")
-    for target, args in ((memory, (Scope("u", agent_id="a"),)), (user, ())):
-        assert not await target.skills.list(*args)
-        with pytest.raises(NotFoundError):
-            await target.skills.get(*args, sid)
-        assert not await target.skills.recall(*args, "booking")
+    for call in (user.skills.list, lambda: user.skills.get(sid), lambda: user.skills.recall("booking")):
+        with pytest.raises(ScopeError, match="the agent is retired"):
+            await call()
+    scope = Scope("u", agent_id="a")
+    assert not await memory.skills.list(scope)
+    with pytest.raises(NotFoundError):
+        await memory.skills.get(scope, sid)
+    assert not await memory.skills.recall(scope, "booking")
     assert (await memory.skills.get(W, sid)).name == "booking"
 
 
@@ -197,6 +203,96 @@ async def test_erased_source_cannot_reappear_while_distilling(store, config, mon
     assert result.failed and not result.written
     assert (await memory.skills.job(W, job.id)).error == "source_erased"
     assert not await memory.skills.list(W)
+
+
+@pytest.mark.parametrize("worker", ["stage", "flush"])
+@pytest.mark.parametrize("event", ["reply", "completed", "pending", "conversation", "generation", "instant",
+                                    "equivalent", "unrelated"])
+async def test_peer_erasure_at_skill_commit(store, config, monkeypatch, worker, event):
+    memory = await setup(store, config)
+    peer = Memory(store, config=memory.config)
+    await peer.setup()
+    if event in ("generation", "instant", "equivalent"):
+        await memory.forget(Scope("u"))
+    traces = [await run(memory, cid) for cid in ("first", "second")]
+    job = await memory.skills.distill(A)
+    observed = []
+
+    async def intervene():
+        observed.append(event)
+        if event == "pending":
+            async def interrupt(user):
+                raise RuntimeError("interrupted after starting erasure")
+
+            monkeypatch.setattr(peer._forget, "wait_for_leases", interrupt)
+            with pytest.raises(RuntimeError, match="interrupted after starting"):
+                await peer.forget(Scope("u"))
+        elif event == "conversation":
+            await peer.forget(Scope("u", "second"))
+        elif event == "generation":
+            await store.write("MATCH (j:PipelineMeta {id:'forget:u'}) SET j.eraseGeneration=j.eraseGeneration+1", {})
+        elif event in ("instant", "equivalent"):
+            [row] = await store.read("MATCH (j:PipelineMeta {id:'forget:u'}) RETURN j.erasedAt AS at", {})
+            at = row["at"]
+            at = at + timedelta(microseconds=1) if event == "instant" else at.astimezone(timezone(timedelta(hours=3)))
+            await store.write("MATCH (j:PipelineMeta {id:'forget:u'}) SET j.erasedAt=$at", {"at": at})
+        else:
+            await peer.forget(Scope("other" if event == "unrelated" else "u"))
+
+    if event == "reply":
+        invoke = memory.llm.ainvoke
+
+        async def erase_after_reply(*args, **kwargs):
+            response = await invoke(*args, **kwargs)
+            await intervene()
+            return response
+
+        monkeypatch.setattr(memory.llm, "ainvoke", erase_after_reply)
+    else:
+        # Intervene after all worker-side reads, immediately before the write transaction.
+        def interrupt_commit(write):
+            async def wrapped(*args):
+                if any(query == Q.WorkbenchSkills.DRAFT for query, _ in args[-1]):
+                    await intervene()
+                return await write(*args)
+            return wrapped
+
+        for name in ("write_batch", "write_guarded"):
+            monkeypatch.setattr(store, name, interrupt_commit(getattr(store, name)))
+
+    allowed = event in ("equivalent", "unrelated")
+    if worker == "stage":
+        report = await engine.run_stage(memory, "skills", A, [job.id])
+    elif allowed:
+        report = (await memory.flush()).stage("skills")
+    else:
+        with pytest.raises(ProcessingError) as exc:
+            await memory.flush()
+        report = exc.value.result.stage("skills")
+    assert observed == [event] and report.model_calls == 1
+    result = await peer.skills.job(W, job.id)
+    if allowed:
+        assert not report.failed and report.written["skills"] == 1 and result.stage == "done"
+        published = await memory.skills.publish(W, result.skill_id, audience="workspace")
+        assert published.grounding == tuple(sorted(traces))
+        assert (await peer.skills.recall(Scope.agent("b"), "booking"))[0].id == result.skill_id
+    else:
+        assert report.failed == ("source_erased",) and not report.written
+        assert result.stage == "failed" and result.error == "source_erased" and result.skill_id is None
+        assert not await store.read("MATCH (n:Skill|SkillVersion|SkillStep|SkillComponent) RETURN n", {})
+        assert not await peer.skills.list(W)
+        assert not await peer.skills.recall(A, "booking")
+
+
+async def test_pending_source_blocks_skill_model_call(store, config):
+    memory = await setup(store, config)
+    await run(memory, "first")
+    job = await memory.skills.distill(A, conversation_ids=["first"])
+    await store.write(Q.FORGET_JOB_START, {"jobId": "forget:u"})
+    report = await engine.run_stage(memory, "skills", A, [job.id])
+    assert report.failed == ("source_erased",) and not report.written
+    assert not memory.llm.calls
+    assert (await memory.skills.job(W, job.id)).error == "source_erased"
 
 
 async def test_forgotten_version_is_hidden_and_cannot_be_republished(store, config):

@@ -185,6 +185,8 @@ async def test_forget_conversation_with_every_switch_off_after_they_wrote(store)
     assert await count(store, "MATCH (:Statement {id: 'rule-both-u1'})-[:GROUNDED_IN]->(m) RETURN count(m) AS n") == 1
     # Every community summary of the user cleared, the Community nodes kept; entities kept.
     assert await count(store, summaries) == 0
+    assert await count(store, "MATCH (c:Community {userId:'u1'}), (t:Tombstone) "
+                              "WHERE t.identifier=c.identifier AND t.rev IN c.parentRevs RETURN count(t) AS n") == 2
     assert await count(store, "MATCH (c:Community {userId: 'u1'}) RETURN count(c) AS n") == 2
     assert await count(store, "MATCH (e:Entity {userId: 'u1'}) RETURN count(e) AS n") == 7
     # Stage cursors of c1 gone, c2's kept.
@@ -198,6 +200,23 @@ async def test_forget_conversation_with_every_switch_off_after_they_wrote(store)
         return [n for n in d["nodes"] if n["props"].get("userId") == "u2"]
 
     assert of_u2(u2_after) == of_u2(u2_before)
+
+
+async def test_team_erasure_with_agents_off_keeps_unattributed_writes(store, config):
+    from test_forget_levels import references
+
+    memory = Memory(store, config=config.with_values({"agents.enabled": True}))
+    await memory.setup()
+    scope = Scope("alice", team_id="desk")
+    legacy = await memory.long_term.add_fact(scope, "Desk", "uses", "rail", level="team")
+    await store.write("MATCH (s:Statement {id:$id}) REMOVE s.forUserId", {"id": legacy.id})
+    new = await memory.long_term.add_fact(scope, "Desk", "uses", "road", level="team")
+    await Memory(store, config=config).forget(Scope("alice"), reason="error", by="admin")
+    assert await store.read("MATCH (s:Statement) RETURN s.id AS id", {}) == [{"id": legacy.id}]
+    assert await references(store) == [
+        dict(id=new.identifier, space="team:desk", rev=None, actor="admin", reason="error")]
+    await memory.forget_memory(scope, legacy.identifier, reason="user_request")
+    assert not await store.read("MATCH (s:Statement) RETURN s.id", {})
 
 
 async def test_forget_user_with_every_switch_off_after_they_wrote(store):
@@ -271,21 +290,47 @@ async def test_learn_after_forget_rebuilds(store):
     assert [kind for kind, _ in await user_reflections(store, "u1")][0] == "period"
 
 
-async def test_forget_twice_changes_nothing(store):
+@pytest.mark.parametrize("batch_nodes", [1, None])
+async def test_forget_twice_changes_nothing(store, batch_nodes):
     await fill(store, "u1", "c")
-    off = Memory(store, Embedder(), BASE)
+    off = Memory(store, Embedder(), BASE.with_values({"forget.batch_nodes": batch_nodes}), clock=ticking(T0))
     for scope in (Scope("u1", conversation_id="c1"), Scope("u1")):
-        await off.forget(scope)
+        await off.forget(scope, reason="legal", by="dpo-officer")
         once = await dump(store)
-        await off.forget(scope)
+        await off.forget(scope, reason="error", by="supervisor")
         after = await dump(store)
         if not scope.conversation_id:
             def erasure(nodes):
                 return next(n["props"] for n in nodes if n["props"].get("id") == "forget:u1")
             first_job, second_job = erasure(once["nodes"]), erasure(after["nodes"])
-            assert second_job.pop("erasedAt")["$datetime"] >= first_job.pop("erasedAt")["$datetime"]
+            assert (first_job.pop("erasureReason"), first_job.pop("erasedBy")) == ("legal", "dpo-officer")
+            assert (second_job.pop("erasureReason"), second_job.pop("erasedBy")) == ("error", "supervisor")
+            assert second_job.pop("erasedAt")["$datetime"] > first_job.pop("erasedAt")["$datetime"]
             assert second_job.pop("eraseGeneration") == first_job.pop("eraseGeneration") + 1
         assert after == once
+
+
+@pytest.mark.parametrize("batch_nodes", [1, None])
+async def test_requester_kind_survives_recovery_and_clears_on_new_request(store, batch_nodes):
+    from test_forget_user_batched import erasure_record
+
+    memory = Memory(store, config=BASE.with_values({"forget.batch_nodes": batch_nodes}), clock=ticking(T0))
+    await memory.setup()
+    scope = Scope("alice")
+    await memory.long_term.add_fact(scope, "alice", "likes", "tea")
+    await store.write(Q.FORGET_JOB_START_REQUEST, {
+        "jobId": "forget:alice", "jobGeneration": 1, "at": T0,
+        "reason": "legal", "by": "dpo-officer", "byKind": "human",
+    })
+    await memory.forget(scope)
+    record = await erasure_record(store, "alice")
+    assert (record["erasedBy"], record["erasedByKind"]) == ("dpo-officer", "human")
+    assert "eraseRequestedByKind" not in record
+    assert await store.read("MATCH (t:Tombstone) RETURN t.forgottenByKind AS kind", {}) == [{"kind": "human"}]
+    await memory.forget(scope)
+    latest = await erasure_record(store, "alice")
+    assert latest["erasedAt"] > record["erasedAt"] and latest["erasureReason"] == "user_request"
+    assert "erasedBy" not in latest and "erasedByKind" not in latest
 
 
 async def test_forget_takes_the_flush_lock(store):
@@ -399,7 +444,7 @@ async def test_expired_worker_cannot_publish_after_peer_erases_user(store, batch
 @pytest.mark.parametrize("batched", [False, True])
 @pytest.mark.parametrize("first", ["owner", "member"])
 async def test_erasure_recounts_a_curated_group_even_with_every_switch_off(store, config, batched, first):
-    """The member's support protects the published claim when its original source goes."""
+    """Members can support a proposal without supporting the published wording."""
     import json
 
     memory = Memory(store, config=config.with_values({"agents.enabled": True, "curation.direct_writes": True}))
@@ -424,11 +469,17 @@ async def test_erasure_recounts_a_curated_group_even_with_every_switch_off(store
     await eraser.setup()
     await eraser.forget(Scope("u" if first == "owner" else "v"))
     [row] = await store.read("MATCH (p:Proposal) RETURN properties(p) AS data", {})
-    inputs = json.loads(row["data"]["inputs"])
-    assert inputs["runs"] == inputs["users"] == inputs["agents"] == 1
-    assert inputs["agent_ids"] == (["b"] if first == "owner" else ["a"])
-    assert row["data"]["status"] == "promoted"
-    assert len(await memory.lookup(Scope(""), owner.identifier)) == 1
+    if first == "owner":
+        assert row["data"]["status"] == "erased"
+        assert row["data"]["inputs"] == "{}" and "private text" not in str(await dump(store))
+        assert await store.read("MATCH (s:Statement) RETURN s.id AS id, s.mergedInto AS owner", {}) == [
+            {"id": member.id, "owner": None}]
+    else:
+        inputs = json.loads(row["data"]["inputs"])
+        assert inputs["runs"] == inputs["users"] == inputs["agents"] == 1
+        assert inputs["agent_ids"] == ["a"]
+        assert row["data"]["status"] == "promoted"
+        assert len(await memory.lookup(Scope(""), owner.identifier)) == 1
     await eraser.forget(Scope("v" if first == "owner" else "u"))
     assert not await store.read("MATCH (s:Statement) RETURN s.id", {})
     [row] = await store.read("MATCH (p:Proposal) RETURN properties(p) AS data", {})
@@ -436,3 +487,28 @@ async def test_erasure_recounts_a_curated_group_even_with_every_switch_off(store
     assert row["data"]["inputs"] == "{}" and not row["data"].get("reviewText")
     erased = await store.read("MATCH (t:Tombstone) WHERE t.rev IS NULL RETURN t.identifier AS id", {})
     assert {r["id"] for r in erased} == {owner.identifier, member.identifier}
+
+
+@pytest.mark.parametrize("through_session", [False, True], ids=["program", "session"])
+async def test_forget_sole_workspace_source(store, config, through_session):
+    from neo4j_agent_memory import Principal, SessionContext
+    from neo4j_agent_memory.spaces import grants_user_agent
+
+    memory = Memory(store, config=config.with_values({"agents.enabled": True}))
+    await memory.setup()
+    actor = memory.session(SessionContext("chat", "alice", "support", memory.origin,
+                                         Principal("support", "agent"), grants_user_agent("alice", "support")))
+    args = ("Alice Example", "person")
+    description = "Customer; lives at 12 Elm St"
+    if through_session:
+        item = await actor.long_term.add_entity(*args, description=description)
+    else:
+        item = await memory.long_term.add_entity(Scope("alice", agent_id="support"), *args, description=description)
+    [row] = await store.read("MATCH (c:EntityContribution) RETURN c.rev AS rev", {})
+    await memory.forget(Scope("alice"), reason="legal", by="operator")
+    assert not await store.read("MATCH (n) WHERE n:Entity OR n:EntityContribution RETURN labels(n) AS labels", {})
+    records = await store.read("MATCH (t:Tombstone {identifier:$id}) RETURN t.rev AS rev, t.reason AS reason, "
+                               "t.forgottenBy AS actor, t.space AS space", {"id": item.identifier})
+    assert {(t["rev"], t["reason"], t["actor"], t["space"]) for t in records} == {
+        (rev, "legal", "operator", "org:") for rev in (row["rev"], None)}
+    assert description not in str(await dump(store))

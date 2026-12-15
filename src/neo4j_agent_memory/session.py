@@ -9,9 +9,10 @@ from functools import cache
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Callable
 
+from neo4j_agent_memory._relationships import check_relationship_properties
 from neo4j_agent_memory.errors import ConfigError, ScopeError, VisibilityError
-from neo4j_agent_memory.scope import Scope, SessionContext, _SessionScope
-from neo4j_agent_memory.spaces import _allows, check, readable
+from neo4j_agent_memory.scope import Scope, SessionContext, _SessionScope, _literal_id
+from neo4j_agent_memory.spaces import _allows, _check_agents, check, readable
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.config import MemoryConfig
@@ -147,6 +148,11 @@ def _authorize(scope: _SessionScope, config: MemoryConfig, name: str, supplied: 
     if name in ("counts", "wipe", "forget_memory"):
         # The operation validates its target before any mutation.
         return
+    if name == "learn":
+        if scope._agents_enabled:
+            return  # Memory.learn always directs these callers to skills.distill().
+        if not scope.user_id:
+            raise VisibilityError("write permission required on a user space")
     if name == "lookup":
         # The lookup itself checks each label and hides a denial as a missing identifier.
         return
@@ -162,7 +168,9 @@ def _authorize(scope: _SessionScope, config: MemoryConfig, name: str, supplied: 
                     raise VisibilityError("full user read required to link a decision to personal sources")
             if supplied.get("entities"):
                 check(scope, "read", "org:")
-    elif name in ("add_entity", "add_relationship", "merge_duplicate_entities"):
+    elif name == "merge_duplicate_entities" and not scope._agents_enabled:
+        check(scope, "write", user)
+    elif name in ("add_entity", "add_relationship"):
         if scope._agents_enabled and not scope.user_id and not scope.agent_id:
             check(scope, "write", "org:")
             if not config.curation.direct_writes:
@@ -190,29 +198,44 @@ def _authorize(scope: _SessionScope, config: MemoryConfig, name: str, supplied: 
         raise AssertionError(f"missing session permission rule for {name}")
 
 
-def _bind(fn: Callable[..., Any], scope: _SessionScope, config: MemoryConfig, *,
+def _bind(fn: Callable[..., Any], scope: _SessionScope, memory: Memory, *,
           workbench: bool = False) -> Callable[..., Any]:
     target = workbench and "agent_id" in inspect.signature(fn).parameters
     signature = _signature(fn.__func__, target)
+    workspace_merge = scope._agents_enabled and fn.__name__ == "merge_duplicate_entities"
+    relationship_write = scope._agents_enabled and fn.__name__ == "add_relationship"
 
     async def call(*args: Any, **kwargs: Any) -> Any:
         _check_arguments(args, kwargs, target=target)
         supplied = signature.bind(*args, **kwargs).arguments
+        _literal_id(supplied.get("agent_id"))
+        target_scope = scope
+        if workspace_merge:
+            # Check the same grants as unmerge before even reading agent status.
+            from neo4j_agent_memory.namespaces.review import _access
+
+            _access(scope)
+        elif relationship_write:
+            # Refuse denied writes and reserved fields before the retirement read (ADR 0444).
+            _authorize(scope, memory.config, fn.__name__, supplied)
+            check_relationship_properties(supplied.get("properties"))
+        if scope._agents_enabled:
+            retired = await _check_agents(memory.store, scope.agent_id, readable(scope))
+            target_scope = replace(scope, _retired=retired)
         if workbench:
             # These calls check against the actual target run or agent inside
             # their namespace, using the same code for program scopes.
             if "changes" in supplied:
                 supplied.update(supplied.pop("changes"))
-        else:
-            _authorize(scope, config, fn.__name__, supplied)
+        elif not (workspace_merge or relationship_write):
+            _authorize(scope, memory.config, fn.__name__, supplied)
         if fn.__name__ == "start_trace":
             supplied["session_id"] = scope._session.session_id
         # A team writer may have no access to the end user's run. Store
         # the shared statement without creating or attaching that run.
-        target_scope = scope
         if (scope._agents_enabled and fn.__name__ in ("add_fact", "add_preference", "record_decision")
                 and not _allows(scope._session, "write", "user:" + scope.user_id)):
-            target_scope = replace(scope, conversation_id=None)
+            target_scope = replace(target_scope, conversation_id=None)
         return await fn(scope=target_scope, **supplied)
 
     call.__name__ = fn.__name__
@@ -246,25 +269,26 @@ class MemorySession:
         self._memory = memory
         config = memory.config
         self._scope = scope
+        user = replace(scope, conversation_id=None)
         for name in _VERBS:
-            setattr(self, name, _bind(getattr(memory, name), scope, config))
+            bound = user if name == "learn" else scope
+            setattr(self, name, _bind(getattr(memory, name), bound, memory))
         for namespace, names in _NAMESPACES.items():
             target = getattr(memory, namespace)
-            setattr(self, namespace, SimpleNamespace(**{n: _bind(getattr(target, n), scope, config) for n in names}))
+            setattr(self, namespace, SimpleNamespace(**{n: _bind(getattr(target, n), scope, memory) for n in names}))
 
-        if config.agents.enabled:
-            for namespace, names in _WORKBENCH.items():
-                if namespace == "curation" and not config.curation.enabled:
-                    continue
-                target = getattr(memory, namespace)
-                setattr(self, namespace, SimpleNamespace(**{
-                    n: _bind(getattr(target, n), scope, config, workbench=True) for n in names
-                }))
+        for namespace, names in _WORKBENCH.items():
+            if not config.agents.enabled and namespace != "review":
+                continue
+            if namespace == "curation" and not config.curation.enabled:
+                continue
+            target = getattr(memory, namespace)
+            setattr(self, namespace, SimpleNamespace(**{
+                n: _bind(getattr(target, n), scope, memory, workbench=True) for n in names
+            }))
 
-        # Only the three reads used by tools and adapters may drop the conversation.
-        # In particular, there is no path from here to a whole-user forget or flush.
-        user = replace(scope, conversation_id=None)
-        self._user_reads = SimpleNamespace(**{n: _bind(getattr(memory, n), user, config) for n in _USER_READS})
+        # Tools and adapters may also read across conversations. Forget and flush stay bound.
+        self._user_reads = SimpleNamespace(**{n: _bind(getattr(memory, n), user, memory) for n in _USER_READS})
 
     @property
     def slices(self):

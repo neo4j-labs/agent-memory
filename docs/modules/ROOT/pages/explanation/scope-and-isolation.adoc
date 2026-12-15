@@ -107,12 +107,30 @@ The table uses five program scopes. A session with the corresponding grants has 
 |Workspace |Yes |Yes |Yes |Yes |Yes
 |===
 
+The table assumes agent a is active.
+After xref:how-to/manage-agents.adoc[retirement], neither A nor C can read its private memory.
+An exact `agent:a` grant also loses access to the agent’s timeline markers and the ability to list, read or compare its run sets.
+D and sessions with an `agent:*` read grant retain review access, subject to the same user bindings.
+A session that names the retired agent as its acting agent cannot make calls, even with a wildcard grant.
+The library checks the acting agent and exact agent spaces together in one indexed read per call, so a deletion in another process takes effect on the next call.
+
 For A and B, use `team_id="t"` to name the team. A session reads the teams its grants name, regardless of its write team.
 An agent's wide session can also hold a team read grant. A program's `Scope.agent()` carries no team.
 None of the standard user, agent or workspace grants permits direct team writes.
 Add `grants_team_writer("t")` to write to team t, and supply both the end user and the team id on the session.
 Workbench members and administrators can erase xref:how-to/forget-and-delete.adoc#team-memory[one team memory at a time].
 Wide scopes cannot write through the direct memory methods.
+
+For an explicit team fact, preference or decision, the store records the end user in `Statement.forUserId` for erasure.
+This applies even when a session lacks permission to write the user's conversation.
+The field stays out of returned records and sync slices.
+Team grants still control who can read the statement or update a decision's outcome.
+The user link survives promotion and demotion so that xref:explanation/forgetting-and-retention.adoc[forgetting the user] removes the statement in its current space.
+
+When a call names an existing record by id, the scope or session determines whether the caller can read it.
+An unreadable id gives the same return value or the same error class and message as a missing id. Neither case writes anything.
+For example, if any id passed to `curation.promote`, `curation.demote` or `curation.remove` is missing or unreadable, the entire batch fails with `NotFoundError` and the message `unknown memory id`.
+A caller who can read every item but lacks the required `share` or `forget` permission gets `VisibilityError`.
 
 include::partial$level-read-costs.adoc[]
 

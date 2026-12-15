@@ -232,6 +232,13 @@ async def revise(memory: Memory, kind: str, identifier: str, revision: Mapping[s
                 raise StoreError("revision write made no progress")
 
 
+def decode_head(shell: dict) -> dict:
+    """Keep a team statement's erasure key out of user ownership and public provenance."""
+    if shell["kind"] in _STATEMENTS and shell["space"].startswith(("team:", "org:")) and "userId" in shell:
+        shell["forUserId"] = shell.pop("userId")
+    return shell
+
+
 async def _restore_head(memory: Memory, kind: str, identifier: str, rev: str, parents: list[str],
                         values: dict[str, Any], at: Any) -> Outcome:
     """Only a child of an emptied primary head can recreate the searchable record."""
@@ -243,7 +250,7 @@ async def _restore_head(memory: Memory, kind: str, identifier: str, rev: str, pa
         {"kind": kind, "identifier": identifier})
     if not rows:
         raise NotFoundError(f"no {kind} with identifier {identifier}")
-    shell = rows[0]["shell"]
+    shell = decode_head(rows[0]["shell"])
     if rev in rows[0]["held"]:
         return "held"
     if rev in (shell.get("parentRevs") or ()):
@@ -256,7 +263,7 @@ async def _restore_head(memory: Memory, kind: str, identifier: str, rev: str, pa
     level, _, value = space.partition(":")
     prop = {"user": "userId", "agent": "agentId", "team": "teamId"}.get(level)
     now = at or memory._now()
-    owner = {k: shell[k] for k in ("boundUserId", "userId", "conversationId") if k in shell}
+    owner = {k: shell[k] for k in ("boundUserId", "userId", "forUserId", "conversationId") if k in shell}
     if prop:
         owner[prop] = value
     labels = f"Statement:{kind}" if kind in _STATEMENTS else kind
@@ -283,6 +290,7 @@ async def _restore_head(memory: Memory, kind: str, identifier: str, rev: str, pa
                   else "DETACH DELETE old")
         ops.append((_match(kind) + "MATCH (m)-[:EARLIER_REVISION]->(old:MemoryRevision) WHERE old.rev IN $retired "
                     + action, {"identifier": identifier, "retired": sorted(retired)}))
-    async with memory._scoped_write(Scope(owner.get("userId") or owner.get("boundUserId") or "")) as commit:
+    user = owner.get("userId") or owner.get("boundUserId") or owner.get("forUserId") or ""
+    async with memory._scoped_write(Scope(user)) as commit:
         await commit(ops)
     return "resolved" if resolved else "applied"

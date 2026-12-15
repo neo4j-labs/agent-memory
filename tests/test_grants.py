@@ -8,7 +8,8 @@ from unittest.mock import AsyncMock
 import pytest
 
 from neo4j_agent_memory import (
-    AgentsConfig, Grant, Memory, Principal, Scope, ScopeError, SessionContext, VisibilityError,
+    AgentsConfig, ConfigError, Grant, Memory, Principal, Scope, ScopeError, SessionContext, VisibilityError,
+    queries as Q,
 )
 from neo4j_agent_memory.spaces import (
     ReadableSpace, check, grant_admin, grants_agent_wide, grants_org_read, grants_team_writer,
@@ -56,11 +57,14 @@ def test_only_user_reads_accept_parts(key, permission, part):
 
 def test_identifiers_cannot_turn_an_exact_grant_into_a_pattern():
     for factory in (grants_user, grants_agent_wide, grants_team_writer):
-        with pytest.raises(ValueError):
-            factory("*")
+        for identifier in ("*", "a*b"):
+            with pytest.raises(ValueError, match=r"^an id cannot contain '\*'$"):
+                factory(identifier)
     for identifier in ("", "*"):
         with pytest.raises(ValueError):
             grants_user("u", team=identifier)
+    with pytest.raises(ValueError, match=r"^an id cannot contain '\*'$"):
+        Grant("agent:a*b", "read")
     ctx = context("store", grants_user("app:customer"))
     check(ctx, "read", "user:app:customer")
     with pytest.raises(VisibilityError):
@@ -165,26 +169,38 @@ def test_operation_permissions(permission, space, allowed, refused):
 
 
 def _reject_access(memory, monkeypatch):
-    for name in ("read", "write", "write_batch"):
+    async def status_only(query, params):
+        assert query == Q.RETIRED_AGENTS and params == {"agentIds": ["a"]}
+        return []
+
+    monkeypatch.setattr(memory.store, "read", status_only)
+    for name in ("write", "write_batch"):
         monkeypatch.setattr(memory.store, name, AsyncMock(side_effect=AssertionError(f"unexpected {name}")))
 
 
 async def test_missing_grants_are_checked_before_access(memory, monkeypatch):
     session = memory.session(context(memory.origin, (), user="customer-id"))
     _reject_access(memory, monkeypatch)
+    with pytest.raises(ConfigError, match="skills.distill"):
+        await session.learn()
     for call in (
         session.remember([]), session.short_term.add_message("user", "x"), session.short_term.add_messages([]),
         session.reasoning.start_trace("x"), session.reasoning.add_step("x"), session.reasoning.complete_trace("x"),
         session.reasoning.record_tool_call("step", "tool", {}), session.reasoning.record_decision(chosen="x"),
         session.reasoning.set_decision_outcome("x", None), session.retention.reinstate(["x"]),
-        session.retention.release(["x"]), session.retention.clear(), session.flush(), session.learn(),
+        session.retention.release(["x"]), session.retention.clear(), session.flush(),
         session.long_term.add_entity("x", "y"), session.long_term.add_relationship("x", "y", "z"),
-        session.long_term.merge_duplicate_entities("x", "y"), session.long_term.add_fact("x", "y", "z"),
+        session.long_term.add_fact("x", "y", "z"),
         session.long_term.add_preference("x", "y"),
     ):
         with pytest.raises(VisibilityError, match="write.*user") as exc:
             await call
         assert "customer-id" not in str(exc.value)
+    with pytest.raises(VisibilityError, match="share.*org"):
+        await session.long_term.merge_duplicate_entities("x", "y")
+    share_only = memory.session(context(memory.origin, (Grant("org:", "share"),)))
+    with pytest.raises(VisibilityError, match="read.*org"):
+        await share_only.long_term.merge_duplicate_entities("x", "y")
     for call in (session.search("x"), session.context("x"), session.short_term.get_conversation(),
                  session.recall_traces("x"), session.recall_procedures("x"), session.retention.archived()):
         with pytest.raises(VisibilityError, match="read"):

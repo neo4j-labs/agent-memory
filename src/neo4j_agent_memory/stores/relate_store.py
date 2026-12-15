@@ -27,7 +27,10 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
+import threading
+import weakref
 from concurrent.futures import Executor, Future, ThreadPoolExecutor
+from contextlib import suppress
 from typing import Any, Callable, Mapping, NamedTuple, Sequence, TypeVar
 
 from neo4j_agent_memory._scope_filter import text_to_run
@@ -38,6 +41,32 @@ T = TypeVar("T")
 
 RETRY_ATTEMPTS = 5
 RETRY_BACKOFF_SECONDS = 0.05
+
+_open_stores: weakref.WeakSet[RelateStore] = weakref.WeakSet()
+_stores_lock = threading.Lock()
+_exit_registered = False
+
+
+def _track(store: RelateStore) -> None:
+    global _exit_registered
+    with _stores_lock:
+        if not _exit_registered:
+            # Ordinary atexit runs after ThreadPoolExecutor joins its workers. CPython runs
+            # these hooks in reverse order, so register after importing ThreadPoolExecutor.
+            threading._register_atexit(_close_at_exit)
+            _exit_registered = True
+        _open_stores.add(store)
+
+
+def _close_at_exit() -> None:
+    with _stores_lock:
+        stores = list(_open_stores)
+    for store in stores:
+        # One failed close must not prevent the other closes or the pool's own exit hook.
+        with suppress(BaseException):
+            if store._begin_close():
+                with store._owner:
+                    store._owner.submit(store._close_connection).result()
 
 
 class _Opening(NamedTuple):
@@ -111,6 +140,7 @@ class RelateStore:
         # Set on the owner thread when a batch leaves the connection unusable; every later call
         # refuses, and only close() still runs.
         self._broken: _Broken | None = None
+        _track(self)
 
     @property
     def path(self) -> str:
@@ -214,13 +244,18 @@ class RelateStore:
         return None
 
     async def close(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        try:
-            await asyncio.wrap_future(self._owner.submit(self._close_connection))
-        finally:
-            self._owner.shutdown(wait=True)
+        if self._begin_close():
+            with self._owner:
+                await asyncio.wrap_future(self._owner.submit(self._close_connection))
+
+    def _begin_close(self) -> bool:
+        """Only the first closer submits the close and shuts down the owner."""
+        with _stores_lock:
+            if self._closed:
+                return False
+            self._closed = True
+            _open_stores.discard(self)
+            return True
 
     def _close_connection(self) -> None:
         """On the owner thread: closes the connection, a broken store's too, unless a failed

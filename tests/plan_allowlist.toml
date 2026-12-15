@@ -46,12 +46,6 @@ shapes = ["shared"]
 reason = "the shared scope's `userId IS NULL` uses no index"
 
 [[scan]]
-statement = "CLEAR_SCOPE_COMMUNITY_SUMMARIES"
-engines = ["neo4j", "relate"]
-shapes = ["shared"]
-reason = "Community has no userId index"
-
-[[scan]]
 statement = "CLOSED_STATEMENTS"
 engines = ["relate"]
 shapes = ["shared"]
@@ -662,12 +656,6 @@ shapes = ["levels"]
 reason = "Expanding a wildcard into the keys for vector searches needs all distinct matching spaces. Relate does not seek space for STARTS WITH."
 
 [[scan]]
-statement = "ERASE_LEVEL_RUNS"
-engines = ["relate", "neo4j"]
-shapes = ["shared+any conversation"]
-reason = "The shared partition has no conversation id or userId. A range index omits null userId values."
-
-[[scan]]
 statement = "OUTCOME_RUNS_IN_SCOPE"
 engines = ["relate", "neo4j"]
 shapes = ["shared+any conversation"]
@@ -770,34 +758,10 @@ shapes = ["workspace", "workspace after"]
 reason = "This workspace read covers every user. Relate scans Conversation for userId IS NOT NULL and excludes pending erasures."
 
 [[scan]]
-statement = "CONTRIBUTION_ENTITIES"
-engines = ["neo4j"]
-shapes = ["as written"]
-reason = "An agent can contribute to entities across the workspace. The contribution id index cannot seek an agentId."
-
-[[scan]]
-statement = "DISTINCT_SPACES[Observation]"
-engines = ["neo4j"]
-shapes = ["levels"]
-reason = "Resolving wildcard observation grants requires listing distinct spaces. Observation has no range index on space."
-
-[[scan]]
-statement = "DISTINCT_SPACES[Skill]"
-engines = ["neo4j"]
-shapes = ["levels"]
-reason = "Resolving wildcard skill grants requires listing distinct spaces. Skill has no range index on space."
-
-[[scan]]
 statement = "GdsGraph.PROJECT_USER_GRAPH"
 engines = ["neo4j"]
 shapes = ["levels-pending", "levels-workspace"]
 reason = "This workspace projection reads messages, statements and entities under different grants. Neo4j starts with a union of their labels for the mixed predicates."
-
-[[scan]]
-statement = "RETENTION_LIST[Observation]"
-engines = ["neo4j"]
-shapes = ["levels-agent", "levels-pending", "levels-team", "levels-workspace"]
-reason = "The agent and the bound-user guard are on Observation. Its conversation index cannot select an agent across runs."
 
 [[scan]]
 statement = "SUMMARY_NODES_SHARED"

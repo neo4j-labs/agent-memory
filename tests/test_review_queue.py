@@ -1,9 +1,12 @@
-"""Workspace review uses the same merge and undo path as automated resolution."""
+"""Workspace and personal review share the resolver's merge path."""
+
+from pathlib import Path
 
 import pytest
 
 from neo4j_agent_memory import (
-    Memory, NotFoundError, Principal, Scope, SessionContext, VisibilityError,
+    ConfigError, Grant, Memory, NotFoundError, Principal, Scope, ScopeError, SessionContext, VisibilityError,
+    keys, queries as Q,
 )
 from neo4j_agent_memory.spaces import grants_agent_wide, grants_workspace
 from support.recording import dump
@@ -19,13 +22,13 @@ def session(memory, grants):
     return memory.session(SessionContext("s", "", "a", memory.origin, Principal("member", "human"), grants))
 
 
-async def pending(store):
+async def pending(store, *, agents=True, user="u"):
     llm = ScriptedLLM(naming(("Lisbon", "location"), ("Lisboa", "location")))
-    memory = await make(store, cfg=ON.with_values({"agents.enabled": True}), llm=llm, embedder=Names(BAND))
+    memory = await make(store, cfg=ON.with_values({"agents.enabled": agents}), llm=llm, embedder=Names(BAND))
     for i, name in enumerate(BAND):
-        await say(memory, "u", "c", name, start=i)
+        await say(memory, user, "c", name, start=i)
         await memory.flush()
-    [item] = await memory.review.pending(W, min_similarity=.78)
+    [item] = await memory.review.pending(W if agents else Scope(user), min_similarity=.78)
     assert {item.source_name, item.target_name} == set(BAND)
     assert item.evidence and .78 <= item.similarity < .92
     return memory, item
@@ -111,3 +114,83 @@ async def test_a_reviewer_cannot_release_an_unreadable_binding(store, config):
     before = await dump(store)
     assert (await reviewer.review.release([fact.id])).skipped == ((fact.id, "not_found"),)
     assert await dump(store) == before
+
+
+def user_review(memory, *grants):
+    return memory.session(SessionContext("other", "u", "", memory.origin, Principal("alice", "human"), grants)).review
+
+
+@pytest.mark.parametrize("decision", ["confirm", "reject"])
+@pytest.mark.parametrize("bound", [False, True])
+async def test_personal_pair_decision(store, decision, bound):
+    memory, item = await pending(store, agents=False)
+    user = Scope("u")
+    reader = user_review(memory, Grant("user:u", "read"))
+    assert await reader.pending() == [item]
+    if bound:
+        decided = await user_review(memory, Grant("user:u", "write")).decide(item.id, decision)
+        assert (decided.decided_by, decided.decided_by_kind) == ("alice", "human")
+    else:
+        decided = await memory.review.decide(user, item.id, decision, by="editor")
+        assert decided.decided_by == "editor"
+    assert decided.status == {"confirm": "confirmed", "reject": "rejected"}[decision]
+    assert not await reader.pending()
+    assert sum(bool(e.get("mergedInto")) for e in (await entities(memory)).values()) == (decision == "confirm")
+
+
+async def test_personal_pair_refusals(store):
+    memory, item = await pending(store, agents=False)
+    user = Scope("u")
+    other = await memory.long_term.add_entity(Scope("v"), "Private", "location")
+    await store.write(
+        "MATCH (a:Entity {id:$source}), (b:Entity {id:$other}) "
+        "CREATE (a)-[:SAME_AS {status:'pending', createdAt:$now}]->(b), "
+        "(b)-[:SAME_AS {status:'pending', createdAt:$now}]->(a)",
+        {"source": item.source_id, "other": other.id, "now": memory._now()})
+    before = await dump(store)
+    assert await memory.review.pending(user) == [item]
+    assert not await memory.review.pending(Scope("v"))
+    writer = user_review(memory, Grant("user:*", "write"))
+    assert await writer.pending() == [item]
+    for source, target in ((item.source_id, other.id), (other.id, item.source_id)):
+        with pytest.raises(NotFoundError):
+            await writer.decide(keys.derived_id("same_as", source, target), "confirm")
+    for grants in ((), (Grant("user:v", "write"),), (Grant("user:*", "read", "runs"),)):
+        with pytest.raises(VisibilityError):
+            await user_review(memory, *grants).pending()
+    for decision in ("confirm", "reject"):
+        with pytest.raises(VisibilityError):
+            await user_review(memory, Grant("user:u", "read")).decide(item.id, decision)
+    for scope in (W, A, Scope("")):
+        with pytest.raises((ConfigError, VisibilityError)):
+            await memory.review.pending(scope)
+        with pytest.raises((ConfigError, VisibilityError)):
+            await memory.review.decide(scope, item.id, "reject")
+    with pytest.raises(ConfigError):
+        await memory.review.pending(user, kind="promotion")
+    for call in (memory.review.history(W), memory.review.counts(W), memory.review.release(W, []),
+                 memory.review.unmerge(W, item.source_id), writer.history(), writer.counts(),
+                 memory.review.decide_many(W, min_similarity=0, decision="reject")):
+        with pytest.raises(ConfigError):
+            await call
+    assert await dump(store) == before
+    await store.write(Q.FORGET_JOB_START, {"jobId": "forget:u"})
+    assert not await writer.pending()
+    with pytest.raises(ScopeError, match="being forgotten"):
+        await writer.decide(item.id, "reject")
+
+
+async def test_documented_pending_query_and_manual_merge(store):
+    memory, item = await pending(store, agents=False, user="alice")
+    user = Scope("alice")
+    query = (Path(__file__).parents[1] / "docs/modules/ROOT/examples/cypher/pending-entity-pairs.cypher").read_text()
+    [row] = await store.read(query, {})
+    assert (row["source_id"], row["target_id"]) == (item.source_id, item.target_id)
+    # Deferral changes neither entity. A manual merge names the survivor explicitly.
+    for entity_id in (item.source_id, item.target_id):
+        assert not (await memory.long_term.get_entity(user, entity_id)).merged_into
+    assert await memory.review.pending(user) == [item]
+    await memory.long_term.merge_duplicate_entities(user, row["source_id"], row["target_id"])
+    assert (await memory.long_term.get_entity(user, item.source_id)).merged_into == item.target_id
+    assert not await memory.review.pending(user)
+    assert not await store.read(query, {})

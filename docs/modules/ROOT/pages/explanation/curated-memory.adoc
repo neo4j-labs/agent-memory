@@ -24,11 +24,15 @@ The stage never proposes messages, traces, steps or tool calls.
 
 Observations and reflections require a `curation.redact` hook.
 The reviewer sees the redacted summary.
+If the hook raises during review preparation, the curation stage counts one `redaction failed` drop and continues with other items.
+The next flush retries the summary.
 An eligible summary, decision or free-text fact always needs a person to approve it.
 An explicitly entered fact lacks the source messages needed for automatic promotion.
 
 Workspace entities and relationships are shared immediately under the xref:explanation/memory-model.adoc[memory model].
 This includes names and descriptions of people.
+Every agent with workspace access can read the chosen description, even when the writer served just one user.
+The store keeps the user id for erasure. If that user is forgotten, the other contributions determine what remains.
 Skills follow their own xref:how-to/distill-skills.adoc[publication process].
 
 include::partial$known-limits/promotion-publishes-text.adoc[]
@@ -42,6 +46,32 @@ The predicate comparison treats changes in case and word separators alike.
 An entity object uses its identity.
 Text objects use normalized names, so “Bay Trust LLC” and “Bay Trust” can agree.
 An assertion and its negation never support each other.
+
+For an explicitly entered agent fact without a workspace entity link, the stage looks up its subject and object separately.
+Each normalized name or alias must identify exactly one live workspace entity to count as a match.
+When neither name matches uniquely, the fact gets its own review.
+When at least one matches, equivalent explicit facts can share a proposal.
+For example, two agents can agree that Blender B9 uses lid seal S-12 if Blender B9 names one product in the workspace.
+The lookup adds no `ABOUT` relationship and leaves each fact in its original space with its original user binding.
+The stage checks the matches again before approval.
+
+Explicit facts form a separate support set from facts extracted from messages.
+Two agents who enter the same fact count as two agents, even if they serve different end users.
+Without source messages, they contribute zero users, runs and verdicts and no trusted evidence.
+Only a person can approve the proposal.
+
+Agreement on a fact can hide a difference that matters to readers.
+One agent might add a visitor's email address or an instruction to a report of the same opening time.
+The stage compares each fact's `subject`, `predicate`, `object` and `text` after Unicode NFC normalization.
+It preserves case and every space.
+If any field differs, the stage sends the group to review regardless of its score.
+The `wording` code in `inputs["blocked"]` identifies this condition.
+When the fields agree, the usual thresholds apply.
+
+The representative fact keeps its identity when it moves.
+The reviewer can select a supporting fact's four fields or edit just the representative's sentence.
+The library runs the redaction hook on the selected content before publication.
+Replacing the original wording clears the representative's earlier revisions and leaves a tombstone for each.
 
 The score adds four contributions.
 
@@ -68,16 +98,62 @@ The test suite uses invented cases to measure precision and recall for both prom
 Those cases cannot establish which threshold is suitable for a particular workspace.
 
 At the default `curation.review_at` of 0.4, both museum examples reach review.
-Below the threshold a comparable fact stays private without a proposal.
+Below the threshold a linked, message-backed fact with matching wordings stays private without a proposal.
 A rejected proposal can return for review if the score changes by more than `curation.reopen_delta`, which defaults to 0.1.
 
 Even at a lower promotion threshold, the stage requires two or more agents, two or more users and trusted sources.
 Only user and assistant messages qualify.
 A tool message in the evidence or a contradiction with a curated fact blocks automatic promotion.
-The stage records blocking conditions in the review row's `inputs`.
+The stage records blocking conditions in `inputs["blocked"]`.
+Each code alone prevents automatic promotion.
+An empty list still requires the score to reach `curation.promote_at` for automatic promotion.
+
+[cols="1,3",options="header"]
+|===
+|Code |Condition
+
+|`structured_fact`
+|The item lacks a complete fact triple. Decisions and eligible summaries also receive this code.
+
+|`about`
+|The structured fact has no linked or uniquely matched workspace entity.
+
+|`sources`
+|The fact has a workspace entity but no source messages.
+
+|`wording`
+|The supporting facts differ in subject, predicate, object or text after Unicode NFC normalization.
+
+|`agents`
+|Fewer than two distinct agents support the claim.
+
+|`users`
+|Source messages establish fewer than two distinct end users.
+
+|`trusted`
+|A member lacks source messages, has a source outside the user and assistant roles, or has a source from another agent.
+
+|`contradicts_curated`
+|The claim contradicts a current curated workspace fact.
+
+|`daily_cap`
+|An otherwise eligible automatic promotion would exceed a supporting agent's daily allowance.
+|===
+
 The daily limit, `curation.max_auto_per_agent_per_day`, defaults to 50 automatic promotions per agent per UTC day.
 Each automatic promotion uses one place in every contributing agent's allowance.
 Excess items go to review. A person's decisions do not spend this allowance.
+
+== How many proposals can enter review
+
+An *unscored review* is a new proposal admitted below `curation.review_at` because of `structured_fact`, `about` or `sources`.
+It still shows a numeric score.
+By default, `curation.max_review_per_agent_per_day` allows 50 such proposals per agent per UTC day.
+Each distinct supporting agent spends one place when the proposal enters the queue.
+If any agent has no places left, the stage spends none, keeps all members private and counts one `review_cap` drop.
+The next flush considers the group again.
+A drop creates no review row, so `review_cap` appears only in the stage report.
+Refreshing a pending review or admitting a proposal at or above the score threshold uses no places.
 
 == Who can read the result
 
@@ -89,13 +165,39 @@ That decision records who acted without assigning a score.
 Equivalent facts join an existing workspace fact when one is available.
 In a move, the memory keeps its public `identifier` and internal `id` and gets a new `rev`.
 The previous user binding no longer restricts the shared item.
+The private proposal retains the source conversation id and message index, keeping them out of shared reads and slices.
+These fields let the library check ownership and erase an explicitly entered fact even after a reviewer releases its user binding.
+A demotion restores the source fields when the item returns to its original space, unless the source was erased.
 An agent whose sessions lack read access to the target team can lose access to the item it contributed.
 
 When equivalent agent facts are combined in the workspace, one fact appears in recall.
 Other contributors' facts remain in their original spaces as merged members.
 An exact `lookup()` by a member's own identifier still checks its original permissions.
 A demotion restores the previous space and records the revision that left it.
-Removal instead erases the item and its merged members permanently.
+The revision created by a reviewer edit records the `review` stage and the reviewer.
+Other moves record the `curation` stage and the caller, if supplied.
+Automatic promotions have no principal.
+Bulk demotion by agent includes both team and workspace publications.
+It requires read and share access to the workspace and every affected team before any withdrawal.
+
+Removal erases the item and its merged members permanently.
+The proposal records who approved, demoted, removed or erased the item and when each action occurred.
+A demotion retains the approval reason.
+Removal and erasure clear earlier reasons along with the review text and private source details.
+The removal record keeps its deletion reason.
+
+Forgetting source material treats the publication and each merged member as separate memories.
+A member can corroborate the claim without providing evidence for the published wording.
+The private proposal records the source member in `textFrom` or the editor in `textEditedBy`.
+If another member supplied the published wording, forgetting that member's user also removes the publication.
+The library writes a tombstone, marks the proposal `erased` and makes any surviving members available for a fresh proposal.
+The publication depends on its own sources and those of statements linked by `RESTATES` in the same space.
+If it loses its last source, a tombstone retires the publication and surviving members return to ordinary recall in their original spaces.
+A local copy receives the tombstone and any members it can read on a later pull.
+
+If the publication loses some of its own evidence but keeps other sources, each deleted earlier revision leaves a revision tombstone.
+If the forgotten user held the binding before promotion, a later demotion to the agent binds the fact to its sole remaining supporting user.
+With several supporting users the fact becomes shared within that agent.
 
 include::partial$known-limits/curated-copies.adoc[]
 

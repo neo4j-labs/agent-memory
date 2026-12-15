@@ -395,3 +395,86 @@ async def test_a_shared_scope_sees_no_users_statements_or_entities(store):
         theirs = {r["id"] for r in await store.read(
             "MATCH (n) WHERE (n:Statement OR n:Entity OR n:Message) AND n.userId = $u RETURN n.id AS id", {"u": other})}
         assert not set(seen.sources) & theirs
+
+
+PRIORITY_SECTIONS = ("instructions", "traces", "statements", "timeline", "contradictions",
+                     "entities", "paths", "communities", "outline")
+ALL_SECTIONS = {**{f"context.{name}": True for name in PRIORITY_SECTIONS},
+                "context.communities_route": "always", "context.outline_when": "always",
+                "context.traces_dedupe": False}
+ALL_QUERY = "Dmitri met Eva and Femi again"
+
+
+async def every_section(store):
+    """At least two candidates in each section from Instructions through Outline."""
+    from test_write_read_integration import U, everything
+
+    memory, _, ids = await everything(store)
+    for name in ("Eva", "Femi"):
+        await memory.long_term.add_relationship(U, ids["Dmitri"], ids[name], "KNOWS")
+        await memory.long_term.add_preference(U, "travel", f"Ask {name} about travel.")
+    facts = await store.read(
+        "MATCH (s:Statement:Fact {userId: 'u1'}) RETURN s.id AS id ORDER BY s.saidAt, id LIMIT 3", {})
+    await store.write(Q.CONTRADICTS_WRITE, {"userId": "u1", "decisions": [
+        {"earlierId": facts[0]["id"], "laterId": other["id"], "props": {
+            "id": f"rc-{i}", "stage": "reconcile", "method": "judge", "prompt": "reconcile-v1",
+            "probability": 0.9}} for i, other in enumerate(facts[1:])]})
+    return reader(memory, ALL_SECTIONS), U
+
+
+async def test_each_section_stops_at_the_first_line_over_its_share(store, monkeypatch):
+    from neo4j_agent_memory.context import _Budget
+
+    memory, scope = await every_section(store)
+    full = await memory.context(ALL_QUERY, scope)
+    for name in PRIORITY_SECTIONS:
+        assert len(lines(full, name)) >= 2, name
+
+    # Give each section one token. Even trying a second candidate after the cut is a bug.
+    tried = []
+    admit = _Budget.admit
+
+    def record(self, section, line, share=None, **marks):
+        if section in PRIORITY_SECTIONS:
+            tried.append(section)
+        return admit(self, section, line, share, **marks)
+
+    monkeypatch.setattr(_Budget, "admit", record)
+    tight = reader(memory, {f"context.{name}_share": 0.001 for name in PRIORITY_SECTIONS})
+    context = await tight.context(ALL_QUERY, scope, token_budget=1000)
+    assert tried == list(PRIORITY_SECTIONS)
+    assert all(context.section(name) is None for name in PRIORITY_SECTIONS)
+    assert context.tokens <= 1000
+
+
+async def test_skills_share_recall_lines_budget_and_omission_marks(store):
+    from neo4j_agent_memory.model_calls import estimate_tokens
+    from test_learn import ALL
+    from test_recall_procedures import learned
+
+    kinds = ("procedure", "anti_pattern", "success_criteria", "rule", "precedent")
+    memory = await learned(store, ALL.with_values({"procedures.slots": kinds, "procedures.char_budget": 157}),
+                           failed=True)
+    scope, query = Scope("u1"), "Change booking find_booking"
+    await memory.long_term.add_preference(scope, "travel", "Prefer trains.")
+    rec = await memory.recall_procedures(query, scope, k=5)
+    expected = rec.section("procedures").lines
+    assert tuple(line.kind for line in expected) == kinds
+    assert not expected[0].whole and expected[0].text.endswith(' [step 2 and "Done when" left out]')
+
+    enabled = reader(memory, {"context.skills": True, "context.skills_max": 5})
+    full = await reader(enabled, {"context.instructions": True, "context.traces": True}).context(query, scope)
+    assert [s.name for s in full.sections][:3] == ["instructions", "skills", "traces"]
+    assert full.section("skills").lines == expected
+    assert (await reader(enabled, {"context.skills_max": 1}).context(query, scope)).section("skills").lines == expected[:1]
+    first = estimate_tokens(expected[0].text)
+    half = reader(enabled, {"context.skills_share": 0.5})
+    for limit, count in ((2 * first - 1, 0), (2 * first, 1)):
+        result = await half.context(query, scope, token_budget=limit)
+        assert result.tokens == estimate_tokens(result.text) <= limit
+        assert lines(result, "skills") == [line.text for line in expected[:count]]
+    # The application hint cannot switch on library reads.
+    recording = Recording(store)
+    off = await reader(memory, {"procedures.recall": True}, recording).context(query, scope)
+    assert not off.section("skills") and {leg.kind for leg in off.legs} == {"message"}
+    assert not any("Skill" in q or ":Rule" in q or ":Decision" in q for q in recording.reads)

@@ -77,6 +77,7 @@ written = "By `remember()` and `short_term.add_messages()`."
 default = true
 
 [label.Message.properties]
+formerAgentId = { type = "STRING", present = "after agent erasure", about = "Previous agent assignment of the retained run." }
 afterStepId = { type = "STRING", present = "when recorded", about = "Step immediately preceding this message." }
 tokenCount = { type = "INTEGER", present = "when recorded", about = "Number of tokens reported by the caller." }
 space = { type = "STRING", present = "always", about = "The stored space key for this item." }
@@ -170,7 +171,7 @@ curated = { type = "BOOLEAN", present = "on curated items", about = "Marks a pub
 promotedAt = { type = "ZONED DATETIME", present = "on promotion", about = "Time the current publication took effect." }
 promotedFrom = { type = "STRING", present = "on promotion", about = "The source of this promoted item." }
 mergedInto = { type = "STRING", present = "on hidden supporting statements", about = "Internal id of the curated fact absorbing this member." }
-stage = { type = "STRING", present = "when the writer is known", about = "The stage or operation that wrote this revision." }
+stage = { type = "STRING", present = "when the writer is known", about = "The writer of this revision. A reviewer edit records `review`. Other promotions and demotions record `curation`." }
 prompt = { type = "STRING", present = "on a model-assisted write", about = "The name of the prompt used." }
 model = { type = "STRING", present = "on a model-assisted write", about = "The model used with that prompt." }
 principalId = { type = "STRING", present = "when the caller is recorded", about = "The session principal id or the optional writer id supplied by the program." }
@@ -181,6 +182,7 @@ releasedByKind = { type = "STRING", present = "for a session", about = "The prin
 space = { type = "STRING", present = "always", about = "The stored space key for this item." }
 agentId = { type = "STRING", present = "when agents are enabled", about = "Agent of the run or the agent that owns this statement. An empty run agent identifies Unassigned." }
 teamId = { type = "STRING", present = "for a team statement", about = "Team named by the space key." }
+forUserId = { type = "STRING", present = "on explicit team writes, including after promotion", about = "End user the statement was written for. Used only for erasure and omitted from reads and sync slices." }
 boundUserId = { type = "STRING", present = "for an agent statement bound to a user", about = "User whose evidence supports this statement." }
 conflictId = { type = "STRING", present = "while several revisions are current", about = "An opaque id shared by the concurrent heads of this memory." }
 rev = { type = "STRING", present = "always", about = "The current opaque revision id." }
@@ -189,7 +191,7 @@ identifier = { type = "STRING", present = "always", about = "Public memory id, a
 revAt = { type = "ZONED DATETIME", present = "when a write time is known", about = "The time of the content write that created this revision." }
 id = { type = "STRING", present = "always", about = "The statement id, unique." }
 userId = { type = "STRING", present = "except on shared items", about = "The owning user." }
-conversationId = { type = "STRING", present = "when written in a conversation", about = "The conversation it was said in. A statement stored with a user-only scope, and every rule, has none." }
+conversationId = { type = "STRING", present = "when written in a conversation and still in its original space", about = "The conversation it was said in. A statement stored with a user-only scope, and every rule, has none." }
 text = { type = "STRING", present = "always", about = "The statement as one sentence; what fulltext search and the embedding read." }
 saidAt = { type = "ZONED DATETIME", present = "always", about = "When it was said: the time it was stored, or, for a statement a stage derived, its message's time." }
 embedding = { type = "LIST<FLOAT>", present = "with an embedder", about = "The embedding of `text`." }
@@ -217,7 +219,7 @@ predicate = { type = "STRING", present = "always", about = "The relation, as giv
 object = { type = "STRING", present = "always", about = "The value." }
 denial = { type = "BOOLEAN", present = "on facts a stage derived", about = "True when the message said it is not, or no longer, so." }
 eventDate = { type = "STRING", present = "when the distill stage found a date", about = "The date the fact is about, as an ISO date." }
-messageIndex = { type = "INTEGER", present = "on facts a stage derived", about = "The `index` of the message it was derived from." }
+messageIndex = { type = "INTEGER", present = "on derived facts outside publication", about = "The `index` of the message it was derived from." }
 kind = { type = "STRING", present = "on facts made from entity properties", about = "`property`." }
 
 [label.Preference]
@@ -268,6 +270,7 @@ written = "By `reasoning.start_trace()`, and updated by `add_step()` and `comple
 default = true
 
 [label.ReasoningTrace.properties]
+formerAgentId = { type = "STRING", present = "after agent erasure", about = "Previous agent assignment of the retained run." }
 space = { type = "STRING", present = "always", about = "The stored space key for this item." }
 agentId = { type = "STRING", present = "when agents are enabled", about = "Agent of the run or the agent that owns this statement. An empty run agent identifies Unassigned." }
 id = { type = "STRING", present = "always", about = "A random UUID." }
@@ -299,6 +302,7 @@ written = "By `reasoning.add_step()`."
 default = true
 
 [label.AgentStep.properties]
+formerAgentId = { type = "STRING", present = "after agent erasure", about = "Previous agent assignment of the retained run." }
 space = { type = "STRING", present = "always", about = "The stored space key for this item." }
 agentId = { type = "STRING", present = "when agents are enabled", about = "Agent of the run or the agent that owns this statement. An empty run agent identifies Unassigned." }
 id = { type = "STRING", present = "always", about = "A random UUID." }
@@ -316,6 +320,7 @@ written = "By `reasoning.record_tool_call()`."
 default = true
 
 [label.ToolCall.properties]
+formerAgentId = { type = "STRING", present = "after agent erasure", about = "Previous agent assignment of the retained run." }
 space = { type = "STRING", present = "always", about = "The stored space key for this item." }
 agentId = { type = "STRING", present = "when agents are enabled", about = "Agent of the run or the agent that owns this statement. An empty run agent identifies Unassigned." }
 id = { type = "STRING", present = "always", about = "A random UUID." }
@@ -354,7 +359,7 @@ curated = { type = "BOOLEAN", present = "on curated items", about = "Marks a pub
 promotedAt = { type = "ZONED DATETIME", present = "on promotion", about = "Time the current publication took effect." }
 promotedFrom = { type = "STRING", present = "on promotion", about = "The source of this promoted item." }
 teamId = { type = "STRING", present = "on promotion to a team", about = "Team named by the space key." }
-stage = { type = "STRING", present = "when the writer is known", about = "The stage or operation that wrote this revision." }
+stage = { type = "STRING", present = "when the writer is known", about = "The writer of this revision. Promotions and demotions record `curation`." }
 prompt = { type = "STRING", present = "on a model-assisted write", about = "The name of the prompt used." }
 model = { type = "STRING", present = "on a model-assisted write", about = "The model used with that prompt." }
 principalId = { type = "STRING", present = "when the caller is recorded", about = "The session principal id or the optional writer id supplied by the program." }
@@ -367,7 +372,7 @@ parentRevs = { type = "LIST<STRING>", present = "when a revision was replaced", 
 identifier = { type = "STRING", present = "always", about = "Public memory id, a random UUID kept through edits." }
 revAt = { type = "ZONED DATETIME", present = "when a write time is known", about = "The time of the content write that created this revision." }
 id = { type = "STRING", present = "always", about = "The observation id." }
-conversationId = { type = "STRING", present = "always", about = "The conversation summarised." }
+conversationId = { type = "STRING", present = "when not promoted", about = "The conversation summarised." }
 content = { type = "STRING", present = "always", about = "The summary." }
 sourceMsgIds = { type = "LIST<STRING>", present = "always", about = "The messages it summarises, in order." }
 startIndex = { type = "INTEGER", present = "always", about = "The `index` of the first of them." }
@@ -395,7 +400,7 @@ curated = { type = "BOOLEAN", present = "on curated items", about = "Marks a pub
 promotedAt = { type = "ZONED DATETIME", present = "on promotion", about = "Time the current publication took effect." }
 promotedFrom = { type = "STRING", present = "on promotion", about = "The source of this promoted item." }
 teamId = { type = "STRING", present = "on promotion to a team", about = "Team named by the space key." }
-stage = { type = "STRING", present = "when the writer is known", about = "The stage or operation that wrote this revision." }
+stage = { type = "STRING", present = "when the writer is known", about = "The writer of this revision. Promotions and demotions record `curation`." }
 prompt = { type = "STRING", present = "on a model-assisted write", about = "The name of the prompt used." }
 model = { type = "STRING", present = "on a model-assisted write", about = "The model used with that prompt." }
 principalId = { type = "STRING", present = "when the caller is recorded", about = "The session principal id or the optional writer id supplied by the program." }
@@ -414,7 +419,7 @@ inputKey = { type = "STRING", present = "always", about = "A digest of the promp
 startTime = { type = "ZONED DATETIME", present = "when its inputs have times", about = "The earliest time it covers." }
 endTime = { type = "ZONED DATETIME", present = "when its inputs have times", about = "The latest time it covers." }
 createdAt = { type = "ZONED DATETIME", present = "always", about = "When it was first written." }
-conversationId = { type = "STRING", present = "on conversation reflections", about = "The conversation it reflects on." }
+conversationId = { type = "STRING", present = "on conversation reflections outside publication", about = "The conversation it reflects on." }
 sourceObsIds = { type = "LIST<STRING>", present = "on conversation reflections", about = "The observations it was drawn from." }
 supersededById = { type = "STRING", present = "on a conversation reflection replaced by a newer one", about = "The newer reflection. The old one is kept." }
 userId = { type = "STRING", present = "on user-level reflections, except shared ones", about = "The user it reflects on." }
@@ -565,7 +570,7 @@ principalKind = { type = "STRING", present = "on a write attributed to a session
 agentId = { type = "STRING", present = "on agent-owned results", about = "The agent owning this result, empty for Unassigned." }
 space = { type = "STRING", present = "always", about = "The stored space key for this item." }
 conflictId = { type = "STRING", present = "while several revisions are current", about = "An opaque id shared by the concurrent heads of this memory." }
-rev = { type = "STRING", present = "always", about = "The current opaque revision id." }
+rev = { type = "STRING", present = "always", about = "The current opaque revision id. Clearing the summary when a conversation is forgotten creates a new revision." }
 parentRevs = { type = "LIST<STRING>", present = "when a revision was replaced", about = "The ids of the revisions this revision replaces." }
 identifier = { type = "STRING", present = "always", about = "Public memory id, a random UUID kept through edits." }
 revAt = { type = "ZONED DATETIME", present = "when a write time is known", about = "The time of the content write that created this revision." }
@@ -621,11 +626,12 @@ third = { type = "STRING", present = "during a refused transaction", about = "Re
 invalid = { type = "STRING", present = "during a refused transaction", about = "Reserved uniqueness key for an invalid guard result." }
 
 [label.PipelineMeta]
-about = "Bookkeeping: the store identity (`id` `store`), the schema record (`id` `schema`), one cursor per write stage and conversation (`id` `stage:<stage>:<conversation id>`), one record per analysis step and user (`id` `analysis:<step>:<user id>`), one pending forget job per user (`id` `forget:<user id>`), and two evidence records per write stage, for its model (`id` `evidence:<stage>`) and its embedder (`id` `evidence:<stage>:embedder`), saying when each last answered."
+about = "Bookkeeping: the store identity (`id` `store`), the schema record (`id` `schema`, temporarily `schema:reset` between reset and setup), one cursor per write stage and conversation (`id` `stage:<stage>:<conversation id>`), one record per analysis step and user (`id` `analysis:<step>:<user id>`), one pending forget job per user (`id` `forget:<user id>`), and two evidence records per write stage, for its model (`id` `evidence:<stage>`) and its embedder (`id` `evidence:<stage>:embedder`), saying when each last answered."
 written = "The store and schema records by `setup()`; cursors by `flush()` while a write stage is on, and evidence records when a stage's model or the embedder answered a call of it; analysis records while a graph analysis step or retention is on; forget jobs by whole-user `forget()` while deletion is pending."
 default = true
 
 [label.PipelineMeta.properties]
+applying = { type = "STRING", present = "during an unfinished local refresh", about = "JSON identifying the refresh on the slice record, or a saved local link on a temporary refresh record." }
 unitState = { type = "STRING", present = "during a resumable summary unit", about = "Internal state for resuming observation reconciliation or conversation reflection." }
 eraseGeneration = { type = "INTEGER", present = "after a whole-partition erasure starts", about = "Generation that fences erasure recovery and writes admitted before erasure." }
 erasePage = { type = "INTEGER", present = "while batched erasure is pending", about = "Version that binds page selection to its guarded deletion, audit evidence, and progress update." }
@@ -649,12 +655,12 @@ erasureReason = { type = "STRING", present = "after a whole-user erasure", about
 erasedBy = { type = "STRING", present = "if known", about = "The requester id." }
 erasedByKind = { type = "STRING", present = "if known", about = "The requester kind." }
 ontologyRevision = { type = "STRING", present = "on a typed extraction cursor with agents enabled", about = "The ontology revision used for the last window." }
-used = { type = "INTEGER", present = "on a quota record", about = "Items written by the agent on that UTC date, for `quota:<date>:<agent>`." }
+used = { type = "INTEGER", present = "on a quota record", about = "Per-agent count on a UTC date. The id prefix distinguishes items written (`quota:<date>:<agent>`), automatic promotions (`curation:<date>:<agent>`) and new unscored reviews (`curation-review:<date>:<agent>`)." }
 origin = { type = "STRING", present = "on the store and local slice records", about = "The store record holds its own origin. The slice record separately holds the issuing server’s origin." }
 id = { type = "STRING", present = "always", about = "Which record: `schema`, `store`, `stage:...`, `analysis:...`, `forget:...` or `evidence:...`. The shared scope's forget job is `forget:`." }
 workspaceId = { type = "STRING", present = "always", about = "Always the empty string." }
 nextStatement = { type = "INTEGER", present = "on a pending forget job", about = "The index of the next statement of the whole-user forget list to run; the job is found by the existing `(id, workspaceId)` uniqueness constraint and becomes an erasure record when the deletion finishes." }
-schemaVersion = { type = "INTEGER", present = "on the schema record", about = "The store's schema version." }
+schemaVersion = { type = "INTEGER", present = "on the schema record, including during reset", about = "The store's schema version." }
 levelEntityKeys = { type = "BOOLEAN", present = "on the store record after upgrading from version 1", about = "Keeps entity keys prefixed by level across reopen and recovery." }
 embeddingModel = { type = "STRING", present = "on the schema record, once a model is configured", about = "The embedding model the store was set up with (`embedding.model`)." }
 embeddingDimensions = { type = "INTEGER", present = "on the schema record", about = "The embedding size the vector indexes were created with." }
@@ -807,6 +813,7 @@ method = { type = "STRING", present = "always", about = "How it was written: `ex
 firstSeenAt = { type = "ZONED DATETIME", present = "always", about = "When it was first written, or, from the extract stage, its first message's time." }
 lastSeenAt = { type = "ZONED DATETIME", present = "always", about = "When it was last written, or its latest message's time." }
 sourceMessages = { type = "LIST<STRING>", present = "on relationships a stage derived", about = "The messages it was derived from." }
+mergedMessages = { type = "LIST<STRING>", present = "after a resolver merge with agents enabled", about = "Source message ids added by the merge. Undo keeps evidence the survivor already had." }
 
 [relationship._entity_relation]
 about = "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too."
@@ -822,6 +829,7 @@ method = { type = "STRING", present = "always", about = "How it was written: `ex
 firstSeenAt = { type = "ZONED DATETIME", present = "always", about = "When it was first written, or, from the extract stage, its first message's time." }
 lastSeenAt = { type = "ZONED DATETIME", present = "always", about = "When it was last written, or its latest message's time." }
 sourceMessages = { type = "LIST<STRING>", present = "on relationships a stage derived", about = "The messages it was derived from." }
+mergedMessages = { type = "LIST<STRING>", present = "after a resolver merge with agents enabled", about = "Source message ids added by the merge. Undo keeps evidence the survivor already had." }
 
 [relationship.ABOUT]
 about = "A statement is about an entity."
@@ -846,7 +854,7 @@ stage = { type = "STRING", present = "always", about = "`reconcile`." }
 decidedAt = { type = "ZONED DATETIME", present = "always", about = "When it was decided." }
 
 [relationship.RESTATES]
-about = "Two statements of one agent express the same fact or decision."
+about = "Two statements express the same fact or decision. A link across agents after reassignment preserves history but does not count as corroboration."
 written = "When different users supply corroborating messages for an agent statement."
 
 [relationship.CONTRADICTS]
@@ -954,11 +962,11 @@ default = true
 [label.MemoryRevision.properties]
 curated = { type = "BOOLEAN", present = "on an emptied promoted summary head", about = "Preserves the access check for a repeated revision deletion." }
 boundUserId = { type = "STRING", present = "on an emptied, bound statement head", about = "The user binding that still restricts access to retained revisions." }
-userId = { type = "STRING", present = "on an emptied, bound agent summary head", about = "The user whose conversations support the summary." }
+userId = { type = "STRING", present = "on an emptied head for a bound agent summary or an explicit team statement", about = "The summary's supporting user or the team statement's private erasure key." }
 conversationId = { type = "STRING", present = "on an emptied head restricted to a conversation", about = "The owning conversation for visibility and deletion." }
 space = { type = "STRING", present = "on an emptied head", about = "The original space of the erased revision." }
 emptied = { type = "BOOLEAN", present = "after erasure", about = "Content was erased from this revision." }
-stage = { type = "STRING", present = "when the writer is known", about = "The stage or operation that wrote this revision." }
+stage = { type = "STRING", present = "when the writer is known", about = "The writer of this revision. A reviewer edit records `review`. Other promotions and demotions record `curation`." }
 prompt = { type = "STRING", present = "on a model-assisted write", about = "The name of the prompt used." }
 model = { type = "STRING", present = "on a model-assisted write", about = "The model used with that prompt." }
 principalId = { type = "STRING", present = "when the caller is recorded", about = "The session principal id or the optional writer id supplied by the program." }
@@ -1060,8 +1068,8 @@ source = { type = "STRING", present = "when recorded", about = "Caller or extrac
 createdAt = { type = "ZONED DATETIME", present = "when recorded", about = "When the link was recorded." }
 
 [label.EntityContribution]
-about = "One agent's version of the description of a workspace entity."
-written = "When extraction or an explicit write supplies a description with agents enabled."
+about = "An agent's contribution for one user to a workspace entity or relationship."
+written = "With agents enabled, on explicit writes or when extraction records a contribution."
 
 [label.EntityContribution.properties]
 stage = { type = "STRING", present = "when the writer is known", about = "The stage or operation that wrote this revision." }
@@ -1070,12 +1078,15 @@ model = { type = "STRING", present = "on a model-assisted write", about = "The m
 principalId = { type = "STRING", present = "when the caller is recorded", about = "The session principal id or the optional writer id supplied by the program." }
 principalKind = { type = "STRING", present = "on a write attributed to a session principal", about = "The principal kind recorded by the application." }
 revAt = { type = "ZONED DATETIME", present = "when a write time is known", about = "When this revision was written." }
-id = { type = "STRING", present = "always", about = "Derived from the entity id and agent." }
-entityId = { type = "STRING", present = "always", about = "Id of the workspace entity." }
+id = { type = "STRING", present = "always", about = "Derived from the entity or relationship id and the contributor. Relationship writes also distinguish conversations." }
+entityId = { type = "STRING", present = "always", about = "Id of the workspace entity or the supported relationship." }
+copiedSource = { type = "STRING", present = "when a merge copies an outgoing relationship", about = "Id of the original contribution before the source entity was merged." }
+copiedTarget = { type = "STRING", present = "when a merge copies an incoming relationship", about = "Id of the original contribution before the target entity was merged." }
+forUserId = { type = "STRING", present = "when written for a known user", about = "Served user for erasure only. Omitted from reads and slices." }
 agentId = { type = "STRING", present = "always", about = "The source agent, empty for Unassigned or an administrator." }
-source = { type = "STRING", present = "always", about = "Extracted (`extract`), contributed by an agent (`explicit`) or written directly to the workspace (`admin`)." }
-description = { type = "STRING", present = "always", about = "The text this agent supplied." }
-runIds = { type = "LIST<STRING>", present = "always", about = "Distinct supporting conversation ids, empty on explicit writes." }
+source = { type = "STRING", present = "always", about = "Extracted (`extract`), explicit (`explicit`), administrative (`admin`) or relationship support (`relationship`)." }
+description = { type = "STRING", present = "when supplied for an entity", about = "The description this contributor supplied." }
+runIds = { type = "LIST<STRING>", present = "always", about = "Supporting runs for extraction or the source conversation of an explicit write, if available." }
 createdAt = { type = "ZONED DATETIME", present = "always", about = "When this agent first contributed." }
 updatedAt = { type = "ZONED DATETIME", present = "always", about = "When this contribution last changed." }
 rev = { type = "STRING", present = "always", about = "The contribution's revision." }
@@ -1083,7 +1094,7 @@ parentRevs = { type = "LIST<STRING>", present = "after an edit", about = "The pr
 
 [relationship.CONTRIBUTES_TO]
 about = "The entity this contribution describes."
-written = "With each contribution."
+written = "For entity contributions, including writes of a name alone."
 
 [label.Verdict]
 about = "One human or model assessment of a run."
@@ -1162,7 +1173,7 @@ written = "When a workspace member assigns the revision to the agent."
 
 [label.Tombstone]
 about = "A record that the identifier or revision is retired."
-written = "When a memory is forgotten."
+written = "When a memory or revision is forgotten, including revisions removed from a retained memory."
 default = true
 
 [label.Tombstone.properties]
@@ -1170,7 +1181,7 @@ provisionalEntry = { type = "STRING", present = "on a pending local deletion", a
 id = { type = "STRING", present = "always", about = "Unique key derived from the store and the affected memory." }
 identifier = { type = "STRING", present = "always", about = "Public memory id." }
 origin = { type = "STRING", present = "always", about = "Store origin." }
-space = { type = "STRING", present = "always", about = "Space affected." }
+space = { type = "STRING", present = "on the original store", about = "Space affected. A slice omits the space and requester." }
 rev = { type = "STRING", present = "when specific to a revision", about = "The affected revision." }
 forgottenAt = { type = "ZONED DATETIME", present = "always", about = "Time of the operation." }
 forgottenBy = { type = "STRING", present = "if known", about = "Requester id." }
@@ -1242,9 +1253,9 @@ rule = { type = "STRING", present = "when applicable", about = "Rule that promot
 stage = { type = "STRING", present = "always", about = "Stage that created the proposal." }
 targetSpace = { type = "STRING", present = "always", about = "Destination space." }
 createdAt = { type = "ZONED DATETIME", present = "always", about = "When the candidate entered the queue." }
-decidedAt = { type = "ZONED DATETIME", present = "when applicable", about = "When the latest decision was recorded." }
+decidedAt = { type = "ZONED DATETIME", present = "when applicable", about = "When the item was approved or rejected." }
 decidedBy = { type = "STRING", present = "when applicable", about = "Id of the reviewer." }
-reason = { type = "STRING", present = "when applicable", about = "Explanation for review, refusal or removal." }
+reason = { type = "STRING", present = "when applicable", about = "Explanation for review, approval or refusal. Removal and erasure clear this text." }
 supportIds = { type = "LIST<STRING>", present = "when applicable", about = "Memory ids used to assess the candidate." }
 targetId = { type = "STRING", present = "when applicable", about = "Existing equivalent curated fact." }
 supportRevs = { type = "LIST<STRING>", present = "when applicable", about = "Revisions corresponding to the support ids at scoring." }
@@ -1255,18 +1266,38 @@ supersedesId = { type = "STRING", present = "on a conflict", about = "Curated fa
 comparisonRevs = { type = "LIST<STRING>", present = "on comparison", about = "Revisions of the curated comparison items, in id order." }
 closeEarlier = { type = "BOOLEAN", present = "on comparison", about = "Whether reconciliation would close the earlier fact on promotion." }
 reviewText = { type = "STRING", present = "when applicable", about = "Redacted text of a summary offered for review." }
+textFrom = { type = "STRING", present = "when a supporting fact supplies the wording, until removal or erasure", about = "Member id that supplied the wording before redaction." }
+textEditedBy = { type = "STRING", present = "when a reviewer edits a fact for publication", about = "Id of the reviewer who supplied the text." }
 sourceSpace = { type = "STRING", present = "when applicable", about = "Space the item left during promotion." }
 promotedRev = { type = "STRING", present = "when applicable", about = "Revision produced by the move." }
-previousBinding = { type = "STRING", present = "when applicable", about = "Prior binding for restoration on demotion." }
+previousBinding = { type = "STRING", present = "when applicable", about = "User binding to restore on demotion. If that user is forgotten, this holds the sole remaining supporting user or is absent for several users." }
 priorPromotion = { type = "STRING", present = "when applicable", about = "Previous promotion needed to restore a team item." }
+
+previousConversation = { type = "STRING", present = "when a promoted item had a source conversation", about = "Private source conversation id for erasure and restoration." }
+previousMessageIndex = { type = "INTEGER", present = "when a promoted item had a message index", about = "Private source message position for restoration." }
+demotedAt = { type = "ZONED DATETIME", present = "after demotion", about = "Time of withdrawal." }
+demotedBy = { type = "STRING", present = "when supplied on demotion", about = "Who withdrew the item." }
+demotedByKind = { type = "STRING", present = "on demotion by a session", about = "Kind of principal that withdrew the item." }
+demotionReason = { type = "STRING", present = "after demotion until removal or erasure", about = "Reason for withdrawal." }
+removedAt = { type = "ZONED DATETIME", present = "after removal", about = "Time of permanent removal." }
+removedBy = { type = "STRING", present = "when supplied on removal", about = "Who removed the item." }
+removedByKind = { type = "STRING", present = "on removal by a session", about = "Kind of principal that removed the item." }
+removalReason = { type = "STRING", present = "after removal", about = "Deletion reason for removal of the publication." }
+erasedAt = { type = "ZONED DATETIME", present = "after erasure", about = "Time the item lost its support or the published revision was erased." }
+erasedBy = { type = "STRING", present = "when supplied on erasure", about = "Who erased the source or revision." }
+erasedByKind = { type = "STRING", present = "on erasure by a session", about = "Kind of principal that requested erasure." }
 
 [relationship.PROPOSES]
 about = "The memory considered for publication."
 written = "From the proposal to its candidate."
 
+[relationship.SUPPORTED_BY]
+about = "Proposal evidence or the source entity of a shared relationship contribution."
+written = "From a proposal to each supporting statement and, during publication, to its saved conversation. The conversation link lets erasure find released statements. From a relationship contribution to its source entity, with a write position for each supplied property."
+
 [relationship.TARGETS]
-about = "An existing curated fact that could absorb the candidate."
-written = "From a proposal to a matching curated fact."
+about = "A matching curated fact or the destination of a shared relationship contribution."
+written = "From a proposal to a matching curated fact. From a relationship contribution to its destination entity, with the contributed property values."
 
 [relationship.PROMOTED_FROM]
 about = "A hidden member supporting a curated fact."

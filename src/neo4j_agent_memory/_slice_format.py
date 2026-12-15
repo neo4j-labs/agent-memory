@@ -13,6 +13,7 @@ from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING, Any, Callable, Sequence
 
 from neo4j_agent_memory.errors import LocalStoreError
+from neo4j_agent_memory.scope import _literal_id
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.slices import SliceInfo
@@ -23,8 +24,11 @@ COUNTS = {"node": "nodes", "rel": "relationships", "withdrawn": "withdrawn", "re
           "withdrawal": "withdrawals", "erasure": "erasures"}
 GRAPH_VECTORS = frozenset(("structEmbedding", "neighbourhoodEmbedding"))
 # Skill publication releases the procedure. Its training trace and step IDs remain private.
+# Former agent IDs belong to unassigned runs, outside any agent's slice.
+# Served users and message ids copied by a merge are private erasure evidence.
 RESERVED = {"syncState", "sliceId", "pulledAt", "journalId", "priorSpace", "pendingLinks",
-            "leaderTraceId", "provenanceJson", "summaryGeneration", "summaryInputs", "summaryInputVersion"}
+            "leaderTraceId", "provenanceJson", "summaryGeneration", "summaryInputs", "summaryInputVersion",
+            "formerAgentId", "forUserId", "mergedMessages"}
 
 
 def require(test: Any, detail: str) -> None:
@@ -43,7 +47,8 @@ def opaque_id(value: Any) -> bool:
 
 def string(value: Any) -> bool:
     """A space owner must be an exact identity."""
-    return opaque_id(value) and "*" not in value
+    _literal_id(value)
+    return opaque_id(value)
 
 
 def pin_id(value: Any) -> bool:
@@ -126,6 +131,12 @@ def info(header: dict, records: list[dict]) -> SliceInfo:
 
 
 def read(path: Path) -> tuple[dict, list[dict]]:
+    header, records, _ = read_verified(path)
+    return header, records
+
+
+def read_verified(path: Path) -> tuple[dict, list[dict], str]:
+    """Bind a restart to the verified record bytes and the complete header."""
     try:
         with path.open("rb") as f:
             def decode(line: bytes) -> dict:
@@ -169,7 +180,7 @@ def read(path: Path) -> tuple[dict, list[dict]]:
             require(type(count) is int and counts[tag] == count, f"wrong {name} count")
         require(all(set(r) == {"id", "t"} and pin_id(r["id"]) for r in records if r["t"] == "withdrawn"),
                 "invalid withdrawn id")
-        return header, records
+        return header, records, sha256(encoded(header) + digest.digest()).hexdigest()
     except (ValueError, TypeError, KeyError, RecursionError, OverflowError) as exc:
         raise LocalStoreError("invalid slice data") from exc
 

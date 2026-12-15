@@ -1488,7 +1488,8 @@ def test_flag_is_a_value_of_the_two_statement_settings_only():
 
     for name in ("statements_superseded", "instructions_superseded"):
         cfg = MemoryConfig().with_values({f"context.{name}": "flag"}).context
-        assert getattr(cfg, name) == "flag" and C._possible_marks(cfg) == {C.REPLACED_MARK}
+        assert getattr(cfg, name) == "flag"
+        assert C.NOTE_REPLACED_FLAG in C.composed_note({name.split("_")[0]}, cfg, {C.REPLACED_MARK})
     with pytest.raises(ConfigError, match="context.entities_superseded"):
         MemoryConfig().with_values({"context.entities_superseded": "flag"})
 

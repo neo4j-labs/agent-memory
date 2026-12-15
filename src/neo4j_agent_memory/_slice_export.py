@@ -17,11 +17,12 @@ from neo4j_agent_memory.schema import v2
 from neo4j_agent_memory.schema.manager import transfer_schema
 from neo4j_agent_memory.slices import SliceBudget, SliceInfo
 from neo4j_agent_memory.schema.slices import LABELS, RELATIONSHIPS
-from neo4j_agent_memory.spaces import _agent_wide, check
+from neo4j_agent_memory.spaces import _agent_wide, _check_agents, check
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from neo4j_agent_memory.config import SlicesConfig
     from neo4j_agent_memory.memory import Memory
     from neo4j_agent_memory.scope import SessionContext
 
@@ -87,8 +88,6 @@ class _Selection:
             # Only an exact pin on a readable entity can use its forwarding id.
             if label == "Entity":
                 self.merged[props["id"]] = (props["identifier"], props["space"], props["mergedInto"])
-            return
-        if label == "Statement" and props["space"] == "org:" and not props.get("curated"):
             return
         if label == "Skill" and props.get("status") != "published":
             return
@@ -284,15 +283,26 @@ class _Selection:
         return records
 
 
+def remote_budget(limits: SlicesConfig, requested: SliceBudget | None) -> SliceBudget:
+    """A remote caller may lower either workspace limit independently."""
+    if requested is None:
+        return SliceBudget(limits.max_items, limits.max_bytes)
+    return SliceBudget(min(requested.max_items, limits.max_items), min(requested.max_bytes, limits.max_bytes))
+
+
 async def export(memory: Memory, context: SessionContext, *, users: Sequence[str], budget: SliceBudget | None,
                  pinned: Sequence[str], personal_vectors: bool, path: Path, programmatic: bool = False) -> SliceInfo:
     if memory.config.local.enabled:
         raise LocalStoreError("a local cache cannot export server slices")
     named = exact_ids(users, "users", string)
     pins = exact_ids(pinned, "pinned", pin_id)
+    # Validate the request before any store access. A session checks its
+    # identity before grants, while a program must authorize the supplied key first.
+    if not programmatic:
+        await _check_agents(memory.store, context.agent_id)
     teams = _authorize(context, named, programmatic=programmatic)
-    if context.agent_id in memory._retired_agents:
-        raise ScopeError("the agent is retired")
+    if programmatic:
+        await _check_agents(memory.store, context.agent_id)
     if type(personal_vectors) is not bool:
         raise TypeError("personal_vectors must be a boolean")
     cfg = memory.config.slices

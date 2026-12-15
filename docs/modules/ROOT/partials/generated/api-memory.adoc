@@ -201,7 +201,7 @@ Creates the memory. Nothing is read or written until the first call; call `setup
 def memory.session(context: SessionContext) -> MemorySession
 ----
 
-Binds a user's conversation and a principal to a view of this memory. Call directly, without `await`, after setup. An origin different from `memory.origin` raises `ScopeError`. See xref:reference/scope.adoc[Scope and sessions].
+Binds a user's conversation and a principal to a view of this memory. Call directly, without `await`, after setup. When agents are enabled, each session call checks the acting agent before accessing memory. See xref:reference/scope.adoc[Scope and sessions].
 
 .Parameters of `session()`
 [cols="2,3,2,6",options="header"]
@@ -223,7 +223,7 @@ Binds a user's conversation and a principal to a view of this memory. Call direc
 |Error |When
 
 |xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
-|The session names a retired agent or another store.
+|The session names another store or an agent retired by this memory.
 
 |`TypeError`
 |`context` is not a `SessionContext`.
@@ -262,7 +262,7 @@ A coroutine: call it with `await`.
 |The `Memory` is read-only and the store is empty, so the schema would have to be written.
 
 |xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
-|The store holds data but no schema record, nodes lack required key properties, a required schema object is missing, or an index failed to come online within the time allowed.
+|A stored user, agent or team id contains `*`, the store holds data but no schema record, nodes lack required key properties, a required schema object is missing, or an index failed to come online within the time allowed.
 
 |xref:reference/errors.adoc#api-storeerror[`StoreError`]
 |The store declares a `read_only` that is not a bool.
@@ -273,6 +273,39 @@ A coroutine: call it with `await`.
 |===
 
 // end::Memory.setup[]
+
+// tag::Memory.reset[]
+[#api-memory-reset]
+=== `reset()`
+
+[source,python]
+----
+async def memory.reset() -> None
+----
+
+Only trusted application code with exclusive access may call this. Sessions and local caches cannot reset the store. Deletes all eligible library data, including the workbench, then drops library indexes and constraints. Keeps the origin, model evidence, whole-user erasure records, tombstones and withdrawals. Stop other writers first. See xref:how-to/choose-embedding-dimensions.adoc#reset[Change the embedding model].
+
+A coroutine: call it with `await`.
+
+*Returns* nothing. Call `setup()` with the new embedding configuration before using the database again.
+
+.Errors `reset()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The memory or its store is read-only.
+
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The store lacks a valid schema record.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The store has an incompatible schema version or draft.
+
+|===
+
+// end::Memory.reset[]
 
 // tag::Memory.remember[]
 [#api-memory-remember]
@@ -359,13 +392,13 @@ A coroutine: call it with `await`.
 async def memory.flush(scope: Scope | None = None) -> FlushResult
 ----
 
-Runs every write stage and after-pass step the configuration switches on until the selected work finishes or is deferred. The order is distill, extract, resolve, reconcile, summarize and outcome, then the after-pass steps. With every stage off, the default, it returns an empty result at once without touching the store and calls no model. A stage's lookup meeting a store whose `fulltext_limits()` raised or did not return a pair of positive integers makes `flush()` raise the same `StoreError` `learn()` raises.
+Runs every write stage and after-pass step the configuration switches on until the selected work finishes or is deferred. The order is distill, extract, resolve, reconcile, summarize and outcome, then requested skill jobs with agents enabled, then the after-pass steps. With agents and every stage off, the default, it returns an empty result at once without touching the store and calls no model. A stage's lookup meeting a store whose `fulltext_limits()` raised or did not return a pair of positive integers makes `flush()` raise the same `StoreError` `learn()` raises.
 
 A coroutine: call it with `await`.
 
-*Scope.* `None` selects the whole store. A user scope selects that user’s conversations. A conversation must exist and belong to the user. A conversation flush reports deferred analyses. With agents off, `Scope("")` selects shared memory. With agents on, a user scope limits message processing and retention while graph analyses cover workspace entities and agent statements.
+*Scope.* `None` selects the whole store. A user scope selects that user’s conversations. A conversation must exist and belong to the user. A conversation flush reports deferred analyses. With agents off, `Scope("")` selects shared memory. With agents on, a user scope limits message processing and retention while graph analyses cover workspace entities and agent statements. A scope naming an agent includes its skill jobs. Wide scopes run only jobs, for one agent or the entire workspace.
 
-*Needs.* At least one write stage or after-pass step switched on in the configuration, such as xref:reference/configuration.adoc#config-extract[`extract.enabled`] or xref:reference/configuration.adoc#config-distill[`distill.enabled`]; an `llm` for the stages that call a model; Graph Data Science for the analysis steps that use it.
+*Needs.* A requested job with agents enabled or a configured write stage or after-pass step, such as xref:reference/configuration.adoc#config-extract[`extract.enabled`] or xref:reference/configuration.adoc#config-distill[`distill.enabled`]; an `llm` for the stages that call a model; Graph Data Science for the analysis steps that use it.
 
 .Parameters of `flush()`
 [cols="2,3,2,6",options="header"]
@@ -390,10 +423,10 @@ A coroutine: call it with `await`.
 |Before anything is written: a stage that calls a model is on and `Memory` has no `llm`; a stage's `<stage>.model` names a model the `llm` (or the `llm` mapping) does not provide; a stage needs structured output that the LLM does not support; a step needs Graph Data Science and the store has none; or a cache is used and the model's name is not set.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
-|A proposed item disappeared during automatic promotion.
+|A proposed item disappeared during automatic promotion or a selected skill job became unavailable.
 
 |xref:reference/errors.adoc#api-processingerror[`ProcessingError`]
-|After doing everything it could: a window of messages failed, or some messages in the selected scope have no `index`. The error's `result` holds the `FlushResult`.
+|After doing everything it could: a window or skill job failed, or some messages in the selected scope have no `index`. The error's `result` holds the `FlushResult`.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only, even when no stage is on.
@@ -401,11 +434,17 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
 |A conversation scope names a conversation that does not exist or belongs to another user, or the selected user's whole-user forget job is pending.
 
+|xref:reference/errors.adoc#api-storeerror[`StoreError`]
+|A store lookup, job claim or write failed.
+
 |`TypeError`
 |`scope` is neither a `Scope` nor `None`; raised before store access.
 
 |`ValueError`
 |A curation input or hook result is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks access to the requested space.
 
 |===
 
@@ -592,7 +631,7 @@ A coroutine: call it with `await`.
 
 *Scope.* Each section uses the caller’s readable spaces, including follow-up reads and evidence ids. A workspace session with run access across users reads authorized conversations independently of its own session id. With agents enabled, conflicts appear as `ContextLine.conflict_id` metadata.
 
-*Needs.* Nothing for the default section. Every other section is off by default and switched on in the xref:reference/configuration.adoc#config-context[`context`] section of the configuration; some read what a write stage or after-pass step wrote, and the PageRank leg needs Graph Data Science.
+*Needs.* Nothing for excerpts. The Skills section follows `agents.enabled` unless you set `context.skills`. Switch on other sections in the xref:reference/configuration.adoc#config-context[`context`] configuration. Some read what a write stage or after-pass step wrote. The PageRank leg needs Graph Data Science.
 
 .Parameters of `context()`
 [cols="2,3,2,6",options="header"]
@@ -651,11 +690,11 @@ A coroutine: call it with `await`.
 async def memory.learn(scope: Scope) -> FlushResult
 ----
 
-Distils reusable skills, and optionally policy rules, from the scope's completed reasoning traces, with one model call per family of similar tasks that needs one. `flush()` does not run it.
+Distils reusable skills, and optionally policy rules, from the scope's completed reasoning traces, with one model call per eligible family that needs one. Each family needs at least one recorded success or a current judged success with `learn.judged_outcomes` on. `flush()` does not run it.
 
 A coroutine: call it with `await`.
 
-*Scope.* `conversation_id` must be `None`: with one the call raises `ValueError`. Pass a user or shared scope without a conversation. Sessions always bind a conversation. With agents enabled this call raises `ConfigError`. Use xref:how-to/distill-skills.adoc[skill jobs] instead.
+*Scope.* `conversation_id` must be `None`: with one the call raises `ValueError`. Pass a user or shared scope without a conversation. A session needs write permission on its own user space and learns across that user's conversations. With agents enabled this call raises `ConfigError`. Use xref:how-to/distill-skills.adoc[skill jobs] instead.
 
 *Needs.* With agents disabled, a valid writable call returns an empty result unless xref:reference/configuration.adoc#config-learn[`learn.enabled`] is on. Learning requires an LLM. The `gds` grouping also needs an embedder and Graph Data Science.
 
@@ -745,7 +784,7 @@ A coroutine: call it with `await`.
 |`+char_budget+`
 |`+int \| None+`
 |`+None+`
-|Characters of each item at most. `None`: `procedures.char_budget`.
+|Maximum characters per item. `None` uses `procedures.char_budget` (800 by default). A shortened item ends with a note about what was left out. If the first piece and the note cannot fit together, the item ends with an ellipsis (`…`).
 
 |===
 
@@ -820,7 +859,7 @@ A coroutine: call it with `await`.
 |`+char_budget+`
 |`+int \| None+`
 |`+None+`
-|Characters of each line at most. `None`: `context.traces_chars`.
+|Maximum characters per line. `None` uses `context.traces_chars`. When a line omits steps, it keeps their original numbering and reports how many steps it shows.
 
 |===
 
@@ -859,7 +898,7 @@ A coroutine: call it with `await`.
 async def memory.counts(scope: Scope) -> Counts
 ----
 
-Counts nodes by label in one scan, counts relationships separately and lists indexes. The scan groups by the complete label set on both engines.
+Counts library nodes by label, relationships with library nodes at both ends and library indexes. Excludes unrelated database totals.
 
 A coroutine: call it with `await`.
 
@@ -877,7 +916,7 @@ A coroutine: call it with `await`.
 
 |===
 
-*Returns* `+Counts+`. The store inventory.
+*Returns* `+Counts+`. The workspace inventory, including records a wipe preserves.
 
 .Errors `counts()` raises
 [cols="2,7",options="header"]
@@ -903,7 +942,7 @@ A coroutine: call it with `await`.
 async def memory.wipe(scope: Scope, *, keep_workbench: bool = True) -> int
 ----
 
-Deletes memory in bounded transactions while holding the flush lock. Repeat an interrupted wipe to finish. Preserves the store origin, schema, evidence and erasure records, tombstones and withdrawals.
+Deletes nodes carrying any library label, including nodes with additional labels, and all their incident relationships. Preserves the store origin, schema, evidence and erasure records, tombstones and withdrawals. Holds the flush lock during bounded transactions. Repeat an interrupted wipe to finish.
 
 A coroutine: call it with `await`.
 
@@ -996,7 +1035,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Optional requester id. A session records its principal automatically.
+|Optional requester id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -1046,7 +1085,7 @@ async def memory.forget(
 ) -> None
 ----
 
-Deletes one conversation transactionally, or by default hides a whole user’s memory and erases it in bounded, resumable transactions. Whole-user erasure waits for other flushers’ live leases for the user. Erasure rechecks support for shared data, including each skill version separately. See xref:how-to/forget-and-delete.adoc[deletion and recovery].
+Deletes one conversation transactionally, or by default hides a whole user’s memory and erases it in bounded, resumable transactions. Whole-user erasure waits for other flushers’ live leases for the user. A retry resumes the saved request and ignores different reason or requester values. A new request after completion replaces the previous erasure record when it finishes. Erasure checks the evidence for each published fact, merged member and skill version separately. See xref:how-to/forget-and-delete.adoc[deletion and recovery].
 
 A coroutine: call it with `await`.
 
@@ -1070,11 +1109,11 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|The requester id, if known. A session uses its own principal.
+|Optional requester id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
-*Returns* nothing. Completes after deletion. Shared tool names and memories with surviving support can remain. Deleting a conversation leaves no tombstone for that conversation.
+*Returns* nothing. Completes after deletion. Shared tool names and memories with surviving support can remain. Deleting a conversation records removed revisions and cleared community summaries. The conversation itself has no tombstone.
 
 .Errors `forget()` raises
 [cols="2,7",options="header"]
@@ -1118,7 +1157,7 @@ A coroutine: call it with `await`.
 async def memory.close() -> None
 ----
 
-Closes the store. After it, every call that reaches the store raises `StoreError`. Closing twice does nothing.
+Closes the store. Leaving an `async with Memory(store) as memory:` block calls this method even when the block raises. Entering the block returns the memory and leaves `setup()` to the caller. After close, every call that reaches the store raises `StoreError`. Closing twice does nothing.
 
 A coroutine: call it with `await`.
 
@@ -1136,7 +1175,7 @@ async def reclaim(memory: Memory) -> int
 
 From `neo4j_agent_memory.engine`.
 
-Finishes every pending whole-user forget job, resuming each at its recorded statement and keeping an erasure record after a confirming pass deletes nothing. It takes no user argument and has no new wait timeout.
+Finishes pending whole-user erasures in either transaction mode. Each job uses the saved request time, reason and requester for the remaining tombstones and final record. Older jobs without saved details use `user_request` with no requester.
 
 A coroutine: call it with `await`.
 
@@ -1225,7 +1264,7 @@ async def run_stage(
 
 From `neo4j_agent_memory.engine`.
 
-For `curation`, compares eligible agent memories within the selected scope on the server and updates the review queue. For `skills`, runs the requested distillation jobs and records progress on each job. Otherwise runs one named message-processing stage over the given messages as one window, writing the same derived items as `flush()` but reading and writing no cursor. The caller keeps progress and retries. Listed messages are targets whatever their roles; overlap before the first and unlisted messages between targets are context.
+For `curation`, compares eligible agent memories within the selected scope on the server and updates the review queue. For `skills`, claims pending distillation jobs just as `flush()` does. A worker without a usable model fails the named pending jobs with `no_model` and raises `ConfigError`. Otherwise runs one named message-processing stage over the given messages as one window, writing the same derived items as `flush()` but reading and writing no cursor. The caller keeps progress and retries. Listed messages are targets whatever their roles; overlap before the first and unlisted messages between targets are context.
 
 A coroutine: call it with `await`.
 

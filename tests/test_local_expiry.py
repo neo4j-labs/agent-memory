@@ -149,3 +149,44 @@ async def test_first_read_retries_interrupted_transaction(offline, monkeypatch):
         await fresh.search("museum", RUN)
     assert (await record(fresh))["expired"]
     assert not await cache.store.read("MATCH (n {syncState:'pulled'}) RETURN n.id", {})
+
+
+async def test_paged_expiry_retries_after_a_high_degree_edge_page(offline, monkeypatch):
+    from neo4j_agent_memory import StoreError, _slice_batches as batch
+    from neo4j_agent_memory.outbox import entries
+
+    cache, _ = offline
+    await cache.short_term.add_message(RUN, "user", "pending")
+    pending = await entries(cache, ["pending"])
+    await cache.store.write(
+        "MATCH (c:Conversation {id:$id}) UNWIND $ids AS id "
+        "CREATE (c)-[:HAS_OBSERVATION]->(:Observation {id:id, syncState:'derived'}) "
+        "CREATE (c)-[:HAS_MESSAGE]->(:Message {id:id, syncState:'pulled'})",
+        {"id": RUN.conversation_id, "ids": [f"item-{i}" for i in range(7)]})
+    monkeypatch.setattr(batch, "MAX_ROWS", 2)
+    clock = lambda: NOW + timedelta(days=8)
+    expired = Memory(cache.store, config=cache.config, clock=clock)
+    commit = expired.store.write_batch
+    pages = 0
+
+    async def interrupt(ops):
+        nonlocal pages
+        [(query, params)] = ops
+        assert "DETACH DELETE" not in query
+        if "DELETE" in query:
+            assert params["limit"] <= 2
+        await commit(ops)
+        if "DISTINCT r" in query:
+            pages += 1
+            if pages == 1:
+                raise StoreError("interrupted", committed=True)
+
+    monkeypatch.setattr(expired.store, "write_batch", interrupt)
+    with pytest.raises(StoreError, match="interrupted"):
+        await expired.counts(RUN)
+    with pytest.raises(LocalStoreError, match="expired"):
+        await expired.counts(RUN)
+    assert pages >= 4
+    assert await entries(cache, ["pending"]) == pending
+    assert (await record(cache))["expired"]
+    assert not await cache.store.read("MATCH (n) WHERE n.syncState IS NOT NULL RETURN n.id", {})

@@ -21,23 +21,27 @@ from neo4j_agent_memory.namespaces._args import _aware, _text_arg
 from neo4j_agent_memory.namespaces._run_read import RunPage, select_runs, user_reads
 from neo4j_agent_memory.namespaces.agents import workspace
 from neo4j_agent_memory.queries import Workbench
-from neo4j_agent_memory.scope import Scope
-from neo4j_agent_memory.spaces import readable
+from neo4j_agent_memory.scope import Scope, _literal_id
+from neo4j_agent_memory.spaces import ReadableSpace, readable
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
 
 
-def target(scope: Scope, agent_id: str | None, *, required: bool = False) -> str | None:
+def target(scope: Scope, agent_id: str | None, *, required: bool = False,
+           spaces: tuple[ReadableSpace, ...] | None = None) -> str | None:
     """Check an explicit target, or infer one when only a single agent is readable."""
-    agents = {s.space[6:] for s in readable(scope) if s.space.startswith("agent:")}
+    _literal_id(agent_id)
+    if spaces is None:
+        spaces = readable(scope)
+    agents = {s.space[6:] for s in spaces if s.space.startswith("agent:")}
     if not agents:
         raise VisibilityError("read permission required on agent space")
     if agent_id is None and "*" not in agents:
         agent_id = scope.agent_id if scope.agent_id is not None else next(iter(agents)) if len(agents) == 1 else None
     if agent_id is not None and not isinstance(agent_id, str):
         raise TypeError("agent_id must be a string")
-    if agent_id == "*" or ("*" not in agents and agent_id not in agents):
+    if "*" not in agents and agent_id not in agents:
         raise VisibilityError("read permission required on agent space")
     if required and agent_id is None:
         raise ValueError("agent_id is required")
@@ -86,13 +90,20 @@ async def failures(memory: Memory, runs: list[RunSummary]) -> Counter:
     return Counter({row["id"]: row["failures"] for row in rows})
 
 
-def _empty(output: str | None, keys: tuple[str, ...]) -> bool:
-    if output is None:
-        return False
-    try:
-        result = json.loads(output)
-    except ValueError:
-        return not output
+def _tool_answer(output: str | None) -> tuple[Any, str | None]:
+    """Decode the storage wrapper and at most one JSON answer, keeping its text for excerpts."""
+    value: Any = output
+    for _ in range(2):
+        if not isinstance(value, str):
+            break
+        try:
+            value, output = json.loads(value), value
+        except (ValueError, RecursionError):
+            break
+    return value, output
+
+
+def _empty(result: Any, keys: tuple[str, ...]) -> bool:
     if isinstance(result, dict):
         return not result or any(result.get(k) is False if k == "found" else k in result for k in keys)
     return result == ""
@@ -215,8 +226,10 @@ class RunAggregates:
     @local_read
     async def markers(self, scope: Scope, *, agent_id: str | None = None) -> list[Marker]:
         """The publication, ontology and criteria milestones on an agent's timeline."""
+        _literal_id(agent_id)
         user_reads(scope, numbers=True)
-        agent = target(scope, agent_id)
+        spaces = await self._m._reader(scope).store.spaces()
+        agent = target(scope, agent_id, spaces=spaces)
         rows = await self._m._read(
             "MATCH (m:Marker) WHERE $agentId IS NULL OR m.agentId = $agentId "
             "RETURN properties(m) AS marker ORDER BY m.at, m.id", {"agentId": agent})
@@ -303,9 +316,10 @@ class RunAggregates:
             async for page in self._call_pages([r["id"] for r in runs]):
                 for row in page:
                     gap = groups[row["name"]]
-                    status, output = row["status"], row["output"]
+                    status = row["status"]
                     gap.statuses[status] += 1
-                    empty = status == "success" and _empty(output, empty_keys)
+                    answer, output = _tool_answer(row["output"])
+                    empty = status == "success" and _empty(answer, empty_keys)
                     if not empty and status not in ("failure", "error", "timeout"):
                         continue
                     gap.empty += empty
@@ -387,10 +401,11 @@ class RunAggregates:
         from neo4j_agent_memory._levels import filters
 
         agent = target(scope, agent_id)
+        spaces = await self._m._reader(scope).store.spaces()
         runs = {r.id: r for r in await self._runs(scope, agent, text=True)}
         # A free-standing observation has no run through which to check access.
         # Apply the same user bindings and retired-agent policy as search.
-        visibility = filters(self._m._reader(scope).store.spaces, await self._m._forget.excluded_users(), None)
+        visibility = filters(spaces, await self._m._forget.excluded_users(), None)
         query = (
             "MATCH (o:Observation) WHERE " + visibility.visible("o", "Observation") +
             " AND ($agentId IS NULL OR o.agentId = $agentId) "

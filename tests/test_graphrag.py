@@ -27,7 +27,7 @@ from neo4j_agent_memory.graphrag import (
     MemoryMessageHistory,
     MemorySearchRetriever,
 )
-from neo4j_agent_memory.keys import derived_id, entity_key
+from neo4j_agent_memory.keys import RESERVED_RELATIONSHIP_PROPERTIES, derived_id, entity_key
 from sync_support import BACKENDS, CONFIG, sync_memory
 from test_write_resolve import CLOSE, Names
 from write_fakes import ScriptedLLM, ent, extract_reply
@@ -221,7 +221,12 @@ async def test_the_kg_writer(store):
     await memory.setup()
     other = await memory.long_term.add_entity(Scope("u2"), "Acme", "organization", description="u2's Acme")
     writer = MemoryKGWriter(memory, U)
-    result = await writer.run(graph())
+    incoming = graph()
+    incoming.relationships[0].properties.update(dict.fromkeys(RESERVED_RELATIONSHIP_PROPERTIES, "other"))
+    result = await writer.run(incoming)
+    [edge] = await store.read("MATCH ()-[r:WORKS_AT]->() RETURN properties(r) AS props", {})
+    assert edge["props"]["since"] == 1950 and edge["props"]["method"] == "explicit"
+    assert "other" not in edge["props"].values()
     assert result.status == "SUCCESS"
     rows = await entity_rows(memory)
     assert [(r["name"], r["type"], r["description"]) for r in rows] == [
@@ -239,7 +244,7 @@ async def test_the_kg_writer(store):
                                   derived_id("entity", entity_key(U, "organization", "Acme"))]
     assert meta["skipped"] == {"lexical_nodes": 1, "lexical_relationships": 1, "pronoun": 1, "empty": 1,
                                "properties": 1, "embedding_properties": 1, "relationship_unknown_node": 1,
-                               "relationship_properties": 1}
+                               "relationship_properties": 1 + len(RESERVED_RELATIONSHIP_PROPERTIES)}
     # Run again: the same nodes and edges.
     again = await writer.run(graph())
     assert again.metadata["entity_ids"] == meta["entity_ids"]

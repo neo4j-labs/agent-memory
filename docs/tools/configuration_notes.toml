@@ -52,13 +52,16 @@ timeline_share = "Share of the token budget the timeline may use; the excerpts g
 timeline_floor = "A user turn ranked within the first `leg_depth` of the fused pool enters the timeline whatever its score; one ranked below that enters only when its vector score is at least this share of the best vector score in the pool."
 timeline_outcomes = "The first timeline line from another conversation ends with that conversation's outcome, as the outcome stage judged it. Read only with `timeline` on."
 session_labels = "Labels each excerpt with its conversation's number and its place in it: `[YYYY-MM-DD, session N, turn M] role: content`."
-guidance = "Turns on the Guidance section: a fixed note at the head of the context on how to read it."
+guidance = "Adds a note at the head of the context explaining the lines and marks shown."
 guidance_disagreement = "With the guidance on, the note keeps its sentence on memories that disagree. Read only with `guidance` on."
-guidance_compose = "With the guidance on, the note is made of one fixed sentence for each kind of section present. Read only with `guidance` on."
+guidance_compose = "Explains session and turn labels even when the Timeline and any excerpts contain only unmarked messages. With other kinds of lines or marks, guidance always describes what appears. Read only with `guidance` on."
 instructions = "Turns on the Instructions section: the user's standing instructions and preferences, whatever the query: preferences written with `long_term.add_preference()`, and the statements the distill stage writes."
 instructions_kinds = "The kinds of statement the Instructions section shows, in priority order."
 instructions_max = "Lines the Instructions section shows at most."
 instructions_share = "Share of the token budget the Instructions section may use."
+skills = "Include published skills and related procedure recall items. `None` follows `agents.enabled`. Set `False` to skip the section and its queries, or `True` to include it even with agents disabled."
+skills_share = "Share of the token budget the Skills section may use."
+skills_max = "Maximum lines in the Skills section, including when there is no token budget."
 statements = "Turns on the Statements section: stored facts, preferences and decisions that match the query, found by statement legs and combined as the excerpts are."
 statements_depth = "Hits asked of each statement leg."
 statements_max = "Lines the Statements section shows at most."
@@ -346,7 +349,7 @@ grouping = "How traces are grouped into task families: `signature`, by their too
 tool_overlap = "Least overlap of two traces' sets of tools (Jaccard) for them to be in one family."
 task_similarity = "Least cosine similarity of two traces' task embeddings for them to be in one family. 0: only a ranking signal."
 max_group_traces = "Traces shown for one family at most."
-min_traces = "Traces a family needs to be distilled."
+min_traces = "Minimum traces per family for `learn()`. At least one trace must have succeeded, even when the minimum is one."
 trace_chars = "Characters of one rendered trace at most."
 tool_result_chars = "Characters of one rendered tool result at most."
 failed = "What failed traces supply: `anti_patterns` (only anti-patterns) or `skip` (nothing)."
@@ -364,7 +367,7 @@ grounding = "Counts each skill's later runs and retires a skill whose tool is mi
 retire_min_later = "Failed later runs a skill needs before it can be retired for them."
 retire_below = "A skill is retired when the share of its later runs that succeed falls below this."
 tool_failures = "Calls of one of a skill's tools since the skill was distilled, none of them successful, after which the skill is retired."
-judged_outcomes = "A trace with no recorded success whose current judged outcome is `failed` counts as a failed run."
+judged_outcomes = "When the caller left success unset, a current `succeeded` judgement counts toward the success required by `learn()` and by requested skill jobs. A current `failed` judgement counts as a failed run in `learn()`."
 linear_history = "A skill distilled again never takes an id its skill already has, so its history of versions has no cycle. With `False`, a new version may reuse an earlier id."
 later_runs = "How a skill's later runs are counted: `leader`, each run for the skill that matches it best; `family`, every run of the skill's family."
 gds_top_k = "With `grouping` set to `gds`, neighbours of each trace in the k-nearest-neighbour graph."
@@ -376,10 +379,10 @@ gds_seed = "With `grouping` set to `gds`, the random seed of the clustering, so 
 
 [procedures]
 _about = "`Memory.recall_procedures()`, which recalls the learned skills and policy rules that fit a task."
-recall = "Not read by the library. It tells a caller to answer with `recall_procedures()`, so that the choice is a configuration value."
+recall = "A hint for application code to call `recall_procedures()`. The library ignores it. Only `context.skills` controls the Skills section."
 recall_traces = "Not read by the library. It tells a caller to answer with `recall_traces()`."
 slots = "Kinds of item that are each given one place first, in order."
-char_budget = "Characters of each item when the call passes no `char_budget`."
+char_budget = "Maximum characters per line in the Skills section and per item in `recall_procedures()` when the call passes no `char_budget`."
 pool = "Hits asked of each leg, for each kind of item searched."
 rrf_k = "The constant of reciprocal rank fusion."
 evidence = "Recalled skill items say what they rest on."
@@ -698,7 +701,7 @@ inside = [{ "agents.enabled" = true, "outcome.runs" = true }]
 outside = [{ "outcome.runs" = true }, { "agents.enabled" = true, "outcome.runs" = true, "outcome.conversations" = true }]
 
 [skills]
-_about = "Quality checks for requested skill distillation with agents enabled."
+_about = "Quality checks for requested skill distillation with agents enabled. Jobs use `learn.model` and `learn.prompt` regardless of `learn.enabled`. Run pending jobs with `flush()` or select jobs with `engine.run_stage()`."
 coverage_min = "Minimum share of selected runs that must ground a step to avoid a coverage warning."
 
 [outbox]
@@ -715,8 +718,8 @@ outside = [{ "outbox.max_skew_seconds" = -1 }, { "outbox.max_skew_seconds" = tru
 
 [slices]
 _about = "Limits for the workspace part of an exported slice and the lifetime of the cache."
-max_items = "Maximum number of nodes in the budgeted workspace selection. Pinned items, the agent, readable teams, named users and deletion records are outside this budget."
-max_bytes = "Maximum total bytes of the encoded workspace records in that selection."
+max_items = "The most workspace nodes a client can request in the budgeted selection. Pinned items, the agent, readable teams, named users and deletion records are outside this budget."
+max_bytes = "The most encoded bytes a client can request for those workspace nodes and the links among them."
 ttl_days = "Lifetime of a slice, in days from the server's issue time."
 
 [local]
@@ -732,10 +735,11 @@ outside = [{ "local.enabled" = true }]
 _about = "Review and share memories across agents. See xref:explanation/curated-memory.adoc[]."
 enabled = "Score eligible agent memories during a flush and enable promotion review. Requires `agents.enabled`."
 promote_at = "Minimum score for automatic promotion after all safeguards pass. A value above one keeps automatic promotion off."
-review_at = "Minimum score to send a comparable claim to review. Items without an automatic rule require a reviewer."
+review_at = "Minimum score to send a comparable claim to review. Differing wordings and items without an automatic rule always require review."
 reopen_delta = "A rejected claim can return to review once its score changes by more than this amount."
 direct_writes = "Allow trusted programs and sessions with workspace write permission to bypass curation and redaction for workspace writes. Requires `agents.enabled`."
 max_auto_per_agent_per_day = "Maximum automatic promotions per agent per UTC day. Zero requires human approval. Human decisions consume no allowance."
+max_review_per_agent_per_day = "Maximum new reviews per supporting agent per UTC day admitted below `curation.review_at` because of `structured_fact`, `about` or `sources`. Zero excludes these admissions. Pending refreshes and proposals meeting the threshold are exempt. Excess proposals count as `review_cap` drops and a later flush retries them."
 redact = "A synchronous function that accepts and returns text. It runs before publication and before storing skill drafts. Without it, observations and reflections are excluded from proposals."
 
 [accepts."curation.enabled"]

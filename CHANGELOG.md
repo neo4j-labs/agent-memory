@@ -48,6 +48,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Tighten caller-ID replay, scope ownership and all-or-nothing write
   refusals. Align ranking and leg reporting across Neo4j and Relate.
+- Reserve relationship identity and provenance fields on explicit writes,
+  graph imports, entity merges and journal replay. Stores written before this
+  fix may contain caller-supplied values for `method`, `sourceMessages`,
+  `ontologyRevision` or provenance stamps. Existing data is unchanged because
+  the library cannot distinguish those values from genuine provenance.
 
 ## [0.8.0] - 2026-10-22
 

@@ -42,8 +42,18 @@ By default a new description replaces the old one.
 Omitting the description keeps it.
 The same name with another type is another entity, and a name that normalises to nothing, such as "...", raises `ValueError`.
 
-To join two entities that are the same thing under different names, call `merge_duplicate_entities(scope, source_id, target_id)`: the target gains the source's relationships and names, and a later `add_entity` with the source's name updates the target.
-When the target is later merged into a third entity, the source's name follows it there: `add_entity` with that name updates the entity it was finally merged into.
+To join two entities that are the same thing under different names, call `merge_duplicate_entities(scope, source_id, target_id)`.
+The target gains the source's relationships and names.
+A later `add_entity` with the source's name updates the target.
+If you merge the target into a third entity, that name follows it to the third entity.
+
+With agents enabled, a merge changes shared workspace entities for every reader.
+Through a session, omit `scope` and use a workbench member's or administrator's grants.
+The session needs both `read` and `share` on `org:`, even when it names a user or agent.
+The merge works with `curation.direct_writes` off.
+Without the required grants the call raises `VisibilityError` and leaves the graph and review queue unchanged.
+A trusted program can pass a user scope such as `Scope("U")` to merge workspace entities.
+See xref:how-to/review-entity-pairs.adoc[] to undo a merge.
 
 == Relate two entities
 
@@ -133,11 +143,11 @@ See xref:explanation/changing-facts.adoc[].
 
 == Contribute to a shared entity
 
-With `agents.enabled`, `add_entity()` stores a description for the calling agent.
-A later description by that agent replaces just its own version.
+With `agents.enabled`, `add_entity()` stores one contribution for each agent and served user.
+A later description from that agent for the same user replaces their version.
 The returned entity shows the chosen description, which can come from another agent.
 Run support, effective verdicts and time determine that choice, as described in xref:explanation/memory-model.adoc[].
-An explicit description has no supporting runs.
+An explicit description records its source conversation for erasure. The conversation adds no weight to its ranking.
 A change to the chosen text updates the entity embedding.
 
 == Limit daily writes

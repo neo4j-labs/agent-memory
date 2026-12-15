@@ -808,7 +808,8 @@ async def _read_traces(memory: Memory, scope: Scope, config: LearnConfig) -> tup
         failed = judged and r.get("success") is None and r.get("judgedVerdict") == "failed"
         traces.append(LearnTrace(r["id"], r.get("conversationId"), r.get("task") or "", r.get("taskEmbedding"),
                                  r.get("success"), r.get("outcome"), r.get("startedAt"), r.get("completedAt"),
-                                 judged_failed=failed, judged_reason=r.get("judgedReason") if failed else None))
+                                 judged_failed=failed, judged_reason=r.get("judgedReason") if failed else None,
+                                 judged_succeeded=judged and r.get("judgedVerdict") == "succeeded"))
     skipped = 0
     if config.failed == "skip":
         # A recorded failure, and with the switch on a judged one, is not read at all.
@@ -1124,10 +1125,9 @@ async def _learn_user(run: StageRun, scope: Scope) -> None:
         if not p.needs_call:
             run.count("unchanged")
             continue
-        enough = len(p.family.traces) >= config.min_traces and any(not t.failed for t in p.family.traces)
-        if not enough:
-            run.notes.append(f"family of trace {p.family.leader.id}: {len(p.family.traces)} trace(s), none that did not "
-                             "fail or fewer than learn.min_traces; not distilled")
+        if len(p.family.traces) < config.min_traces or not p.family.has_success:
+            run.notes.append(f"family of trace {p.family.leader.id}: {len(p.family.traces)} trace(s), "
+                             "no success or fewer than learn.min_traces; not distilled")
             continue
         work.append(p)
     settings = memory.config.flush

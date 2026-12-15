@@ -308,6 +308,13 @@
       "extends": null,
       "properties": [
         {
+          "name": "formerAgentId",
+          "type": "STRING",
+          "present": "after agent erasure",
+          "always": false,
+          "about": "Previous agent assignment of the retained run."
+        },
+        {
           "name": "afterStepId",
           "type": "STRING",
           "present": "when recorded",
@@ -891,12 +898,19 @@
     },
     {
       "name": "PipelineMeta",
-      "about": "Bookkeeping: the store identity (`id` `store`), the schema record (`id` `schema`), one cursor per write stage and conversation (`id` `stage:<stage>:<conversation id>`), one record per analysis step and user (`id` `analysis:<step>:<user id>`), one pending forget job per user (`id` `forget:<user id>`), and two evidence records per write stage, for its model (`id` `evidence:<stage>`) and its embedder (`id` `evidence:<stage>:embedder`), saying when each last answered.",
+      "about": "Bookkeeping: the store identity (`id` `store`), the schema record (`id` `schema`, temporarily `schema:reset` between reset and setup), one cursor per write stage and conversation (`id` `stage:<stage>:<conversation id>`), one record per analysis step and user (`id` `analysis:<step>:<user id>`), one pending forget job per user (`id` `forget:<user id>`), and two evidence records per write stage, for its model (`id` `evidence:<stage>`) and its embedder (`id` `evidence:<stage>:embedder`), saying when each last answered.",
       "written": "The store and schema records by `setup()`; cursors by `flush()` while a write stage is on, and evidence records when a stage's model or the embedder answered a call of it; analysis records while a graph analysis step or retention is on; forget jobs by whole-user `forget()` while deletion is pending.",
       "writtenByLibrary": true,
       "writtenByDefault": true,
       "extends": null,
       "properties": [
+        {
+          "name": "applying",
+          "type": "STRING",
+          "present": "during an unfinished local refresh",
+          "always": false,
+          "about": "JSON identifying the refresh on the slice record, or a saved local link on a temporary refresh record."
+        },
         {
           "name": "unitState",
           "type": "STRING",
@@ -1063,7 +1077,7 @@
           "type": "INTEGER",
           "present": "on a quota record",
           "always": false,
-          "about": "Items written by the agent on that UTC date, for `quota:<date>:<agent>`."
+          "about": "Per-agent count on a UTC date. The id prefix distinguishes items written (`quota:<date>:<agent>`), automatic promotions (`curation:<date>:<agent>`) and new unscored reviews (`curation-review:<date>:<agent>`)."
         },
         {
           "name": "origin",
@@ -1096,7 +1110,7 @@
         {
           "name": "schemaVersion",
           "type": "INTEGER",
-          "present": "on the schema record",
+          "present": "on the schema record, including during reset",
           "always": false,
           "about": "The store's schema version."
         },
@@ -1278,6 +1292,13 @@
       "writtenByDefault": true,
       "extends": null,
       "properties": [
+        {
+          "name": "formerAgentId",
+          "type": "STRING",
+          "present": "after agent erasure",
+          "always": false,
+          "about": "Previous agent assignment of the retained run."
+        },
         {
           "name": "space",
           "type": "STRING",
@@ -1499,6 +1520,13 @@
       "extends": null,
       "properties": [
         {
+          "name": "formerAgentId",
+          "type": "STRING",
+          "present": "after agent erasure",
+          "always": false,
+          "about": "Previous agent assignment of the retained run."
+        },
+        {
           "name": "space",
           "type": "STRING",
           "present": "always",
@@ -1620,6 +1648,13 @@
       "writtenByDefault": true,
       "extends": null,
       "properties": [
+        {
+          "name": "formerAgentId",
+          "type": "STRING",
+          "present": "after agent erasure",
+          "always": false,
+          "about": "Previous agent assignment of the retained run."
+        },
         {
           "name": "space",
           "type": "STRING",
@@ -1869,7 +1904,7 @@
           "type": "STRING",
           "present": "when the writer is known",
           "always": false,
-          "about": "The stage or operation that wrote this revision."
+          "about": "The writer of this revision. Promotions and demotions record `curation`."
         },
         {
           "name": "prompt",
@@ -1958,8 +1993,8 @@
         {
           "name": "conversationId",
           "type": "STRING",
-          "present": "always",
-          "always": true,
+          "present": "when not promoted",
+          "always": false,
           "about": "The conversation summarised."
         },
         {
@@ -2145,7 +2180,7 @@
           "type": "STRING",
           "present": "when the writer is known",
           "always": false,
-          "about": "The stage or operation that wrote this revision."
+          "about": "The writer of this revision. Promotions and demotions record `curation`."
         },
         {
           "name": "prompt",
@@ -2276,7 +2311,7 @@
         {
           "name": "conversationId",
           "type": "STRING",
-          "present": "on conversation reflections",
+          "present": "on conversation reflections outside publication",
           "always": false,
           "about": "The conversation it reflects on."
         },
@@ -3192,7 +3227,7 @@
           "type": "STRING",
           "present": "when the writer is known",
           "always": false,
-          "about": "The stage or operation that wrote this revision."
+          "about": "The writer of this revision. A reviewer edit records `review`. Other promotions and demotions record `curation`."
         },
         {
           "name": "prompt",
@@ -3265,6 +3300,13 @@
           "about": "Team named by the space key."
         },
         {
+          "name": "forUserId",
+          "type": "STRING",
+          "present": "on explicit team writes, including after promotion",
+          "always": false,
+          "about": "End user the statement was written for. Used only for erasure and omitted from reads and sync slices."
+        },
+        {
           "name": "boundUserId",
           "type": "STRING",
           "present": "for an agent statement bound to a user",
@@ -3323,7 +3365,7 @@
         {
           "name": "conversationId",
           "type": "STRING",
-          "present": "when written in a conversation",
+          "present": "when written in a conversation and still in its original space",
           "always": false,
           "about": "The conversation it was said in. A statement stored with a user-only scope, and every rule, has none."
         },
@@ -3515,7 +3557,7 @@
         {
           "name": "messageIndex",
           "type": "INTEGER",
-          "present": "on facts a stage derived",
+          "present": "on derived facts outside publication",
           "always": false,
           "about": "The `index` of the message it was derived from."
         },
@@ -3746,7 +3788,7 @@
           "type": "STRING",
           "present": "always",
           "always": true,
-          "about": "The current opaque revision id."
+          "about": "The current opaque revision id. Clearing the summary when a conversation is forgotten creates a new revision."
         },
         {
           "name": "parentRevs",
@@ -4065,9 +4107,9 @@
         {
           "name": "userId",
           "type": "STRING",
-          "present": "on an emptied, bound agent summary head",
+          "present": "on an emptied head for a bound agent summary or an explicit team statement",
           "always": false,
-          "about": "The user whose conversations support the summary."
+          "about": "The summary's supporting user or the team statement's private erasure key."
         },
         {
           "name": "conversationId",
@@ -4095,7 +4137,7 @@
           "type": "STRING",
           "present": "when the writer is known",
           "always": false,
-          "about": "The stage or operation that wrote this revision."
+          "about": "The writer of this revision. A reviewer edit records `review`. Other promotions and demotions record `curation`."
         },
         {
           "name": "prompt",
@@ -4767,8 +4809,8 @@
     },
     {
       "name": "EntityContribution",
-      "about": "One agent's version of the description of a workspace entity.",
-      "written": "When extraction or an explicit write supplies a description with agents enabled.",
+      "about": "An agent's contribution for one user to a workspace entity or relationship.",
+      "written": "With agents enabled, on explicit writes or when extraction records a contribution.",
       "writtenByLibrary": true,
       "writtenByDefault": false,
       "extends": null,
@@ -4820,14 +4862,35 @@
           "type": "STRING",
           "present": "always",
           "always": true,
-          "about": "Derived from the entity id and agent."
+          "about": "Derived from the entity or relationship id and the contributor. Relationship writes also distinguish conversations."
         },
         {
           "name": "entityId",
           "type": "STRING",
           "present": "always",
           "always": true,
-          "about": "Id of the workspace entity."
+          "about": "Id of the workspace entity or the supported relationship."
+        },
+        {
+          "name": "copiedSource",
+          "type": "STRING",
+          "present": "when a merge copies an outgoing relationship",
+          "always": false,
+          "about": "Id of the original contribution before the source entity was merged."
+        },
+        {
+          "name": "copiedTarget",
+          "type": "STRING",
+          "present": "when a merge copies an incoming relationship",
+          "always": false,
+          "about": "Id of the original contribution before the target entity was merged."
+        },
+        {
+          "name": "forUserId",
+          "type": "STRING",
+          "present": "when written for a known user",
+          "always": false,
+          "about": "Served user for erasure only. Omitted from reads and slices."
         },
         {
           "name": "agentId",
@@ -4841,21 +4904,21 @@
           "type": "STRING",
           "present": "always",
           "always": true,
-          "about": "Extracted (`extract`), contributed by an agent (`explicit`) or written directly to the workspace (`admin`)."
+          "about": "Extracted (`extract`), explicit (`explicit`), administrative (`admin`) or relationship support (`relationship`)."
         },
         {
           "name": "description",
           "type": "STRING",
-          "present": "always",
-          "always": true,
-          "about": "The text this agent supplied."
+          "present": "when supplied for an entity",
+          "always": false,
+          "about": "The description this contributor supplied."
         },
         {
           "name": "runIds",
           "type": "LIST<STRING>",
           "present": "always",
           "always": true,
-          "about": "Distinct supporting conversation ids, empty on explicit writes."
+          "about": "Supporting runs for extraction or the source conversation of an explicit write, if available."
         },
         {
           "name": "createdAt",
@@ -4918,7 +4981,7 @@
     {
       "name": "Tombstone",
       "about": "A record that the identifier or revision is retired.",
-      "written": "When a memory is forgotten.",
+      "written": "When a memory or revision is forgotten, including revisions removed from a retained memory.",
       "writtenByLibrary": true,
       "writtenByDefault": true,
       "extends": null,
@@ -4954,9 +5017,9 @@
         {
           "name": "space",
           "type": "STRING",
-          "present": "always",
-          "always": true,
-          "about": "Space affected."
+          "present": "on the original store",
+          "always": false,
+          "about": "Space affected. A slice omits the space and requester."
         },
         {
           "name": "rev",
@@ -5447,7 +5510,7 @@
           "type": "ZONED DATETIME",
           "present": "when applicable",
           "always": false,
-          "about": "When the latest decision was recorded."
+          "about": "When the item was approved or rejected."
         },
         {
           "name": "decidedBy",
@@ -5461,7 +5524,7 @@
           "type": "STRING",
           "present": "when applicable",
           "always": false,
-          "about": "Explanation for review, refusal or removal."
+          "about": "Explanation for review, approval or refusal. Removal and erasure clear this text."
         },
         {
           "name": "supportIds",
@@ -5534,6 +5597,20 @@
           "about": "Redacted text of a summary offered for review."
         },
         {
+          "name": "textFrom",
+          "type": "STRING",
+          "present": "when a supporting fact supplies the wording, until removal or erasure",
+          "always": false,
+          "about": "Member id that supplied the wording before redaction."
+        },
+        {
+          "name": "textEditedBy",
+          "type": "STRING",
+          "present": "when a reviewer edits a fact for publication",
+          "always": false,
+          "about": "Id of the reviewer who supplied the text."
+        },
+        {
           "name": "sourceSpace",
           "type": "STRING",
           "present": "when applicable",
@@ -5552,7 +5629,7 @@
           "type": "STRING",
           "present": "when applicable",
           "always": false,
-          "about": "Prior binding for restoration on demotion."
+          "about": "User binding to restore on demotion. If that user is forgotten, this holds the sole remaining supporting user or is absent for several users."
         },
         {
           "name": "priorPromotion",
@@ -5560,6 +5637,97 @@
           "present": "when applicable",
           "always": false,
           "about": "Previous promotion needed to restore a team item."
+        },
+        {
+          "name": "previousConversation",
+          "type": "STRING",
+          "present": "when a promoted item had a source conversation",
+          "always": false,
+          "about": "Private source conversation id for erasure and restoration."
+        },
+        {
+          "name": "previousMessageIndex",
+          "type": "INTEGER",
+          "present": "when a promoted item had a message index",
+          "always": false,
+          "about": "Private source message position for restoration."
+        },
+        {
+          "name": "demotedAt",
+          "type": "ZONED DATETIME",
+          "present": "after demotion",
+          "always": false,
+          "about": "Time of withdrawal."
+        },
+        {
+          "name": "demotedBy",
+          "type": "STRING",
+          "present": "when supplied on demotion",
+          "always": false,
+          "about": "Who withdrew the item."
+        },
+        {
+          "name": "demotedByKind",
+          "type": "STRING",
+          "present": "on demotion by a session",
+          "always": false,
+          "about": "Kind of principal that withdrew the item."
+        },
+        {
+          "name": "demotionReason",
+          "type": "STRING",
+          "present": "after demotion until removal or erasure",
+          "always": false,
+          "about": "Reason for withdrawal."
+        },
+        {
+          "name": "removedAt",
+          "type": "ZONED DATETIME",
+          "present": "after removal",
+          "always": false,
+          "about": "Time of permanent removal."
+        },
+        {
+          "name": "removedBy",
+          "type": "STRING",
+          "present": "when supplied on removal",
+          "always": false,
+          "about": "Who removed the item."
+        },
+        {
+          "name": "removedByKind",
+          "type": "STRING",
+          "present": "on removal by a session",
+          "always": false,
+          "about": "Kind of principal that removed the item."
+        },
+        {
+          "name": "removalReason",
+          "type": "STRING",
+          "present": "after removal",
+          "always": false,
+          "about": "Deletion reason for removal of the publication."
+        },
+        {
+          "name": "erasedAt",
+          "type": "ZONED DATETIME",
+          "present": "after erasure",
+          "always": false,
+          "about": "Time the item lost its support or the published revision was erased."
+        },
+        {
+          "name": "erasedBy",
+          "type": "STRING",
+          "present": "when supplied on erasure",
+          "always": false,
+          "about": "Who erased the source or revision."
+        },
+        {
+          "name": "erasedByKind",
+          "type": "STRING",
+          "present": "on erasure by a session",
+          "always": false,
+          "about": "Kind of principal that requested erasure."
         }
       ]
     },
@@ -6298,6 +6466,13 @@
           "present": "on relationships a stage derived",
           "always": false,
           "about": "The messages it was derived from."
+        },
+        {
+          "name": "mergedMessages",
+          "type": "LIST<STRING>",
+          "present": "after a resolver merge with agents enabled",
+          "always": false,
+          "about": "Source message ids added by the merge. Undo keeps evidence the survivor already had."
         }
       ]
     },
@@ -6374,6 +6549,13 @@
           "present": "on relationships a stage derived",
           "always": false,
           "about": "The messages it was derived from."
+        },
+        {
+          "name": "mergedMessages",
+          "type": "LIST<STRING>",
+          "present": "after a resolver merge with agents enabled",
+          "always": false,
+          "about": "Source message ids added by the merge. Undo keeps evidence the survivor already had."
         }
       ]
     },
@@ -6450,6 +6632,13 @@
           "present": "on relationships a stage derived",
           "always": false,
           "about": "The messages it was derived from."
+        },
+        {
+          "name": "mergedMessages",
+          "type": "LIST<STRING>",
+          "present": "after a resolver merge with agents enabled",
+          "always": false,
+          "about": "Source message ids added by the merge. Undo keeps evidence the survivor already had."
         }
       ]
     },
@@ -6526,6 +6715,13 @@
           "present": "on relationships a stage derived",
           "always": false,
           "about": "The messages it was derived from."
+        },
+        {
+          "name": "mergedMessages",
+          "type": "LIST<STRING>",
+          "present": "after a resolver merge with agents enabled",
+          "always": false,
+          "about": "Source message ids added by the merge. Undo keeps evidence the survivor already had."
         }
       ]
     },
@@ -6602,6 +6798,13 @@
           "present": "on relationships a stage derived",
           "always": false,
           "about": "The messages it was derived from."
+        },
+        {
+          "name": "mergedMessages",
+          "type": "LIST<STRING>",
+          "present": "after a resolver merge with agents enabled",
+          "always": false,
+          "about": "Source message ids added by the merge. Undo keeps evidence the survivor already had."
         }
       ]
     },
@@ -6678,6 +6881,13 @@
           "present": "on relationships a stage derived",
           "always": false,
           "about": "The messages it was derived from."
+        },
+        {
+          "name": "mergedMessages",
+          "type": "LIST<STRING>",
+          "present": "after a resolver merge with agents enabled",
+          "always": false,
+          "about": "Source message ids added by the merge. Undo keeps evidence the survivor already had."
         }
       ]
     },
@@ -6754,6 +6964,13 @@
           "present": "on relationships a stage derived",
           "always": false,
           "about": "The messages it was derived from."
+        },
+        {
+          "name": "mergedMessages",
+          "type": "LIST<STRING>",
+          "present": "after a resolver merge with agents enabled",
+          "always": false,
+          "about": "Source message ids added by the merge. Undo keeps evidence the survivor already had."
         }
       ]
     },
@@ -6830,6 +7047,13 @@
           "present": "on relationships a stage derived",
           "always": false,
           "about": "The messages it was derived from."
+        },
+        {
+          "name": "mergedMessages",
+          "type": "LIST<STRING>",
+          "present": "after a resolver merge with agents enabled",
+          "always": false,
+          "about": "Source message ids added by the merge. Undo keeps evidence the survivor already had."
         }
       ]
     },
@@ -6906,6 +7130,13 @@
           "present": "on relationships a stage derived",
           "always": false,
           "about": "The messages it was derived from."
+        },
+        {
+          "name": "mergedMessages",
+          "type": "LIST<STRING>",
+          "present": "after a resolver merge with agents enabled",
+          "always": false,
+          "about": "Source message ids added by the merge. Undo keeps evidence the survivor already had."
         }
       ]
     },
@@ -6917,6 +7148,15 @@
       "writtenByDefault": true,
       "configurable": false,
       "ends": [
+        {
+          "from": [
+            "Fact",
+            "Statement"
+          ],
+          "to": [
+            "Entity"
+          ]
+        },
         {
           "from": [
             "Statement"
@@ -7027,7 +7267,7 @@
     },
     {
       "name": "RESTATES",
-      "about": "Two statements of one agent express the same fact or decision.",
+      "about": "Two statements express the same fact or decision. A link across agents after reassignment preserves history but does not count as corroboration.",
       "written": "When different users supply corroborating messages for an agent statement.",
       "writtenByLibrary": true,
       "writtenByDefault": false,
@@ -7565,7 +7805,7 @@
     {
       "name": "CONTRIBUTES_TO",
       "about": "The entity this contribution describes.",
-      "written": "With each contribution.",
+      "written": "For entity contributions, including writes of a name alone.",
       "writtenByLibrary": true,
       "writtenByDefault": false,
       "configurable": false,
@@ -7645,13 +7885,56 @@
       "properties": []
     },
     {
-      "name": "TARGETS",
-      "about": "An existing curated fact that could absorb the candidate.",
-      "written": "From a proposal to a matching curated fact.",
+      "name": "SUPPORTED_BY",
+      "about": "Proposal evidence or the source entity of a shared relationship contribution.",
+      "written": "From a proposal to each supporting statement and, during publication, to its saved conversation. The conversation link lets erasure find released statements. From a relationship contribution to its source entity, with a write position for each supplied property.",
       "writtenByLibrary": true,
       "writtenByDefault": false,
       "configurable": false,
       "ends": [
+        {
+          "from": [
+            "EntityContribution"
+          ],
+          "to": [
+            "Entity"
+          ]
+        },
+        {
+          "from": [
+            "Proposal"
+          ],
+          "to": [
+            "Conversation"
+          ]
+        },
+        {
+          "from": [
+            "Proposal"
+          ],
+          "to": [
+            "Statement"
+          ]
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "TARGETS",
+      "about": "A matching curated fact or the destination of a shared relationship contribution.",
+      "written": "From a proposal to a matching curated fact. From a relationship contribution to its destination entity, with the contributed property values.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "EntityContribution"
+          ],
+          "to": [
+            "Entity"
+          ]
+        },
         {
           "from": [
             "Proposal"
@@ -8410,6 +8693,246 @@
       "properties": [
         "name",
         "description"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_entitycontribution_agentid",
+      "type": "range",
+      "entity": "node",
+      "on": "EntityContribution",
+      "properties": [
+        "agentId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_runset_agentid",
+      "type": "range",
+      "entity": "node",
+      "on": "RunSet",
+      "properties": [
+        "agentId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_marker_agentid",
+      "type": "range",
+      "entity": "node",
+      "on": "Marker",
+      "properties": [
+        "agentId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_distillationrun_agentid",
+      "type": "range",
+      "entity": "node",
+      "on": "DistillationRun",
+      "properties": [
+        "agentId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_conversation_agentid",
+      "type": "range",
+      "entity": "node",
+      "on": "Conversation",
+      "properties": [
+        "agentId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_message_agentid",
+      "type": "range",
+      "entity": "node",
+      "on": "Message",
+      "properties": [
+        "agentId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_reasoningtrace_agentid",
+      "type": "range",
+      "entity": "node",
+      "on": "ReasoningTrace",
+      "properties": [
+        "agentId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_agentstep_agentid",
+      "type": "range",
+      "entity": "node",
+      "on": "AgentStep",
+      "properties": [
+        "agentId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_toolcall_agentid",
+      "type": "range",
+      "entity": "node",
+      "on": "ToolCall",
+      "properties": [
+        "agentId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_observation_space",
+      "type": "range",
+      "entity": "node",
+      "on": "Observation",
+      "properties": [
+        "space"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_skill_space",
+      "type": "range",
+      "entity": "node",
+      "on": "Skill",
+      "properties": [
+        "space"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_memoryrevision_space",
+      "type": "range",
+      "entity": "node",
+      "on": "MemoryRevision",
+      "properties": [
+        "space"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_memoryrevision_conversationid",
+      "type": "range",
+      "entity": "node",
+      "on": "MemoryRevision",
+      "properties": [
+        "conversationId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_statement_bounduserid",
+      "type": "range",
+      "entity": "node",
+      "on": "Statement",
+      "properties": [
+        "boundUserId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_memoryrevision_bounduserid",
+      "type": "range",
+      "entity": "node",
+      "on": "MemoryRevision",
+      "properties": [
+        "boundUserId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_memoryrevision_userid",
+      "type": "range",
+      "entity": "node",
+      "on": "MemoryRevision",
+      "properties": [
+        "userId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_entitycontribution_foruserid",
+      "type": "range",
+      "entity": "node",
+      "on": "EntityContribution",
+      "properties": [
+        "forUserId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_statement_foruserid",
+      "type": "range",
+      "entity": "node",
+      "on": "Statement",
+      "properties": [
+        "forUserId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_proposal_previousbinding",
+      "type": "range",
+      "entity": "node",
+      "on": "Proposal",
+      "properties": [
+        "previousBinding"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_distillationrun_stage",
+      "type": "range",
+      "entity": "node",
+      "on": "DistillationRun",
+      "properties": [
+        "stage"
       ],
       "filters": [],
       "options": {},

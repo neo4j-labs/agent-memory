@@ -441,7 +441,7 @@ None calls a model; every one but the PageRank leg reads only what is already st
 |No model for explicit operations. A model assessment requires an LLM.
 
 |Skill distillation and publication
-|`memory.skills` and `engine.run_stage()` with `agents.enabled`
+|`memory.skills`, `flush()` and `engine.run_stage()` with `agents.enabled`
 |Yes |Yes |Yes
 |An LLM with structured output for distillation. Reviewing, publishing and withdrawing use no model.
 

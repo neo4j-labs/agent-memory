@@ -9,7 +9,7 @@ name and description), verbatim rules and decisions (the statement legs with the
 gives up to three items (its procedure, its anti-patterns, its success criteria), a rule
 one, a decision one (a precedent). Items are taken one per kind in `procedures.slots`
 order, then the best-scored of any kind in the slots until there are `k`. Each item is
-rendered within `char_budget` characters, pieces added in order while they fit.
+rendered within `char_budget` characters, including a mark for any omitted pieces.
 
 `Memory.recall_traces(task, scope, k, char_budget)` (ADR 0143; DESIGN.md 8.3)
 returns past runs rather than what `learn` distilled from them: `context()`'s Traces section
@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any, Mapping, Sequence
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._quote import collapse, quote_line
 from neo4j_agent_memory.checks import check_count
-from neo4j_agent_memory.context import TRACES, _Budget, _end, clip, trace_lines
+from neo4j_agent_memory.context import ELLIPSIS, TRACES, _Budget, _end, clip, trace_lines
 from neo4j_agent_memory.model_calls import estimate_tokens
 from neo4j_agent_memory.models import Context, ContextLine, ContextSection, LegReport
 from neo4j_agent_memory.scope import Scope
@@ -50,6 +50,7 @@ class Item:
     score: float
     pieces: list[str]
     sources: tuple[str, ...]
+    steps: int | None = None  # procedure step count, zero for prose, None for other items
 
 
 def _fused(legs: Sequence[tuple[str, list[dict[str, Any]]]], rrf_k: int) -> list[tuple[dict[str, Any], float]]:
@@ -68,20 +69,33 @@ def _fused(legs: Sequence[tuple[str, list[dict[str, Any]]]], rrf_k: int) -> list
     return [(rows[i], score[i]) for i in order]
 
 
-def render(pieces: Sequence[str], budget: int) -> tuple[str, bool]:
-    """Pieces added in order while the text stays within `budget`; the first cut by `clip`
-    when it alone is too long. Whole when nothing was left out or cut."""
-    if not pieces:
-        return "", True
-    first = pieces[0]
-    if len(first) > budget:
-        return clip(first, budget), False
-    text = first
-    for n, piece in enumerate(pieces[1:], start=1):
-        if len(text) + len(piece) > budget:
-            return text, False
-        text += piece
-    return text, True
+def _omission(kept: int, total: int, steps: int | None) -> str:
+    """A procedure has a head, numbered steps or one prose piece, then optional criteria."""
+    if steps is None:
+        return " [more left out]"
+    missing = []
+    if kept <= steps:  # counting the head, kept is also the first omitted step number
+        missing.append(f"step {steps}" if kept == steps else f"steps {kept} to {steps}")
+    elif steps == 0 and kept == 1:
+        missing.append("procedure")
+    if total > 1 + max(1, steps):
+        missing.append('"Done when"')
+    return f" [{' and '.join(missing)} left out]"
+
+
+def render(pieces: Sequence[str], budget: int, *, steps: int | None = None) -> tuple[str, bool]:
+    """Keep the longest prefix that fits with its omission mark, or clip the first piece."""
+    size = sum(map(len, pieces))
+    if size <= budget:
+        return "".join(pieces), True
+    for kept in range(len(pieces) - 1, 0, -1):
+        size -= len(pieces[kept])
+        if size <= budget:
+            mark = _omission(kept, len(pieces), steps)
+            if size + len(mark) <= budget:
+                return "".join(pieces[:kept]) + mark, False
+    # Even when the head alone fits, it must signal the omitted pieces.
+    return clip(pieces[0] + ELLIPSIS, budget), False
 
 
 def _runs_phrase(successes: int, failures: int, unknown: int) -> str:
@@ -146,7 +160,7 @@ async def _skill_items(memory: Memory, scope: Scope, legs: Sequence[tuple[str, l
         if criteria and len(parts) > 1:
             parts.append(" Done when: " + " ".join(criteria))
         if len(parts) > 1:
-            items.append(Item("procedure", row["id"], score, parts, sources))
+            items.append(Item("procedure", row["id"], score, parts, sources, steps=len(own_steps)))
         prefix = f" (from {_past_runs(n)})" if evidence and n else ""
         avoid = [collapse(c.get("content")) for c in own_components if c.get("kind") == "anti_pattern"]
         for kind, label, texts in (("anti_pattern", "Avoid", avoid), ("success_criteria", "Done well", criteria)):
@@ -269,27 +283,38 @@ _SEARCH_KINDS = ("skill", "rule", "decision")
 _ITEM_BUILDERS = {"skill": _skill_items, "rule": _rule_items, "decision": _precedent_items}
 
 
+def procedure_searches(slots: Sequence[str]) -> tuple[str, ...]:
+    wanted = {_SLOT_KINDS[slot] for slot in slots}
+    return tuple(kind for kind in _SEARCH_KINDS if kind in wanted)
+
+
 async def recall_procedures(
     memory: Memory, task: str, scope: Scope, k: int = 3, char_budget: int | None = None
 ) -> Context:
     _check_arguments(task, k, char_budget)
     config = memory.config.procedures
     budget = char_budget if char_budget is not None else config.char_budget
-    slots = config.slots
-    wanted = {_SLOT_KINDS[slot] for slot in slots}
-    searches = [kind for kind in _SEARCH_KINDS if kind in wanted]
+    searches = procedure_searches(config.slots)
+
+    async def read() -> Context:
+        embedding = await query_embedding(memory.embedder, memory.config, task, memory.calls)
+        reports: list[LegReport] = []
+        lines = await procedure_lines(memory, task, scope, k, budget, searches, embedding, reports)
+        if not lines:
+            return Context("", (), tuple(reports), 0, None)
+        section = ContextSection(SECTION, lines)
+        return Context(section.text, (section,), tuple(reports), estimate_tokens(section.text), None)
+
     return await memory._read_scope(
-        scope, lambda: _recall_procedures(memory, task, scope, k, budget, searches),
-        hidden=Context("", (), tuple(forgetting_reports(searches)), 0, None),
+        scope, read, hidden=Context("", (), tuple(forgetting_reports(searches)), 0, None),
     )
 
 
-async def _recall_procedures(memory: Memory, task: str, scope: Scope, k: int, budget: int,
-                             searches: list[str]) -> Context:
+async def procedure_lines(memory: Memory, task: str, scope: Scope, k: int, budget: int,
+                          searches: Sequence[str], embedding: list[float] | None,
+                          reports: list[LegReport]) -> tuple[ContextLine, ...]:
+    """Read and render the same ranked lines inside the caller's scope and embedding pass."""
     config = memory.config.procedures
-    slots = config.slots
-    embedding = await query_embedding(memory.embedder, memory.config, task, memory.calls)
-    reports: list[LegReport] = []
     items: list[Item] = []
 
     async def one_kind(kind: str) -> tuple[list[LegReport], list[Item]]:
@@ -301,13 +326,10 @@ async def _recall_procedures(memory: Memory, task: str, scope: Scope, k: int, bu
         reports.extend(kind_reports)
         items += kind_items
     lines = []
-    for item in choose(items, slots, k):
-        text, whole = render(item.pieces, budget)
+    for item in choose(items, config.slots, k):
+        text, whole = render(item.pieces, budget, steps=item.steps)
         lines.append(ContextLine(text, item.sources, kind=item.kind, whole=whole))
-    if not lines:
-        return Context("", (), tuple(reports), 0, None)
-    section = ContextSection(SECTION, tuple(lines))
-    return Context(section.text, (section,), tuple(reports), estimate_tokens(section.text), None)
+    return tuple(lines)
 
 
 async def recall_traces(

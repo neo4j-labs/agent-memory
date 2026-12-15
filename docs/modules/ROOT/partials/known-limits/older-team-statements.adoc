@@ -1,0 +1,8 @@
+[NOTE]
+.Known limit
+====
+Older team statements can lack a record of the user they were written for.
+Migration leaves that field unset.
+Forgetting a user keeps those statements unless other evidence links them to the erasure.
+A reviewer with read and forget permission on the team can remove an individual statement with `forget_memory()` and its public identifier.
+====

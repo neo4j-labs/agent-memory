@@ -86,7 +86,7 @@ from neo4j_agent_memory import queries as Q
 
 RECORDINGS = frozenset({"default", "reasoning", "key_scope", "learn_judged", "outcome_off", "outcome_v1", "traces",
                         "write_stages"})
-EXACT_RECORDINGS = frozenset({"default", "reasoning", "key_scope", "outcome_off"})
+EXACT_RECORDINGS = frozenset({"outcome_off"})
 LEGACY_RECORDING_FILES = {
     "learn_judged": "learn_judged_off_unchanged.json",
     "outcome_v1": "outcome_v1_unchanged.json",
@@ -1269,7 +1269,31 @@ def _legacy_rules(rules):
                  for rule in rules if (names := rule.recordings.intersection(LEGACY_RECORDING_FILES)))
 
 
-RECORDING_STATEMENTS = _legacy_rules(RECORDING_STATEMENTS)
+# The default recording already includes the older changes. Its statement vector
+# leg (once for facts and once for preferences) needs the projected labels alias.
+_BEFORE_LABELS_ALIAS = (
+    'CYPHER 25 MATCH (s:Statement) SEARCH s IN (VECTOR INDEX idx_statement_embedding FOR $embedding WHERE '
+    's.userId = $userId LIMIT $fetch) SCORE AS score WHERE $label IN labels(s) AND ($category IS NULL OR '
+    's.category = $category) RETURN s.id AS id, labels(s) AS labels, s.userId AS userId, s.conversationId AS '
+    'conversationId, s.text AS text, s.subject AS subject, s.predicate AS predicate, s.object AS object, '
+    's.category AS category, s.preference AS preference, s.context AS context, s.kind AS kind, s.saidAt AS '
+    'saidAt, s.identifier AS identifier, s.rev AS rev, score ORDER BY score DESC, s.saidAt, CASE WHEN '
+    "'Decision' IN labels(s) THEN 0 WHEN 'Fact' IN labels(s) THEN 1 WHEN 'Preference' IN labels(s) THEN 2 "
+    "WHEN 'Rule' IN labels(s) THEN 3 ELSE 4 END, s.text, s.id LIMIT $k"
+)
+_BEFORE_COMMUNITY_REVISION = (
+    "MATCH (c:Community) WHERE $conversationId IS NOT NULL AND $conversationFound AND "
+    "(c.userId = $userId OR ($userId IS NULL AND c.userId IS NULL)) "
+    "OPTIONAL MATCH (c)-[:EARLIER_REVISION]->(prior:MemoryRevision) DETACH DELETE prior "
+    "REMOVE c.conflictId, c.name, c.summary, c.summaryInputHash, c.summaryPrompt, c.summaryModel, c.summarizedAt, "
+    "c.summaryFailures, c.summaryError"
+)
+RECORDING_STATEMENTS = (
+    *_legacy_rules(RECORDING_STATEMENTS),
+    Replacement("0468", _BEFORE_COMMUNITY_REVISION, (Q.CLEAR_SCOPE_COMMUNITY_SUMMARIES,), _REMEMBERED,
+                added={"rows": []}),
+    Replacement("0447", _BEFORE_LABELS_ALIAS, (Q.STATEMENT_VECTOR_SEARCH_USER,), frozenset({"default"})),
+)
 RECORDING_BEFORE = _legacy_rules(RECORDING_BEFORE)
 RECORDING_AFTER = _legacy_rules(RECORDING_AFTER)
 RECORDING_CHANGED = _legacy_rules(RECORDING_CHANGED)

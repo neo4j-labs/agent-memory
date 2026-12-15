@@ -1,5 +1,8 @@
 """The permissions table is independent of grant expansion and the read-filter implementation."""
 
+from collections import Counter
+from contextlib import asynccontextmanager
+
 import pytest
 
 from neo4j_agent_memory import (
@@ -9,7 +12,8 @@ from neo4j_agent_memory.spaces import (
     check, grant_admin, grants_agent_wide, grants_org_read, grants_team_writer, grants_user,
     grants_user_agent, grants_workspace, grants_workspace_admin,
 )
-from support.recording import dump
+from support.entity_merges import references
+from support.recording import RecordingStore, dump
 from write_fakes import LearnLLM
 
 U, V, A, B, EMPTY, T, T2, ORG = SPACES = (
@@ -74,8 +78,9 @@ def test_every_permission_on_every_seed_space():
             assert T not in columns[0] and T2 not in columns[0]
 
 
-async def enabled(store, config):
-    memory = Memory(store, config=config.with_values({"agents.enabled": True}), llm=LearnLLM())
+async def enabled(store, config, *, direct_writes=False):
+    settings = config.with_values({"agents.enabled": True, "curation.direct_writes": direct_writes})
+    memory = Memory(store, config=settings, llm=LearnLLM())
     await memory.setup()
     return memory
 
@@ -136,6 +141,24 @@ async def seeded(memory, space, index):
     return item.identifier
 
 
+@asynccontextmanager
+async def expected_tombstones(store, identifier, space, reason):
+    """Whole forget also retires each contribution to a seeded workspace entity."""
+    async def records():
+        return Counter((r["id"], r["rev"], r["space"], r["reason"]) for r in await references(store))
+
+    expected = await records()
+    expected[identifier, None, space, reason] += 1
+    if space == ORG:
+        contributions = await store.read(
+            "MATCH (c:EntityContribution)-[:CONTRIBUTES_TO]->(:Entity {identifier:$id}) RETURN c.rev AS rev",
+            {"id": identifier})
+        assert contributions and all(c["rev"] for c in contributions)
+        expected.update((identifier, c["rev"], space, reason) for c in contributions)
+    yield
+    assert await records() == expected
+
+
 async def test_forget_needs_full_read_and_forget_on_each_item(store, config):
     memory = await enabled(store, config)
     for space in SPACES:
@@ -155,13 +178,71 @@ async def test_forget_needs_full_read_and_forget_on_each_item(store, config):
         for index, view in enumerate(permitted):
             if index:
                 identifier = await seeded(memory, space, index)
-            await view.forget_memory(identifier, reason="legal")
-            assert await store.read("MATCH (t:Tombstone {identifier:$id}) RETURN t.space AS space",
-                                    {"id": identifier}) == [{"space": space}]
+            async with expected_tombstones(store, identifier, space, "legal"):
+                await view.forget_memory(identifier, reason="legal")
+
+
+@pytest.mark.parametrize("direct_writes", [False, True])
+@pytest.mark.parametrize(("role", "user", "agent"), [
+    ("user", "U", ""), ("agent", "U", "A"), ("wide", "", "A"), ("admin-mark", "", ""),
+])
+async def test_merge_refused_before_store_access(store, config, direct_writes, role, user, agent):
+    recording = RecordingStore(store)
+    memory = await enabled(recording, config, direct_writes=direct_writes)
+    writer = session(memory, "agent").long_term
+    source = await writer.add_entity("parcel", "Object")
+    target = await writer.add_entity("package", "Object")
+    await writer.add_relationship(source.id, target.id, "RELATED_TO")
+    before = await dump(store)
+    recording.calls.clear()
+    with pytest.raises(VisibilityError, match="share.*org"):
+        await session(memory, role, user=user, agent=agent).long_term.merge_duplicate_entities(source.id, target.id)
+    assert recording.calls == []
+    assert await dump(store) == before
+    assert await memory.review.pending(W) == []
+
+
+@pytest.mark.parametrize("direct_writes", [False, True])
+@pytest.mark.parametrize("role", ["member", "admin"])
+async def test_workspace_merge_and_undo(store, config, direct_writes, role):
+    memory = await enabled(store, config, direct_writes=direct_writes)
+    source = await memory.long_term.add_entity(Scope("U"), "parcel", "Object")
+    target = await memory.long_term.add_entity(Scope("U"), "package", "Object")
+    view = session(memory, role, user="", agent="")
+    merged = await view.long_term.merge_duplicate_entities(source.id, target.id)
+    assert merged.id == target.id and source.name in merged.aliases
+    assert (await memory.long_term.get_entity(Scope("U"), source.id)).merged_into == target.id
+    await view.review.unmerge(source.id)
+    assert (await view.long_term.get_entity(source.id)).merged_into is None
+    assert source.name not in (await view.long_term.get_entity(target.id)).aliases
+
+
+@pytest.mark.parametrize("direct_writes", [False, True])
+async def test_merge_program_scopes(store, config, direct_writes):
+    memory = await enabled(store, config, direct_writes=direct_writes)
+    entities = memory.long_term
+    source = await entities.add_entity(Scope("U"), "parcel", "Object")
+    target = await entities.add_entity(Scope("U"), "package", "Object")
+    before = await dump(store)
+    for scope in (W, Scope.agent("A")):
+        with pytest.raises(VisibilityError):
+            await entities.merge_duplicate_entities(scope, source.id, target.id)
+    scopes = [Scope("U"), Scope("U", agent_id="A")]
+    if direct_writes:
+        scopes.append(Scope(""))
+    else:
+        with pytest.raises(VisibilityError, match="direct_writes"):
+            await entities.merge_duplicate_entities(Scope(""), source.id, target.id)
+    assert await dump(store) == before
+    for scope in scopes:
+        await entities.merge_duplicate_entities(scope, source.id, target.id)
+        assert (await entities.get_entity(W, source.id)).merged_into == target.id
+        await memory.review.unmerge(W, source.id)
 
 
 async def test_review_and_publication_permissions(store, config):
     memory = await enabled(store, config)
+    await memory.agents.create(W, "A", name="Delivery")
     sid = await draft(memory, "A")
     for role, (_, _, share, _) in TABLE.items():
         view = session(memory, role)
@@ -182,6 +263,41 @@ async def test_review_and_publication_permissions(store, config):
                     await view.skills.publish(sid, audience=audience)
         if ORG not in share:
             assert await dump(store) == before, role
+
+
+@pytest.mark.parametrize("by", ["", "  \t"])
+async def test_blank_by_refused_before_writing(store, config, by):
+    memory = await enabled(store, config.with_values({"agents.enabled": True, "curation.enabled": True}))
+    scope = Scope("U", "c", agent_id="A")
+    fact = await memory.long_term.add_fact(scope, "parcel", "needs", "tracking", statement_id="held")
+    await memory.agents.create(W, "A", name="Delivery")
+    sid = await draft(memory, "A")
+    before = await dump(store)
+    calls = [
+        (memory.long_term.add_fact, (scope, "ticket", "needs", "reply"), {}),
+        (memory.long_term.add_fact, (scope, "parcel", "needs", "tracking"), {"statement_id": "held"}),
+        (memory.long_term.add_entity, (scope, "parcel", "Object"), {}),
+        (memory.reasoning.record_decision, (scope,), {"chosen": "reply"}),
+        (memory.agents.create, (W, "B"), {"name": "Delivery"}),
+        (memory.ontologies.create, (W, "tracking"), {"name": "Tracking", "source": "test",
+                                                    "schema": '{"node_types":[{"label":"Parcel"}]}'}),
+        (memory.verdicts.record, (scope,), {"value": "success"}),
+        (memory.skills.publish, (W, sid), {"audience": "workspace"}),
+        (memory.skills.unpublish, (W, sid), {}),
+        (memory.review.release, (W, [fact.id]), {}),
+        (memory.review.unmerge, (W, "missing"), {}),
+        (memory.curation.promote, (W, []), {}),
+        (memory.curation.remove, (W, []), {}),
+        (memory.review.decide_many, (W,), {"min_similarity": .8, "decision": "reject"}),
+        (memory.forget_memory, (scope, fact.identifier), {"reason": "legal"}),
+        (memory.short_term.delete_message, (scope, "missing"), {}),
+        (memory.forget, (scope,), {}),
+        (memory.forget, (Scope("U"),), {}),
+    ]
+    for method, args, kwargs in calls:
+        with pytest.raises(ValueError, match="by"):
+            await method(*args, **kwargs, by=by)
+    assert await dump(store) == before
 
 
 async def checked(store, method, *args, **kwargs):
@@ -205,7 +321,8 @@ async def test_session_by_is_refused_for_every_explicit_write_and_forget(store, 
     a = await checked(store, user.long_term.add_entity, "parcel", "Object", description="Order")
     await stamp(store, a)
     b = await checked(store, user.long_term.add_entity, "package", "Object")
-    merged = await checked(store, user.long_term.merge_duplicate_entities, b.id, a.id)
+    member = session(memory, "member")
+    merged = await checked(store, member.long_term.merge_duplicate_entities, b.id, a.id)
     await stamp(store, merged)
     fact = await checked(store, user.long_term.add_fact, "parcel", "has", "tracking")
     await stamp(store, fact)

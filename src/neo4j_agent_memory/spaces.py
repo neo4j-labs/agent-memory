@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, AbstractSet
 
-from neo4j_agent_memory.errors import ConfigError, VisibilityError
-from neo4j_agent_memory.scope import Grant, Scope, SessionContext, _SessionScope, _string, _validate_space
+from neo4j_agent_memory.errors import ConfigError, ScopeError, VisibilityError
+from neo4j_agent_memory.scope import Grant, Scope, SessionContext, _SessionScope, _literal_id, _string, _validate_space
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.session import MemorySession
+    from neo4j_agent_memory.stores.base import GraphStore
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,11 +22,35 @@ class ReadableSpace:
     bound_to: tuple[str, ...] = ()
 
 
+def sole_supporting_user(users: AbstractSet[str | None]) -> str | None:
+    """Bind an agent item only when its evidence identifies a single user."""
+    return next(iter(users)) if len(users) == 1 else None
+
+
+def _access(spaces: tuple[ReadableSpace, ...], space: str):
+    return next((s for s in spaces if s.part is None and
+                 s.space in (space, space.partition(":")[0] + ":*")), None)
+
+
+async def _check_agents(store: GraphStore, agent: str | None, spaces: tuple[ReadableSpace, ...] = ()) -> frozenset[str]:
+    """Check the acting agent even without a grant. Wildcards retain review access."""
+    from neo4j_agent_memory.queries import RETIRED_AGENTS
+
+    ids = {s.space[6:] for s in spaces if s.space.startswith("agent:") and s.space not in ("agent:", "agent:*")}
+    if agent:
+        ids.add(agent)
+    if not ids:
+        return frozenset()
+    rows = await store.read(RETIRED_AGENTS, {"agentIds": sorted(ids)})
+    retired = frozenset(row["id"] for row in rows)
+    if agent in retired:
+        raise ScopeError("the agent is retired")
+    return retired
+
+
 def _key(kind: str, identifier: str) -> str:
     _string(kind, identifier, empty=kind == "agent")
-    # Substituting an identifier into a grant must never produce a wildcard.
-    if "*" in identifier:
-        raise ValueError("a space identifier cannot contain a wildcard")
+    _literal_id(identifier)
     return f"{kind}:{identifier}"
 
 

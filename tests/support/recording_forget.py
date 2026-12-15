@@ -62,3 +62,51 @@ def outcome_admission(calls: list[Any]) -> list[Any]:
                 selecting = False
         out.append(item)
     return out
+
+
+def erasure_calls(items: list[Any]) -> list[Any]:
+    """The three recordings erase one run at a time and have no shared dependents."""
+    if len(items) == 2 and isinstance(items[0], str):
+        query, params = items
+        if query.startswith("MATCH (m:Message) WHERE m.conversationId IN $runs AND ($message IS NULL"):
+            [run] = params["runs"]
+            return [Q.ERASE_RELATION_SOURCES["run"], {"run": run, "message": None}]
+        if query == Q.ERASE_SETS.replace(" + 1", "+1"):
+            return [Q.ERASE_SETS, params]
+
+    out = []
+    runs = Q.ERASE_LEVEL_RUNS_USER.replace("WHERE $message IS NULL OR s.id IN $drawnSummaries ", "")
+    calls = iter(items)
+    for call in calls:
+        if isinstance(call, list) and call[:1] == ["read"]:
+            # These runs have neither earlier revisions nor community summaries.
+            if call[1].startswith("MATCH (s:Statement)-[:GROUNDED_IN|EXTRACTED_FROM]->(x)"):
+                out.append(["read", Q.FORGET_CONVERSATION_HISTORY, call[2]])
+            if call[1].endswith("RETURN DISTINCT x.identifier AS identifier, x.space AS space"):
+                out.extend([call, ["read", Q.CLEAR_SCOPE_COMMUNITY_TARGETS, {**call[2], "rows": []}]])
+                continue
+        if not isinstance(call, list) or call[:2] != ["read", runs]:
+            out.append(call)
+            continue
+        out.append(["read", Q.ERASE_LEVEL_RUNS_USER, {**call[2], "drawnSummaries": []}])
+        entities, statements, reflections, skills, heads = [next(calls) for _ in range(5)]
+        assert entities[1].startswith("MATCH (e:Entity {space:'org:'}) OPTIONAL MATCH")
+        for old, label in zip((statements, reflections, skills), ("Statement", "Reflection", "Skill")):
+            assert old[1].startswith(f"MATCH (n:{label}) WHERE n.identifier IS NOT NULL")
+        assert heads[1].startswith("MATCH (r:MemoryRevision) WHERE r.emptied=true")
+        [run] = entities[2]["runs"]
+        user = entities[2]["user"]
+        source = {"run": run, "message": None}
+        attribution = {"user": user, "run": None if entities[2]["whole"] else run}
+        out.append(["read", Q.ERASE_USER_CONTRIBUTIONS, attribution])
+        out.append(["read", Q.ERASE_ENTITY_KEYS["run"], source])
+        out.append(["read", Q.ERASE_USER_RELATIONS, attribution])
+        for query in (*Q.ERASE_STATEMENTS.values(), Q.ERASE_REFLECTIONS, Q.ERASE_SKILLS):
+            out.append(["read", query, {**source, "ids": []}])
+        out.append(["read", Q.ERASE_DIRECT, {"run": run}])
+        routes = [("conversationId", run)]
+        if entities[2]["whole"]:
+            out.extend(["read", query, {"user": user}] for query in (Q.ERASE_BOUND, Q.ERASE_PREVIOUS))
+            routes.extend([("space", "user:" + user), ("boundUserId", user), ("userId", user)])
+        out.extend(["read", Q.ERASE_EMPTY_HEADS[field], {"id": value}] for field, value in routes)
+    return out

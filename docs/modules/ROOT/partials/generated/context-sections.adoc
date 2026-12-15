@@ -16,46 +16,51 @@
 |`context.instructions` = `False`
 
 |3
+|<<section-skills,`skills`>>
+|`procedure`, `anti_pattern`, `success_criteria`, `rule`, `precedent`
+|`context.skills` = `None` follows `agents.enabled`
+
+|4
 |<<section-traces,`traces`>>
 |`trace`
 |`context.traces` = `False`
 
-|4
+|5
 |<<section-statements,`statements`>>
 |`statement`
 |`context.statements` = `False`
 
-|5
+|6
 |<<section-timeline,`timeline`>>
 |`message`
 |`context.timeline` = `False`
 
-|6
+|7
 |<<section-contradictions,`contradictions`>>
 |`contradiction`
 |`context.contradictions` = `False`
 
-|7
+|8
 |<<section-entities,`entities`>>
 |`entity`
 |`context.entities` = `False`
 
-|8
+|9
 |<<section-paths,`paths`>>
 |`path`
 |`context.paths` = `False`
 
-|9
+|10
 |<<section-communities,`communities`>>
 |`community`
 |`context.communities` = `False`
 
-|10
+|11
 |<<section-outline,`outline`>>
 |`summary`
 |`context.outline` = `False`
 
-|11
+|12
 |<<section-excerpts,`excerpts`>>
 |`message`
 |always on
@@ -69,16 +74,16 @@
 [cols="1,4"]
 |===
 |Position
-|1 of 11
+|1 of 12
 
 |Line kind
 |`guidance`
 
 |Holds
-|A fixed note on how to read the context: each memory is a past message or an excerpt of one, a later statement replaces an earlier one it changes, and memories that disagree should be pointed out. With `context.guidance_compose` on, one fixed sentence for each kind of section present instead. It names nothing of the query.
+|A note explaining the lines and marks shown. Unmarked messages alone get a fixed note unless `context.guidance_compose` is on and the Timeline appears. Every note says a later statement replaces an earlier one it changes. With `context.guidance_disagreement` on, it also asks the reader to point out disagreements.
 
 |Needs
-|Nothing. It is left out when no other section has a line, and when it does not fit the budget.
+|No additional data. The note appears only when a memory fits with it.
 
 |Values
 a|`context.guidance` = `False` +
@@ -92,7 +97,7 @@ a|`context.guidance` = `False` +
 [cols="1,4"]
 |===
 |Position
-|2 of 11
+|2 of 12
 
 |Line kind
 |`statement`
@@ -112,19 +117,42 @@ a|`context.instructions` = `False` +
 `context.instructions_complete` = `False`
 |===
 
+[#section-skills]
+=== `skills`
+
+[cols="1,4"]
+|===
+|Position
+|3 of 12
+
+|Line kind
+|`procedure`, `anti_pattern`, `success_criteria`, `rule`, `precedent`
+
+|Holds
+|The same ranked lines as `recall_procedures()` for this query. Each kind in `procedures.slots` gets one place first, then the best remaining matches fill the section. Each line fits `procedures.char_budget` characters. The first line over the remaining budget or share stops the section.
+
+|Needs
+|Published skills, rules or decisions in readable spaces. Drafts stay out even for reviewers. The default follows `agents.enabled` independently of `learn.enabled`.
+
+|Values
+a|`context.skills` = `None` +
+`context.skills_share` = `0.2` +
+`context.skills_max` = `3`
+|===
+
 [#section-traces]
 === `traces`
 
 [cols="1,4"]
 |===
 |Position
-|3 of 11
+|4 of 12
 
 |Line kind
 |`trace`
 
 |Holds
-|The readable completed reasoning traces whose task matches the query by keywords or embedding: successful ones first, then those with no recorded outcome, each on one line beginning `Past run`, with the steps that mattered, their tool calls, the tools used and the outcome; then a failed one as a line beginning `Warning`.
+|The readable completed reasoning traces whose task matches the query by keywords or embedding: successful ones first, then those with no recorded outcome, each on one line beginning `Past run`, with the steps that mattered, their tool calls, the tools used and the outcome. Only steps with a tool call or an action count. If a line omits any of them, it keeps the original numbers and says how many steps it shows. When enabled, warnings for failed runs follow, each beginning `Warning`. A line that exceeds the remaining budget or share stops the whole section, including warnings. Warnings can still appear if only failed runs match or `context.traces_max` is reached.
 
 |Needs
 |Traces. An embedder adds vector matches; the fulltext leg runs without one.
@@ -147,7 +175,7 @@ a|`context.traces` = `False` +
 [cols="1,4"]
 |===
 |Position
-|4 of 11
+|5 of 12
 
 |Line kind
 |`statement`
@@ -173,7 +201,7 @@ a|`context.statements` = `False` +
 [cols="1,4"]
 |===
 |Position
-|5 of 11
+|6 of 12
 
 |Line kind
 |`message`
@@ -200,7 +228,7 @@ a|`context.timeline` = `False` +
 [cols="1,4"]
 |===
 |Position
-|6 of 11
+|7 of 12
 
 |Line kind
 |`contradiction`
@@ -223,7 +251,7 @@ a|`context.contradictions` = `False` +
 [cols="1,4"]
 |===
 |Position
-|7 of 11
+|8 of 12
 
 |Line kind
 |`entity`
@@ -250,7 +278,7 @@ a|`context.entities` = `False` +
 [cols="1,4"]
 |===
 |Position
-|8 of 11
+|9 of 12
 
 |Line kind
 |`path`
@@ -277,7 +305,7 @@ a|`context.paths` = `False` +
 [cols="1,4"]
 |===
 |Position
-|9 of 11
+|10 of 12
 
 |Line kind
 |`community`
@@ -304,7 +332,7 @@ a|`context.communities` = `False` +
 [cols="1,4"]
 |===
 |Position
-|10 of 11
+|11 of 12
 
 |Line kind
 |`summary`
@@ -332,7 +360,7 @@ a|`context.outline` = `False` +
 [cols="1,4"]
 |===
 |Position
-|11 of 11
+|12 of 12
 
 |Line kind
 |`message`

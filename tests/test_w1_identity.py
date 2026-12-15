@@ -228,6 +228,29 @@ async def test_emptied_primary_does_not_orphan_history(memory, store, cleanup):
     assert await revisions.revise(memory, "Decision", key, {"rev": "return", "parentRevs": [edited.rev]}) == "forgotten"
 
 
+@pytest.mark.parametrize("revive", [False, True])
+async def test_team_erasure_reaches_history_after_forgetting_a_revision(memory, store, revive):
+    scope = Scope("alice", team_id="red")
+    other = Scope("bob", team_id="red")
+    original = await memory.reasoning.record_decision(scope, chosen="bus", level="team")
+    edited = await memory.reasoning.set_decision_outcome(other, original.id, "late")
+    key = original.identifier
+    await memory.forget_memory(scope, key, rev=edited.rev, reason="error")
+    [earlier] = await memory.lookup(other, key, rev=original.rev)
+    assert earlier.item.chosen == "bus" and "alice" not in repr(earlier)
+    if revive:
+        assert await revisions.revise(memory, "Decision", key, {
+            "rev": "child", "parentRevs": [edited.rev], "chosen": "car", "text": "car",
+        }) == "applied"
+        [current] = await memory.lookup(other, key)
+        assert current.item.chosen == "car" and "alice" not in repr(current)
+    await memory.forget(Scope("alice"))
+    with pytest.raises(NotFoundError):
+        await memory.lookup(other, key, rev=original.rev)
+    assert not await store.read("MATCH (r:MemoryRevision {identifier:$id}) RETURN r.rev AS rev", {"id": key})
+    assert await forgetting.forgotten(memory, [(key, None)]) == {(key, None)}
+
+
 async def test_sibling_and_binding_survive_primary_erasure(memory, store):
     original = await memory.reasoning.record_decision(U, chosen="bus", level="agent")
     current = await memory.reasoning.set_decision_outcome(U, original.id, "late")

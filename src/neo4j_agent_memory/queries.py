@@ -30,8 +30,8 @@ from neo4j_agent_memory import _identity as identity
 from neo4j_agent_memory._forget_queries import ForgetStep, RevisionOwner, delete_with_revisions
 from neo4j_agent_memory._write_batch import WRITE_GUARD_REASONS
 from neo4j_agent_memory.stores.base import abort_on_refusal
-from neo4j_agent_memory._scope_filter import RUN_SPACE as _RUN_SPACE, in_conversation, in_user, scoped
-from neo4j_agent_memory.schema import v1
+from neo4j_agent_memory._scope_filter import RUN_SPACE as _RUN_SPACE, _rewrite, in_conversation, in_user, scoped
+from neo4j_agent_memory.schema import v1, v2
 from neo4j_agent_memory.schema.erasure_records import ERASURE_PREFIX as _ERASURE_PREFIX
 from neo4j_agent_memory.schema.sync_records import SYNC_RECORDS
 from neo4j_agent_memory.schema.shared import grounding_id, through_id
@@ -64,8 +64,8 @@ _LOCAL_PREDICATES = {
 
 
 def _stage(text: str, *, bound: bool = False, write: bool = False) -> str:
-    base = _STAGE_SLOT.sub(lambda slot: _STEPS if slot[1] == "steps" else "", text)
-    local = _STAGE_SLOT.sub(lambda slot: _LOCAL_PREDICATES[slot[1]], text)
+    base = _rewrite(text, _STAGE_SLOT, lambda slot: _STEPS if slot[1] == "steps" else "", at_least=1)
+    local = _rewrite(text, _STAGE_SLOT, lambda slot: _LOCAL_PREDICATES[slot[1]], at_least=1)
     if bound:
         base, local = scoped(base), scoped(local)
     (_local_writes if write else _local_reads)[base] = local
@@ -413,7 +413,7 @@ _ENTITIES_WRITE = (
     "ELSE coalesce(live.aliases, []) + row.name END"
 )
 
-ENTITIES_WRITE = scoped(_STAGE_SLOT.sub("", _ENTITIES_WRITE))
+ENTITIES_WRITE = scoped(_rewrite(_ENTITIES_WRITE, _STAGE_SLOT, "", at_least=1))
 
 # Sent by add_entity after ENTITIES_WRITE, only while a write stage is enabled (ADR 0084):
 # an entity a caller stores is explicit, so the extract stage's origin marker is cleared on
@@ -445,25 +445,28 @@ ENTITIES_BY_NAME = scoped(
 
 # $relationships rows: {sourceId, targetId, type, id, method, props}. The type is
 # validated against the allowlist before it gets here (keys.relation_type).
-# Both ends must be live: an edge on a merged-away entity would be invisible.
-RELATIONSHIPS_WRITE = scoped(
-    "UNWIND $relationships AS row "
-    "MATCH (s:Entity {id: row.sourceId}), (t:Entity {id: row.targetId}) "
-    f"WHERE {_in_user('s')} AND {_in_user('t')} AND s.mergedInto IS NULL AND t.mergedInto IS NULL "
-    "MERGE (s)-[r:$(row.type)]->(t) "
-    "ON CREATE SET r.id = row.id, r.firstSeenAt = $now, r.method = row.method, r.space = s.space, r.createdByAgent = row.createdByAgent "
-    "SET r += row.props, r.lastSeenAt = $now"
-)
+# Explicit writes require two live ends. A workspace merge also copies the
+# other end's tombstone edges so undo can restore either end independently.
+def _relationship_write(*, fallback: bool, workspace_merge: bool = False) -> str:
+    relation = f"{v1.NAMS_FALLBACK_RELATION} {{predicate: row.predicate}}" if fallback else "$(row.type)"
+    if workspace_merge:
+        ends = ("s.space='org:' AND t.space='org:' AND "
+                "((s.id=$targetId AND s.mergedInto IS NULL) OR (t.id=$targetId AND t.mergedInto IS NULL))")
+    else:
+        ends = f"{_in_user('s')} AND {_in_user('t')} AND s.mergedInto IS NULL AND t.mergedInto IS NULL"
+    return scoped(
+        "UNWIND $relationships AS row "
+        "MATCH (s:Entity {id: row.sourceId}), (t:Entity {id: row.targetId}) "
+        f"WHERE {ends} MERGE (s)-[r:{relation}]->(t) "
+        "ON CREATE SET r.id = row.id, r.firstSeenAt = $now, r.method = row.method, r.space = s.space, r.createdByAgent = row.createdByAgent "
+        "SET r += row.props, r.lastSeenAt = $now", exact=workspace_merge
+    )
 
-# The fallback for a name not on the allowlist, as NAMS writes it.
-RELATED_TO_WRITE = scoped(
-    "UNWIND $relationships AS row "
-    "MATCH (s:Entity {id: row.sourceId}), (t:Entity {id: row.targetId}) "
-    f"WHERE {_in_user('s')} AND {_in_user('t')} AND s.mergedInto IS NULL AND t.mergedInto IS NULL "
-    f"MERGE (s)-[r:{v1.NAMS_FALLBACK_RELATION} {{predicate: row.predicate}}]->(t) "
-    "ON CREATE SET r.id = row.id, r.firstSeenAt = $now, r.method = row.method, r.space = s.space, r.createdByAgent = row.createdByAgent "
-    "SET r += row.props, r.lastSeenAt = $now"
-)
+
+RELATIONSHIPS_WRITE = _relationship_write(fallback=False)
+RELATED_TO_WRITE = _relationship_write(fallback=True)
+MERGED_RELATIONSHIPS_WRITE = _relationship_write(fallback=False, workspace_merge=True)
+MERGED_RELATED_TO_WRITE = _relationship_write(fallback=True, workspace_merge=True)
 
 RELATIONSHIP_GET = scoped(
     "MATCH (s:Entity {id: $sourceId})-[r]->(t:Entity {id: $targetId}) "
@@ -589,9 +592,9 @@ TRACE_CREATE = _trace_write(create_only=True)
 # Agent-aware creation also guards the write itself against an agent taking the conversation
 # after the preflight. An agentless writer joins the conversation's recorded run.
 def _with_agent(statement: str) -> str:
-    new = statement.replace("ON CREATE SET c.userId", "ON CREATE SET c.agentId = $agentId, c.userId", 1)
+    new = _rewrite(statement, "ON CREATE SET c.userId", "ON CREATE SET c.agentId = $agentId, c.userId")
     guard = f"WITH c WHERE {_in_user('c')}"
-    return scoped(new.replace(guard, guard + " AND ($agentId = '' OR c.agentId = $agentId)", 1))
+    return scoped(_rewrite(new, guard, guard + " AND ($agentId = '' OR c.agentId = $agentId)"))
 
 
 MESSAGES_WRITE_AGENT = _with_agent(MESSAGES_WRITE)
@@ -787,18 +790,17 @@ _MESSAGE_FIELDS = f"{_MESSAGE_ROW}, score"
 # engines picked differently; so every vector leg asks the index for $fetch rows ($k times
 # `search.fulltext_overfetch`) and cuts to $k after this order. A tie wider than $fetch is still the
 # index's choice.
-# as the statement legs, each kind in alphabetical label order.
-_STATEMENT_KIND_ORDER = ("CASE WHEN 'Decision' IN labels(s) THEN 0 WHEN 'Fact' IN labels(s) THEN 1 "
-                         "WHEN 'Preference' IN labels(s) THEN 2 WHEN 'Rule' IN labels(s) THEN 3 ELSE 4 END")
-_TIME_ORDER = {"m": ("createdAt", "index", "id"), "s": ("saidAt", _STATEMENT_KIND_ORDER, "s.text", "s.id"),
-               "e": ("createdAt", "id"), "rt": ("startedAt", "id")}
+_STATEMENT_KIND_ORDER = ("CASE WHEN 'Decision' IN {labels} THEN 0 WHEN 'Fact' IN {labels} THEN 1 "
+                         "WHEN 'Preference' IN {labels} THEN 2 WHEN 'Rule' IN {labels} THEN 3 ELSE 4 END")
+_TIME_ORDER = {"m": "m.createdAt, m.index, m.id", "s": f"s.saidAt, {_STATEMENT_KIND_ORDER}, s.text, s.id",
+               "e": "e.createdAt, e.id", "rt": "rt.startedAt, rt.id"}
 
 
-def _by_score(v: str) -> str:
-    """The order of a search's rows of the node `v`: by score, then the older first (`_TIME_ORDER`;
-    a key written whole, such as a statement's kind, is used as it is)."""
-    return ", ".join(("score DESC", *(name if "." in name or "(" in name else f"{v}.{name}"
-                                      for name in _TIME_ORDER[v])))
+def _by_score(v: str, projected: Fields = ()) -> str:
+    """Order by score, then older first. Use the labels alias only when already projected.
+    Paged searches order before projection and the decision rows omit labels entirely."""
+    labels = "labels" if ("labels", "labels(s)") in projected else "labels(s)"
+    return "score DESC, " + _TIME_ORDER[v].format(labels=labels)
 
 
 _MESSAGE_VECTOR_SEARCH = (
@@ -825,17 +827,17 @@ MESSAGE_FULLTEXT_PAGED = scoped(_fulltext_paged(
 _STATEMENT_FILTER = "$label IN labels(s) AND ($category IS NULL OR s.category = $category)"
 
 
-def _statement_vector_search(where: str, row: str) -> str:
-    """The statement vector leg for the scope's `where` inside the index, returning `row`."""
+def _statement_vector_search(where: str, fields: Fields) -> str:
+    """The statement vector leg for the scope's `where` inside the index, returning `fields`."""
     return (
         "CYPHER 25 MATCH (s:Statement) "
         f"SEARCH s IN (VECTOR INDEX idx_statement_embedding FOR $embedding WHERE {where} LIMIT $fetch) SCORE AS score "
-        f"WHERE {_STATEMENT_FILTER} RETURN {row}, score ORDER BY {_by_score('s')} LIMIT $k"
+        f"WHERE {_STATEMENT_FILTER} RETURN {_returns(fields)}, score ORDER BY {_by_score('s', fields)} LIMIT $k"
     )
 
 
-STATEMENT_VECTOR_SEARCH_USER = _statement_vector_search("s.userId = $userId", _STATEMENT_ROW)
-STATEMENT_VECTOR_SEARCH_SHARED = _statement_vector_search("s.userId IS NULL", _STATEMENT_ROW)
+STATEMENT_VECTOR_SEARCH_USER = _statement_vector_search("s.userId = $userId", _STATEMENT_FIELDS)
+STATEMENT_VECTOR_SEARCH_SHARED = _statement_vector_search("s.userId IS NULL", _STATEMENT_FIELDS)
 STATEMENT_FULLTEXT_PAGED = scoped(_fulltext_paged(
     "s", "Statement", "idx_statement_fulltext", f"{_in_user('s')} AND {_STATEMENT_FILTER}", _STATEMENT_FIELDS,
     _by_score("s"),
@@ -852,8 +854,8 @@ _DECISION_FIELDS = (
               "'HAS_PRECEDENT'] RETURN {type: type(r), targetId: x.id, method: r.method, score: r.score, "
               "targetText: x.text, createdAt: x.createdAt} }"),
 )
-DECISION_VECTOR_SEARCH_USER = _statement_vector_search("s.userId = $userId", _returns(_DECISION_FIELDS))
-DECISION_VECTOR_SEARCH_SHARED = _statement_vector_search("s.userId IS NULL", _returns(_DECISION_FIELDS))
+DECISION_VECTOR_SEARCH_USER = _statement_vector_search("s.userId = $userId", _DECISION_FIELDS)
+DECISION_VECTOR_SEARCH_SHARED = _statement_vector_search("s.userId IS NULL", _DECISION_FIELDS)
 DECISION_FULLTEXT_PAGED = scoped(_fulltext_paged(
     "s", "Statement", "idx_statement_fulltext", f"{_in_user('s')} AND {_STATEMENT_FILTER}", _DECISION_FIELDS,
     _by_score("s"),
@@ -936,8 +938,7 @@ USER_EDGE_QUERIES = (USER_EDGES_FROM_STATEMENT, USER_EDGES_FROM_ENTITY, USER_EDG
 # outgoing relationships. A node is identified by `id`, or `toolName` for Tool.
 
 SNAPSHOT_KEYS = {"Tool": "toolName"}  # every other label is keyed on `id`
-SNAPSHOT_LABELS = (*(label for label in v1.NAMS_LABELS if label != v1.META_LABEL), *v1.CORE_LABELS, v1.COMMUNITY_LABEL,
-                   v1.ENTITY_PATH_LABEL, "Ontology", "OntologyRevision", "MemoryRevision", "Agent", "CriteriaRevision", "Marker", "EntityContribution", "Tombstone", "Withdrawal", "Verdict", "RunSet", "Proposal", "JournalEntry")
+SNAPSHOT_LABELS = tuple(label for label in v2.LIBRARY_LABELS if label not in (v1.META_LABEL, v2.GUARD_ABORT_LABEL))
 
 SNAPSHOT_COUNT_NODES = "MATCH (n) WHERE NOT n:PipelineMeta RETURN count(n) AS n"
 SNAPSHOT_COUNT_RELATIONSHIPS = "MATCH ()-[r]->() RETURN count(r) AS n"
@@ -1169,6 +1170,17 @@ FLUSH_CLAIM_READ = (
 )
 FLUSH_UNIT_CLAIM = FLUSH_CLAIM + ", p.unitState AS unitState"
 FLUSH_UNIT_CLAIM_READ = FLUSH_CLAIM_READ + ", p.unitState AS unitState"
+
+
+def _erasure_unchanged(prior: str) -> str:
+    # An offset read back through Bolt may now carry a zone name. Compare
+    # the instant at full precision, including the no-erasure case.
+    return (
+        f"((j.erasedAt.epochSeconds = {prior}.epochSeconds AND "
+        f"j.erasedAt.nanosecond = {prior}.nanosecond) OR (j.erasedAt IS NULL AND {prior} IS NULL))"
+    )
+
+
 # Lock the same job key as whole-user forget, then the claimed cursor. A
 # failed predicate must abort *all* subsequent statements in write_batch.
 # The existing PipelineMeta unique key provides the same transaction abort
@@ -1179,10 +1191,7 @@ _FLUSH_GUARD_LOCKS = (
     "FOREACH (_ IN CASE WHEN p IS NULL THEN [] ELSE [1] END | SET p.id = p.id) "
     "WITH j, p "
 )
-_FLUSH_ERASURE_UNCHANGED = (
-    "((j.erasedAt.epochSeconds = $priorErasure.epochSeconds AND "
-    "j.erasedAt.nanosecond = $priorErasure.nanosecond) OR (j.erasedAt IS NULL AND $priorErasure IS NULL))"
-)
+_FLUSH_ERASURE_UNCHANGED = _erasure_unchanged("$priorErasure")
 _FLUSH_GUARD_CLEANUP = (
     "FOREACH (_ IN CASE WHEN j.erasedAt IS NULL AND j.nextStatement IS NULL THEN [1] ELSE [] END | DELETE j)"
 )
@@ -1502,6 +1511,20 @@ NAME_EMBEDDINGS_WRITE = scoped(
     "SET x.nameEmbedding = row.nameEmbedding"
 )
 
+# A reviewer can see a pair only when both endpoints belong to the selected partition.
+_pair_fields = (
+    "AND (r.status <> 'pending' OR (a.mergedInto IS NULL AND b.mergedInto IS NULL)) "
+    "RETURN a.id AS aid, a.name AS aname, a.type AS atype, b.id AS bid, b.name AS bname, b.type AS btype, "
+    "properties(r) AS pair"
+)
+REVIEW_WORKSPACE_PAIRS = (
+    "MATCH (a:Entity)-[r:SAME_AS]->(b:Entity) WHERE a.space = 'org:' AND b.space = 'org:' " + _pair_fields
+)
+REVIEW_USER_PAIRS = scoped(
+    "MATCH (a:Entity)-[r:SAME_AS]->(b:Entity) WHERE a.userId = $userId AND b.userId = $userId "
+    "AND a.space = 'user:' + $userId AND b.space = a.space " + _pair_fields, exact=True
+)
+
 # Decisions already recorded between an entity and its candidates, either direction.
 SAME_AS_BETWEEN = scoped(
     f"MATCH (a:Entity {{id: $entityId}})-[r:SAME_AS]-(b:Entity) WHERE b.id IN $candidateIds AND {_in_user('a')} "
@@ -1623,7 +1646,7 @@ _CONTEXT_STATEMENT_ROW = _returns(_CONTEXT_STATEMENT_FIELDS)
 _CONTEXT_STATEMENT_VECTOR_SEARCH = (
     "CYPHER 25 MATCH (s:Statement) "
     "SEARCH s IN (VECTOR INDEX idx_statement_embedding FOR $embedding WHERE {where} LIMIT $fetch) SCORE AS score "
-    f"RETURN {_CONTEXT_STATEMENT_ROW}, score ORDER BY {_by_score('s')} LIMIT $k"
+    f"RETURN {_CONTEXT_STATEMENT_ROW}, score ORDER BY {_by_score('s', _CONTEXT_STATEMENT_FIELDS)} LIMIT $k"
 )
 CONTEXT_STATEMENT_VECTOR_SEARCH_USER = _CONTEXT_STATEMENT_VECTOR_SEARCH.format(where="s.userId = $userId")
 CONTEXT_STATEMENT_VECTOR_SEARCH_SHARED = _CONTEXT_STATEMENT_VECTOR_SEARCH.format(where="s.userId IS NULL")
@@ -1631,7 +1654,7 @@ CONTEXT_STATEMENT_VECTOR_SEARCH_SHARED = _CONTEXT_STATEMENT_VECTOR_SEARCH.format
 CONTEXT_STATEMENT_FULLTEXT_SEARCH = scoped(
     "CYPHER 25 MATCH (s:Statement) "
     "SEARCH s IN (FULLTEXT INDEX idx_statement_fulltext FOR $text LIMIT $fetch) SCORE AS score "
-    f"WHERE {_in_user('s')} RETURN {_CONTEXT_STATEMENT_ROW}, score ORDER BY {_by_score('s')} LIMIT $k"
+    f"WHERE {_in_user('s')} RETURN {_CONTEXT_STATEMENT_ROW}, score ORDER BY {_by_score('s', _CONTEXT_STATEMENT_FIELDS)} LIMIT $k"
 )
 CONTEXT_STATEMENT_FULLTEXT_PAGED = scoped(_fulltext_paged(
     "s", "Statement", "idx_statement_fulltext", _in_user("s"), _CONTEXT_STATEMENT_FIELDS, _by_score("s")
@@ -1659,11 +1682,11 @@ _LIVE_ENTITY = (
 )
 MESSAGE_ENTITIES = scoped(
     f"MATCH (m:Message)-[:MENTIONS]->(x:Entity) WHERE m.id IN $messageIds AND {_in_user('x')} "
-    + _LIVE_ENTITY.replace("{source}", "m") + "RETURN DISTINCT m.id AS sourceId, e.id AS entityId"
+    + _rewrite(_LIVE_ENTITY, "{source}", "m") + "RETURN DISTINCT m.id AS sourceId, e.id AS entityId"
 )
 STATEMENT_ENTITIES = scoped(
     f"MATCH (s:Statement)-[:ABOUT]->(x:Entity) WHERE s.id IN $ids AND {_in_user('x')} "
-    + _LIVE_ENTITY.replace("{source}", "s") + "RETURN DISTINCT s.id AS sourceId, e.id AS entityId"
+    + _rewrite(_LIVE_ENTITY, "{source}", "s") + "RETURN DISTINCT s.id AS sourceId, e.id AS entityId"
 )
 
 # The entities the Entities section shows.
@@ -1827,7 +1850,7 @@ _RECONCILE_WORK = (
     "m.conversationId AS sourceConversationId, m.index AS sourceIndex ORDER BY sourceIndex, sourceId, id"
 )
 
-RECONCILE_WORK = _STAGE_SLOT.sub("", _RECONCILE_WORK)
+RECONCILE_WORK = _rewrite(_RECONCILE_WORK, _STAGE_SLOT, "", at_least=1)
 
 # The statements derived from these messages, as RECONCILE_WORK returns them (`run_stage`).
 RECONCILE_WORK_OF_MESSAGES = scoped(
@@ -1952,10 +1975,10 @@ _CURRENT = f"AND NOT {_closed_successor('s')} "
 _STATEMENT_VECTOR_SEARCH_CURRENT = (
     "CYPHER 25 MATCH (s:Statement) "
     "SEARCH s IN (VECTOR INDEX idx_statement_embedding FOR $embedding WHERE <where> LIMIT $fetch) SCORE AS score "
-    f"WHERE {_STATEMENT_FILTER} {_CURRENT}RETURN {_STATEMENT_ROW}, score ORDER BY {_by_score('s')} LIMIT $k"
+    f"WHERE {_STATEMENT_FILTER} {_CURRENT}RETURN {_STATEMENT_ROW}, score ORDER BY {_by_score('s', _STATEMENT_FIELDS)} LIMIT $k"
 )
-STATEMENT_VECTOR_SEARCH_CURRENT_USER = _STATEMENT_VECTOR_SEARCH_CURRENT.replace("<where>", "s.userId = $userId")
-STATEMENT_VECTOR_SEARCH_CURRENT_SHARED = _STATEMENT_VECTOR_SEARCH_CURRENT.replace("<where>", "s.userId IS NULL")
+STATEMENT_VECTOR_SEARCH_CURRENT_USER = _rewrite(_STATEMENT_VECTOR_SEARCH_CURRENT, "<where>", "s.userId = $userId")
+STATEMENT_VECTOR_SEARCH_CURRENT_SHARED = _rewrite(_STATEMENT_VECTOR_SEARCH_CURRENT, "<where>", "s.userId IS NULL")
 CURRENT_STATEMENT_FULLTEXT_PAGED = scoped(_fulltext_paged(
     "s", "Statement", "idx_statement_fulltext", f"{_in_user('s')} AND {_STATEMENT_FILTER} {_CURRENT.strip()}",
     _STATEMENT_FIELDS, _by_score("s"),
@@ -2018,17 +2041,19 @@ SUMMARY_INVALIDATE_LOCAL_RUNS = (
     "MATCH (c)-[:HAS_OBSERVATION|HAS_REFLECTION]->(x) WHERE x.syncState = 'derived' } "
     + _TOUCH_SUMMARY_INPUTS.rstrip()
 )
-SUMMARY_INVALIDATE_CACHE = (
-    "MATCH (c:Conversation) WHERE EXISTS { MATCH (c)-[:HAS_OBSERVATION|HAS_REFLECTION]->(x) "
-    "WHERE x.syncState IN ['pulled','derived'] } " + _TOUCH_SUMMARY_INPUTS.rstrip()
+_SUMMARY_CACHE_INPUTS = (
+    "MATCH (c:Conversation)-[r:HAS_OBSERVATION|HAS_REFLECTION]->(x) "
+    "WHERE c.syncState='local' AND x.syncState IN ['pulled','derived']"
 )
-SUMMARY_TOUCH_OBSERVATION = (
+SUMMARY_CACHE_HAS_INPUTS = _SUMMARY_CACHE_INPUTS + " RETURN 1 AS found LIMIT 1"
+SUMMARY_INVALIDATE_CACHE = _SUMMARY_CACHE_INPUTS + " WITH c, r LIMIT $limit " + _TOUCH_SUMMARY_INPUTS + "DELETE r"
+SUMMARY_TOUCH_OBSERVATION = scoped(
     "MATCH (c:Conversation)-[:HAS_OBSERVATION]->(:Observation {identifier:$identifier}) WITH DISTINCT c "
-    + _TOUCH_SUMMARY_INPUTS.rstrip()
+    + _TOUCH_SUMMARY_INPUTS.rstrip(), exact=True
 )
-SUMMARY_TOUCH_REFLECTION = (
+SUMMARY_TOUCH_REFLECTION = scoped(
     "MATCH (c:Conversation)-[:HAS_REFLECTION]->(:Reflection {identifier:$identifier}) WITH DISTINCT c "
-    + _TOUCH_SUMMARY_INPUTS.rstrip()
+    + _TOUCH_SUMMARY_INPUTS.rstrip(), exact=True
 )
 
 _SUMMARY_FIELDS = (
@@ -2313,9 +2338,24 @@ _DELETE_SCOPE_COMMUNITIES = ForgetStep(
     owners=(RevisionOwner("Community", f"$conversationId IS NULL AND {_in_user('owner')}"),),
 )
 DELETE_SCOPE_COMMUNITIES = _DELETE_SCOPE_COMMUNITIES.statement
+_HAS_SUMMARY = "c.name IS NOT NULL OR c.summary IS NOT NULL"
+# The conversation may have no Conversation node. Its existence check authorizes
+# the user's whole partition, including summaries without a link to the run.
+# Seek pre-space personal communities by owner, keeping the shared space seek
+# and never overriding an explicit space with a legacy userId.
+CLEAR_SCOPE_COMMUNITY_TARGETS = scoped(
+    "CALL () { MATCH (c:Community {space:coalesce('user:' + $userId, 'org:')}) RETURN c "
+    "UNION ALL MATCH (c:Community {userId:$userId}) WHERE c.space IS NULL RETURN c } "
+    f"WITH c WHERE $conversationId IS NOT NULL AND $conversationFound AND {_in_user('c')} "
+    "OPTIONAL MATCH (c)-[:EARLIER_REVISION]->(prior:MemoryRevision) "
+    "RETURN c.id AS id, c.identifier AS identifier, coalesce(c.space, 'user:' + c.userId) AS space, "
+    f"CASE WHEN {_HAS_SUMMARY} THEN c.rev END AS revision, collect(prior.rev) AS history"
+)
 CLEAR_SCOPE_COMMUNITY_SUMMARIES = scoped(
-    f"MATCH (c:Community) WHERE $conversationId IS NOT NULL AND $conversationFound AND {_in_user('c')} "
-    "OPTIONAL MATCH (c)-[:EARLIER_REVISION]->(prior:MemoryRevision) DETACH DELETE prior "
+    "UNWIND $rows AS row MATCH (c:Community {id:row.id}) "
+    f"WHERE $conversationId IS NOT NULL AND $conversationFound AND {_in_user('c')} "
+    + identity.update("c", "Community", row=True, changed=_HAS_SUMMARY, at="row.at")
+    + "OPTIONAL MATCH (c)-[:EARLIER_REVISION]->(prior:MemoryRevision) DETACH DELETE prior "
     "REMOVE c.conflictId, c.name, c.summary, c.summaryInputHash, c.summaryPrompt, c.summaryModel, c.summarizedAt, "
     "c.summaryFailures, c.summaryError"
 )
@@ -2361,7 +2401,7 @@ COMMUNITY_SUMMARY_FAILURE = (
 # Given up on for this input: the hash is set, so the same input is not tried again; no summary.
 COMMUNITY_SUMMARY_GIVE_UP = (
     _COMMUNITY_OF_USER
-    + identity.update("c", "Community", changed="c.name IS NOT NULL OR c.summary IS NOT NULL", at="c.updatedAt")
+    + identity.update("c", "Community", changed=_HAS_SUMMARY, at="c.updatedAt")
     + "SET c.summaryInputHash = $inputHash, c.summaryError = $error "
     "REMOVE c.name, c.summary, c.summaryFailures"
 )
@@ -2799,13 +2839,13 @@ TRACES_STEPS = _stage(
 
 # The same vector read with the verdict the outcome stage judged (ADR 0144), sent in its place only
 # while `outcome.enabled` is on, so that with it off the statement is the one above, unchanged.
-_CONTEXT_TRACES_JUDGED = _CONTEXT_TRACES.replace(
+_CONTEXT_TRACES_JUDGED = _rewrite(
+    _CONTEXT_TRACES,
     "rt.completedAt AS completedAt, score",
     f"rt.completedAt AS completedAt, CASE WHEN {_JUDGED_CURRENT} THEN rt.judgedVerdict ELSE null END AS judgedVerdict, "
     f"CASE WHEN {_JUDGED_CURRENT} THEN rt.judgedScore ELSE null END AS judgedScore, "
     f"CASE WHEN {_JUDGED_CURRENT} THEN rt.judgedReason ELSE null END AS judgedReason, score",
 )
-assert _CONTEXT_TRACES_JUDGED != _CONTEXT_TRACES
 CONTEXT_TRACES_JUDGED_USER = _CONTEXT_TRACES_JUDGED.format(where="rt.userId = $userId")
 CONTEXT_TRACES_JUDGED_SHARED = _CONTEXT_TRACES_JUDGED.format(where="rt.userId IS NULL")
 
@@ -2954,12 +2994,12 @@ LEARN_TRACES_SHARED = _LEARN_TRACES.format(where="rt.userId IS NULL", steps=_STE
 # trace has no verdict here, whatever was judged before it was recorded. The one statement every
 # judged decision of one learn() is computed from.
 _LEARN_JUDGED = f"rt.success IS NULL AND {_JUDGED_CURRENT}"
-_LEARN_TRACES_JUDGED = _LEARN_TRACES.replace(
+_LEARN_TRACES_JUDGED = _rewrite(
+    _LEARN_TRACES,
     "rt.completedAt AS completedAt, ",
     f"rt.completedAt AS completedAt, CASE WHEN {_LEARN_JUDGED} THEN rt.judgedVerdict ELSE null END AS judgedVerdict, "
     f"CASE WHEN {_LEARN_JUDGED} THEN rt.judgedReason ELSE null END AS judgedReason, ",
 )
-assert _LEARN_TRACES_JUDGED != _LEARN_TRACES
 LEARN_TRACES_JUDGED_USER = _stage(_LEARN_TRACES_JUDGED.format(where="<<trace_owner>>rt.userId = $userId", steps="<<steps>>"))
 LEARN_TRACES_JUDGED_SHARED = _LEARN_TRACES_JUDGED.format(where="rt.userId IS NULL", steps=_STEPS)
 
@@ -3197,7 +3237,7 @@ _DELETE_SCOPE_SKILLS = ForgetStep(
     "OPTIONAL MATCH (sk)-[:HAS_VERSION]->(sv:SkillVersion) "
     "WITH collect(DISTINCT sk) + collect(DISTINCT sv) AS doomed UNWIND doomed AS n",
     "n", "DETACH DELETE n", scoped_match=True,
-    owners=(RevisionOwner("Skill", _FORGET_SKILL.replace("sk.", "owner.").replace("(sk)", "(owner)"), versions=True),
+    owners=(RevisionOwner("Skill", _rewrite(_rewrite(_FORGET_SKILL, "sk.", "owner.", count=3), "(sk)", "(owner)"), versions=True),
             RevisionOwner("SkillVersion", f"EXISTS {{ MATCH (sk:Skill)-[:HAS_VERSION]->(owner) WHERE {_FORGET_SKILL} }}")),
 )
 DELETE_SCOPE_SKILLS = _DELETE_SCOPE_SKILLS.statement
@@ -3241,25 +3281,64 @@ _CUT_HISTORY = (
     "DETACH DELETE prior REMOVE s.conflictId WITH DISTINCT s "
 )
 
+# Transactional deletes and their owner reads share the selection. Never
+# recover a read by removing the write clauses from a finished statement.
+TRANSACTION_TARGETS: dict[str, tuple[str, str]] = {}
+
+
+def _delete_statements(sources: str, condition: str) -> str:
+    # Every affected statement loses its history, even if its head survives.
+    statement = scoped(sources + _CUT_HISTORY + condition + "DETACH DELETE s")
+    TRANSACTION_TARGETS[statement] = (sources + "WITH DISTINCT s " + condition, "s")
+    return statement
+
+
+def _delete_drawn(match: str, target: str) -> str:
+    statement = match + delete_with_revisions(target)
+    TRANSACTION_TARGETS[statement] = (match, target)
+    return statement
+
+
+# Start from indexed source keys. A whole-memory deletion takes precedence
+# over any revision reached through the same or another provenance link.
+_CUT_TARGETS = (
+    "WITH DISTINCT s MATCH (s)-[:EARLIER_REVISION]->(prior:MemoryRevision) "
+    "RETURN s.identifier AS identifier, s.space AS space, prior.rev AS revision"
+)
+_STATEMENT_SOURCES = ("Message", "AgentStep", "ToolCall", "ReasoningTrace", "Statement")
+FORGET_CONVERSATION_HISTORY = scoped(" UNION ALL ".join(
+    f"MATCH (x:{label} {{conversationId:$conversationId}})<-[:GROUNDED_IN|EXTRACTED_FROM]-(s:Statement) "
+    f"WHERE {_in_user('s')} " + _CUT_TARGETS for label in _STATEMENT_SOURCES
+))
+DELETE_MESSAGE_HISTORY = scoped(
+    "MATCH (m:Message {id:$messageId})<-[:GROUNDED_IN|EXTRACTED_FROM]-(s:Statement) "
+    f"WHERE {_in_user('s')} AND {_in_user('m')} " + _CUT_TARGETS
+)
+
 # Before the conversation's messages, steps and calls go (all carry its conversationId): a
 # verbatim rule grounded in one of them and in nothing outside the conversation was copied
 # only from what is forgotten. All statements losing a source lose earlier revisions too.
-FORGET_CONVERSATION_RULES = scoped(
+FORGET_CONVERSATION_RULES = _delete_statements(
     f"MATCH (s:Statement)-[:GROUNDED_IN|EXTRACTED_FROM]->(x) WHERE $conversationId IS NOT NULL AND {_in_user('s')} "
-    "AND x.conversationId = $conversationId "
-    + _CUT_HISTORY + f"WHERE s:{v1.RULE_LABEL} AND NOT EXISTS {{ MATCH (s)-[:GROUNDED_IN]->(y) "
-    "WHERE y.conversationId IS NULL OR y.conversationId <> $conversationId } "
-    "DETACH DELETE s"
+    "AND x.conversationId = $conversationId ",
+    f"WHERE s:{v1.RULE_LABEL} AND NOT EXISTS {{ MATCH (s)-[:GROUNDED_IN]->(y) "
+    "WHERE y.conversationId IS NULL OR y.conversationId <> $conversationId } ",
 )
 
 # Before the conversation's summaries go: the user-level reflections drawn from them, a
 # period directly, a recurring reflection through a period (ADR 0101).
-FORGET_DRAWN_USER_REFLECTIONS = scoped(
+FORGET_DRAWN_USER_REFLECTIONS = scoped(_delete_drawn(
     f"MATCH (c:Conversation) WHERE $conversationId IS NOT NULL AND {_in_user('c')} AND c.id = $conversationId "
     "MATCH (c)-[:HAS_OBSERVATION|HAS_REFLECTION]->(x)<-[:GROUNDED_IN*1..2]-(r:Reflection) "
     "WHERE r.conversationId IS NULL AND r.userId IS NOT NULL AND r.userId = c.userId "
     "AND (r.space IS NULL OR NOT r.space STARTS WITH 'agent:') "
-    "WITH DISTINCT r " + delete_with_revisions("r")
+    "WITH DISTINCT r ", "r",
+))
+
+
+# Resolve the session identity and all exact grants in one seek per distinct id.
+RETIRED_AGENTS = (
+    "UNWIND $agentIds AS id MATCH (a:Agent {id: id}) WITH a WHERE a.status = 'deleted' RETURN a.id AS id"
 )
 
 
@@ -3546,12 +3625,12 @@ DECISION_LINKS = scoped(
 # through the range indexes on Entity.normName and Alias.norm (schema version 1, no change).
 ANCHOR_NORM_ENTITIES = scoped(
     f"MATCH (x:Entity) WHERE x.normName IN $norms AND {_in_user('x')} "
-    + _LIVE_ENTITY.replace("{source}", "x.normName AS norm")
+    + _rewrite(_LIVE_ENTITY, "{source}", "x.normName AS norm")
     + "RETURN DISTINCT norm, e.id AS id, e.name AS name, e.type AS type"
 )
 ANCHOR_ALIAS_ENTITIES = scoped(
     f"MATCH (a:Alias)-[:ALIAS_OF]->(x:Entity) WHERE a.norm IN $norms AND {_in_user('x')} "
-    + _LIVE_ENTITY.replace("{source}", "a.norm AS norm")
+    + _rewrite(_LIVE_ENTITY, "{source}", "a.norm AS norm")
     + "RETURN DISTINCT norm, e.id AS id, e.name AS name, e.type AS type"
 )
 # `context.instructions_complete`: the always-on block's further pages, one kind at a
@@ -3929,11 +4008,13 @@ DELETE_MESSAGE_FIND = scoped(
     "summarySources, "
     "CASE WHEN c IS NOT NULL THEN coalesce(c.summaryInputs, 0) END AS inputVersion"
 )
-# Read only when such an observation exists: the conversation's reflections (every version), and
-# the user-level reflections grounded, in one or two steps, in what $ids names, with their targets.
+# Read only when such an observation exists. Return conversation reflections drawn solely from
+# those observations, then user-level reflections grounded in the affected summaries.
 DELETE_MESSAGE_REFLECTIONS = scoped(
     f"MATCH (c:Conversation {{id: $conversationId}})-[:HAS_REFLECTION]->(r:Reflection) WHERE {_in_user('c')} "
-    "RETURN r.id AS id, r.sourceObsIds AS sources ORDER BY id"
+    "WITH r, [x IN coalesce(r.sourceObsIds, []) WHERE x <> ''] AS sources "
+    "WHERE size(sources) > 0 AND all(x IN sources WHERE x IN $drawnObservations) "
+    "RETURN r.id AS id ORDER BY id"
 )
 DELETE_MESSAGE_USER_REFLECTIONS = scoped(
     f"MATCH (c:Conversation {{id: $conversationId}})-[:HAS_OBSERVATION|HAS_REFLECTION]->(x) WHERE {_in_user('c')} "
@@ -3971,36 +4052,33 @@ DELETE_MESSAGE_MENTION_COUNTS_USER = scoped(_delete_message_mention_counts("t.us
 DELETE_MESSAGE_MENTION_COUNTS_SHARED = scoped(_delete_message_mention_counts("t.userId IS NULL"))
 
 # 3. A verbatim rule grounded in the message and in nothing else (ADR 0103).
-DELETE_MESSAGE_RULES = scoped(
-    f"MATCH (s:Statement)-[:GROUNDED_IN]->(m:Message {{id: $messageId}}) WHERE {_in_user('s')} AND {_in_user('m')} "
-    + _CUT_HISTORY + f"WHERE s:{v1.RULE_LABEL} AND NOT EXISTS {{ MATCH (s)-[:GROUNDED_IN]->(y) "
-    "WHERE y.id IS NULL OR y.id <> $messageId } "
-    "DETACH DELETE s"
+DELETE_MESSAGE_RULES = _delete_statements(
+    f"MATCH (s:Statement)-[:GROUNDED_IN]->(m:Message {{id: $messageId}}) WHERE {_in_user('s')} AND {_in_user('m')} ",
+    f"WHERE s:{v1.RULE_LABEL} AND NOT EXISTS {{ MATCH (s)-[:GROUNDED_IN]->(y) "
+    "WHERE y.id IS NULL OR y.id <> $messageId } ",
 )
 # 4. A statement a write stage drew from the message and from no other (distilled statements and
 # property facts; a statement stored explicitly, recorded or learned has no EXTRACTED_FROM edge).
-DELETE_MESSAGE_STATEMENTS = scoped(
-    f"MATCH (s:Statement)-[:EXTRACTED_FROM]->(m:Message {{id: $messageId}}) WHERE {_in_user('s')} AND {_in_user('m')} "
-    + _CUT_HISTORY + "WHERE NOT EXISTS { MATCH (s)-[:EXTRACTED_FROM]->(y:Message) WHERE y.id <> $messageId } "
-    "DETACH DELETE s"
+DELETE_MESSAGE_STATEMENTS = _delete_statements(
+    f"MATCH (s:Statement)-[:EXTRACTED_FROM]->(m:Message {{id: $messageId}}) WHERE {_in_user('s')} AND {_in_user('m')} ",
+    "WHERE NOT EXISTS { MATCH (s)-[:EXTRACTED_FROM]->(y:Message) WHERE y.id <> $messageId } ",
 )
 # 5. The summaries drawn only from the message, by the lists worked out from the reads above.
 DELETE_MESSAGE_TOUCH_SUMMARY_INPUTS = scoped(
     f"MATCH (c:Conversation {{id: $conversationId}}) WHERE {_in_user('c')} "
     + _TOUCH_SUMMARY_INPUTS.rstrip()
 )
-DELETE_MESSAGE_USER_REFLECTIONS_DRAWN = (
-    "MATCH (r:Reflection) WHERE r.id IN $drawnUserReflections AND r.conversationId IS NULL AND r.userId = $userId "
-    + delete_with_revisions("r")
+DELETE_MESSAGE_USER_REFLECTIONS_DRAWN = _delete_drawn(
+    "MATCH (r:Reflection) WHERE r.id IN $drawnUserReflections AND r.conversationId IS NULL AND r.userId = $userId ", "r",
 )
-DELETE_MESSAGE_CONVERSATION_REFLECTIONS_DRAWN = scoped(
+DELETE_MESSAGE_CONVERSATION_REFLECTIONS_DRAWN = scoped(_delete_drawn(
     f"MATCH (c:Conversation {{id: $conversationId}})-[:HAS_REFLECTION]->(r:Reflection) WHERE {_in_user('c')} "
-    "AND r.id IN $drawnReflections " + delete_with_revisions("r")
-)
-DELETE_MESSAGE_OBSERVATIONS_DRAWN = scoped(
+    "AND r.id IN $drawnReflections ", "r",
+))
+DELETE_MESSAGE_OBSERVATIONS_DRAWN = scoped(_delete_drawn(
     f"MATCH (c:Conversation {{id: $conversationId}})-[:HAS_OBSERVATION]->(o:Observation) WHERE {_in_user('c')} "
-    "AND o.id IN $drawnObservations " + delete_with_revisions("o")
-)
+    "AND o.id IN $drawnObservations ", "o",
+))
 # 6. The ids leave the source lists of the summaries that stay.
 DELETE_MESSAGE_SUMMARY_SOURCES = scoped(
     f"MATCH (c:Conversation {{id: $conversationId}})-[:HAS_OBSERVATION]->(o:Observation) WHERE {_in_user('c')} "
@@ -4060,6 +4138,22 @@ _PROPOSAL_WRITE_TAIL = (
     "SET p += $fields MERGE (p)-[:PROPOSES]->(item) "
     "WITH p OPTIONAL MATCH (p)-[r:TARGETS]->() DELETE r"
 )
+# A prefix predicate scans the label on Relate. The half-open range
+# selects exactly the team: prefix on both space indexes.
+CURATION_BY_AGENT = {
+    (label, level): scoped(
+        f"MATCH (n:{label}) WHERE {space} AND n.curated=true AND n.mergedInto IS NULL "
+        f"MATCH (n)<-[:PROMOTED_FROM*0..1]-(m:{label}) WHERE coalesce(m.agentId,m.promotedFrom)=$agentId "
+        "RETURN n.id AS id, coalesce(m.createdAt,m.saidAt) AS created", exact=True)
+    for label in ("Statement", "Observation", "Reflection")
+    for level, space in (("workspace", "n.space='org:'"), ("team", "n.space >= 'team:' AND n.space < 'team;'"))
+}
+# Explicit merges keep aliases on the entity even without an Alias node.
+CURATION_ENTITIES = scoped(
+    "MATCH (e:Entity {space:$space}) WHERE e.mergedInto IS NULL "
+    "AND (e.normName IN $norms OR e.normName IS NULL OR size(e.aliases)>0) "
+    "RETURN e.id AS entity, e.name AS name, e.normName AS norm, e.aliases AS aliases", exact=True
+)
 PROPOSAL_TARGET = (
     "MATCH (p:Proposal {id:$id, status:'proposed'}), (t:Statement {id:$target}) "
     "WHERE p.targetId = t.id MERGE (p)-[:TARGETS]->(t)"
@@ -4085,16 +4179,29 @@ CORROBORATE_STATEMENTS = _stage(
     "MERGE (s)-[:RESTATES]->(p) REMOVE s.boundUserId, p.boundUserId", write=True
 )
 
+# Revisit only the affected statements and their peers after the move. Count
+# evidence still in the old agent, including direct writes without a message.
+ASSIGN_REBIND = scoped(
+    "UNWIND $ids AS id MATCH (:Statement {id:id})-[:RESTATES*0..1]-(s:Statement) WHERE s.space=$space "
+    "WITH DISTINCT s MATCH (s)-[:RESTATES*0..1]-(p:Statement) WHERE p.space=s.space "
+    "OPTIONAL MATCH (p)-[:EXTRACTED_FROM|GROUNDED_IN]->(source) "
+    "UNWIND [p.conversationId, source.conversationId] AS run "
+    "MATCH (c:Conversation {id:run}) WHERE coalesce(c.agentId,'')=$agentId "
+    "WITH s, collect(DISTINCT c.userId) AS users WHERE size(users)=1 SET s.boundUserId=users[0]",
+    exact=True,
+)
+
 # Workspace entities use the same aliases, descriptive fields and revision
 # checks as explicit writes. Keep the extraction marker for later resolution.
-ENTITIES_CONTRIBUTED = _stage(_ENTITIES_WRITE.replace(
-    "ON CREATE SET e.id", f"ON CREATE SET e.{v1.ENTITY_ORIGIN_PROPERTY} = '{v1.ENTITY_ORIGIN_EXTRACT}', e.id", 1,
-).replace(
-    "SET live.updatedAt = $now", "SET live.updatedAt = CASE WHEN mint THEN $now ELSE live.updatedAt END"
-).replace(
-    "row.description IS NULL AND live.embedding IS NOT NULL",
-    "row.embedding IS NULL AND live.embedding IS NOT NULL"
-) + " SET live.ontologyRevision = row.ontologyRevision", bound=True, write=True)
+_contributed = _rewrite(
+    _ENTITIES_WRITE, "ON CREATE SET e.id",
+    f"ON CREATE SET e.{v1.ENTITY_ORIGIN_PROPERTY} = '{v1.ENTITY_ORIGIN_EXTRACT}', e.id",
+)
+_contributed = _rewrite(_contributed, "SET live.updatedAt = $now",
+                        "SET live.updatedAt = CASE WHEN mint THEN $now ELSE live.updatedAt END")
+_contributed = _rewrite(_contributed, "row.description IS NULL AND live.embedding IS NOT NULL",
+                        "row.embedding IS NULL AND live.embedding IS NOT NULL")
+ENTITIES_CONTRIBUTED = _stage(_contributed + " SET live.ontologyRevision = row.ontologyRevision", bound=True, write=True)
 ENTITY_CONTRIBUTIONS = (
     "MATCH (n:Entity {key:$key}) WHERE n.space = 'org:' "
     "OPTIONAL MATCH (target:Entity {id:n.mergedInto}) WITH coalesce(target, n) AS e "
@@ -4106,21 +4213,81 @@ CONTRIBUTIONS_WRITE = _stage(
     "MERGE (c:EntityContribution {id:row.id}) ON CREATE SET c.createdAt = $now, c.entityId = e.id "
     "WITH e, c, row, c.rev AS previous, c.description AS old "
     "SET c.description = row.description, c.source = row.source, c.agentId = row.agentId, "
-    "c.updatedAt = row.updatedAt, c.runIds = row.runIds "
+    "c.updatedAt = row.updatedAt, c.runIds = row.runIds, c.forUserId = row.forUserId "
     "FOREACH (_ IN CASE WHEN previous IS NULL OR (old IS NULL) <> (row.description IS NULL) OR old <> row.description THEN [1] ELSE [] END | "
     "SET c += coalesce(row.stamp, {}), c.rev = row.rev, c.revAt = $now, "
     "c.parentRevs = CASE WHEN previous IS NULL THEN null ELSE [previous] END) "
     "MERGE (c)-[:CONTRIBUTES_TO]->(e)", write=True
 )
-CONTRIBUTION_ENTITIES = (
+CONTRIBUTION_ENTITIES = scoped(
     "MATCH (c:EntityContribution)-[:CONTRIBUTES_TO]->(e:Entity) "
-    "WHERE c.agentId = $agentId RETURN DISTINCT e.key AS key ORDER BY key"
+    "WHERE c.agentId = $agentId RETURN DISTINCT e.key AS key, e.id AS id ORDER BY key", exact=True
 )
-CONTRIBUTIONS_DELETE = "UNWIND $ids AS id MATCH (c:EntityContribution {id:id}) DETACH DELETE c"
+CONTRIBUTIONS_DELETE = scoped("UNWIND $ids AS id MATCH (c:EntityContribution {id:id}) DETACH DELETE c", exact=True)
+ERASE_USER_CONTRIBUTIONS = scoped(
+    "MATCH (c:EntityContribution {forUserId:$user})-[:CONTRIBUTES_TO]->(e:Entity) "
+    "WHERE $run IS NULL OR $run IN c.runIds RETURN DISTINCT e.id AS id", exact=True
+)
+# A relationship has no node of its own. Link its private support to both
+# endpoints, separately from the CONTRIBUTES_TO descriptions used by lookup.
+# A previous cleanup may have removed either public edge. Find copies
+# through the member's original assignments and the survivor's marked end.
+UNDO_RELATION_COPIES = scoped(
+    "MATCH (m:Entity {id:$sourceId})<-[:SUPPORTED_BY|TARGETS]-(a:EntityContribution) "
+    "WHERE m.space='org:' AND a.source='relationship' WITH collect(a.id) AS origins "
+    "MATCH (e:Entity {id:$targetId})<-[link:SUPPORTED_BY|TARGETS]-(c:EntityContribution) "
+    "WHERE e.space='org:' AND c.source='relationship' AND "
+    "(CASE type(link) WHEN 'SUPPORTED_BY' THEN c.copiedSource ELSE c.copiedTarget END) IN origins "
+    "MATCH (s:Entity)<-[:SUPPORTED_BY]-(c)-[:TARGETS]->(t:Entity) "
+    "RETURN s.id AS sourceId, t.id AS targetId, c.entityId AS id, collect({id:c.id,rev:c.rev}) AS lost",
+    exact=True
+)
+RELATION_CONTRIBUTIONS = scoped(
+    "MATCH (s:Entity {id:$sourceId}), (t:Entity {id:$targetId}) "
+    "WHERE s.space='org:' AND t.space='org:' "
+    "OPTIONAL MATCH (s)-[r]->(t) WHERE r.id=$id "
+    "OPTIONAL MATCH (s)<-[o:SUPPORTED_BY]-(c:EntityContribution {entityId:$id})-[p:TARGETS]->(t) "
+    "WITH r, o, c, p WHERE r IS NOT NULL OR c IS NOT NULL "
+    "RETURN coalesce(properties(r), {}) AS edge, collect(CASE WHEN c IS NOT NULL THEN "
+    "{item:properties(c), positions:properties(o), values:properties(p)} END) AS contributions", exact=True
+)
+RELATION_CONTRIBUTIONS_WRITE = scoped(
+    "UNWIND $rows AS row MATCH (s:Entity {id:row.sourceId}), (t:Entity {id:row.targetId}) "
+    "WHERE s.space='org:' AND t.space='org:' "
+    "MERGE (c:EntityContribution {id:row.item.id}) ON CREATE SET c.createdAt=$now "
+    "SET c += row.item, c.updatedAt=$now "
+    "MERGE (c)-[o:SUPPORTED_BY]->(s) SET o += row.positions "
+    "MERGE (c)-[p:TARGETS]->(t) SET p += row.values", exact=True
+)
+ERASE_USER_RELATIONS = scoped(
+    # Bind the indexed candidates first. A single pattern can start with
+    # a scan of every TARGETS link, including unrelated proposals.
+    # Keep the attributed revisions even when an older undo lost the edge.
+    "MATCH (c:EntityContribution {forUserId:$user}) "
+    "WHERE c.source='relationship' AND ($run IS NULL OR $run IN c.runIds) "
+    "OPTIONAL MATCH (c)-[:SUPPORTED_BY]->(s:Entity) OPTIONAL MATCH (c)-[:TARGETS]->(t:Entity) "
+    "RETURN s.id AS sourceId, t.id AS targetId, c.entityId AS id, collect({id:c.id,rev:c.rev}) AS lost", exact=True
+)
+ERASE_RELATION_CHOICE = scoped(
+    "MATCH (s:Entity {id:$sourceId})-[r]->(t:Entity {id:$targetId}) "
+    "WHERE s.space='org:' AND t.space='org:' AND r.id=$id SET r += $props "
+    "FOREACH (_ IN CASE WHEN $unsupported AND size(r.sourceMessages)>0 THEN [1] ELSE [] END | SET r.method='llm') "
+    "FOREACH (_ IN CASE WHEN $unsupported AND size(coalesce(r.sourceMessages,[]))=0 THEN [1] ELSE [] END | DELETE r)",
+    exact=True
+)
+ERASE_OTHER_RELATIONS = scoped(
+    "MATCH (e:Entity {key:$key})<-[:SUPPORTED_BY|TARGETS]-(c:EntityContribution) "
+    "WHERE NOT c.entityId IN $ids AND ($user IS NULL OR c.forUserId IS NULL OR c.forUserId <> $user "
+    "OR ($run IS NOT NULL AND NOT $run IN c.runIds)) RETURN c.id AS id LIMIT 1 UNION ALL "
+    "MATCH (e:Entity {key:$key})-[r]-(:Entity) WHERE NOT r.id IN $ids UNWIND r.sourceMessages AS source "
+    "WITH r, source WHERE NOT EXISTS { MATCH (m:Message {id:source}) WHERE m.userId=$user "
+    "AND ($run IS NULL OR m.conversationId=$run) } RETURN r.id AS id LIMIT 1", exact=True
+)
 CONTRIBUTION_CHOICE = _stage(
     "MATCH (e:Entity {key:$key}) WHERE <<derived_entity>>e.space = 'org:' "
     + identity.update("e", "Entity", changed=identity.differs("e.description", "$description"))
-    + "SET e.description = $description, e.embedding = $embedding, e.updatedAt = $now", write=True
+    + "SET e.description = $description, e.embedding = $embedding, e.aliases = coalesce($aliases, e.aliases), "
+    "e.updatedAt = $now", write=True
 )
 UNSUPPORTED_ENTITY_DELETE = (
     "MATCH (e:Entity {key:$key}) WHERE e.space = 'org:' "
@@ -4129,12 +4296,286 @@ UNSUPPORTED_ENTITY_DELETE = (
 )
 
 
-ERASE_LEVEL_RUNS = scoped(
-    f"MATCH (c:Conversation) WHERE {_in_user('c')} AND {_in_conversation('c', 'id')} "
-    "AND ($message IS NULL OR EXISTS { MATCH (c)-[:HAS_MESSAGE]->(:Message {id:$message}) }) "
-    "OPTIONAL MATCH (c)-[:HAS_OBSERVATION|HAS_REFLECTION]->(s)<-[:PROPOSES]-(:Proposal) "
-    "RETURN c.id AS id, collect(DISTINCT s.id) AS proposedSummaries"
+def _erase_level_runs(anchor: str) -> str:
+    return scoped(
+        f"MATCH (c:Conversation{anchor}) WHERE {_in_user('c')} AND {_in_conversation('c', 'id')} "
+        "AND ($message IS NULL OR EXISTS { MATCH (c)-[:HAS_MESSAGE]->(:Message {id:$message}) }) "
+        "OPTIONAL MATCH (c)-[:HAS_OBSERVATION|HAS_REFLECTION]->(s)<-[:PROPOSES]-(:Proposal) "
+        "WHERE $message IS NULL OR s.id IN $drawnSummaries "
+        "RETURN c.id AS id, collect(DISTINCT s.id) AS proposedSummaries"
+    )
+
+
+ERASE_LEVEL_RUNS_USER = _erase_level_runs("")
+ERASE_LEVEL_RUNS_SHARED = _erase_level_runs(" {space:'org:'}")
+
+
+# Cross-level erasure starts with authorized runs, then uses their exact keys.
+# A binding filter on a provenance edge would miss released and published items.
+_ERASE_MESSAGE = {"message": "MATCH (m:Message {id:$message})", "run": "MATCH (m:Message {conversationId:$run})"}
+_ERASE_ITEM = " WHERE n.identifier IS NOT NULL AND NOT n.space STARTS WITH 'user:' RETURN DISTINCT n.id AS id"
+ERASE_ENTITY_KEYS = {
+    shape: scoped(anchor + "-[:MENTIONS|EXTRACTED_FROM]-(e:Entity) WHERE e.space='org:' RETURN DISTINCT e.id AS id",
+                  exact=True)
+    for shape, anchor in _ERASE_MESSAGE.items()
+}
+ERASE_RELATION_SOURCES = {
+    # Merging copies entity relationships to the live endpoint but leaves
+    # the original mention and extraction edges on the tombstone.
+    shape: scoped(anchor + "-[:MENTIONS|EXTRACTED_FROM]-(e:Entity) WHERE e.space='org:' "
+                  "WITH m,e UNWIND [e.id,e.mergedInto] AS id "
+                  "MATCH (x:Entity {id:id})-[r]-(:Entity) WHERE x.space='org:' AND m.id IN r.sourceMessages "
+                  "WITH r, collect(DISTINCT m.id) AS gone "
+                  "SET r.sourceMessages=[id IN r.sourceMessages WHERE NOT id IN gone], "
+                  "r.mergedMessages=[id IN r.mergedMessages WHERE NOT id IN gone] "
+                  "WITH r, startNode(r) AS s WHERE r.method='llm' AND size(r.sourceMessages)=0 AND NOT EXISTS { "
+                  "MATCH (s)<-[:SUPPORTED_BY]-(c:EntityContribution) WHERE c.entityId=r.id } DELETE r", exact=True)
+    for shape, anchor in _ERASE_MESSAGE.items()
+}
+# Read the actual owner. ENTITY_CONTRIBUTIONS follows mergedInto, which
+# would discard the merged-away entity's identity and provenance here.
+_entity_support = (
+    "OPTIONAL MATCH (c:EntityContribution)-[:CONTRIBUTES_TO]->(e) "
+    # Compare timestamps in their stored representation. A driver round trip
+    # can change the zone representation or discard sub-microsecond precision.
+    "WITH e, collect(properties(c)) AS contributions, collect(CASE WHEN c IS NOT NULL THEN "
+    "{id:c.id, rev:c.rev, agent:c.agentId, source:c.source, runs:coalesce(c.runIds,[]), "
+    "description:coalesce(c.description,''), created:coalesce(toString(c.createdAt),''), "
+    "updated:coalesce(toString(c.updatedAt),'')} END) AS versions "
+    "OPTIONAL MATCH (e)-[:MENTIONS|EXTRACTED_FROM]-(m:Message) "
+    "OPTIONAL MATCH (r:Conversation {id:m.conversationId}) "
+    "WITH e, contributions, versions, collect(DISTINCT CASE WHEN m IS NOT NULL THEN "
+    "{id:m.id, run:coalesce(m.conversationId,''), agent:coalesce(r.agentId,m.agentId,'')} END) AS sources "
+    "OPTIONAL MATCH (member:Entity {space:'org:', mergedInto:e.id}) "
+    "WITH e, contributions, versions, sources, collect(CASE WHEN member IS NOT NULL THEN "
+    "{id:member.id, name:member.name, aliases:coalesce(member.aliases,[])} END) AS members "
 )
+ERASE_ENTITY = scoped(
+    "UNWIND $ids AS id MATCH (e:Entity {space:'org:', id:id}) " + _entity_support +
+    "RETURN e.id AS id, e.identifier AS identifier, e.rev AS rev, e.key AS key, e.space AS space, "
+    "e.name AS name, e.aliases AS aliases, e.description AS description, e.mergedInto AS mergedInto, "
+    "contributions, versions, sources, members", exact=True
+)
+ERASE_CONTRIBUTION_RUNS = scoped("MATCH (c:EntityContribution {id:$id}) SET c.runIds=$runs", exact=True)
+ERASE_ENTITY_FACTS = scoped(
+    "UNWIND $ids AS id MATCH (e:Entity {id:id, space:'org:'})<-[:ABOUT]-(f:Statement:Fact) "
+    "MATCH (t:Entity {id:$target, space:'org:'}) MERGE (f)-[:ABOUT]->(t)", exact=True
+)
+ERASE_RESTORE_MEMBERS = scoped(
+    "MATCH (s:Entity {mergedInto:$target, space:'org:'}) REMOVE s.mergedInto, s.mergedAt", exact=True
+)
+ERASE_MENTIONS = scoped("MATCH (e:Entity {key:$key}) SET e.mentionCount=$count", exact=True)
+
+ERASE_STATEMENTS = {
+    label: scoped(f"MATCH (s:{label} {{conversationId:$run}})<-[:EXTRACTED_FROM|GROUNDED_IN]-(n:Statement)"
+                  + _ERASE_ITEM, exact=True)
+    for label in _STATEMENT_SOURCES
+}
+ERASE_MESSAGE_STATEMENTS = scoped(
+    _ERASE_MESSAGE["message"] + "<-[:EXTRACTED_FROM|GROUNDED_IN]-(n:Statement)" + _ERASE_ITEM, exact=True
+)
+ERASE_DIRECT = scoped(
+    "MATCH (n:Statement {conversationId:$run})" + _ERASE_ITEM +
+    " UNION ALL MATCH (:Conversation {id:$run})<-[:SUPPORTED_BY]-(p:Proposal)-[:PROPOSES]->(n:Statement) "
+    "WHERE p.status='promoted' AND p.previousConversation=$run RETURN n.id AS id", exact=True
+)
+ERASE_BOUND = scoped(
+    "MATCH (n:Statement {boundUserId:$user})" + _ERASE_ITEM +
+    " UNION ALL MATCH (n:Statement {forUserId:$user})" + _ERASE_ITEM, exact=True
+)
+ERASE_PREVIOUS = scoped(
+    "MATCH (p:Proposal {previousBinding:$user})-[:PROPOSES]->(n) "
+    "RETURN DISTINCT n.id AS id, labels(n) AS labels", exact=True
+)
+ERASE_PEERS = scoped(
+    "MATCH (n:Statement {id:$id})-[:RESTATES]-(p:Statement) WHERE p.space=n.space RETURN DISTINCT p.id AS id",
+    exact=True
+)
+ERASE_REFLECTIONS = scoped(
+    "MATCH (c:Conversation {id:$run})-[:HAS_OBSERVATION|HAS_REFLECTION]->(s) "
+    "WHERE $message IS NULL OR s.id IN $ids "
+    "MATCH (s)<-[:GROUNDED_IN*0..2]-(n:Reflection)" + _ERASE_ITEM, exact=True
+)
+ERASE_SKILLS = scoped(
+    "MATCH (t:ReasoningTrace {conversationId:$run})<-[:DISTILLED_FROM]-(:SkillVersion)<-[:HAS_VERSION]-(n:Skill)"
+    + _ERASE_ITEM, exact=True
+)
+
+
+def _erase_support(label: str, path: str) -> str:
+    version = ", version:v.id" if label == "Skill" else ""
+    same = " WHERE peer.space=n.space" if label == "Statement" else ""
+    served = "n.forUserId AS served, " if label == "Statement" else ""
+    return scoped(
+        f"MATCH (n:{label} {{id:$id}}) WHERE n.identifier IS NOT NULL AND NOT n.space STARTS WITH 'user:' "
+        "OPTIONAL MATCH (n)<-[:PROPOSES]-(p:Proposal) "
+        "WITH n, count(p)>0 AS proposed, collect(DISTINCT p.previousBinding) AS bindings, "
+        "collect(DISTINCT CASE WHEN p.status='promoted' THEN p.previousConversation END) AS previous "
+        f"OPTIONAL MATCH (n)-{path}->(s){same} "
+        "OPTIONAL MATCH (c:Conversation {id:s.conversationId}) "
+        "RETURN n.identifier AS identifier, n.id AS id, n.space AS space, n.boundUserId AS bound, "
+        f"{served}n.conversationId AS direct, previous[0] AS privateRun, proposed, bindings, "
+        "collect(DISTINCT CASE WHEN c.id IS NOT NULL THEN "
+        f"{{id:s.id, run:c.id, user:c.userId{version}}} END) AS sources", exact=True
+    )
+
+
+ERASE_SUPPORT = {
+    "Statement": _erase_support("Statement", "[:RESTATES*0..1]-(peer:Statement)-[:GROUNDED_IN|EXTRACTED_FROM]"),
+    "Reflection": _erase_support("Reflection", "[:GROUNDED_IN*1..2]"),
+    "Skill": _erase_support("Skill", "[:HAS_VERSION]->(v:SkillVersion)-[:DISTILLED_FROM]"),
+}
+ERASE_EMPTY_HEADS = {
+    field: scoped(f"MATCH (r:MemoryRevision {{{field}:$id}}) "
+                  "WHERE r.emptied=true AND r.head=true AND r.space IS NOT NULL "
+                  "RETURN r.identifier AS identifier, r.space AS space", exact=True)
+    for field in ("conversationId", "space", "boundUserId", "userId")
+}
+ERASE_SETS = scoped(
+    "MATCH (c:Conversation {id:$id})<-[i:INCLUDES]-(r:RunSet) "
+    "SET r.erasedMembers=coalesce(r.erasedMembers,0) + 1 DELETE i", exact=True
+)
+ERASE_VERDICTS = scoped(
+    "MATCH (c:Conversation {id:$id})-[:HAS_VERDICT]->(v:Verdict) DETACH DELETE v", exact=True
+)
+ERASE_AGENT_ITEMS = {
+    label: scoped(f"MATCH (n:{label} {{space:$space}}) "
+                  "RETURN n.id AS id, n.identifier AS identifier, n.space AS space", exact=True)
+    for label in ("Statement", "Observation", "Reflection", "Skill", "Entity", "Community", "MemoryRevision")
+}
+ERASE_AGENT_RECORDS = {
+    label: scoped(f"MATCH (n:{label} {{agentId:$agentId}}) DETACH DELETE n", exact=True)
+    for label in ("RunSet", "Marker", "DistillationRun")
+}
+ERASE_AGENT_ASSIGNMENTS = {
+    label: scoped(f"MATCH (n:{label} {{agentId:$agentId}}) SET n.formerAgentId=$agentId, n.agentId=''", exact=True)
+    for label in ("Conversation", "Message", "ReasoningTrace", "AgentStep", "ToolCall")
+}
+ERASE_VERSION_COUNTS = scoped(
+    "UNWIND $counts AS row MATCH (v:SkillVersion {id:row.id}) SET v.memberCount=row.count", exact=True
+)
+ERASE_LOST_VERSIONS = scoped(
+    "MATCH (s:Skill {identifier:$identifier})-[:HAS_VERSION]->(v:SkillVersion) WHERE v.id IN $lost "
+    "RETURN properties(s) AS skill, properties(v) AS version", exact=True
+)
+ERASE_VERSION_PARTS = scoped(
+    "MATCH (v:SkillVersion {id:$id})-[:HAS_STEP|HAS_COMPONENT]->(part) DETACH DELETE part", exact=True
+)
+ERASE_VERSION = scoped("MATCH (v:SkillVersion {id:$id}) SET v = $props", exact=True)
+ERASE_ARCHIVE = scoped("MATCH (s:Skill {identifier:$identifier}) SET s = $props", exact=True)
+ERASE_RETAIN = {
+    label: scoped(f"MATCH (n:{label} {{identifier:$identifier}}) "
+                  f"FOREACH (_ IN CASE WHEN $bind THEN [1] ELSE [] END | SET n.{field}=$user) "
+                  "FOREACH (_ IN CASE WHEN $clearRun THEN [1] ELSE [] END | REMOVE n.conversationId,n.messageIndex)"
+                  + (" FOREACH (_ IN CASE WHEN size($gone)>0 THEN [1] ELSE [] END | "
+                     "SET n.sourceIds=[i IN n.sourceIds WHERE NOT i IN $gone])" if label == "Reflection" else ""),
+                  exact=True)
+    for label, field in (("Statement", "boundUserId"), ("Reflection", "userId"))
+}
+_ERASE_HISTORY = ("MATCH (n:Statement {identifier:$identifier})-[:EARLIER_REVISION]->(r:MemoryRevision) "
+                  "WHERE r.head=false ")
+ERASE_HISTORY_TARGETS = scoped(
+    _ERASE_HISTORY + "RETURN n.identifier AS identifier, n.space AS space, r.rev AS revision", exact=True
+)
+ERASE_HISTORY = scoped(_ERASE_HISTORY + "DETACH DELETE r", exact=True)
+ERASE_MEMBERS = scoped(
+    "UNWIND $ids AS id MATCH (s:Statement {id:id})<-[:PROMOTED_FROM]-(m:Statement) "
+    "WHERE m.mergedInto=s.id RETURN s.id AS owner, collect(DISTINCT m.id) AS members", exact=True
+)
+ERASE_UNHIDE = scoped(
+    "MATCH (s:Statement {id:$owner})<-[:PROMOTED_FROM]-(m:Statement) "
+    "WHERE m.mergedInto=s.id AND m.id IN $ids REMOVE m.mergedInto", exact=True
+)
+ERASE_PROPOSALS = {
+    label: scoped(f"UNWIND $ids AS id MATCH (n:{label} {{id:id}})<-[:PROPOSES|SUPPORTED_BY|TARGETS]-(p:Proposal) "
+                  "WHERE p.itemId=id OR id IN p.supportIds OR p.targetId IN $gone "
+                  "RETURN DISTINCT properties(p) AS props", exact=True)
+    for label in ("Statement", "Observation", "Reflection")
+}
+ERASE_MERGED_PROPOSALS = scoped(
+    "UNWIND $ids AS id MATCH (n:Statement {id:id})-[:PROMOTED_FROM]->(:Statement)<-[:PROPOSES]-(p:Proposal) "
+    "WHERE id IN p.supportIds RETURN DISTINCT properties(p) AS props", exact=True
+)
+ERASE_PROPOSAL = scoped("MATCH (p:Proposal {id:$id}) DETACH DELETE p", exact=True)
+_PRUNE_SUPPORT = (
+    " WITH p OPTIONAL MATCH (p)-[r:SUPPORTED_BY]->(s) WHERE "
+    "(s:Conversation AND (p.status<>'promoted' OR p.previousConversation IS NULL OR s.id<>p.previousConversation)) "
+    "OR (s:Statement AND NOT s.id IN p.supportIds) DELETE r"
+)
+# Supporters are independent of the representative and of the (optional)
+# comparison target. Read the final stored membership, including on rewrites.
+PROPOSAL_SUPPORT = scoped(
+    "UNWIND $ids AS key MATCH (p:Proposal {id:key}) WHERE p.kind IN ['fact','decision']"
+    + _PRUNE_SUPPORT +
+    # Released explicit statements have no user binding or message edge. Use
+    # the private proposal to reach them from an indexed conversation id.
+    " WITH DISTINCT p OPTIONAL MATCH (c:Conversation {id:p.previousConversation}) "
+    "FOREACH (_ IN CASE WHEN c IS NULL OR p.status<>'promoted' THEN [] ELSE [1] END | "
+    "MERGE (p)-[:SUPPORTED_BY]->(c)) "
+    "WITH p UNWIND p.supportIds AS member MATCH (s:Statement {id:member}) "
+    "MERGE (p)-[:SUPPORTED_BY]->(s)", exact=True
+)
+ERASE_RECOUNT = scoped("MATCH (p:Proposal {id:$id}) SET p += $changes" + _PRUNE_SUPPORT, exact=True)
+ERASE_WORDING = scoped(
+    "UNWIND $ids AS id MATCH (s:Statement {id:id})<-[:SUPPORTED_BY]-(p:Proposal)-[:PROPOSES]->(n:Statement) "
+    "WHERE p.textFrom=id AND p.itemId<>id AND p.status IN ['promoted','demoted'] "
+    "RETURN DISTINCT n.id AS id, n.identifier AS identifier, n.space AS space", exact=True
+)
+ERASE_SUPPORT_ITEMS = {
+    label: scoped(f"UNWIND $ids AS id MATCH (n:{label} {{id:id}}) RETURN n.id AS id, "
+                  "n.agentId AS agentId, n.promotedFrom AS promotedFrom, n.conversationId AS conversationId"
+                  + (", n.subject AS subject, n.predicate AS predicate, n.object AS object, n.text AS text"
+                     if label == "Statement" else ""), exact=True)
+    for label in ERASE_PROPOSALS
+}
+ERASE_SUPPORT_MESSAGES = {
+    peers: scoped("UNWIND $ids AS id MATCH (s:Statement {id:id})" + path +
+                  "RETURN s.id AS id, m.role AS role, c.id AS run, "
+                  "c.userId AS user, c.agentId AS agent, m.id AS message", exact=True)
+    for peers, path in (
+        (False, "-[:EXTRACTED_FROM]->(m:Message)<-[:HAS_MESSAGE]-(c:Conversation) "),
+        (True, "-[:RESTATES*0..1]-(peer:Statement)-[:EXTRACTED_FROM|GROUNDED_IN]->(m:Message)"
+               "<-[:HAS_MESSAGE]-(c:Conversation) WHERE peer.space=s.space "),
+    )
+}
+VERDICT_HISTORY = scoped(
+    "UNWIND $ids AS cid MATCH (c:Conversation {id: cid})-[:HAS_VERDICT]->(v:Verdict) "
+    "RETURN c.id AS id, properties(v) AS verdict ORDER BY v.createdAt DESC, v.id DESC", exact=True
+)
+SUCCESSFUL_RUNS = scoped(
+    "UNWIND $ids AS id MATCH (c:Conversation {id: id})-[:HAS_VERDICT]->(v:Verdict) "
+    "WHERE v.source = 'human' OR v.value <> 'cannot_tell' "
+    "RETURN c.id AS id, v.value AS value ORDER BY v.source, v.createdAt DESC, v.id DESC", exact=True
+)
+
+
+def erase_owned(label: str, *, history: bool = True) -> list[str]:
+    """Remove owned children before removing the node they are reached through."""
+    from neo4j_agent_memory.schema.v2 import MEMORY_LABELS
+
+    if label == "MemoryRevision":
+        return [scoped("MATCH (r:MemoryRevision {identifier:$identifier}) WHERE r.rev IS NOT NULL DETACH DELETE r",
+                       exact=True)]
+    if label not in MEMORY_LABELS:
+        raise ValueError("unknown memory label")
+    base = f"MATCH (n:{label} {{identifier:$identifier}})"
+    statements = []
+    summary_touch = {"Observation": SUMMARY_TOUCH_OBSERVATION, "Reflection": SUMMARY_TOUCH_REFLECTION}
+    if label in summary_touch:
+        statements.append(summary_touch[label])
+    if label == "Entity":
+        statements.append(scoped(base + "<-[:SUPPORTED_BY|TARGETS]-(c:EntityContribution) DETACH DELETE c",
+                                 exact=True))
+        statements.append(scoped(base + "<-[:ALIAS_OF|CONTRIBUTES_TO]-(x) DETACH DELETE x", exact=True))
+    if label == "Skill":
+        statements.extend([
+            scoped(base + "-[:HAS_VERSION]->(:SkillVersion)-[:HAS_STEP|HAS_COMPONENT]->(x) DETACH DELETE x", exact=True),
+            scoped(base + "-[:HAS_VERSION]->(x:SkillVersion) DETACH DELETE x", exact=True),
+        ])
+    if history:
+        statements.append(scoped(base + "-[:EARLIER_REVISION]->(x:MemoryRevision) DETACH DELETE x", exact=True))
+    statements.append(scoped(base + " DETACH DELETE n", exact=True))
+    return statements
 
 
 class PlacedDecision:
@@ -4145,7 +4586,7 @@ class PlacedDecision:
     rolls back before it can replace links or a different space's content.
     """
 
-    EXISTING = DECISION_EXISTING.replace("RETURN labels(s)", "RETURN s.identifier AS identifier, labels(s)")
+    EXISTING = _rewrite(DECISION_EXISTING, "RETURN labels(s)", "RETURN s.identifier AS identifier, labels(s)")
     RECORD = scoped(
         "MERGE (d:Statement {id:$id, identifier:$identifier, space:$space}) "
         "ON CREATE SET d:Decision, d.userId = $userId, d.saidAt = $now "
@@ -4231,10 +4672,11 @@ CONTRIBUTION_REFRESH = (
 
 # A unit can contain both personal statements and agent statements. The
 # candidate lanes, repair and writes run once for each exact source space.
-RECONCILE_SPACE_WORK = _stage(_RECONCILE_WORK.replace("RETURN ", "RETURN s.space AS space, ", 1))
-RECONCILE_SPACE_MESSAGES = scoped(RECONCILE_WORK_OF_MESSAGES.replace(
-    "MATCH (m:Message) WHERE m.id IN $messageIds", "UNWIND $messageIds AS id MATCH (m:Message {id:id})"
-).replace(_in_user("s"), _in_user("m")).replace("RETURN ", "RETURN s.space AS space, ", 1))
+RECONCILE_SPACE_WORK = _stage(_rewrite(_RECONCILE_WORK, "RETURN ", "RETURN s.space AS space, "))
+_space_messages = _rewrite(RECONCILE_WORK_OF_MESSAGES, "MATCH (m:Message) WHERE m.id IN $messageIds",
+                           "UNWIND $messageIds AS id MATCH (m:Message {id:id})")
+_space_messages = _rewrite(_space_messages, _in_user("s"), _in_user("m"))
+RECONCILE_SPACE_MESSAGES = scoped(_rewrite(_space_messages, "RETURN ", "RETURN s.space AS space, "))
 ANALYSIS_AGENT_SIZES = (
     "MATCH (s:Statement) WHERE s.space STARTS WITH 'agent:' "
     "RETURN s.space AS space, count(s) + sum(COUNT { (s)-[:ABOUT]->(:Entity) }) AS size ORDER BY space"
@@ -4243,9 +4685,9 @@ AGENT_REFLECTIONS = (
     "MATCH (r:Reflection {space:$space}) WHERE r.conversationId IS NULL "
     f"RETURN {_USER_REFLECTION_FIELDS} ORDER BY id"
 )
-AGENT_SUMMARIES = _SUMMARY_NODES.format(where="coalesce(c.agentId,'') = $agentId").replace(
-    "WHERE x.supersededById", "WHERE x.space = $space AND x.supersededById"
-).replace("RETURN c.id", "RETURN c.userId AS userId, c.id")
+_agent_summaries = _rewrite(_SUMMARY_NODES.format(where="coalesce(c.agentId,'') = $agentId"),
+                            "WHERE x.supersededById", "WHERE x.space = $space AND x.supersededById")
+AGENT_SUMMARIES = _rewrite(_agent_summaries, "RETURN c.id", "RETURN c.userId AS userId, c.id")
 AGENT_CONVERSATION_STARTS = _stage(_CONVERSATION_STARTS.format(
     where="<<run_owner>><<message_in_run>>coalesce(c.agentId,'') = $agentId", fields="c.userId AS userId, ",
 ))
@@ -4261,6 +4703,12 @@ class WorkbenchSkills:
 
     CREATE_JOB = "CREATE (j:DistillationRun) SET j += $props"
     JOB = "MATCH (j:DistillationRun {id:$id}) RETURN properties(j) AS job"
+    # Lock the job before testing the stage, as for FLUSH_CLAIM.
+    CLAIM = (
+        "MATCH (j:DistillationRun {id:$id}) SET j.id = j.id WITH j "
+        "WHERE j.stage = 'selecting' AND j.agentId = $agentId "
+        "WITH CASE WHEN count(j) = 1 THEN 'committed' ELSE 'changed' END AS outcome RETURN outcome"
+    )
     PROGRESS = "MATCH (j:DistillationRun {id:$id}) SET j += $props"
     REQUESTABLE = (
         "UNWIND $ids AS id MATCH (c:Conversation {id:id}) WHERE coalesce(c.agentId,'') = $agentId RETURN c.id AS id"
@@ -4268,22 +4716,29 @@ class WorkbenchSkills:
     _ELIGIBLE = "NOT EXISTS { MATCH (:RunSet {heldOut:true})-[:INCLUDES]->(c) } "
     SELECT = (
         "MATCH (c:Conversation) WHERE coalesce(c.agentId,'') = $agentId AND c.completedAt IS NOT NULL AND "
-        + _ELIGIBLE + "RETURN c.id AS id, c.completedAt AS at ORDER BY at DESC, id LIMIT $limit"
+        + _ELIGIBLE + "RETURN c.id AS id, c.userId AS userId, c.completedAt AS at ORDER BY at DESC, id LIMIT $limit"
     )
     _REQUEST = "($workspace OR coalesce(c.agentId, '') = $agentId) AND " + _ELIGIBLE
     SELECT_IDS = (
         "UNWIND $ids AS id MATCH (c:Conversation {id:id}) WHERE " + _REQUEST +
-        "RETURN c.id AS id"
+        "RETURN c.id AS id, c.userId AS userId"
+    )
+    _TRACE = _REQUEST + "AND rt.completedAt IS NOT NULL AND EXISTS { MATCH (rt)-[:HAS_STEP]->(:AgentStep) } "
+    CHECK_TRACES = (
+        "UNWIND $sources AS src MATCH (c:Conversation {id:src.conversationId})-[:HAS_TRACE]->"
+        "(rt:ReasoningTrace {id:src.id}) WHERE " + _TRACE +
+        "AND rt.conversationId=c.id AND coalesce(c.userId,'')=src.userId AND coalesce(rt.userId,'')=src.userId "
+        "SET rt.id=rt.id WITH CASE WHEN count(DISTINCT rt)=size($sources) THEN 'committed' ELSE 'erased' END AS outcome RETURN outcome"
     )
     TRACES = (
-        "UNWIND $ids AS id MATCH (c:Conversation {id:id})-[:HAS_TRACE]->(rt:ReasoningTrace) WHERE " + _REQUEST +
-        "AND rt.completedAt IS NOT NULL AND EXISTS { MATCH (rt)-[:HAS_STEP]->(:AgentStep) } "
+        "UNWIND $ids AS id MATCH (c:Conversation {id:id})-[:HAS_TRACE]->(rt:ReasoningTrace) WHERE " + _TRACE +
         "RETURN rt.id AS id, rt.conversationId AS conversationId, rt.task AS task, rt.userId AS userId, "
-        "rt.success AS success, rt.outcome AS outcome, rt.startedAt AS startedAt, rt.completedAt AS completedAt "
+        "rt.success AS success, rt.outcome AS outcome, rt.startedAt AS startedAt, rt.completedAt AS completedAt, "
+        f"CASE WHEN $judged AND {_LEARN_JUDGED} THEN rt.judgedVerdict ELSE null END AS judgedVerdict "
         "ORDER BY startedAt, conversationId, id"
     )
-    DRAFT = scoped(SKILL_WRITE.replace(_LEARN_ORIGIN, "'skills'"))
-    VERSION = scoped(SKILL_VERSION_WRITE.replace(_LEARN_ORIGIN, "'skills'"))
+    DRAFT = scoped(_rewrite(SKILL_WRITE, _LEARN_ORIGIN, "'skills'", count=2))
+    VERSION = scoped(_rewrite(SKILL_VERSION_WRITE, _LEARN_ORIGIN, "'skills'"))
     MEMBERS = (
         "UNWIND $traceIds AS id MATCH (sv:SkillVersion {id:$versionId}), (rt:ReasoningTrace {id:id}) "
         "MERGE (sv)-[:DISTILLED_FROM]->(rt)"
@@ -4319,10 +4774,10 @@ class WorkbenchSkills:
     DRIFT = "MATCH (s:Skill {id:$id}) SET s.driftStatus = $status, s.driftReason = $reason"
 
 
-TOMBSTONE_RECORD = (
+TOMBSTONE_RECORD = scoped(
     "UNWIND $rows AS row MERGE (t:Tombstone {id:row.tombstoneId}) ON CREATE SET "
     "t.identifier=row.identifier, t.rev=row.rev, t.space=row.space, t.origin=$origin, "
-    "t.reason=$reason, t.forgottenAt=$at, t.forgottenBy=$by, t.forgottenByKind=$byKind"
+    "t.reason=$reason, t.forgottenAt=$at, t.forgottenBy=$by, t.forgottenByKind=$byKind", exact=True
 )
 WITHDRAWAL_RECORD = "MERGE (w:Withdrawal {id:$id}) ON CREATE SET w += $props"
 

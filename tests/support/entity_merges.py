@@ -1,0 +1,42 @@
+"""Seed workspace entity merges and inspect their deletion records."""
+
+from neo4j_agent_memory import Scope
+
+
+async def merge_pair(memory, source, target, method):
+    if method == "direct":
+        await memory.long_term.merge_duplicate_entities(Scope("v"), source.id, target.id)
+    else:
+        # A pending pair with an explicit survivor. Confirmation exercises the
+        # resolver's transfer of the member description, vector and Alias rows.
+        await memory.store.write(
+            "MATCH (s:Entity {id:$source}), (t:Entity {id:$target}) "
+            "SET s.origin='extract' CREATE (s)-[:SAME_AS {status:'pending', createdAt:$now}]->(t)",
+            {"source": source.id, "target": target.id, "now": memory._now()})
+        [pair] = await memory.review.pending(Scope.workspace())
+        await memory.review.decide(Scope.workspace(), pair.id, "confirm")
+    assert (await memory.long_term.get_entity(Scope.workspace(), source.id)).merged_into == target.id
+
+
+async def references(store):
+    return await store.read("MATCH (n:Tombstone) RETURN n.identifier AS id, n.rev AS rev, n.space AS space, "
+                            "n.forgottenBy AS actor, n.reason AS reason ORDER BY id", {})
+
+
+async def deletion_pair(memory, method, owner, *, alternative=False):
+    """Return (source, target, writer revision, fact) with the writer on the selected end."""
+    add = memory.long_term.add_entity
+    if alternative:
+        await add(Scope("v"), "Private Name", "company", description="PublicBody")
+    private = await add(Scope("u"), "Private Name", "company", description="PrivateBody")
+    await add(Scope(""), "Public Name", "company")
+    public = await add(Scope(""), "PUBLIC NAME", "company")
+    [lost] = await memory.store.read(
+        "MATCH (c:EntityContribution {forUserId:'u'})-[:CONTRIBUTES_TO]->(:Entity {id:$id}) RETURN c.rev AS rev",
+        {"id": private.id})
+    fact = await memory.long_term.add_fact(Scope("v", agent_id="a"), "Transit", "runs", "daily", level="agent")
+    await memory.store.write("MATCH (f:Fact {id:$fact}), (e:Entity {id:$id}) CREATE (f)-[:ABOUT]->(e)",
+                             {"fact": fact.id, "id": private.id})
+    source, target = (private, public) if owner == "source" else (public, private)
+    await merge_pair(memory, source, target, method)
+    return source, target, lost["rev"], fact

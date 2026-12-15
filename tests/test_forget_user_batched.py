@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping, Sequence
 
 import pytest
@@ -10,7 +11,6 @@ import pytest
 from neo4j_agent_memory import FlushResult, Memory, MemoryConfig, Scope, ScopeError
 from neo4j_agent_memory import engine
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory._erase_levels import _SETS, _TRIM_RELATION_SOURCES, _VERDICTS
 from neo4j_agent_memory._write_batch import WRITE_GUARD_REASONS
 from support.recording import RecordingStore
 from neo4j_agent_memory.stores.base import abort_on_refusal
@@ -97,6 +97,82 @@ async def test_a_committed_crash_leaves_a_job_that_forget_and_reclaim_finish(sto
     assert await store.read("MATCH (n) WHERE n.userId STARTS WITH 'u-' RETURN count(n) AS n", {}) == [{"n": 0}]
 
 
+async def erasure_record(store, user):
+    [row] = await store.read(
+        "MATCH (j:PipelineMeta {id:$id, workspaceId:''}) RETURN properties(j) AS props",
+        {"id": "forget:" + user},
+    )
+    return row["props"]
+
+
+@pytest.mark.parametrize("batch_nodes", [1, None])
+@pytest.mark.parametrize("resume", ["reclaim", "default", "conflicting", "saved-default"])
+async def test_request_survives_recovery(store, config, monkeypatch, batch_nodes, resume):
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    scope = Scope("alice")
+    config = config.with_values({"forget.batch_nodes": batch_nodes})
+    memory = Memory(store, config=config, clock=lambda: now)
+    await memory.setup()
+    facts = [await memory.long_term.add_fact(scope, "alice", "likes", thing) for thing in ("tea", "coffee")]
+    reason, actor = ("user_request", None) if resume == "saved-default" else ("legal", "dpo-officer")
+    write = memory._forget.write_erasure
+
+    async def interrupt(job, ops, **kwargs):
+        if batch_nodes is None:
+            raise RuntimeError("interrupt before the transaction")
+        await write(job, ops, **kwargs)
+        if any(q == Q.TOMBSTONE_RECORD for q, _ in ops):
+            raise RuntimeError("interrupt after the first tombstone")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(memory._forget, "write_erasure", interrupt)
+        with pytest.raises(RuntimeError, match="interrupt"):
+            await memory.forget(scope, reason=reason, by=actor)
+    pending = await erasure_record(store, "alice")
+    assert pending["eraseRequestedAt"] == now and pending["eraseRequestedReason"] == reason
+    assert pending.get("eraseRequestedBy") == actor and "erasedAt" not in pending
+    expected = {"at": now, "reason": reason, "actor": actor, "kind": None}
+    query = ("MATCH (t:Tombstone) RETURN t.identifier AS id, t.forgottenAt AS at, t.reason AS reason, "
+             "t.forgottenBy AS actor, t.forgottenByKind AS kind ORDER BY id")
+    records = [dict(expected, id=key) for key in sorted(f.identifier for f in facts)]
+    before = await store.read(query, {})
+    assert len(before) == (0 if batch_nodes is None else 1)
+    assert all(row in records for row in before)
+
+    peer = Memory(store, config=config, clock=lambda: now + timedelta(days=1))
+    if resume == "reclaim":
+        assert await engine.reclaim(peer) == 1
+    elif resume == "default":
+        await peer.forget(scope)
+    else:
+        await peer.forget(scope, reason="error", by="retrying-operator")
+    assert await store.read(query, {}) == records
+    finished = await erasure_record(store, "alice")
+    assert finished["erasedAt"] == now and finished["erasureReason"] == reason
+    assert finished.get("erasedBy") == actor and finished.get("erasedByKind") is None
+    assert finished["eraseGeneration"] == pending["eraseGeneration"]
+    assert not any(k.startswith("eraseRequested") or k in ("nextStatement", "erasePage") for k in finished)
+
+
+@pytest.mark.parametrize("batch_nodes", [1, None])
+@pytest.mark.parametrize("reclaim", [False, True])
+async def test_legacy_erasure_has_no_requester(store, config, batch_nodes, reclaim):
+    memory = Memory(store, config=config.with_values({"forget.batch_nodes": batch_nodes}))
+    await memory.setup()
+    scope = Scope("alice")
+    fact = await memory.long_term.add_fact(scope, "alice", "likes", "tea")
+    await store.write("CREATE (:PipelineMeta {id:'forget:alice', workspaceId:'', nextStatement:0})", {})
+    if reclaim:
+        assert await engine.reclaim(memory) == 1
+    else:
+        await memory.forget(scope, reason="legal", by="retrying-operator")
+    finished = await erasure_record(store, "alice")
+    assert finished["erasureReason"] == "user_request" and "erasedBy" not in finished
+    assert await store.read(
+        "MATCH (t:Tombstone) RETURN t.identifier AS id, t.reason AS reason, t.forgottenBy AS actor", {}
+    ) == [dict(id=fact.identifier, reason="user_request", actor=None)]
+
+
 async def test_pending_job_hides_reads_and_refuses_writes(store):
     await seed_messages(store, "u-pending", 2)
     memory = Memory(store)
@@ -164,6 +240,10 @@ async def test_failed_forget_outside_flush_leaves_only_the_pending_job(store):
                 ("message", "community"), ("statement", "vector"), ("statement", "fulltext"),
                 ("statement", "entity"), ("statement", "community"), ("entity", "fulltext"),
             },
+        ),
+        (
+            {"context.skills": True, "procedures.slots": ("procedure", "precedent")},
+            {(kind, leg) for kind in ("message", "skill", "decision") for leg in ("vector", "fulltext")},
         ),
         (
             {"context.outline_leg": True},
@@ -235,7 +315,8 @@ async def test_a_custom_store_uses_the_explicit_transaction_strategy(store):
     assert start[1]["reason"] == "user_request" and start[1]["at"] is not None
     assert len(writes) == 2 and writes[1][0] == "write_batch"
     assert [query for query, _ in writes[1][1]] == [
-        abort_on_refusal(Q.FORGET_JOB_GUARD, WRITE_GUARD_REASONS), _TRIM_RELATION_SOURCES, _SETS, _VERDICTS,
+        abort_on_refusal(Q.FORGET_JOB_GUARD, WRITE_GUARD_REASONS),
+        Q.ERASE_RELATION_SOURCES["run"], Q.ERASE_SETS, Q.ERASE_VERDICTS,
         *Q.forget_statements(Scope(user)), Q.FORGET_JOB_DELETE, Q.FORGET_JOB_ADVANCE]
     assert not await store.read(Q.FORGET_JOBS, {})
 
@@ -364,7 +445,8 @@ async def test_conversation_forget_checks_admission_before_committing_one_batch(
     assert [call[1] for call in reads if call[1] in admission] == list(admission)
     assert batch[0] == "write_batch"
     assert [query for query, _ in batch[1]] == [
-        abort_on_refusal(Q.FORGET_WRITE_GUARD, WRITE_GUARD_REASONS), _TRIM_RELATION_SOURCES, _SETS, _VERDICTS,
+        abort_on_refusal(Q.FORGET_WRITE_GUARD, WRITE_GUARD_REASONS),
+        Q.ERASE_RELATION_SOURCES["run"], Q.ERASE_SETS, Q.ERASE_VERDICTS,
         *Q.forget_statements(scope)]
 
 
@@ -411,3 +493,62 @@ async def test_parallel_bounded_page_keeps_tombstones_for_the_actual_targets(sto
                           {"identifier": head.identifier})
     rows = await read("MATCH (t:Tombstone) RETURN t.identifier AS id", {})
     assert {fact.identifier for fact in facts} <= {row["id"] for row in rows}
+
+
+async def test_user_contributions_resume_after_committed_batch(store, config, monkeypatch):
+    from test_forget_levels import references
+
+    memory = Memory(store, config=config.with_values({"agents.enabled": True, "forget.batch_nodes": 1}))
+    await memory.setup()
+    for name in ("First", "Second"):
+        await memory.long_term.add_entity(Scope("bob", agent_id="desk"), name, "product", description="Spare")
+        await memory.long_term.add_entity(Scope("alice", agent_id="desk"), name, "product", description="Replace")
+    query = "MATCH (c:EntityContribution {forUserId:'alice'}) RETURN c.rev AS rev"
+    revisions = {r["rev"] for r in await store.read(query, {})}
+    assert len(revisions) == 2
+    write = memory._forget.write_erasure
+
+    async def crash(job, ops, **kwargs):
+        await write(job, ops, **kwargs)
+        if any(q == Q.CONTRIBUTIONS_DELETE for q, _ in ops):
+            raise RuntimeError("after committing the contribution")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(memory._forget, "write_erasure", crash)
+        with pytest.raises(RuntimeError, match="after committing"):
+            await memory.forget(Scope("alice"), reason="legal", by="operator")
+    [remaining] = await store.read(query, {})
+    assert {r["rev"] for r in await references(store)} == revisions - {remaining["rev"]}
+    assert await engine.reclaim(Memory(store, config=memory.config)) == 1
+    assert not await store.read(query, {})
+    assert {(r["rev"], r["reason"], r["actor"]) for r in await references(store)} == {
+        (rev, "legal", "operator") for rev in revisions}
+    assert await store.read("MATCH (e:Entity) RETURN e.description AS value", {}) == [{"value": "Spare"}] * 2
+
+
+async def test_team_erasure_reclaims_with_a_tombstone_for_each_removal(store, config, monkeypatch):
+    from test_forget_levels import references
+
+    memory = Memory(store, config=config.with_values({"agents.enabled": True, "forget.batch_nodes": 1}))
+    await memory.setup()
+    scope = Scope("alice", team_id="desk")
+    items = [await memory.long_term.add_fact(scope, name, "uses", "rail", level="team") for name in ("A", "B")]
+    expected = [dict(id=key, space="team:desk", rev=None, actor="admin", reason="legal")
+                for key in sorted(item.identifier for item in items)]
+    write = memory._forget.write_erasure
+
+    async def interrupt(job, ops, **kwargs):
+        await write(job, ops, **kwargs)
+        if any(q == Q.TOMBSTONE_RECORD for q, _ in ops):
+            raise RuntimeError("after first team batch")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(memory._forget, "write_erasure", interrupt)
+        with pytest.raises(RuntimeError, match="first team batch"):
+            await memory.forget(Scope("alice"), reason="legal", by="admin")
+    query = "MATCH (s:Statement) RETURN s.identifier AS id"
+    [remaining] = await store.read(query, {})
+    assert await references(store) == [r for r in expected if r["id"] != remaining["id"]]
+    assert await engine.reclaim(Memory(store, config=memory.config)) == 1
+    assert not await store.read(query, {})
+    assert await references(store) == expected

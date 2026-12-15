@@ -95,7 +95,9 @@ With agents enabled, extraction ignores `extract.schema` and follows the xref:ho
 |xref:reference/configuration.adoc#config-resolve[`resolve`]
 |Compares each entity the extract stage wrote with the user's other entities of the same type, by name and, with an embedder, by meaning, and merges those that are the same.
 |The extract stage on. An LLM with structured output only with `resolve.judge` on. Without an embedder, only identical names and aliases are merged on their score; other pairs are at most marked for review, or put to the judge when it is on.
-With agents enabled, xref:how-to/review-entity-pairs.adoc[review pending pairs] between the review and automatic merge thresholds.
+With agents off, xref:how-to/review-entity-pairs.adoc#personal[list a user's pending pairs] with `review.pending` or query `SAME_AS` links with `status = 'pending'`.
+Confirm or reject a pair with `review.decide`, choose a survivor with `long_term.merge_duplicate_entities`, or leave it pending without changing reads.
+With agents enabled, xref:how-to/review-entity-pairs.adoc[review workspace pairs].
 |Merges: the merged entity points at the one it was merged into, which gains its names and relationships.
 
 |xref:reference/configuration.adoc#config-reconcile[`reconcile`]
@@ -121,7 +123,8 @@ The model must say whether each statement is about the speaker.
 Keep `extract.key_scope` at its default so that agents can meet on one shared entity.
 Use xref:how-to/distill-skills.adoc[requested skill distillation] with agents enabled.
 
-With agents disabled, `learn()` distils skills from a user's completed traces; it is turned on by `learn.enabled` and runs only when you call `memory.learn(scope)`, never in `flush()`.
+With agents enabled, `flush()` also runs xref:how-to/distill-skills.adoc[requested skill jobs].
+With agents disabled, turn on `learn.enabled` and call `memory.learn(scope)` or `session.learn()` separately to distil skills from a user's completed traces.
 Entity communities and their summaries, which `flush()` runs after the stages, are covered in xref:how-to/graph-legs.adoc[].
 
 == Run or reset one stage directly

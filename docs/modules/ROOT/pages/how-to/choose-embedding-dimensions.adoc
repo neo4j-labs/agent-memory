@@ -64,14 +64,35 @@ So an embedder that returns vectors of the wrong length fails loudly on its firs
 
 == Change the embedding model later
 
-The code as it stands has no way to change the embedding model or the dimensions of a store that holds memory:
+To keep the original memory, set up a new store and write the data again through the library with the new embedder.
+For Relate, use a new file.
+A xref:how-to/snapshot-restore.adoc[snapshot] carries the old vectors and requires matching dimensions and model settings.
 
-* The vector indexes cannot be resized, and `setup()` and `migrate()` refuse a configuration that does not match them.
-* Nothing re-embeds what is stored: there is no re-embedding call.
-* A snapshot cannot carry the memory across either: xref:how-to/snapshot-restore.adoc[restoring one] requires the same model and dimensions in the target store, and would bring the old vectors with it.
+[#reset]
+== Start over in the same database
 
-To move to another model, create a new store (a new Relate file, or another Neo4j database) set up with the new model and dimensions, and write the memory into it again through the library's verbs, with the new embedder, from your own records or by reading the old store.
-Changing the dimensions or the model by hand in an existing store (dropping and re-creating the vector indexes, editing the schema record) is not supported.
+If you have a single Neo4j database and can discard its memory, use `await memory.reset()`.
+Only trusted application code with a writable store can reset it.
+Sessions, including administrators, and local sync caches cannot.
+
+[WARNING]
+====
+Reset deletes every node carrying a xref:reference/graph-schema.adoc#labels[library label], including workbench records and mixed-label nodes such as `Entity:Customer`, and all their incident relationships.
+It preserves the store origin, model evidence, tombstones, withdrawals and whole-user erasure records, completing any pending erasures.
+It drops the library's indexes and constraints and leaves unrelated data and schema in place.
+====
+
+. Stop other writers and take a backup if you need one.
+. Reset the store with exclusive access. Repeat the call after an interruption.
+. Open a new `Memory` on that database with the new model and dimensions. Call `await memory.setup()` before writing again.
+
+This example uses a disposable database with the xref:how-to/connect-neo4j.adoc[Neo4j connection settings].
+It changes the dimensions from 8 to 16 without calling a model.
+
+[source,python]
+----
+include::example$reset-neo4j/reset.py[]
+----
 
 include::partial$known-limits/embedding-model-name.adoc[]
 

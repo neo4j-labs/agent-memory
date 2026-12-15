@@ -11,23 +11,19 @@ from neo4j_agent_memory import keys
 from neo4j_agent_memory._scope_filter import RUN_SPACE
 from neo4j_agent_memory.errors import IdConflictError, NotFoundError, VisibilityError
 from neo4j_agent_memory.models import Verdict
-from neo4j_agent_memory.namespaces._args import _text_arg
+from neo4j_agent_memory.namespaces._args import _by_arg, _text_arg
 from neo4j_agent_memory.namespaces._ids import caller_id, required_id
 from neo4j_agent_memory.namespaces.runs import run_id
 from neo4j_agent_memory.namespaces._run_read import user_reads
-from neo4j_agent_memory.queries import Workbench
+from neo4j_agent_memory.queries import VERDICT_HISTORY, Workbench
 from neo4j_agent_memory.scope import Scope, _SessionScope
-from neo4j_agent_memory.spaces import check
+from neo4j_agent_memory.spaces import _access, check
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
 
 
 _VALUES = ("success", "partial", "failure", "cannot_tell")
-_HISTORY = (
-    "UNWIND $ids AS cid MATCH (c:Conversation {id: cid})-[:HAS_VERDICT]->(v:Verdict) "
-    "RETURN c.id AS id, properties(v) AS verdict ORDER BY v.createdAt DESC, v.id DESC"
-)
 
 
 def choose(verdicts: Sequence[Verdict]) -> Verdict | None:
@@ -40,7 +36,7 @@ async def history(memory: Memory, ids: Sequence[str]) -> dict[str, list[Verdict]
     """Bulk read for conversation ids already selected through the caller's grants."""
     result: dict[str, list[Verdict]] = {cid: [] for cid in ids}
     if ids:
-        for row in await memory._read(_HISTORY, {"ids": list(ids)}):
+        for row in await memory._read(VERDICT_HISTORY, {"ids": list(ids)}):
             result[row["id"]].append(Verdict.from_row(row["verdict"]))
     return result
 
@@ -64,13 +60,6 @@ def judge_op(cid: str, request: str, props: dict[str, Any]) -> tuple[str, dict[s
 async def _run(memory: Memory, scope: Scope, cid: str | None, *, action: str) -> dict:
     numbers = action == "state"
     users = user_reads(scope, numbers=numbers)
-    if isinstance(scope, _SessionScope):
-        if action in ("share", "write") and not any(
-            g.permission == action and g.space.startswith("user:") for g in scope._session.grants
-        ):
-            raise VisibilityError(f"{action} permission required on user space")
-    elif scope._wide == "workspace" and action == "write":
-        raise VisibilityError("write permission required on user space")
     if scope._wide == "agent" and numbers:
         cid = required_id(cid, "conversation_id")
     else:
@@ -86,12 +75,14 @@ async def _run(memory: Memory, scope: Scope, cid: str | None, *, action: str) ->
     if not user or (user not in users and "*" not in users) or await memory._forget.hidden(user):
         raise NotFoundError("run not found")
     if numbers and user not in users and users.get("*") == "numbers":
-        if isinstance(scope, _SessionScope):
-            check(scope, "read", "agent:" + (row["agentId"] or ""))
-        elif (row["agentId"] or "") != scope.agent_id:
+        agent = "agent:" + (row["agentId"] or "")
+        spaces = await memory._reader(scope).store.spaces()
+        if _access(spaces, agent) is None:
             raise NotFoundError("run not found")
     if isinstance(scope, _SessionScope) and action in ("share", "write"):
         check(scope, action, "user:" + user)
+    elif scope._wide == "workspace" and action == "write":
+        raise VisibilityError("write permission required on user space")
     return row
 
 
@@ -118,7 +109,7 @@ class VerdictsMemory:
             score = float(score)
         actor = scope._session.principal if isinstance(scope, _SessionScope) else None
         props = dict(id=caller_id(verdict_id, "verdict_id") or keys.new_id(), source="human", value=value,
-                     score=score, rationale=_text_arg(rationale, "rationale"), by=actor.id if actor else _text_arg(by, "by"),
+                     score=score, rationale=_text_arg(rationale, "rationale"), by=actor.id if actor else _by_arg(by),
                      byKind=actor.kind if actor else None)
         async with self._m._serial("verdict:" + props["id"]):
             if verdict_id is not None:

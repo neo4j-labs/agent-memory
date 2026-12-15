@@ -63,9 +63,14 @@ Use the same event loop for the store and server and await `memory.close()` when
 Run `await memory.flush()` yourself on the workspace with the desired processing configuration and models.
 See xref:how-to/flush.adoc[] for scheduling and retries.
 
+Set `slices.max_items` and `slices.max_bytes` on the server's `Memory` to limit the workspace selection for each pull.
+A client can ask for less. The server uses the smaller limit for each value and uses both configured limits when the client omits the budget.
+Pins and other records outside the workspace budget can make the xref:explanation/local-stores-and-sync.adoc[slice] larger.
+
 Keep the service on loopback and terminate TLS at a reverse proxy for remote clients.
 Preserve the `Authorization` header. Keep credentials out of URLs, request logs and error reports.
 The server logs one line per authenticated pull and push with the time, agent, users and result counts.
+For a pull, the log also records the budget used.
 It maintains no separate audit history.
 
 == Connect an agent

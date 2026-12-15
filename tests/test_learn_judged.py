@@ -205,7 +205,7 @@ async def test_a_family_without_a_judged_failure_sends_the_request_of_the_switch
     memory = await make(store, JON, llm=on)
     await record(memory, "u1", "c0", "Change booking", BOOKING)
     await judge(store, await record(memory, "u1", "c1", "Change booking", BOOKING, success=None), "failed")
-    await record(memory, "u1", "c2", "Find order", ORDER, success=None)
+    await record(memory, "u1", "c2", "Find order", ORDER)
     await memory.learn(Scope("u1"))
     await store.write("MATCH (n) WHERE n:Skill OR n:SkillVersion OR n:SkillStep OR n:SkillComponent DETACH DELETE n", {})
     await (await make(store, ON, llm=off)).learn(Scope("u1"))
@@ -239,13 +239,14 @@ async def test_a_family_of_judged_failures_only_is_not_distilled(store):
     await judge(store, await record(memory, "u1", "c9", "Find order", ORDER, success=None), "failed")  # min_traces 1: alone
     report = (await memory.learn(Scope("u1"))).stage("learn")
     assert llm.calls == [] and await skills(memory) == []
-    assert len([n for n in report.notes if "none that did not fail" in n]) == 2
+    assert len([n for n in report.notes if "no success" in n]) == 2
     assert report.written == {"judged_failed": 3, "judged_failed_families": 2}
 
 
 async def test_a_published_skill_whose_runs_are_then_all_judged_failed_is_kept(store):
-    memory = await make(store, ON)
+    memory = await make(store, JON)
     ids = [await record(memory, "u1", f"c{i}", "Change booking", BOOKING, success=None) for i in range(2)]
+    await judge(store, ids[0], "succeeded")
     await memory.learn(Scope("u1"))
     [before] = await skills(memory)
     for trace_id in ids:
@@ -253,12 +254,13 @@ async def test_a_published_skill_whose_runs_are_then_all_judged_failed_is_kept(s
     llm = LearnLLM()
     report = (await (await make(store, JON, llm=llm)).learn(Scope("u1"))).stage("learn")
     assert llm.calls == [] and await skills(memory) == [before]  # not distilled, not archived (M3)
-    assert any("none that did not fail" in n for n in report.notes) and "archived" not in report.written
+    assert any("no success" in n for n in report.notes) and "archived" not in report.written
 
 
 async def test_with_skip_judged_failures_are_not_read_and_a_skill_of_them_only_is_archived(store):
-    memory = await make(store, ON)
+    memory = await make(store, JON)
     ids = [await record(memory, "u1", f"c{i}", "Change booking", BOOKING, success=None) for i in range(2)]
+    await judge(store, ids[0], "succeeded")
     await memory.learn(Scope("u1"))
     for trace_id in ids:
         await judge(store, trace_id, "failed")
@@ -331,9 +333,9 @@ async def test_a_verdict_arriving_later_distils_that_family_again_and_no_other(s
     memory = await make(store, cfg, llm=llm)
     await record(memory, "u1", "c0", "Change booking", BOOKING)
     lost = await record(memory, "u1", "c1", "Change booking, lost", BOOKING, success=None)
-    await record(memory, "u1", "c2", "Find order", ORDER, success=None)
+    await record(memory, "u1", "c2", "Find order", ORDER)
     first = (await memory.learn(Scope("u1"))).stage("learn")
-    assert first.model_calls == 2 and first.notes == ("2 trace(s) with no recorded outcome had no current judged verdict",)
+    assert first.model_calls == 2 and first.notes == ("1 trace(s) with no recorded outcome had no current judged verdict",)
     await memory.flush()
     after = (await memory.learn(Scope("u1"))).stage("learn")
     assert after.model_calls == 1 and "find_booking" in records_of(llm)[-1] and HEAD in records_of(llm)[-1]
@@ -355,6 +357,7 @@ async def test_with_no_judged_failure_the_digests_are_those_of_the_switch_off(st
     await record(memory, "u1", "c0", "Change booking", BOOKING)
     await judge(store, await record(memory, "u1", "c1", "Change booking", BOOKING, success=None), "succeeded")
     await judge(store, await record(memory, "u1", "c2", "Find order", ORDER, success=None), "cannot_tell")
+    await record(memory, "u1", "c3", "Find order", ORDER)
     await memory.learn(Scope("u1"))
     on = await digests(memory)
     await store.write("MATCH (n) WHERE n:Skill OR n:SkillVersion OR n:SkillStep OR n:SkillComponent DETACH DELETE n", {})
@@ -417,7 +420,7 @@ async def test_switching_off_on_a_store_where_it_was_on_distils_those_families_a
     memory = await make(store, JON)
     await record(memory, "u1", "c0", "Change booking", BOOKING)
     await judge(store, await record(memory, "u1", "c1", "Change booking", BOOKING, success=None), "failed")
-    await record(memory, "u1", "c2", "Find order", ORDER, success=None)
+    await record(memory, "u1", "c2", "Find order", ORDER)
     assert (await memory.learn(Scope("u1"))).stage("learn").model_calls == 2
     off = await make(store, ON)
     assert (await off.learn(Scope("u1"))).stage("learn").model_calls == 1  # only the family with a judged failure

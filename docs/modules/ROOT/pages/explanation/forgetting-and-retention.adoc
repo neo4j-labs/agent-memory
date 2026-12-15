@@ -21,7 +21,13 @@ Deletion can target different records.
 `clear_session` is `forget` for a conversation, under another name.
 With agents off, `forget` with the shared scope deletes the shared partition. With agents on, this scope is refused.
 With agents on, a program can erase an agent's private memory using `Scope.agent()`.
-Team memories can be erased only xref:how-to/forget-and-delete.adoc#team-memory[one at a time].
+There is no whole-team deletion. A reviewer can erase xref:how-to/forget-and-delete.adoc#team-memory[one team memory at a time].
+
+Forgetting a user also removes explicit team facts, preferences and decisions written on their behalf.
+A team can lose shared knowledge this way even if the writer had no access to the user's conversation.
+Promotion to the workspace and demotion back to the team preserve this link to the user.
+
+include::partial$known-limits/older-team-statements.adoc[]
 
 === What forgetting a conversation removes, and what it keeps
 
@@ -52,8 +58,11 @@ Erasure follows the content into agent, team and workspace spaces even when the 
 This differs from section 4.4 of the https://github.com/The-AI-Disclosures-Project/Open-Memory-Protocol/blob/2c4791f06c1e93a1016ca0e038c874875357fe43/RUNTIME.md[Open Memory Protocol runtime draft], which leaves erasure pending in spaces the caller cannot erase.
 
 * The library removes statements and summaries supported only by the forgotten content. Even if a reviewer released a fact from its user binding, forgetting its only source user erases the fact.
-* A statement with other support stays. Its earlier revisions can contain forgotten text, so the library removes that history. An agent statement left with evidence from one user becomes bound to that user. The same binding rule applies to agent reflections.
-* Forgetting a user removes workspace entities that depended only on that user's conversations and have no explicit contribution left. A conversation or message deletion keeps the entities. The library recounts mentions, removes forgotten messages from relationship sources and chooses the displayed description from the remaining contributions. Removing a contribution from a retained entity leaves a tombstone for that revision.
+* A derived statement with other support stays. Its earlier revisions can contain forgotten text, so the library removes that history. In agent, team and workspace spaces, each removed revision of a retained statement leaves a tombstone naming its revision. An agent statement left with evidence from one user becomes bound to that user. The same binding rule applies to agent reflections.
+* A xref:explanation/curated-memory.adoc[curated fact] and its merged members have separate identifiers and evidence. Each loses its own forgotten sources. Losing only a member leaves the published fact and its history intact. Losing the publication restores each surviving member to its original audience.
+* Each agent can supply a separate description of a workspace entity for each user. Forgetting a user removes those contributions and leaves a tombstone for each revision. Another user's contribution, an administrator's contribution or a surviving message can keep the entity. The library recounts mentions, chooses the description again and updates the embedding if the description changes. An entity that loses its last support leaves a whole-memory tombstone.
+* Forgetting a conversation removes explicit contributions recorded for that conversation, even if the agent never stored a message. An explicit write records no message id, so deleting one message leaves it alone. An extracted description goes when its last supporting run goes.
+* A shared relationship loses the forgotten user's contributions to its properties. For each affected property the last surviving write wins. Other users, direct administrator writes and surviving source messages can keep the relationship.
 * A skill derived exclusively from forgotten runs goes with them. For a surviving skill, the library checks the evidence for each version separately. A version with other supporting runs keeps its text and loses links to the forgotten runs. A version that loses its last source leaves a tombstone and an empty version record. Its text, steps and components go. If it was the latest version, the skill is archived and no earlier version becomes current.
 * A deleted run takes its verdicts with it. Each run set loses the membership and counts the erased member.
 
@@ -64,6 +73,8 @@ Removing a source link does not rewrite retained text.
 A shared fact, entity description, reflection or skill distilled from several runs can still contain something the forgotten user said.
 ====
 
+include::partial$known-limits/older-entity-contributions.adoc[]
+
 === Deleting one message
 
 `delete_message` removes the message, and with it whatever a processing step drew from that message and no other: statements, summaries listing only it, and what was in turn drawn only from those.
@@ -71,16 +82,36 @@ An item that also rests on another message stays and loses its link to this one.
 Entities stay, with their mention counts corrected.
 
 It is not an erasure of what the message said.
-An entity's description and aliases, a relationship (kept, with an empty list of sources, when this message was its only source), and any item that also rests on another message can still carry the message's content.
+An entity's description and aliases, a shared relationship with other support and any item that also rests on another message can still carry the message's content.
+
+=== What erasure reads across spaces
+
+A message deletion starts with that message and the summaries drawn from it.
+Forgetting a conversation starts with its messages, summaries, reasoning traces, steps and tool calls.
+Forgetting a user follows that user's runs and also looks up current and previous user bindings and emptied revision heads.
+Forgetting an agent starts with the agent's space, assigned records and contributions.
+
+From those starting points, the library follows source links to the affected memories.
+It checks their other sources, direct restatements in the same space, merged members, skill versions, proposal memberships and revision history.
+For a workspace entity it checks the contributions and incident relationships.
+The database counts distinct surviving messages, including when one message both mentions the entity and supplied its description.
+The number of records returned depends on the affected items and their evidence.
+Adding unrelated memories to another space does not increase that count.
 
 === How forgetting works, and why
 
 Forgetting includes what a processing stage wrote even if that stage is now off.
 With agents enabled, the library also follows the sources of records shared across spaces.
 A conversation is deleted in one transaction.
-By default, a whole-user request first hides the user from library reads and blocks writes for that user.
-The job then deletes in bounded, resumable transactions.
-After a confirming pass deletes nothing, the library clears the progress marker and keeps the job record as the user's erasure record.
+A whole-user request first hides the user from library reads and blocks writes for that user.
+The job saves the time, reason and requester before it deletes any data.
+By default it deletes in batches and checks that a final pass finds nothing to delete.
+With `forget.batch_nodes` set to `None`, it deletes the data in one transaction.
+
+In either mode, a retry or `engine.reclaim()` continues the same request.
+The person resuming the job may differ from the requester, so the library uses the saved details for every tombstone and the final record.
+For older jobs without saved details, recovery uses `user_request` and leaves the requester unknown.
+Completion clears the pending request and progress marker.
 New writes for that user can then start a fresh history.
 
 Because the graph links what was derived to what it was derived from, deletion can follow those links: it can tell a summary drawn only from the forgotten messages from one that also rests on messages that stay.
@@ -88,7 +119,10 @@ Because the graph links what was derived to what it was derived from, deletion c
 === What remains after forgetting
 
 The store keeps tombstones and whole-user erasure records indefinitely.
-The erasure record retains the user's id, time, reason and caller when known.
+The erasure record retains the user's id and the time, reason and requester of the latest completed request.
+While another erasure is pending, the last completed record still defines the cutoff for dated writes.
+Completion replaces those details together and clears the requester if the new request omitted it.
+Keeping a history on that record would retain more information about the user.
 Tombstones for personal memories keep the local space key containing that user's id.
 A withdrawal records that a revision left a space and prevents restoring it there. The memory can still exist elsewhere.
 A later publication can return to that space when the stored revision history establishes its order.

@@ -3,69 +3,45 @@
 from __future__ import annotations
 
 import json
-from collections import defaultdict
 from typing import TYPE_CHECKING
 
 from neo4j_agent_memory import keys, queries as Q
-from neo4j_agent_memory.forgetting import Op, archived_skill, emptied, record_op, remove_ops
+from neo4j_agent_memory.forgetting import (
+    Op, archived_skill, emptied, record_op, record_targets, remove_ops, retire_proposal,
+)
 from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.spaces import sole_supporting_user
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
 
 
-_SETS = (
-    "MATCH (c:Conversation {id:$id})<-[i:INCLUDES]-(r:RunSet) "
-    "SET r.erasedMembers=coalesce(r.erasedMembers,0)+1 DELETE i"
-)
-_VERDICTS = "MATCH (c:Conversation {id:$id})-[:HAS_VERDICT]->(v:Verdict) DETACH DELETE v"
-
-_EMPTY_HEADS = (
-    "MATCH (r:MemoryRevision) WHERE r.emptied=true AND r.head=true AND r.space IS NOT NULL "
-    "AND (r.conversationId IN $runs OR ($whole AND "
-    "(r.space=$space OR r.boundUserId=$user OR r.userId=$user))) "
-    "RETURN r.identifier AS identifier, r.space AS space"
-)
-
-_TRIM_RELATION_SOURCES = (
-    "MATCH (m:Message) WHERE m.conversationId IN $runs AND ($message IS NULL OR m.id=$message) "
-    "WITH collect(m.id) AS gone MATCH (e:Entity {space:'org:'})-[r]->(:Entity) "
-    "WHERE any(id IN r.sourceMessages WHERE id IN gone) SET r.sourceMessages=[id IN r.sourceMessages WHERE NOT id IN gone]"
-)
-_ENTITIES = (
-    "MATCH (e:Entity {space:'org:'}) "
-    "OPTIONAL MATCH (e)-[:MENTIONS|EXTRACTED_FROM]-(m:Message) "
-    "WITH e, collect(DISTINCT m.id) AS sources, "
-    "collect(DISTINCT CASE WHEN m.conversationId IN $runs AND ($message IS NULL OR m.id=$message) "
-    "THEN m.id END) AS gone, collect(DISTINCT CASE WHEN $message IS NULL OR m.id<>$message "
-    "THEN m.conversationId END) AS otherRuns "
-    "OPTIONAL MATCH (e)<-[:CONTRIBUTES_TO]-(c:EntityContribution) "
-    "RETURN e.key AS key, e.name AS name, e.description AS description, e.identifier AS identifier, "
-    "e.space AS space, sources, gone, otherRuns, collect(properties(c)) AS contributions"
-)
-
-
-def _support(label: str, path: str) -> str:
-    # Resolve a restatement through the other statement's evidence, not
-    # through a user binding (a reviewer may already have released it).
-    extra = ""
-    peers = ""
-    if label == "Statement":
-        peers = "OPTIONAL MATCH (n)-[:RESTATES]-(peer:Statement) WHERE peer.space=n.space "
-        extra = ", collect(DISTINCT peer.id) AS peers, n.mergedInto AS owner"
-    if label == "Skill":
-        path = "[:HAS_VERSION]->(v:SkillVersion)-[:DISTILLED_FROM]"
-    version = ", version:v.id" if label == "Skill" else ""
-    return (
-        f"MATCH (n:{label}) WHERE n.identifier IS NOT NULL AND NOT n.space STARTS WITH 'user:' "
-        f"{peers}OPTIONAL MATCH (n)<-[:PROPOSES]-(p:Proposal) "
-        f"OPTIONAL MATCH (n)-{path}->(s) "
-        "OPTIONAL MATCH (c:Conversation {id:s.conversationId}) "
-        "RETURN n.identifier AS identifier, n.id AS id, n.space AS space, n.boundUserId AS bound, "
-        "n.conversationId AS direct, count(p)>0 AS proposed, collect(DISTINCT p.previousBinding) AS bindings, "
-        "collect(DISTINCT CASE WHEN c.id IS NOT NULL THEN "
-        f"{{id:s.id, run:c.id, user:c.userId{version}}} END) AS sources{extra}"
-    )
+async def _candidates(memory: Memory, runs: list[str], user: str, message: str | None,
+                      summaries: tuple[str, ...], whole: bool) -> dict[str, set[str]]:
+    """Only evidence loss propagates to restatements. Binding changes stay with the item."""
+    ids = {label: set() for label in Q.ERASE_SUPPORT}
+    statements = ids["Statement"]
+    for run in runs:
+        params = {"run": run, "message": message, "ids": list(summaries)}
+        sources = [Q.ERASE_MESSAGE_STATEMENTS] if message else Q.ERASE_STATEMENTS.values()
+        for query in sources:
+            statements.update(row["id"] for row in await memory._read(query, params))
+        if not message or summaries:
+            ids["Reflection"].update(row["id"] for row in await memory._read(Q.ERASE_REFLECTIONS, params))
+        if not message:
+            ids["Skill"].update(row["id"] for row in await memory._read(Q.ERASE_SKILLS, params))
+    for key in sorted(statements):
+        statements.update(row["id"] for row in await memory._read(Q.ERASE_PEERS, {"id": key}))
+    if not message:
+        for run in runs:
+            statements.update(row["id"] for row in await memory._read(Q.ERASE_DIRECT, {"run": run}))
+    if whole:
+        statements.update(row["id"] for row in await memory._read(Q.ERASE_BOUND, {"user": user}))
+        for row in await memory._read(Q.ERASE_PREVIOUS, {"user": user}):
+            for label in row["labels"]:
+                if label in ids:
+                    ids[label].add(row["id"])
+    return ids
 
 
 async def _retain_skill(memory: Memory, row: dict, left: list, removed: list, context: dict) -> list[Op]:
@@ -77,51 +53,39 @@ async def _retain_skill(memory: Memory, row: dict, left: list, removed: list, co
     ops: list[Op] = []
     kept = [{"id": key, "count": count} for key, count in counts.items() if count]
     if kept:
-        ops.append(("UNWIND $counts AS row MATCH (v:SkillVersion {id:row.id}) SET v.memberCount=row.count",
-                    {"counts": kept}))
+        ops.append((Q.ERASE_VERSION_COUNTS, {"counts": kept}))
     lost = [key for key, count in counts.items() if not count]
     if lost:
         versions = await memory._read(
-            "MATCH (s:Skill {identifier:$identifier})-[:HAS_VERSION]->(v:SkillVersion) WHERE v.id IN $lost "
-            "RETURN properties(s) AS skill, properties(v) AS version",
+            Q.ERASE_LOST_VERSIONS,
             {"identifier": row["identifier"], "lost": lost},
         )
         for record in versions:
             skill, version = record["skill"], record["version"]
             ops.extend([
-                ("MATCH (v:SkillVersion {id:$id})-[:HAS_STEP|HAS_COMPONENT]->(part) DETACH DELETE part",
-                 {"id": version["id"]}),
-                ("MATCH (v:SkillVersion {id:$id}) SET v = $props", {"id": version["id"], "props": emptied(version)}),
+                (Q.ERASE_VERSION_PARTS, {"id": version["id"]}),
+                (Q.ERASE_VERSION, {"id": version["id"], "props": emptied(version)}),
             ])
             if skill.get("latestVersionId") == version["id"]:
-                ops.append(("MATCH (s:Skill {identifier:$identifier}) SET s = $props",
-                            {"identifier": row["identifier"], "props": archived_skill(skill)}))
+                ops.append((Q.ERASE_ARCHIVE, {"identifier": row["identifier"], "props": archived_skill(skill)}))
             if version.get("rev"):
                 ops.append(record_op([{**row, "revision": version["rev"]}], **context))
     return ops
 
 
-def _retained(label: str, row: dict, left: list, removed: list, runs: list[str], *, message: str | None) -> list[Op]:
-    changes = []
-    params = {"identifier": row["identifier"]}
-    if row["space"].startswith("agent:"):
-        users = {s["user"] for s in left}
-        prop = "userId" if label == "Reflection" else "boundUserId"
-        changes.append(f"n.{prop}=$user")
-        params["user"] = next(iter(users)) if len(users) == 1 else None
-    if not message and row["direct"] in runs:
-        changes.append("n.conversationId=null")
-    if label == "Reflection" and removed:
-        changes.append("n.sourceIds=[i IN n.sourceIds WHERE NOT i IN $gone]")
-        params["gone"] = sorted({s["id"] for s in removed})
+async def _retained(memory: Memory, label: str, row: dict, binding: str | None, removed: list,
+                    runs: list[str], context: dict, *, message: str | None) -> list[Op]:
+    bind = row["space"].startswith("agent:")
+    clear = not message and row["direct"] in runs
     ops = []
-    if changes:
-        ops.append((f"MATCH (n:{label} {{identifier:$identifier}}) SET " + ", ".join(changes), params))
+    key = {"identifier": row["identifier"]}
+    if bind or clear or (label == "Reflection" and removed):
+        ops.append((Q.ERASE_RETAIN[label], {**key, "bind": bind, "user": binding, "clearRun": clear,
+                                           "gone": sorted({s["id"] for s in removed})}))
     if label == "Statement":
-        # A direct conversation or a former user binding can be the only
-        # surviving link to the owner of older, ungrounded text.
-        ops.append(("MATCH (n:Statement {identifier:$identifier})-[:EARLIER_REVISION]->(r:MemoryRevision) "
-                    "WHERE r.head=false DETACH DELETE r", {"identifier": row["identifier"]}))
+        records = await record_targets(memory, [(Q.ERASE_HISTORY_TARGETS, key)], context)
+        if records:
+            ops.extend([(Q.ERASE_HISTORY, key), *records])
     return ops
 
 
@@ -129,52 +93,77 @@ def _drop(label: str, props: dict, context: dict) -> list[Op]:
     return [*remove_ops(label, props["identifier"]), record_op([props], **context)]
 
 
-async def _entities(memory: Memory, params: dict, context: dict, *, whole: bool, agent: str | None = None):
+async def _entities(memory: Memory, params: dict, context: dict, *, whole: bool, agent: str | None = None,
+                    user: str | None = None, conversation: str | None = None):
+    from neo4j_agent_memory._relationships import erase_support, has_other_relationship
+
     batches = []
-    rows = await memory._read(_ENTITIES, params)
-    for row in rows:
+    ids = set()
+    relationships = []
+    endpoints = set()
+    if agent is not None:
+        ids.update(row["id"] for row in await memory._read(Q.CONTRIBUTION_ENTITIES, {"agentId": agent}))
+    else:
+        if user and not params["message"]:
+            ids.update(row["id"] for row in await memory._read(
+                Q.ERASE_USER_CONTRIBUTIONS, {"user": user, "run": conversation}))
+        shape = "message" if params["message"] else "run"
+        for run in params["runs"]:
+            source = {"run": run, "message": params["message"]}
+            ids.update(row["id"] for row in await memory._read(Q.ERASE_ENTITY_KEYS[shape], source))
+            batches.append([(Q.ERASE_RELATION_SOURCES[shape], source)])
+        if user and not params["message"]:
+            relationships = await erase_support(memory, user, conversation, context)
+            endpoints = {i for ends, _ in relationships for i in ends if i}
+            ids.update(endpoints)
+    if not ids and not relationships:
+        return batches
+
+    from neo4j_agent_memory.write.remove_contributions import read_entities, retire_entities
+
+    entities = await read_entities(memory, ids)
+    survivors, lost_messages = {}, set()
+    for row in entities.values():
         if not row["identifier"]:
             continue
-        keep, removed, ops = [], [], []
+        gone = {s["id"] for s in row["sources"] if s["run"] in params["runs"]
+                and (not params["message"] or s["id"] == params["message"])}
+        lost_messages.update(gone)
+        other_runs = {s["run"] for s in row["sources"] if s["id"] not in gone}
+        keep, removed = [], []
         for item in row["contributions"]:
             runs = item.get("runIds") or []
-            remaining = [r for r in runs if r not in params["runs"] or (params["message"] and r in row["otherRuns"])]
+            remaining = [r for r in runs if r not in params["runs"] or r in other_runs]
             # An administrator and Unassigned both have the empty agent id.
             owned = item["source"] != "admin" and item["agentId"] == agent
-            if owned or (item["source"] == "extract" and runs and not remaining):
+            served = (user and item.get("forUserId") == user and
+                      (whole or (not params["message"] and item["source"] == "explicit" and conversation in runs)))
+            if owned or served or (item["source"] == "extract" and runs and not remaining):
                 removed.append(item)
-                ops.append((Q.CONTRIBUTIONS_DELETE, {"ids": [item["id"]]}))
             else:
-                if remaining != runs:
-                    ops.append(("MATCH (c:EntityContribution {id:$id}) SET c.runIds=$runs",
-                                {"id": item["id"], "runs": remaining}))
-                    item["runIds"] = remaining
+                if remaining != runs and item["source"] == "extract":
+                    item = {**item, "runIds": remaining}
                 keep.append(item)
-        if not ops and not row["gone"]:
+        endpoint = row["id"] in endpoints
+        changed = bool(gone) or keep != row["contributions"]
+        if not endpoint and not changed:
             continue
-        left = len(set(row["sources"]) - set(row["gone"]))
-        if whole and not left and not keep:
-            batches.append(_drop("Entity", row, context))
-            continue
-        if removed:
-            ops.append(record_op([{**row, "revision": c["rev"]} for c in removed], **context))
-        if row["gone"]:
-            ops.append(("MATCH (e:Entity {key:$key}) SET e.mentionCount=$count", {"key": row["key"], "count": left}))
-        if row["contributions"]:
-            from neo4j_agent_memory.write.contributions import _choice
+        drop = (not other_runs and not keep and (whole or endpoint or any(c["source"] == "explicit" for c in removed))
+                and not await has_other_relationship(memory, row["key"], user=user, conversation=conversation))
+        if drop or changed:
+            survivors[row["id"]] = None if drop else keep
 
-            ops.extend(await _choice(memory, row["key"], row, keep))
-        batches.append(ops)
+    batches.extend(await retire_entities(memory, entities, survivors, context, lost_messages=lost_messages,
+                                         relationships=relationships))
     return batches
 
 
 async def erase_agent(memory: Memory, agent: str, context: dict) -> None:
-    params = {"space": "agent:" + agent, "agent": agent}
+    params = {"space": "agent:" + agent, "agentId": agent}
     batches = await _entities(memory, {"runs": [], "message": None}, context, whole=True, agent=agent)
     gone = set()
-    for label in ("Statement", "Observation", "Reflection", "Skill", "Entity", "Community", "MemoryRevision"):
-        for row in await memory._read(f"MATCH (n:{label} {{space:$space}}) "
-                                      "RETURN n.id AS id, n.identifier AS identifier, n.space AS space", params):
+    for label, query in Q.ERASE_AGENT_ITEMS.items():
+        for row in await memory._read(query, params):
             if row["identifier"]:
                 if label in ("Statement", "Observation", "Reflection") and row["id"]:
                     gone.add(row["id"])
@@ -182,36 +171,33 @@ async def erase_agent(memory: Memory, agent: str, context: dict) -> None:
     if gone:
         # The source runs remain personal. Only the erased agent's derived
         # items and their contributions to the review queue disappear.
-        batches.insert(0, await _proposals(memory, gone, gone, gone, [], None, "", context))
-    for label in ("RunSet", "Marker", "DistillationRun"):
-        batches.append([(f"MATCH (n:{label} {{agentId:$agent}}) DETACH DELETE n", params)])
-    for label in ("Conversation", "Message", "ReasoningTrace", "AgentStep", "ToolCall"):
-        batches.append([(f"MATCH (n:{label} {{agentId:$agent}}) SET n.formerAgentId=$agent, n.agentId=''", params)])
+        batches.insert(0, await _proposals(memory, gone, gone, {}, [], None, "", context))
+    for query in (*Q.ERASE_AGENT_RECORDS.values(), *Q.ERASE_AGENT_ASSIGNMENTS.values()):
+        batches.append([(query, params)])
     await memory._write_metadata([op for batch in batches for op in batch])
 
 
-async def _proposals(memory: Memory, touched: set[str], gone: set[str], unsupported: set[str],
+async def _proposals(memory: Memory, touched: set[str], gone: set[str], bindings: dict[str, str | None],
                      runs: list[str], message: str | None, user: str, context: dict) -> list[Op]:
     from neo4j_agent_memory.write.curation import recount, score
 
-    rows = await memory._read(
-        "MATCH (p:Proposal) WHERE p.itemId IN $ids OR any(i IN p.supportIds WHERE i IN $ids) "
-        "RETURN properties(p) AS props", {"ids": sorted(touched)})
+    proposals = {}
+    params = {"ids": sorted(touched), "gone": sorted(gone)}
+    for query in (*Q.ERASE_PROPOSALS.values(), Q.ERASE_MERGED_PROPOSALS):
+        for row in await memory._read(query, params):
+            proposals[row["props"]["id"]] = row["props"]
     ops = []
-    for row in rows:
-        p = row["props"]
+    for p in proposals.values():
         if p["status"] in ("removed", "erased"):
             continue
-        if p["itemId"] in gone:
+        if p["itemId"] in gone or p.get("targetId") in gone:
             if p["status"] in ("proposed", "rejected"):
-                ops.append(("MATCH (p:Proposal {id:$id}) DETACH DELETE p", {"id": p["id"]}))
+                ops.append((Q.ERASE_PROPOSAL, {"id": p["id"]}))
                 continue
-            changes = dict(status="erased", inputs="{}", supportIds=[], supportRevs=[], score=None,
-                           reviewText=None, previousBinding=None, priorPromotion=None, reason=None,
-                           decidedAt=context["at"], decidedBy=context["by"], decidedByKind=context["by_kind"])
+            changes = retire_proposal(context)
         else:
             revisions = dict(zip(p["supportIds"], p.get("supportRevs", ())))
-            ids, inputs = await recount(memory, [i for i in p["supportIds"] if i not in unsupported],
+            ids, inputs = await recount(memory, [i for i in p["supportIds"] if i not in gone],
                                         excluding_runs=() if message else runs, excluding_message=message,
                                         proposal=p)
             changes = dict(inputs=json.dumps(inputs, sort_keys=True), score=score(inputs),
@@ -219,77 +205,108 @@ async def _proposals(memory: Memory, touched: set[str], gone: set[str], unsuppor
             if p["status"] == "proposed" and (ids != p["supportIds"] or changes["inputs"] != p["inputs"]):
                 # An approval of the old evidence cannot publish the smaller group.
                 changes.update(id=keys.new_id(), band="review")
-            if p.get("previousBinding") == user and p["itemId"] in unsupported:
-                changes["previousBinding"] = None
-        ops.append(("MATCH (p:Proposal {id:$id}) SET p += $changes", {"id": p["id"], "changes": changes}))
+            if not message and p.get("previousConversation") in runs:
+                changes.update(previousConversation=None, previousMessageIndex=None)
+            if p.get("previousBinding") == user and p["itemId"] in bindings:
+                changes["previousBinding"] = bindings[p["itemId"]]
+        ops.append((Q.ERASE_RECOUNT, {"id": p["id"], "changes": changes}))
     return ops
 
 
 async def across_levels(memory: Memory, scope: Scope, context: dict, message: str | None = None, *,
                         summaries: tuple[str, ...] = ()) -> list[list[Op]]:
     """Each inner group is committed together. Source runs are removed by the caller afterwards."""
-    found = await memory._read(Q.ERASE_LEVEL_RUNS, {**scope.params(), "message": message})
+    space = "user:" + scope.user_id if scope.user_id else "org:"
+    query = Q.for_user(scope, user=Q.ERASE_LEVEL_RUNS_USER, shared=Q.ERASE_LEVEL_RUNS_SHARED)
+    found = await memory._read(query, {**scope.params(), "message": message, "drawnSummaries": list(summaries)})
     runs = [r["id"] for r in found]
-    gone = {i for r in found for i in r.get("proposedSummaries", ()) if not message or i in summaries}
+    gone = {i for r in found for i in r["proposedSummaries"]}
     touched = set(gone)
-    unsupported = set(gone)
+    bindings = {}
+    drops = {}
+    binding_only = []
     whole = scope.conversation_id is None and message is None
+    batches = await _entities(memory, {"runs": runs, "message": message}, context, whole=whole,
+                              user=scope.user_id, conversation=scope.conversation_id)
     if not runs and not whole:
-        return []
-    params = {"runs": runs, "message": message, "user": scope.user_id, "whole": whole}
-    batches = await _entities(memory, params, context, whole=whole)
-    if runs:
-        batches.append([(_TRIM_RELATION_SOURCES, params)])
-    for label, path in (
-        ("Statement", "[:GROUNDED_IN|EXTRACTED_FROM]"),
-        ("Reflection", "[:GROUNDED_IN*1..2]"),
-        ("Skill", "[:HAS_VERSION|DISTILLED_FROM*2]"),
-    ):
-        rows = await memory._read(_support(label, path), {})
-        by_id = {row["id"]: row["sources"] for row in rows}
-        members = defaultdict(list)
-        for row in rows:
-            if row.get("owner"):
-                members[row["owner"]].extend(row["sources"])
-        for row in rows:
-            own = [*row["sources"], *(s for peer in row.get("peers", ()) for s in by_id.get(peer, ()))]
-            sources = [*own, *members[row["id"]]]
+        return batches
+    candidates = await _candidates(memory, runs, scope.user_id, message, summaries, whole)
+    for label, ids in candidates.items():
+        for key in sorted(ids):
+            rows = await memory._read(Q.ERASE_SUPPORT[label], {"id": key})
+            if not rows:
+                continue
+            row = rows[0]
             removed, left = [], []
-            for source in sources:
+            for source in row["sources"]:
                 lost = source["run"] in runs and (
                     not message or (label == "Statement" and source["id"] == message)
                     or (label == "Reflection" and source["id"] in summaries))
                 (removed if lost else left).append(source)
             binding = row["bound"] == scope.user_id or scope.user_id in row["bindings"]
-            if not removed and not (whole and binding) and not (not message and row["direct"] in runs):
+            private = not message and row["privateRun"] in runs
+            direct = private or (not message and row["direct"] in runs)
+            served = whole and row.get("served") == scope.user_id
+            if not removed and not (whole and binding) and not direct and not served:
                 continue
-            # Only the representative has a PROPOSES link. Until a decision,
-            # the other statements are named solely in Proposal.supportIds.
-            if label == "Statement" or row["proposed"] or row.get("owner"):
+            # Independent evidence can retain a derived statement. A team
+            # write made for this user goes with them even after publication.
+            drop = served or not left
+            survivor = sole_supporting_user({s["user"] for s in left})
+            if label == "Statement" or row["proposed"]:
                 touched.add(row["id"])
-                if not any(s in left for s in own):
-                    unsupported.add(row["id"])
-                if not left:
+                if drop:
                     gone.add(row["id"])
-            if not left:
-                batches.append(_drop(label, row, context))
+                elif scope.user_id in row["bindings"]:
+                    bindings[row["id"]] = survivor
+            if drop:
+                ops = _drop(label, row, context)
+                if label == "Statement":
+                    drops[key] = ops
+            elif label == "Skill":
+                ops = await _retain_skill(memory, row, left, removed, context)
             else:
-                ops = (await _retain_skill(memory, row, left, removed, context) if label == "Skill" else
-                       _retained(label, row, left, removed, runs, message=message))
-                if ops:
-                    batches.append(ops)
+                ops = await _retained(memory, label, row, survivor, removed, runs, context, message=message)
+            if not removed and (private or (not direct and scope.user_id in row["bindings"])):
+                # The private binding or source run may be the last way to find
+                # this item. Finish its erasure in the batch that clears it.
+                binding_only.append(ops)
+            elif ops:
+                batches.append(ops)
+    if sources := touched.intersection(candidates["Statement"]):
+        # A different member supplied this head's words. Retire the head in
+        # the same batch that scrubs the private link to its wording source.
+        for row in await memory._read(Q.ERASE_WORDING, {"ids": sorted(sources)}):
+            key = row["id"]
+            if key not in gone:
+                gone.add(key)
+                touched.add(key)
+                drops[key] = _drop("Statement", row, context)
+                binding_only.append(drops[key])
+    if drops:
+        # Avoid sending every deleted id again with every owner's batch.
+        for row in await memory._read(Q.ERASE_MEMBERS, {"ids": sorted(drops)}):
+            returning = [i for i in row["members"] if i not in gone]
+            if returning:
+                owner = row["owner"]
+                drops[owner].insert(0, (Q.ERASE_UNHIDE, {"owner": owner, "ids": returning}))
     if touched:
         # Scrub the private review copy before deleting its source. A resumed
         # batch must never depend on a grounding link that has already gone.
-        updates = await _proposals(memory, touched, gone, unsupported, runs, message, scope.user_id, context)
+        updates = await _proposals(memory, touched, gone, bindings, runs, message, scope.user_id, context)
+        updates.extend(op for batch in binding_only for op in batch)
         if updates:
             batches.insert(0, updates)
     if message is None:
-        space = "user:" + scope.user_id if scope.user_id else "org:"
-        # An emptied primary no longer has a node under its old memory label.
-        # A later erasure must still retire the identifier and its history.
-        for row in await memory._read(_EMPTY_HEADS, {"runs": runs, "whole": whole, "space": space, "user": scope.user_id}):
+        heads = {}
+        routes = [("conversationId", run) for run in runs]
+        if whole:
+            routes.extend([("space", space), ("boundUserId", scope.user_id), ("userId", scope.user_id)])
+        for field, value in routes:
+            for row in await memory._read(Q.ERASE_EMPTY_HEADS[field], {"id": value}):
+                heads[row["identifier"]] = row
+        for row in heads.values():
             batches.append(_drop("MemoryRevision", row, context))
         for run in runs:
-            batches.append([(_SETS, {"id": run}), (_VERDICTS, {"id": run})])
+            batches.append([(Q.ERASE_SETS, {"id": run}), (Q.ERASE_VERDICTS, {"id": run})])
     return batches

@@ -28,6 +28,12 @@ For memory revisions the library records the writing stage and, when available, 
 On an explicit write, the principal comes from the application's session or a writer id supplied by the program.
 This identifies the write. It cannot establish who authored the original text or whether its contents are true.
 
+Only the library sets the provenance of a relationship between entities.
+For example, the extraction stage records which messages support a relationship.
+A caller cannot claim that a relationship came from another user's messages or replace those sources on a shared relationship.
+The xref:reference/namespaces.adoc#api-long-term-add-relationship[reserved property names] apply with agents on or off.
+The reference server rejects a journal entry containing any of those names in the relationship's properties with the reason `invalid`.
+
 *The database* is trusted, together with anyone who can reach it.
 The library's scope is applied by the library's queries; a client that connects to the database directly, with credentials or with the store file, reads every user's memory.
 The database's own access control, and the file system's permissions, are the boundary around the store.
@@ -60,6 +66,7 @@ An embedded library cannot authenticate anyone: it sees only the arguments of a 
 Your application chooses the user at each call or binds a xref:reference/scope.adoc[session] to an authenticated principal.
 Session calls reject attempts to supply a different identity or scope.
 The application must choose the correct store and supply the principal's grants from a trusted source.
+Use the xref:reference/scope.adoc#grant-sets[named grant sets] and never pass a session a grant formatted from an externally supplied id, since `*` could give access to every space of that kind.
 The library verifies that the session origin matches the store and checks each call against the grants.
 It keeps no accounts, membership list or grant list in the store.
 A session with no grants can neither read nor change memory.
@@ -131,7 +138,13 @@ The hosted Neo4j Agent Memory Service is a separate product; xref:explanation/ho
 == Reading by public identifier
 
 A public identifier grants no access by itself.
-Lookup checks the same spaces and user bindings as other reads, including the owning memory's permissions for historical revisions.
+A call naming an existing record by id gives the same result or the same error and message for an unreadable record as for a missing one. It writes nothing in either case.
+For example, an agent checking verdict state for another agent's inaccessible run gets `NotFoundError` with the message `run not found`.
+The library can refuse an entire kind of content with `VisibilityError` before looking up the id. It checks permissions on a particular record only after establishing that the caller can read it.
+Lookup applies the owning memory's permissions to historical revisions too.
+
+include::partial$known-limits/names-shared-across-users.adoc[]
+
 A session supplies its principal on explicit writes and rejects a caller-supplied `by`.
 The stored stage, prompt and model come from the write operation.
 

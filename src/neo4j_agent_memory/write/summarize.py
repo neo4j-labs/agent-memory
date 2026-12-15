@@ -39,6 +39,7 @@ from neo4j_agent_memory._write_batch import CommitCondition, Op, WriteOutcome
 from neo4j_agent_memory.config import SUMMARIZE_PROMPTS
 from neo4j_agent_memory.keys import derived_id, mint, new_id
 from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.spaces import sole_supporting_user
 from neo4j_agent_memory.write.cursors import Unit, UnitAdvance, UnitState
 from neo4j_agent_memory.write.llm import UserForgotten, parse, with_retries
 from neo4j_agent_memory._quote import cut, cut_at_sentence, indent_block
@@ -751,9 +752,8 @@ class SummarizeStage:
                      "endTime": reflection["endTime"], "updatedAt": now}
             base = {"reflectionId": reflection["id"]}
             if memory.config.agents.enabled:
-                owners = reflection["owners"]
                 props.update(space=plan["user"], agentId=plan["user"].removeprefix("agent:"),
-                             userId=next(iter(owners)) if len(owners) == 1 else None)
+                             userId=sole_supporting_user(reflection["owners"]))
                 grounded = {**base, "space": plan["user"], "sourceIds": sources}
                 ops += [(Q.USER_REFLECTION_WRITE, {**mint("summarize", self.prompt, run.model), **base, "props": props, "now": now}),
                         (Q.USER_REFLECTION_GROUNDING_CLEAR, base),

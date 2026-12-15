@@ -9,7 +9,7 @@ from neo4j_agent_memory._local_policy import local_read, local_unsupported
 from neo4j_agent_memory import keys
 from neo4j_agent_memory.errors import IdConflictError, NotFoundError, VisibilityError
 from neo4j_agent_memory.models import Ontology, OntologyRevision
-from neo4j_agent_memory.namespaces._args import _text_arg
+from neo4j_agent_memory.namespaces._args import _by_arg
 from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.namespaces.agents import agent_record, workspace
 from neo4j_agent_memory.queries import Workbench as W
@@ -122,6 +122,7 @@ class OntologiesMemory:
         name = required_id(name, "name")
         source = required_id(source, "source")
         _validate(schema)
+        by = _by_arg(by)
         async with self._m._serial("workbench:ontologies"):
             if await self._m._read("MATCH (o:Ontology {id:$id}) RETURN o.id AS id", {"id": ontology_id}):
                 raise IdConflictError("ontology id already in use")
@@ -135,6 +136,7 @@ class OntologiesMemory:
         workspace(scope)
         self._m._writable()
         kinds = _validate(schema)
+        by = _by_arg(by)
         async with self._m._serial("workbench:ontologies"):
             current = await self.get(scope, ontology_id)
             if current.workspace_default:
@@ -146,7 +148,7 @@ class OntologiesMemory:
         actor = scope._session.principal if isinstance(scope, _SessionScope) else None
         row = dict(id=keys.derived_id("ontology", ontology_id, str(number)), ontologyId=ontology_id,
                    revision=number, schema=schema, createdAt=self._m._now(),
-                   createdBy=actor.id if actor else _text_arg(by, "by"), createdByKind=actor.kind if actor else None)
+                   createdBy=actor.id if actor else by, createdByKind=actor.kind if actor else None)
         await self._m._write_metadata([*ops, (W.ONTOLOGY_REVISE, {"id": ontology_id, "revision": row})])
         return _revision(row)
 
