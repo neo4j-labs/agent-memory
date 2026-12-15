@@ -52,17 +52,30 @@ def _sdk_requirement(word: str) -> re.Match | None:
     return match if match and normalize_project_name(match["name"]) == PACKAGE else None
 
 
+def _reject_ambiguous_install(words: list[tuple[str, re.Match]], reason: str) -> None:
+    if any(_sdk_requirement(w.partition("=")[2] if w.startswith("-") else w) for w, _ in words):
+        raise ValueError(f"Unsupported SDK install {reason} in README-pypi.md")
+
+
 def _command_arguments(
-    words: list[tuple[str, re.Match]], strict: bool
+    words: list[tuple[str, re.Match]], strict: bool, listing: bool
 ) -> list[tuple[str, re.Match]] | None:
     """Parse one supported command. An empty result protects its text from prose edits."""
     tool = basename(words[0][0])
     i = 1
-    python_options = False
-    if tool == "uv" and len(words) > 1 and words[1][0] == "pip":
-        tool, i = "pip", 2
+    # Parse unsupported launchers only to distinguish installs from other
+    # subcommands and option values. Never rewrite those commands as prose.
+    unsupported = False
+    if tool == "uv":
+        while i < len(words) and words[i][0] in {"--quiet", "-q", "--offline"}:
+            i += 1
+        if i < len(words) and words[i][0] == "pip":
+            unsupported = i > 1
+            tool, i = "pip", i + 1
+    elif re.fullmatch(r"pip\d+(?:\.\d+)?", tool):
+        unsupported = True
+        tool = "pip"
     elif re.fullmatch(r"python(?:3(?:\.\d+)?)?", tool):
-        # Recognize interpreter options only to diagnose unsupported pip invocations.
         while i < len(words):
             flag = words[i][0]
             if not flag.startswith("-") or flag in {"-m", "-c", "-", "--"}:
@@ -70,10 +83,22 @@ def _command_arguments(
             i += 2 if flag in {"-W", "-X", "--check-hash-based-pycs"} else 1
         if [word for word, _ in words[i : i + 2]] != ["-m", "pip"]:
             return []
-        python_options = i > 1
+        unsupported = i > 1
         tool, i = "pip", i + 2
-    elif tool not in {"pip", "uvx"}:
-        return [] if tool in {"echo", "printf"} else None
+
+    if tool not in {"pip", "uvx"}:
+        if tool in {"echo", "printf"}:
+            return []
+        # An unknown launcher in a listing can hide an install behind options
+        # or a wrapper. Diagnose the syntax without guessing the executable.
+        uv_options = tool == "uv" and len(words) > 1 and words[1][0].startswith("-")
+        if (listing or uv_options) and any(
+            w.partition("=")[0] in {"install", "--from", "--with"} for w, _ in words[1:]
+        ):
+            if strict:
+                _reject_ambiguous_install(words, f"via {tool!r}")
+            return []
+        return [] if uv_options else None
 
     arguments = []
     installing = False
@@ -124,19 +149,17 @@ def _command_arguments(
                 continue
 
         # Never guess an unknown option's arity. Discard just this command.
-        if strict and any(
-            _sdk_requirement(w.partition("=")[2] if w.startswith("-") else w) for w, _ in words
-        ):
-            raise ValueError(f"Unsupported SDK install option {word!r} in README-pypi.md")
+        if strict:
+            _reject_ambiguous_install(words, f"option {word!r}")
         return []
-    if python_options:
+    if unsupported:
         if strict and any(_sdk_requirement(word) for word, _ in arguments):
-            raise ValueError("Unsupported Python options before -m pip in README-pypi.md")
+            raise ValueError(f"Unsupported SDK install via {words[0][0]!r} in README-pypi.md")
         return []
     return arguments
 
 
-def _install_arguments(line: str, strict: bool) -> list[tuple[str, re.Match]] | None:
+def _install_arguments(line: str, strict: bool, listing: bool) -> list[tuple[str, re.Match]] | None:
     """Return decoded install arguments and source tokens, or None for prose."""
     arguments = []
     command = False
@@ -151,7 +174,7 @@ def _install_arguments(line: str, strict: bool) -> list[tuple[str, re.Match]] | 
             for token in tokens
             if token[0] not in {"'", '"'}
         ]
-        if words and (found := _command_arguments(words, strict)) is not None:
+        if words and (found := _command_arguments(words, strict, listing)) is not None:
             command = True
             arguments.extend(found)
     return arguments if command else None
@@ -178,7 +201,7 @@ def rewrite_installs(text: str, version: str, *, prose: Callable[[str], str] | N
 
     def update(line: str, release: bool) -> str:
         nonlocal has_install
-        arguments = _install_arguments(line, strict)
+        arguments = _install_arguments(line, strict, listing=bool(fence))
         if arguments is None:
             if prose:
                 return prose(line)
