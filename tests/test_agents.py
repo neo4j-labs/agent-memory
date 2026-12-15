@@ -163,6 +163,8 @@ async def test_sessions_check_retirement_before_any_data_access(workbench, monke
         remote.runs.get, remote.agents.list, denied.counts, wide.counts,
         lambda: new.slices.export(path=tmp_path / "data"),
         lambda: new.remember([{"role": "user", "content": "refuse"}]),
+        lambda: remote.long_term.add_relationship("s", "t", "KNOWS", properties={"since": 2024}),
+        lambda: peer.long_term.add_relationship(scope, "s", "t", "KNOWS", properties={"since": 2024}),
         lambda: first.runs.start(scope), lambda: peer.runs.start(scope),
     ):
         reads.clear()

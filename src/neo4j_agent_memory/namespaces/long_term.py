@@ -14,14 +14,16 @@ from neo4j_agent_memory.checks import check_count
 from neo4j_agent_memory.config import any_stage_enabled
 from neo4j_agent_memory.errors import AgentMemoryError, NotFoundError, ScopeError, VisibilityError
 from neo4j_agent_memory.keys import (
-    RESERVED_RELATIONSHIP_PROPERTIES, check_by, derived_id, entity_key, mint, normalise_name, relation_type, sanitise_relation,
+    check_by, derived_id, entity_key, mint, normalise_name, relation_type, sanitise_relation,
 )
 from neo4j_agent_memory.models import Entity, Fact, Preference, Relationship, SearchResult
 from neo4j_agent_memory.namespaces._conversations import ensure_conversation
 from neo4j_agent_memory.namespaces._ids import FACT, PREFERENCE, IdRule, RecordIO, Values, caller_id, write_once
 from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
 from neo4j_agent_memory.scope import Scope, _SessionScope
-from neo4j_agent_memory._relationships import copied_properties, relationship_batch, relationship_row, support_ops
+from neo4j_agent_memory._relationships import (
+    check_relationship_properties, copied_properties, relationship_batch, relationship_row, support_ops,
+)
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory, _Commit
@@ -179,9 +181,7 @@ class LongTermMemory:
         self._m._writable()
         self._workspace_write(scope)
         props = dict(properties or {})
-        reserved = sorted(RESERVED_RELATIONSHIP_PROPERTIES & props.keys())
-        if reserved:
-            raise ValueError(f"relationship properties {reserved} are set by the core")
+        check_relationship_properties(props)
         async with self._m._scoped_write(scope) as commit:
             agent = scope.agent_id
             writer = scope
