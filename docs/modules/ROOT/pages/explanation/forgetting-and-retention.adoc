@@ -103,9 +103,15 @@ Adding unrelated memories to another space does not increase that count.
 Forgetting includes what a processing stage wrote even if that stage is now off.
 With agents enabled, the library also follows the sources of records shared across spaces.
 A conversation is deleted in one transaction.
-By default, a whole-user request first hides the user from library reads and blocks writes for that user.
-The job then deletes in bounded, resumable transactions.
-After a confirming pass deletes nothing, the library clears the progress marker and keeps the job record as the user's erasure record.
+A whole-user request first hides the user from library reads and blocks writes for that user.
+The job saves the time, reason and requester before it deletes any data.
+By default it deletes in batches and checks that a final pass finds nothing to delete.
+With `forget.batch_nodes` set to `None`, it deletes the data in one transaction.
+
+In either mode, a retry or `engine.reclaim()` continues the same request.
+The person resuming the job may differ from the requester, so the library uses the saved details for every tombstone and the final record.
+For older jobs without saved details, recovery uses `user_request` and leaves the requester unknown.
+Completion clears the pending request and progress marker.
 New writes for that user can then start a fresh history.
 
 Because the graph links what was derived to what it was derived from, deletion can follow those links: it can tell a summary drawn only from the forgotten messages from one that also rests on messages that stay.
@@ -113,7 +119,10 @@ Because the graph links what was derived to what it was derived from, deletion c
 === What remains after forgetting
 
 The store keeps tombstones and whole-user erasure records indefinitely.
-The erasure record retains the user's id, time, reason and caller when known.
+The erasure record retains the user's id and the time, reason and requester of the latest completed request.
+While another erasure is pending, the last completed record still defines the cutoff for dated writes.
+Completion replaces those details together and clears the requester if the new request omitted it.
+Keeping a history on that record would retain more information about the user.
 Tombstones for personal memories keep the local space key containing that user's id.
 A withdrawal records that a revision left a space and prevents restoring it there. The memory can still exist elsewhere.
 A later publication can return to that space when the stored revision history establishes its order.

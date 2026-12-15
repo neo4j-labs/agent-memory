@@ -14,7 +14,7 @@ from neo4j_agent_memory._quote import quote_block, quote_line
 from neo4j_agent_memory.checks import check_count
 from neo4j_agent_memory.errors import ConfigError, NotFoundError, ScopeError, VisibilityError
 from neo4j_agent_memory.models import ReleaseResult, ReviewItem
-from neo4j_agent_memory.namespaces._args import _text_arg
+from neo4j_agent_memory.namespaces._args import _by_arg, _text_arg
 from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.namespaces.agents import workspace
 from neo4j_agent_memory.scope import Scope, _SessionScope
@@ -51,7 +51,7 @@ def _promotion_target(scope: Scope, level: str) -> str:
 
 def _decision(scope: Scope, by: str | None, reason: str | None = None) -> dict[str, Any]:
     actor = scope._session.principal if isinstance(scope, _SessionScope) else None
-    return dict(reviewedBy=actor.id if actor else _text_arg(by, "by"),
+    return dict(reviewedBy=actor.id if actor else _by_arg(by),
                 reviewedByKind=actor.kind if actor else None, reviewReason=_text_arg(reason, "reason"))
 
 
@@ -342,6 +342,7 @@ class ReviewMemory:
     async def decide_many(self, scope: Scope, *, min_similarity: float, decision: str, by: str | None = None) -> int:
         self._workspace(scope)
         _validate(decision, min_similarity)
+        keys.check_by(by)
         self._m._writable()
         async with self._m._flush_lock():
             pairs = [p for p in await self._pairs(scope) if p.status == "pending" and p.similarity >= min_similarity]

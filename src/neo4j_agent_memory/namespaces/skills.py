@@ -222,9 +222,9 @@ class SkillsMemory:
             space = "org:" if audience == "workspace" else "agent:" + skill["agentId"]
             if isinstance(scope, _SessionScope):
                 check(scope, "share", space if audience else skill["space"])
+            identity = keys.mint("publish", scope=scope, by=by)
             if audience is None and skill.get("status") != "published":
                 return self._info(spaces, row)
-            identity = keys.mint("publish", scope=scope, by=by)
             actor = identity["stamp"]
             principal, kind = actor["principalId"], actor["principalKind"]
             params = {**identity, "id": skill_id, "space": space, "by": principal, "byKind": kind,

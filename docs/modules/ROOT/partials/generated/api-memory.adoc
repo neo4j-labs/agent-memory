@@ -1035,7 +1035,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Optional requester id. A session records its principal automatically.
+|Optional requester id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -1085,7 +1085,7 @@ async def memory.forget(
 ) -> None
 ----
 
-Deletes one conversation transactionally, or by default hides a whole user’s memory and erases it in bounded, resumable transactions. Whole-user erasure waits for other flushers’ live leases for the user. Erasure checks the evidence for each published fact, merged member and skill version separately. See xref:how-to/forget-and-delete.adoc[deletion and recovery].
+Deletes one conversation transactionally, or by default hides a whole user’s memory and erases it in bounded, resumable transactions. Whole-user erasure waits for other flushers’ live leases for the user. A retry resumes the saved request and ignores different reason or requester values. A new request after completion replaces the previous erasure record when it finishes. Erasure checks the evidence for each published fact, merged member and skill version separately. See xref:how-to/forget-and-delete.adoc[deletion and recovery].
 
 A coroutine: call it with `await`.
 
@@ -1109,7 +1109,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|The requester id, if known. A session uses its own principal.
+|Optional requester id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -1175,7 +1175,7 @@ async def reclaim(memory: Memory) -> int
 
 From `neo4j_agent_memory.engine`.
 
-Finishes every pending whole-user forget job, resuming each at its recorded statement and keeping an erasure record after a confirming pass deletes nothing. It takes no user argument and has no new wait timeout.
+Finishes pending whole-user erasures in either transaction mode. Each job uses the saved request time, reason and requester for the remaining tombstones and final record. Older jobs without saved details use `user_request` with no requester.
 
 A coroutine: call it with `await`.
 
