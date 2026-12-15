@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from scripts.python_release import candidate
+from scripts.python_release import candidate, github_api
 from scripts.python_release import docs_followup as docs
 from scripts.python_release.evidence import git
 from tests.releases.test_candidate import commit
@@ -141,7 +141,14 @@ def release(package, tmp_path, monkeypatch, service, request):
     write(directory / "publisher/record.json", json.dumps(record))
     prs = []
 
-    def remote(path, data=None):
+    def remote(path, data=None, *, method=None):
+        if method == "PATCH":
+            assert path == "pulls/123" and data.keys() == {"body"}
+            service.writes.append(("PATCH", data["body"]))
+            if service.fail:
+                raise RuntimeError("API failure")
+            prs[0]["body"] = data["body"]
+            return
         if path == f"git/matching-refs/heads/docs/{TAG}":
             sha = service.head or (prs and prs[0]["head"]["sha"])
             return [{"ref": f"refs/heads/docs/{TAG}", "object": {"sha": sha}}] if sha else []
@@ -205,23 +212,9 @@ def release(package, tmp_path, monkeypatch, service, request):
         assert run_id == 789 and name == "docs-intent-" + service.head
         return {}, zipfile.ZipFile(tmp_path / "intent.zip")
 
-    original = docs.subprocess.run
-
-    def patch(command, *args, **kwargs):
-        if command[0] != "gh":
-            return original(command, *args, **kwargs)
-        endpoint = "repos/{owner}/{repo}/pulls/123"
-        assert command == ["gh", "api", endpoint, "--method", "PATCH", "--input", "-"]
-        description = json.loads(kwargs["input"])["body"]
-        service.writes.append(("PATCH", description))
-        if service.fail:
-            raise RuntimeError("API failure")
-        prs[0]["body"] = description
-
-    monkeypatch.setattr(docs.subprocess, "run", patch)
     monkeypatch.setattr(docs.publish, "artifact", artifact)
     monkeypatch.setattr(docs, "git", local_git)
-    monkeypatch.setattr(docs, "api", remote)
+    monkeypatch.setattr(github_api, "request", remote)
     monkeypatch.setattr(docs.pypi, "download_verified", verified)
     monkeypatch.setattr(docs, "released_package", lambda *_: nullcontext(package))
     return directory, prs

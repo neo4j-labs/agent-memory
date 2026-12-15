@@ -11,13 +11,12 @@ from dataclasses import dataclass, replace
 from itertools import accumulate
 from pathlib import Path
 
-from . import candidate, drafts, publish, pypi
+from . import candidate, drafts, github_api, publish, pypi
 from .consumers import update_pins
 from .distributions import check_record
 from .docs_plan import NAV as NAV
 from .docs_plan import ROOT, EditPlan
 from .evidence import PACKAGE, REPO, git
-from .merge_gate import api
 from .verification import released_package, verify_changes
 
 GROUPS = {"pins": "Version updates", "existing": "Existing content", "new": "New material"}
@@ -51,7 +50,7 @@ def branch(tag):
 
 
 def current_pr(tag):
-    result = api(f"pulls?base=main&head=neo4j-labs:{branch(tag)}&state=all")
+    result = github_api.request(f"pulls?base=main&head=neo4j-labs:{branch(tag)}&state=all")
     if len(result) > 1:
         raise ValueError("ambiguous documentation PRs")
     return result[0] if result else None
@@ -86,7 +85,7 @@ def pending_draft(pr, head, marker_head):
 
 def remote_head(tag):
     name = "heads/" + branch(tag)
-    refs = api("git/matching-refs/" + name)
+    refs = github_api.request("git/matching-refs/" + name)
     return next((r["object"]["sha"] for r in refs if r["ref"] == "refs/" + name), None)
 
 
@@ -114,14 +113,14 @@ def unchanged(pr, previous, head):
 def publisher_intent(record, head):
     # Only trust an immutable artifact from this repository's tagged publisher.
     name = "docs-intent-" + head
-    matches = api("actions/artifacts?name=" + name)
+    matches = github_api.request("actions/artifacts?name=" + name)
     if matches["total_count"] != 1 or len(matches["artifacts"]) != 1:
         return None
     (item,) = matches["artifacts"]
     if item["expired"]:
         return None
     run_id = item["workflow_run"]["id"]
-    run = api(f"actions/runs/{run_id}")
+    run = github_api.request(f"actions/runs/{run_id}")
     if not publish.matches_publisher(run, record):
         return None
     _, archive = publish.artifact(run_id, name)
@@ -195,7 +194,7 @@ def prepare(directory):
     record = json.loads((directory / "publisher" / "record.json").read_text())
     check_record(record)
     tag, version, sha = record["tag"], record["version"], record["sha"]
-    run = api(f"actions/runs/{record['run_id']}")
+    run = github_api.request(f"actions/runs/{record['run_id']}")
     if (
         tag != os.environ["RELEASE_TAG"]
         or record["run_id"] != os.environ["RELEASE_RUN"]
@@ -802,15 +801,10 @@ def write_pr(intent, *, resume=False):
         summary("PR or branch changed. Preserving reviewer work.")
         return
     if pr:
-        endpoint = f"repos/{{owner}}/{{repo}}/pulls/{pr['number']}"
-        subprocess.run(
-            ["gh", "api", endpoint, "--method", "PATCH", "--input", "-"],
-            input=json.dumps({"body": description}).encode(),
-            check=True,
-        )
+        github_api.request(f"pulls/{pr['number']}", {"body": description}, method="PATCH")
         url = pr["html_url"]
     else:
-        url = api(
+        url = github_api.request(
             "pulls",
             {
                 "head": branch(tag),

@@ -8,28 +8,12 @@ import os
 import sys
 import time
 from pathlib import Path
-from urllib.request import Request, urlopen
 
-from . import candidate
-from .evidence import REPO, git, require_sha
+from . import candidate, github_api
+from .evidence import git, require_sha
 
 MERGE = "merge-python.yml"
 CI = "ci-python.yml"
-REPOSITORY = REPO.removeprefix("https://github.com/")
-
-
-def api(path: str, data: dict | None = None):
-    request = Request(
-        f"https://api.github.com/repos/{REPOSITORY}/{path}",
-        data=None if data is None else json.dumps(data).encode(),
-        headers={
-            "Authorization": "Bearer " + os.environ["GITHUB_TOKEN"],
-            "X-GitHub-Api-Version": "2026-03-10",
-            "Content-Type": "application/json",
-        },
-    )
-    with urlopen(request, timeout=30) as response:
-        return json.load(response)
 
 
 def eligible(pr: dict, repo_id: int) -> bool:
@@ -45,7 +29,7 @@ def eligible(pr: dict, repo_id: int) -> bool:
 
 def reviewed(pr_number: int, sha: str, repo_id: int, event_pr: dict | None = None) -> str:
     require_sha(sha)
-    pr = api(f"pulls/{pr_number}")
+    pr = github_api.request(f"pulls/{pr_number}")
     if (
         not eligible(pr, repo_id)
         or pr["number"] != pr_number
@@ -70,7 +54,7 @@ def reviewed(pr_number: int, sha: str, repo_id: int, event_pr: dict | None = Non
         )
     ):
         raise ValueError("refresh the prepared PR and review its record")
-    files = api(f"pulls/{pr_number}/files")
+    files = github_api.request(f"pulls/{pr_number}/files")
     blobs = git("rev-parse", *(f"{sha}:{p}" for p in candidate.PATHS)).splitlines()
     if {f["filename"]: f["sha"] for f in files} != dict(zip(candidate.PATHS, blobs, strict=True)):
         raise ValueError("merged files differ from the reviewed PR")
@@ -78,7 +62,7 @@ def reviewed(pr_number: int, sha: str, repo_id: int, event_pr: dict | None = Non
 
 
 def tag_exists(tag: str, sha: str) -> bool:
-    refs = api(f"git/matching-refs/tags/{tag}")
+    refs = github_api.request(f"git/matching-refs/tags/{tag}")
     for ref in refs:
         if ref["ref"] == "refs/tags/" + tag:
             if ref["object"]["type"] != "commit" or ref["object"]["sha"] != sha:
@@ -97,17 +81,17 @@ def successful(job: dict) -> bool:
 
 def creation_attempt(repo_id: int, run_id: int, tag: str, pr: int, sha: str) -> int | None:
     # A separate job with this exact name succeeds only after POST and read-back.
-    run = api(f"actions/runs/{run_id}")
+    run = github_api.request(f"actions/runs/{run_id}")
     if (
         run["id"] != run_id
         or run["path"] != ".github/workflows/" + MERGE
         or run["event"] != "pull_request"
-        or run["head_sha"] not in (sha, api(f"pulls/{pr}")["head"]["sha"])
+        or run["head_sha"] not in (sha, github_api.request(f"pulls/{pr}")["head"]["sha"])
         or not same_repository(run, repo_id)
     ):
         raise ValueError("wrong merge workflow or repository")
     for attempt in range(run["run_attempt"], 0, -1):
-        jobs = api(f"actions/runs/{run_id}/attempts/{attempt}/jobs")["jobs"]
+        jobs = github_api.request(f"actions/runs/{run_id}/attempts/{attempt}/jobs")["jobs"]
         for job in jobs:
             if job["name"] == f"Create {tag} for PR {pr} at {sha}" and successful(job):
                 return attempt
@@ -118,7 +102,9 @@ def ci_run(repo_id: int, tag: str, sha: str) -> dict | None:
     total = None
     results = {}
     for page in range(1, 11):
-        result = api(f"actions/workflows/{CI}/runs?head_sha={sha}&per_page=100&page={page}")
+        result = github_api.request(
+            f"actions/workflows/{CI}/runs?head_sha={sha}&per_page=100&page={page}"
+        )
         count = result.get("total_count")
         if type(count) is not int or count < 0 or (total is not None and count != total):
             raise ValueError("inconsistent Python CI result count")
@@ -162,7 +148,7 @@ def wait_ci(repo_id: int, tag: str, sha: str) -> dict:
             if run["status"] == "completed":
                 raise ValueError(f"Python CI {run['conclusion']}: {run['html_url']}")
         elif poll == 2 and expected is None:
-            dispatched = api(f"actions/workflows/{CI}/dispatches", {"ref": tag})
+            dispatched = github_api.request(f"actions/workflows/{CI}/dispatches", {"ref": tag})
             expected = dispatched["workflow_run_id"]
         time.sleep(30)
     raise ValueError("Python CI missing or pending; retry after it succeeds")
@@ -209,7 +195,7 @@ def merge(command: str, event: dict, repo_id: int) -> None:
         with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
             print(f"tag={tag}", f"create={str(not exists).lower()}", sep="\n", file=output)
     elif command == "create" and not exists:
-        api("git/refs", {"ref": "refs/tags/" + tag, "sha": sha})
+        github_api.request("git/refs", {"ref": "refs/tags/" + tag, "sha": sha})
         if not tag_exists(tag, sha):
             raise ValueError("missing release tag after creation")
     elif command == "dispatch" and attempt:
@@ -224,7 +210,9 @@ def merge(command: str, event: dict, repo_id: int) -> None:
             "tag_attempt": str(attempt),
         }
         print(
-            api("actions/workflows/publish-python.yml/dispatches", {"ref": tag, "inputs": inputs})
+            github_api.request(
+                "actions/workflows/publish-python.yml/dispatches", {"ref": tag, "inputs": inputs}
+            )
         )
     else:
         raise ValueError("unexpected merge operation")
@@ -234,7 +222,10 @@ def main() -> None:
     command = sys.argv[1]
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     repo_id = int(os.environ["GITHUB_REPOSITORY_ID"])
-    if event["repository"]["id"] != repo_id or event["repository"]["full_name"] != REPOSITORY:
+    if (
+        event["repository"]["id"] != repo_id
+        or event["repository"]["full_name"] != github_api.REPOSITORY
+    ):
         raise ValueError("unexpected repository")
     if os.environ["GITHUB_EVENT_NAME"] == "pull_request":
         merge(command, event, repo_id)
