@@ -965,7 +965,7 @@ Merges one entity into another: the target gains the source's relationships, and
 
 A coroutine: call it with `await`.
 
-*Scope.* Both entities must be live in the selected partition or, with agents enabled, in the workspace. A session needs write permission on the user or agent space. With agents enabled, direct writes without an end user or agent require `curation.direct_writes` and a session needs write permission on `org:`.
+*Scope.* With agents off, both entities must be live in the selected partition and a session needs `write` there. With agents on, both entities must be live in the workspace. A session needs `read` and `share` on `org:` regardless of `curation.direct_writes`. A trusted program can merge workspace entities with `Scope("U")`. A shared program scope without a user or agent requires `curation.direct_writes`.
 
 .Parameters of `merge_duplicate_entities()`
 [cols="2,3,2,6",options="header"]
@@ -975,7 +975,7 @@ A coroutine: call it with `await`.
 |`+scope+`
 |`+Scope+`
 |required
-|Whose entities they are.
+|A writable scope for the program. Omit it through a session.
 
 |`+source_id+`
 |`+str+`
@@ -1031,7 +1031,7 @@ A coroutine: call it with `await`.
 |The two ids are the same, either entity was already merged, or the clock returned a naive `datetime`.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
-|A direct workspace merge with agents enabled requires `curation.direct_writes`.
+|The session lacks a required grant, the program used a wide scope, or its shared scope requires `curation.direct_writes`.
 
 |===
 

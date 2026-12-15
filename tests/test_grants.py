@@ -187,12 +187,17 @@ async def test_missing_grants_are_checked_before_access(memory, monkeypatch):
         session.reasoning.set_decision_outcome("x", None), session.retention.reinstate(["x"]),
         session.retention.release(["x"]), session.retention.clear(), session.flush(),
         session.long_term.add_entity("x", "y"), session.long_term.add_relationship("x", "y", "z"),
-        session.long_term.merge_duplicate_entities("x", "y"), session.long_term.add_fact("x", "y", "z"),
+        session.long_term.add_fact("x", "y", "z"),
         session.long_term.add_preference("x", "y"),
     ):
         with pytest.raises(VisibilityError, match="write.*user") as exc:
             await call
         assert "customer-id" not in str(exc.value)
+    with pytest.raises(VisibilityError, match="share.*org"):
+        await session.long_term.merge_duplicate_entities("x", "y")
+    share_only = memory.session(context(memory.origin, (Grant("org:", "share"),)))
+    with pytest.raises(VisibilityError, match="read.*org"):
+        await share_only.long_term.merge_duplicate_entities("x", "y")
     for call in (session.search("x"), session.context("x"), session.short_term.get_conversation(),
                  session.recall_traces("x"), session.recall_procedures("x"), session.retention.archived()):
         with pytest.raises(VisibilityError, match="read"):

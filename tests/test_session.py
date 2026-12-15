@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from neo4j_agent_memory import ConfigError, Grant, Memory, Principal, Scope, ScopeError, SessionContext
+from neo4j_agent_memory import ConfigError, Grant, Memory, Principal, Scope, ScopeError, SessionContext, VisibilityError
 from neo4j_agent_memory.session import MemorySession
 from neo4j_agent_memory.spaces import grants_user
 
@@ -129,8 +129,24 @@ async def test_every_scoped_call_has_a_session_form_and_nothing_can_override_the
         await session.search("train", Scope("other"))
 
 
+async def test_session_merge_stays_in_its_user_partition(store, config):
+    memory = Memory(store, config=config)
+    await memory.setup()
+    ctx = _context(memory)
+    alice = memory.session(ctx).long_term
+    source = await alice.add_entity("Bristol", "City")
+    target = await alice.add_entity("Bristol UK", "City")
+    bob = memory.session(_context(memory, user="bob")).long_term
+    other = await bob.add_entity("Bristol", "City")
+    reader = memory.session(replace(ctx, grants=(Grant("user:alice", "read"),)))
+    with pytest.raises(VisibilityError, match="write.*user"):
+        await reader.long_term.merge_duplicate_entities(source.id, target.id)
+    await alice.merge_duplicate_entities(source.id, target.id)
+    assert (await alice.get_entity(source.id)).merged_into == target.id
+    assert (await bob.get_entity(other.id)).merged_into is None
+
+
 async def test_session_learns_only_for_its_user_across_conversations(store):
-    from neo4j_agent_memory import VisibilityError
     from support.recording import dump
     from test_learn import BOOKING, make, record, skills
 

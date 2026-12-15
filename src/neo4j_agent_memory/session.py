@@ -167,7 +167,9 @@ def _authorize(scope: _SessionScope, config: MemoryConfig, name: str, supplied: 
                     raise VisibilityError("full user read required to link a decision to personal sources")
             if supplied.get("entities"):
                 check(scope, "read", "org:")
-    elif name in ("add_entity", "add_relationship", "merge_duplicate_entities"):
+    elif name == "merge_duplicate_entities" and not scope._agents_enabled:
+        check(scope, "write", user)
+    elif name in ("add_entity", "add_relationship"):
         if scope._agents_enabled and not scope.user_id and not scope.agent_id:
             check(scope, "write", "org:")
             if not config.curation.direct_writes:
@@ -199,11 +201,17 @@ def _bind(fn: Callable[..., Any], scope: _SessionScope, memory: Memory, *,
           workbench: bool = False) -> Callable[..., Any]:
     target = workbench and "agent_id" in inspect.signature(fn).parameters
     signature = _signature(fn.__func__, target)
+    workspace_merge = scope._agents_enabled and fn.__name__ == "merge_duplicate_entities"
 
     async def call(*args: Any, **kwargs: Any) -> Any:
         _check_arguments(args, kwargs, target=target)
         supplied = signature.bind(*args, **kwargs).arguments
         target_scope = scope
+        if workspace_merge:
+            # Check the same grants as unmerge before even reading agent status.
+            from neo4j_agent_memory.namespaces.review import _access
+
+            _access(scope)
         if scope._agents_enabled:
             retired = await _check_agents(memory.store, scope.agent_id, readable(scope))
             target_scope = replace(scope, _retired=retired)
@@ -212,7 +220,7 @@ def _bind(fn: Callable[..., Any], scope: _SessionScope, memory: Memory, *,
             # their namespace, using the same code for program scopes.
             if "changes" in supplied:
                 supplied.update(supplied.pop("changes"))
-        else:
+        elif not workspace_merge:
             _authorize(scope, memory.config, fn.__name__, supplied)
         if fn.__name__ == "start_trace":
             supplied["session_id"] = scope._session.session_id
