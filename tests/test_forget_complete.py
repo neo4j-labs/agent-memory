@@ -399,7 +399,7 @@ async def test_expired_worker_cannot_publish_after_peer_erases_user(store, batch
 @pytest.mark.parametrize("batched", [False, True])
 @pytest.mark.parametrize("first", ["owner", "member"])
 async def test_erasure_recounts_a_curated_group_even_with_every_switch_off(store, config, batched, first):
-    """The member's support protects the published claim when its original source goes."""
+    """Members can support a proposal without supporting the published wording."""
     import json
 
     memory = Memory(store, config=config.with_values({"agents.enabled": True, "curation.direct_writes": True}))
@@ -424,11 +424,17 @@ async def test_erasure_recounts_a_curated_group_even_with_every_switch_off(store
     await eraser.setup()
     await eraser.forget(Scope("u" if first == "owner" else "v"))
     [row] = await store.read("MATCH (p:Proposal) RETURN properties(p) AS data", {})
-    inputs = json.loads(row["data"]["inputs"])
-    assert inputs["runs"] == inputs["users"] == inputs["agents"] == 1
-    assert inputs["agent_ids"] == (["b"] if first == "owner" else ["a"])
-    assert row["data"]["status"] == "promoted"
-    assert len(await memory.lookup(Scope(""), owner.identifier)) == 1
+    if first == "owner":
+        assert row["data"]["status"] == "erased"
+        assert row["data"]["inputs"] == "{}" and "private text" not in str(await dump(store))
+        assert await store.read("MATCH (s:Statement) RETURN s.id AS id, s.mergedInto AS owner", {}) == [
+            {"id": member.id, "owner": None}]
+    else:
+        inputs = json.loads(row["data"]["inputs"])
+        assert inputs["runs"] == inputs["users"] == inputs["agents"] == 1
+        assert inputs["agent_ids"] == ["a"]
+        assert row["data"]["status"] == "promoted"
+        assert len(await memory.lookup(Scope(""), owner.identifier)) == 1
     await eraser.forget(Scope("v" if first == "owner" else "u"))
     assert not await store.read("MATCH (s:Statement) RETURN s.id", {})
     [row] = await store.read("MATCH (p:Proposal) RETURN properties(p) AS data", {})

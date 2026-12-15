@@ -221,9 +221,15 @@ def _inputs(items: Sequence[dict], verdicts: dict[str, str | None]) -> dict:
 async def _evidence(memory: Memory, items: dict[str, dict], *, excluding_runs: Sequence[str] = (),
                     excluding_message: str | None = None, hidden: set[str] | None = None) -> dict:
     """Promotions never store a transcript, individual user ids, or verdict rationale."""
+    source = "-[:EXTRACTED_FROM]->(m:Message)<-[:HAS_MESSAGE]-(c:Conversation) "
+    if excluding_runs or excluding_message:
+        # During erasure a statement can survive on the evidence of a
+        # same-space restatement alone. Count that evidence under its owner.
+        source = ("-[:RESTATES*0..1]-(peer:Statement)-[:EXTRACTED_FROM|GROUNDED_IN]->(m:Message)"
+                  "<-[:HAS_MESSAGE]-(c:Conversation) WHERE peer.space=s.space ")
     rows = await memory._read(
-        "UNWIND $ids AS id MATCH (s:Statement {id:id})-[:EXTRACTED_FROM]->(m:Message)"
-        "<-[:HAS_MESSAGE]-(c:Conversation) RETURN s.id AS id, m.role AS role, c.id AS run, "
+        "UNWIND $ids AS id MATCH (s:Statement {id:id})" + source +
+        "RETURN s.id AS id, m.role AS role, c.id AS run, "
         "c.userId AS user, c.agentId AS agent, m.id AS message", {"ids": list(items)})
     affected = set()
     runs = set()

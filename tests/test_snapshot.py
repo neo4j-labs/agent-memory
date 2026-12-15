@@ -527,10 +527,7 @@ async def test_recovery_accounts_for_merged_support(store, config, tmp_path, rec
         await memory.forget(Scope("u"))
     await restore_graph(recovery_store, before, forgotten=store)
     assert not await recovery_store.read("MATCH (p:Proposal) RETURN p.id", {})
-    query = ("MATCH (m:Statement)-[:PROMOTED_FROM]->(s:Statement) "
-             "RETURN m.id AS member, m.mergedInto AS owner, s.id AS id, s.conversationId AS run")
-    expected = [] if remove_group else [{"member": member.id, "owner": owner.id, "id": owner.id, "run": None}]
+    query = "MATCH (s:Statement) RETURN s.id AS id, s.mergedInto AS owner, s.boundUserId AS user"
+    expected = [] if remove_group else [{"id": member.id, "owner": None, "user": "v"}]
     assert await store.read(query, {}) == expected
     assert await recovery_store.read(query, {}) == expected
-    if remove_group:
-        assert not await recovery_store.read("MATCH (s:Statement) RETURN s.id", {})

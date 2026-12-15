@@ -360,6 +360,14 @@ Rebuild earlier draft stores. Migration from version 1 checks proposal ids
 and creates the constraint and its backing index. NAMS writers that support
 curation must maintain proposal ids and preserve the review and merge links.
 
+On 2026-12-14, erasing a curated fact clears `mergedInto` on surviving
+members. A retained publication's `Proposal.previousBinding` now follows
+its surviving evidence if the previous user was forgotten. Each discarded
+earlier revision of a retained statement in an agent, team or workspace
+space gets a revision tombstone. These are existing fields and records.
+No backfill, DDL, workspace migration or NAMS change is required.
+See [ADR 0449](../../../docs/adr/ADR/0449.md).
+
 ### Additive sync and processing fields (2026-12-13)
 
 Local journal entries retain `stepId` and `traceId` for dependency checks and

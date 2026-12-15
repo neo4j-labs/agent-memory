@@ -5552,7 +5552,7 @@
           "type": "STRING",
           "present": "when applicable",
           "always": false,
-          "about": "Prior binding for restoration on demotion."
+          "about": "User binding to restore on demotion. If that user is forgotten, this holds the sole remaining supporting user or is absent for several users."
         },
         {
           "name": "priorPromotion",

@@ -97,6 +97,16 @@ An exact `lookup()` by a member's own identifier still checks its original permi
 A demotion restores the previous space and records the revision that left it.
 Removal instead erases the item and its merged members permanently.
 
+Forgetting source material treats the publication and each merged member as separate memories.
+A member can corroborate the claim without providing evidence for the published wording.
+The publication depends on its own sources and those of statements linked by `RESTATES` in the same space.
+If it loses its last source, a tombstone retires the publication and surviving members return to ordinary recall in their original spaces.
+A local copy receives the tombstone and any members it can read on a later pull.
+
+If the publication loses some of its own evidence but keeps other sources, each deleted earlier revision leaves a revision tombstone.
+If the forgotten user held the binding before promotion, a later demotion to the agent binds the fact to its sole remaining supporting user.
+With several supporting users the fact becomes shared within that agent.
+
 include::partial$known-limits/curated-copies.adoc[]
 
 == Relationship to the Open Memory Protocol

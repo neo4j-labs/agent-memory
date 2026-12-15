@@ -1,11 +1,21 @@
 """An erasure must reach the review queue, including its indirect dependencies."""
 
+from copy import deepcopy
+import json
+
 import pytest
 
-from neo4j_agent_memory import Memory, NotFoundError, Scope, engine, queries as Q
+from neo4j_agent_memory import Memory, NotFoundError, Scope, VisibilityError, engine, queries as Q
+from neo4j_agent_memory.snapshot import restore_graph, snapshot_graph
+from neo4j_agent_memory.spaces import grants_user_agent
 from neo4j_agent_memory.write import curation
+from support.curation_scenarios import reviewer, scripted
+from support.recording import dump
 from test_curation_erasure_barrier import _candidates
+from test_curation_exit import reader, visibility
+from test_curation_precision import BY_ID, run_case
 from test_curation_proposals import W, evidence, pair
+from test_forget_levels import session
 from write_fakes import ScriptedLLM
 
 
@@ -130,3 +140,205 @@ async def test_erasing_a_supporter_preserves_the_curated_contradiction(store, co
     assert survivor.target_id == row.target_id
     assert survivor.inputs["contradicts_curated"] == 1
     assert survivor.inputs["blocked"] == ["agents", "users", "contradicts_curated"]
+
+
+@pytest.mark.parametrize(("level", "erase"), [
+    ("workspace", "user"), ("workspace", "conversation"), ("workspace", "message"),
+    ("redacted", "user"), ("team", "user"), ("team-then-workspace", "user"), ("existing", "user"),
+])
+async def test_erasure_removes_private_wording_from_every_space(store, config, level, erase):
+    email = "visitor@example.test"
+    case = deepcopy(BY_ID["agents-2-users-2"])
+    case["items"]["private"] = dict(case["items"]["open"], text="Harbor Museum opens at nine for " + email)
+    case["runs"][0]["messages"][0]["items"] = ["private"]
+    if level == "existing":
+        # Publish before the second report so a later proposal targets the existing fact.
+        case["runs"][0]["seed"] = True
+    if level == "redacted":
+        config = config.with_values({"curation.redact": lambda text: text.replace(email, "visitor-only")})
+    memory = await run_case(store, config.with_values({"context.statements": True}), case)
+    [proposal] = await memory.review.pending(W, kind="promotion")
+    actor = reviewer(memory, team="blue")
+    await actor.review.decide(proposal.id, "promote", reason=email,
+                              level="team" if level.startswith("team") else "workspace")
+    if level == "team-then-workspace":
+        await actor.curation.promote([proposal.item_id])
+    [held] = await store.read("MATCH (s:Statement {id:$id}) RETURN properties(s) AS item",
+                              {"id": proposal.target_id or proposal.item_id})
+    item = held["item"]
+    assert ("visitor-only" if level == "redacted" else email) in item["text"]
+    inside, outside = reader(memory, "blue"), reader(memory)
+    await visibility(inside, item, "team:blue" if level == "team" else "org:")
+    if level == "team":
+        await visibility(outside, item, None)
+    if level == "workspace":
+        await store.write("MATCH (m:Statement)-[:PROMOTED_FROM]->(n:Statement) CREATE (m)-[:RESTATES]->(n)", {})
+    if erase == "message":
+        assert await memory.short_term.delete_message(Scope("u", "run-0"), "message-0-0", by="operator")
+    elif erase == "conversation":
+        await memory.forget(Scope("u", "run-0"), by="operator")
+    else:
+        await memory.forget(Scope("u"), by="operator")
+
+    graph = await dump(store)
+    assert email not in repr(graph) and "visitor-only" not in repr(graph)
+    assert not any(n for n in graph["nodes"] if "MemoryRevision" in n["labels"])
+    decisions = [n["props"] for n in graph["nodes"] if "Proposal" in n["labels"]]
+    assert len(decisions) == (2 if level in ("team-then-workspace", "existing") else 1)
+    for decision in decisions:
+        assert decision["status"] == "erased" and decision["decidedBy"] == "operator"
+        assert decision["inputs"] == "{}" and not decision["supportIds"] and not decision["supportRevs"]
+        assert not {"previousBinding", "reviewText", "reason", "priorPromotion"} & decision.keys()
+    assert await store.read(
+        "MATCH (t:Tombstone {identifier:$id}) WHERE t.rev IS NULL RETURN t.space AS space, t.forgottenBy AS actor",
+        {"id": item["identifier"]}) == [{"space": item["space"], "actor": "operator"}]
+    for caller in (inside, outside):
+        await visibility(caller, item, None)
+        assert item["id"] not in (await caller.context("Harbor")).sources
+    with pytest.raises(NotFoundError):
+        await memory.lookup(Scope("u", agent_id="b", team_id="blue"), item["identifier"])
+
+
+async def test_member_loss_preserves_every_property_and_revision_of_the_publication(store, config):
+    memory, proposal = await pair(store, config)
+    await memory.review.decide(W, proposal.id, "promote")
+    [group] = await store.read(
+        "MATCH (m:Statement)-[:PROMOTED_FROM]->(n:Statement) RETURN n.identifier AS owner, m.identifier AS member", {})
+
+    async def publication():
+        graph = await dump(store)
+        nodes = [n for n in graph["nodes"] if n["props"].get("identifier") == group["owner"]]
+        ids = {n["props"]["id"] for n in nodes}
+        return nodes, [r for r in graph["relationships"] if r["type"] != "PROMOTED_FROM"
+                       and (r["aid"] in ids or r["bid"] in ids)]
+
+    before = await publication()
+    assert len(before[0]) == 2
+    await memory.forget(Scope("lee"))
+    assert await publication() == before
+    assert await store.read("MATCH (t:Tombstone {identifier:$id}) RETURN t.rev AS rev",
+                            {"id": group["member"]}) == [{"rev": None}]
+    [record] = await store.read("MATCH (p:Proposal) RETURN p.supportIds AS ids, p.inputs AS inputs", {})
+    assert record["ids"] == [proposal.item_id]
+    assert json.loads(record["inputs"])["agent_ids"] == ["a"]
+
+
+@pytest.mark.parametrize("users", [("sue",), ("sue", "kim")])
+async def test_surviving_own_evidence_controls_demotion_and_history(store, config, users):
+    memory, proposal = await pair(store, config)
+    await memory.review.decide(W, proposal.id, "promote")
+    [original] = await store.read(
+        "MATCH (n:Statement {id:$id})-[:EARLIER_REVISION]->(r:MemoryRevision) "
+        "RETURN n.identifier AS identifier, r.rev AS rev", {"id": proposal.item_id})
+    for user in users:
+        await evidence(memory, user, "a", run=user)
+        support = ("CREATE (n)-[:RESTATES]->(:Statement:Fact {id:'peer',identifier:'peer',space:'org:',rev:'r'})"
+                   "-[:EXTRACTED_FROM]->(m)" if len(users) == 1 else "CREATE (n)-[:EXTRACTED_FROM]->(m)")
+        await store.write("MATCH (n:Statement {id:$id}), (m:Message {id:$message}) " + support,
+                          {"id": proposal.item_id, "message": "m-" + user})
+    # Add a second historical revision and keep the representative's evidence
+    # separate from the other agent, whose user is Lee.
+    await store.write(
+        "MATCH (s:Statement {id:$id}) CREATE (s)-[:EARLIER_REVISION]->(:MemoryRevision "
+        "{id:'earlier',identifier:s.identifier,rev:'earlier',head:false,text:'original private wording'})",
+        {"id": proposal.item_id})
+    eraser = Memory(store, config=config)
+    await eraser.setup()
+    await eraser.forget(Scope("sam"), reason="legal", by="operator")
+    [record] = await store.read("MATCH (p:Proposal) RETURN p.previousBinding AS user, p.inputs AS inputs", {})
+    assert record["user"] == ("sue" if len(users) == 1 else None)
+    assert json.loads(record["inputs"])["users"] == len(users) + 1
+    assert not await store.read("MATCH (r:MemoryRevision) RETURN r", {})
+    marks = await store.read(
+        "MATCH (t:Tombstone {identifier:$identifier}) RETURN t.rev AS rev, t.reason AS reason, "
+        "t.forgottenBy AS actor, t.space AS space", original)
+    assert len(marks) == 2 and {r["rev"] for r in marks} == {original["rev"], "earlier"}
+    assert all((r["actor"], r["reason"], r["space"]) == ("operator", "legal", "org:") for r in marks)
+    assert await memory.curation.demote(W, [proposal.item_id], reason="Check hours") == 1
+    [result] = await memory.lookup(Scope("sue", agent_id="a"), original["identifier"])
+    assert result.space == "agent:a"
+    visitor = Scope("stranger", agent_id="a")
+    if len(users) == 1:
+        with pytest.raises(NotFoundError):
+            await memory.lookup(visitor, original["identifier"])
+    else:
+        assert await memory.lookup(visitor, original["identifier"])
+
+
+@pytest.mark.parametrize("erase", ["conversation", "message"])
+async def test_session_erasure_requires_user_permission_and_attributes_the_tombstone(store, config, erase):
+    memory = await scripted(store, config)
+    await evidence(memory, "u", "a", run="run-u")
+    await evidence(memory, "v", "b")
+    await memory.flush()
+    [proposal] = await memory.review.pending(W, kind="promotion")
+    await memory.review.decide(W, proposal.id, "promote")
+    [owner] = await store.read(
+        "MATCH (s:Statement {id:$id}) RETURN s.identifier AS id", {"id": proposal.item_id})
+
+    async def delete(grants):
+        actor = session(memory, grants)
+        if erase == "conversation":
+            await actor.forget(reason="error")
+        else:
+            assert await actor.short_term.delete_message("m-run-u", reason="error")
+
+    before = await dump(store)
+    grants = grants_user_agent("u", "a")
+    with pytest.raises(VisibilityError):
+        await delete(tuple(g for g in grants if g.permission != "forget"))
+    assert await dump(store) == before
+    await delete(grants)
+    assert await store.read(
+        "MATCH (t:Tombstone {identifier:$id}) RETURN t.rev AS rev, t.forgottenBy AS actor, "
+        "t.forgottenByKind AS kind, t.reason AS reason", owner) == [
+        {"rev": None, "actor": "operator", "kind": "human", "reason": "error"}]
+
+
+@pytest.mark.parametrize("stop", ["proposal", "publication", "binding"])
+async def test_interrupted_publication_erasure_resumes_to_the_same_store(store, config, tmp_path, monkeypatch, stop):
+    memory, proposal = await pair(store, config)
+    await memory.review.decide(W, proposal.id, "promote", reason="private rationale")
+    [owner] = await store.read(
+        "MATCH (s:Statement {id:$id}) RETURN s.identifier AS identifier", {"id": proposal.item_id})
+    if stop == "binding":
+        # The prior binding can be the only surviving pointer to the source user.
+        await store.write("MATCH (s:Statement {identifier:$identifier})-[r:EXTRACTED_FROM]->() "
+                          "DELETE r REMOVE s.conversationId", owner)
+    before = tmp_path / "publication.jsonl"
+    await snapshot_graph(store, before)
+    now = memory._now()
+    config = config.with_values({"forget.batch_nodes": 1})
+
+    async def reset():
+        await store.write("MATCH (n) DETACH DELETE n", {})
+        eraser = Memory(store, config=config, clock=lambda: now)
+        await eraser.setup()
+        await restore_graph(store, before)
+        await eraser.setup()
+        return eraser
+
+    eraser = await reset()
+    await eraser.forget(Scope("sam"), reason="legal", by="operator")
+    expected = await dump(store)
+    eraser = await reset()
+    write = eraser._forget.write_erasure
+
+    async def interrupt(job, ops, **kwargs):
+        await write(job, ops, **kwargs)
+        if stop in ("proposal", "binding"):
+            crash = any(params.get("changes", {}).get("status") == "erased" for _, params in ops)
+        else:
+            crash = any(q == Q.TOMBSTONE_RECORD and any(r["identifier"] == owner["identifier"]
+                        for r in params["rows"]) for q, params in ops)
+        if crash:
+            raise RuntimeError("interrupted after commit")
+
+    monkeypatch.setattr(eraser._forget, "write_erasure", interrupt)
+    with pytest.raises(RuntimeError, match="interrupted after commit"):
+        await eraser.forget(Scope("sam"), reason="legal", by="operator")
+    assert "private rationale" not in repr(await dump(store))
+    if stop == "binding":
+        assert not await store.read("MATCH (s:Statement {identifier:$identifier}) RETURN s.id AS id", owner)
+    assert await engine.reclaim(Memory(store, config=config)) == 1
+    assert await dump(store) == expected

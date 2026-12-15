@@ -1257,7 +1257,7 @@ closeEarlier = { type = "BOOLEAN", present = "on comparison", about = "Whether r
 reviewText = { type = "STRING", present = "when applicable", about = "Redacted text of a summary offered for review." }
 sourceSpace = { type = "STRING", present = "when applicable", about = "Space the item left during promotion." }
 promotedRev = { type = "STRING", present = "when applicable", about = "Revision produced by the move." }
-previousBinding = { type = "STRING", present = "when applicable", about = "Prior binding for restoration on demotion." }
+previousBinding = { type = "STRING", present = "when applicable", about = "User binding to restore on demotion. If that user is forgotten, this holds the sole remaining supporting user or is absent for several users." }
 priorPromotion = { type = "STRING", present = "when applicable", about = "Previous promotion needed to restore a team item." }
 
 [relationship.PROPOSES]

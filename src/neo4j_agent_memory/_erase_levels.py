@@ -7,7 +7,7 @@ from collections import defaultdict
 from typing import TYPE_CHECKING
 
 from neo4j_agent_memory import keys, queries as Q
-from neo4j_agent_memory.forgetting import Op, archived_skill, emptied, record_op, remove_ops
+from neo4j_agent_memory.forgetting import Op, archived_skill, emptied, record_op, record_targets, remove_ops
 from neo4j_agent_memory.scope import Scope
 
 if TYPE_CHECKING:
@@ -101,14 +101,14 @@ async def _retain_skill(memory: Memory, row: dict, left: list, removed: list, co
     return ops
 
 
-def _retained(label: str, row: dict, left: list, removed: list, runs: list[str], *, message: str | None) -> list[Op]:
+async def _retained(memory: Memory, label: str, row: dict, binding: str | None, removed: list,
+                    runs: list[str], context: dict, *, message: str | None) -> list[Op]:
     changes = []
     params = {"identifier": row["identifier"]}
     if row["space"].startswith("agent:"):
-        users = {s["user"] for s in left}
         prop = "userId" if label == "Reflection" else "boundUserId"
         changes.append(f"n.{prop}=$user")
-        params["user"] = next(iter(users)) if len(users) == 1 else None
+        params["user"] = binding
     if not message and row["direct"] in runs:
         changes.append("n.conversationId=null")
     if label == "Reflection" and removed:
@@ -120,8 +120,13 @@ def _retained(label: str, row: dict, left: list, removed: list, runs: list[str],
     if label == "Statement":
         # A direct conversation or a former user binding can be the only
         # surviving link to the owner of older, ungrounded text.
-        ops.append(("MATCH (n:Statement {identifier:$identifier})-[:EARLIER_REVISION]->(r:MemoryRevision) "
-                    "WHERE r.head=false DETACH DELETE r", {"identifier": row["identifier"]}))
+        history = ("MATCH (n:Statement {identifier:$identifier})-[:EARLIER_REVISION]->(r:MemoryRevision) "
+                   "WHERE r.head=false ")
+        target = history + "RETURN n.identifier AS identifier, n.space AS space, r.rev AS revision"
+        key = {"identifier": row["identifier"]}
+        records = await record_targets(memory, [(target, key)], context)
+        if records:
+            ops.extend([(history + "DETACH DELETE r", key), *records])
     return ops
 
 
@@ -182,7 +187,7 @@ async def erase_agent(memory: Memory, agent: str, context: dict) -> None:
     if gone:
         # The source runs remain personal. Only the erased agent's derived
         # items and their contributions to the review queue disappear.
-        batches.insert(0, await _proposals(memory, gone, gone, gone, [], None, "", context))
+        batches.insert(0, await _proposals(memory, gone, gone, {}, [], None, "", context))
     for label in ("RunSet", "Marker", "DistillationRun"):
         batches.append([(f"MATCH (n:{label} {{agentId:$agent}}) DETACH DELETE n", params)])
     for label in ("Conversation", "Message", "ReasoningTrace", "AgentStep", "ToolCall"):
@@ -190,19 +195,19 @@ async def erase_agent(memory: Memory, agent: str, context: dict) -> None:
     await memory._write_metadata([op for batch in batches for op in batch])
 
 
-async def _proposals(memory: Memory, touched: set[str], gone: set[str], unsupported: set[str],
+async def _proposals(memory: Memory, touched: set[str], gone: set[str], bindings: dict[str, str | None],
                      runs: list[str], message: str | None, user: str, context: dict) -> list[Op]:
     from neo4j_agent_memory.write.curation import recount, score
 
     rows = await memory._read(
         "MATCH (p:Proposal) WHERE p.itemId IN $ids OR any(i IN p.supportIds WHERE i IN $ids) "
-        "RETURN properties(p) AS props", {"ids": sorted(touched)})
+        "OR p.targetId IN $gone RETURN properties(p) AS props", {"ids": sorted(touched), "gone": sorted(gone)})
     ops = []
     for row in rows:
         p = row["props"]
         if p["status"] in ("removed", "erased"):
             continue
-        if p["itemId"] in gone:
+        if p["itemId"] in gone or p.get("targetId") in gone:
             if p["status"] in ("proposed", "rejected"):
                 ops.append(("MATCH (p:Proposal {id:$id}) DETACH DELETE p", {"id": p["id"]}))
                 continue
@@ -211,7 +216,7 @@ async def _proposals(memory: Memory, touched: set[str], gone: set[str], unsuppor
                            decidedAt=context["at"], decidedBy=context["by"], decidedByKind=context["by_kind"])
         else:
             revisions = dict(zip(p["supportIds"], p.get("supportRevs", ())))
-            ids, inputs = await recount(memory, [i for i in p["supportIds"] if i not in unsupported],
+            ids, inputs = await recount(memory, [i for i in p["supportIds"] if i not in gone],
                                         excluding_runs=() if message else runs, excluding_message=message,
                                         proposal=p)
             changes = dict(inputs=json.dumps(inputs, sort_keys=True), score=score(inputs),
@@ -219,8 +224,8 @@ async def _proposals(memory: Memory, touched: set[str], gone: set[str], unsuppor
             if p["status"] == "proposed" and (ids != p["supportIds"] or changes["inputs"] != p["inputs"]):
                 # An approval of the old evidence cannot publish the smaller group.
                 changes.update(id=keys.new_id(), band="review")
-            if p.get("previousBinding") == user and p["itemId"] in unsupported:
-                changes["previousBinding"] = None
+            if p.get("previousBinding") == user and p["itemId"] in bindings:
+                changes["previousBinding"] = bindings[p["itemId"]]
         ops.append(("MATCH (p:Proposal {id:$id}) SET p += $changes", {"id": p["id"], "changes": changes}))
     return ops
 
@@ -232,7 +237,8 @@ async def across_levels(memory: Memory, scope: Scope, context: dict, message: st
     runs = [r["id"] for r in found]
     gone = {i for r in found for i in r.get("proposedSummaries", ()) if not message or i in summaries}
     touched = set(gone)
-    unsupported = set(gone)
+    bindings = {}
+    binding_only = []
     whole = scope.conversation_id is None and message is None
     if not runs and not whole:
         return []
@@ -248,12 +254,14 @@ async def across_levels(memory: Memory, scope: Scope, context: dict, message: st
         rows = await memory._read(_support(label, path), {})
         by_id = {row["id"]: row["sources"] for row in rows}
         members = defaultdict(list)
+        drops = {}
         for row in rows:
             if row.get("owner"):
-                members[row["owner"]].extend(row["sources"])
+                members[row["owner"]].append(row["id"])
         for row in rows:
-            own = [*row["sources"], *(s for peer in row.get("peers", ()) for s in by_id.get(peer, ()))]
-            sources = [*own, *members[row["id"]]]
+            # A merge corroborates the proposal. Only this statement and its
+            # same-space restatements supply evidence for its own wording.
+            sources = [*row["sources"], *(s for peer in row.get("peers", ()) for s in by_id.get(peer, ()))]
             removed, left = [], []
             for source in sources:
                 lost = source["run"] in runs and (
@@ -261,27 +269,43 @@ async def across_levels(memory: Memory, scope: Scope, context: dict, message: st
                     or (label == "Reflection" and source["id"] in summaries))
                 (removed if lost else left).append(source)
             binding = row["bound"] == scope.user_id or scope.user_id in row["bindings"]
-            if not removed and not (whole and binding) and not (not message and row["direct"] in runs):
+            direct = not message and row["direct"] in runs
+            if not removed and not (whole and binding) and not direct:
                 continue
+            users = {s["user"] for s in left}
+            survivor = next(iter(users)) if len(users) == 1 else None
             # Only the representative has a PROPOSES link. Until a decision,
             # the other statements are named solely in Proposal.supportIds.
             if label == "Statement" or row["proposed"] or row.get("owner"):
                 touched.add(row["id"])
-                if not any(s in left for s in own):
-                    unsupported.add(row["id"])
                 if not left:
                     gone.add(row["id"])
+                elif scope.user_id in row["bindings"]:
+                    bindings[row["id"]] = survivor
             if not left:
-                batches.append(_drop(label, row, context))
+                ops = _drop(label, row, context)
+                if row["id"] in members:
+                    drops[row["id"]] = ops
+            elif label == "Skill":
+                ops = await _retain_skill(memory, row, left, removed, context)
             else:
-                ops = (await _retain_skill(memory, row, left, removed, context) if label == "Skill" else
-                       _retained(label, row, left, removed, runs, message=message))
-                if ops:
-                    batches.append(ops)
+                ops = await _retained(memory, label, row, survivor, removed, runs, context, message=message)
+            if not removed and not direct and scope.user_id in row["bindings"]:
+                # The private binding may be the last way to find this item on
+                # restart. Finish its erasure in the batch that clears the binding.
+                binding_only.append(ops)
+            elif ops:
+                batches.append(ops)
+        for owner, ops in drops.items():
+            returning = [i for i in members[owner] if i not in gone]
+            if returning:
+                ops.insert(0, ("UNWIND $ids AS id MATCH (m:Statement {id:id, mergedInto:$owner}) "
+                               "REMOVE m.mergedInto", {"ids": returning, "owner": owner}))
     if touched:
         # Scrub the private review copy before deleting its source. A resumed
         # batch must never depend on a grounding link that has already gone.
-        updates = await _proposals(memory, touched, gone, unsupported, runs, message, scope.user_id, context)
+        updates = await _proposals(memory, touched, gone, bindings, runs, message, scope.user_id, context)
+        updates.extend(op for batch in binding_only for op in batch)
         if updates:
             batches.insert(0, updates)
     if message is None:
