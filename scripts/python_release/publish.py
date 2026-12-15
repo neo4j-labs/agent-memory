@@ -10,7 +10,7 @@ import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import candidate, distributions, pypi
+from . import candidate, distributions, github_api, pypi
 from . import merge_gate as gate
 from .evidence import REPO
 
@@ -31,9 +31,9 @@ def output(**values):
 
 
 def protections():
-    env = gate.api("environments/pypi")
+    env = github_api.request("environments/pypi")
     rules = [r for r in env["protection_rules"] if r["type"] == "required_reviewers"]
-    policies = gate.api("environments/pypi/deployment-branch-policies")
+    policies = github_api.request("environments/pypi/deployment-branch-policies")
     if (
         env["name"] != "pypi"
         or env.get("can_admins_bypass") is not False
@@ -52,7 +52,7 @@ def protections():
 
 
 def receipt(run, source, environment):
-    reviews = gate.api(f"actions/runs/{run}/approvals")
+    reviews = github_api.request(f"actions/runs/{run}/approvals")
     if len(reviews) != 1 or reviews[0]["state"] != "approved":
         raise ValueError(
             f"Expected one approval for run {run}, found {[r['state'] for r in reviews]}"
@@ -89,14 +89,14 @@ def matches_publisher(run, release):
 
 def jobs(run, release):
     path = f"actions/runs/{run}/attempts/1"
-    attempt = gate.api(path)
+    attempt = github_api.request(path)
     if (
         str(attempt["id"]) != run
         or attempt["run_attempt"] != 1
         or not matches_publisher(attempt, release)
     ):
         raise ValueError(f"Expected original {WORKFLOW} dispatch at {release['tag']}, found {run}")
-    result = gate.api(path + "/jobs")
+    result = github_api.request(path + "/jobs")
     items = result.get("jobs")
     if not isinstance(items, list) or result.get("total_count") != len(items):
         raise ValueError(f"Publisher run {run}: incomplete jobs list, review manually")
@@ -139,7 +139,7 @@ def step(run, jobs, name):
 
 def history(release):
     # Job history survives artifact expiry. Never treat an expired build as a fresh release.
-    runs = gate.api(
+    runs = github_api.request(
         f"actions/workflows/publish-python.yml/runs?head_sha={release['sha']}&per_page=100"
     )
     if runs["total_count"] != len(runs["workflow_runs"]):
@@ -164,7 +164,7 @@ def history(release):
 
 
 def artifact(run, name):
-    result = gate.api(f"actions/runs/{run}/artifacts?name={name}")
+    result = github_api.request(f"actions/runs/{run}/artifacts?name={name}")
     if result["total_count"] != 1 or len(result["artifacts"]) != 1:
         raise ValueError(f"Expected one {name} in run {run}, found {result['total_count']}")
     item = result["artifacts"][0]
@@ -177,7 +177,7 @@ def artifact(run, name):
             f"Expected available {name}, found {item['name']} expiring {item['expires_at']}"
         )
     data = subprocess.check_output(
-        ["gh", "api", f"repos/{gate.REPOSITORY}/actions/artifacts/{item['id']}/zip"]
+        ["gh", "api", f"repos/{github_api.REPOSITORY}/actions/artifacts/{item['id']}/zip"]
     )
     digest = "sha256:" + hashlib.sha256(data).hexdigest()
     if digest != item["digest"]:
@@ -277,7 +277,7 @@ def approve(inputs, directory, source):
     record, _, proof, _ = restore(source["run"], inputs["tag"], directory, source)
     repo = int(os.environ["GITHUB_REPOSITORY_ID"])
     pr, tag, sha = record["pr"], record["tag"], record["sha"]
-    pull = gate.api(f"pulls/{pr}")
+    pull = github_api.request(f"pulls/{pr}")
     ci = gate.ci_run(repo, tag, sha)
     if (
         not gate.eligible(pull, repo)
@@ -363,7 +363,7 @@ def main():
     repo = int(os.environ["GITHUB_REPOSITORY_ID"])
     if (
         event["repository"]["id"] != repo
-        or event["repository"]["full_name"] != gate.REPOSITORY
+        or event["repository"]["full_name"] != github_api.REPOSITORY
         or os.environ["GITHUB_EVENT_NAME"] != "workflow_dispatch"
         or os.environ["GITHUB_REF"] != "refs/tags/" + tag
         or os.environ["GITHUB_SHA"] != inputs["sha"]

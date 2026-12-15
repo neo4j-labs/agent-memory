@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from scripts.python_release import candidate
+from scripts.python_release import candidate, github_api
 from scripts.python_release import merge_gate as gate
 from scripts.python_release.evidence import git
 
@@ -117,7 +117,7 @@ def merge_service(monkeypatch, tmp_path, sha, tip, head, digest, files):
             f"git/matching-refs/tags/{TAG}": state.refs,
         }[path]
 
-    monkeypatch.setattr(gate, "api", fake)
+    monkeypatch.setattr(github_api, "request", fake)
     monkeypatch.setattr(gate.time, "sleep", lambda _: None)
     monkeypatch.setenv("GITHUB_RUN_ID", "42")
     monkeypatch.setenv("GITHUB_REF", "refs/tags/" + TAG)
@@ -189,7 +189,7 @@ def test_manual_tag_and_wrong_sha(remote):
 
 
 def test_ordinary_events_do_nothing(monkeypatch):
-    monkeypatch.setattr(gate, "api", lambda *_: pytest.fail("unexpected API call"))
+    monkeypatch.setattr(github_api, "request", lambda *_: pytest.fail("unexpected API call"))
     base = {"ref": "main", "repo": REPO}
     head = {"ref": "release/python", "repo": REPO}
     for change in (

@@ -16,7 +16,7 @@ from unittest.mock import Mock
 import pytest
 import yaml
 
-from scripts.python_release import github_release
+from scripts.python_release import github_api, github_release
 from scripts.python_release import publish as pub
 
 from . import test_distributions, test_merge_gate
@@ -127,7 +127,7 @@ def simulated_publisher(tmp_path, monkeypatch, remote, get):
 
 def publisher_harness(checkout, merge, build, tmp_path, monkeypatch, lookup):
     monkeypatch.chdir(checkout)
-    event = {"repository": {"id": 17, "full_name": pub.gate.REPOSITORY}, "inputs": merge.inputs}
+    event = {"repository": {"id": 17, "full_name": github_api.REPOSITORY}, "inputs": merge.inputs}
     monkeypatch.setenv("GITHUB_REPOSITORY_ID", "17")
     monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
@@ -161,7 +161,7 @@ def publisher_harness(checkout, merge, build, tmp_path, monkeypatch, lookup):
         },
         policy={"type": "tag", "name": "python-v*"},
     )
-    gate_api = pub.gate.api
+    gate_api = github_api.request
 
     def api(path):
         if path == "environments/pypi":
@@ -200,7 +200,7 @@ def publisher_harness(checkout, merge, build, tmp_path, monkeypatch, lookup):
                 return {"artifacts": values, "total_count": len(values)}
         return gate_api(path)
 
-    monkeypatch.setattr(pub.gate, "api", api)
+    monkeypatch.setattr(github_api, "request", api)
     monkeypatch.setattr(
         pub,
         "subprocess",
@@ -406,7 +406,7 @@ def test_unknown_command_has_no_side_effects(simulated_publisher, monkeypatch, t
     p = simulated_publisher
     calls = Mock()
     monkeypatch.setattr(pub.gate, "validate", calls.validate)
-    monkeypatch.setattr(pub.gate, "api", calls.api)
+    monkeypatch.setattr(github_api, "request", calls.api)
     monkeypatch.setattr(pub, "reviewed_build", calls.reviewed_build)
     monkeypatch.setattr(github_release, "finish", calls.finish)
     directory = tmp_path / "release"
@@ -511,14 +511,14 @@ def test_incomplete_publisher_jobs(simulated_publisher, monkeypatch, response):
     p = simulated_publisher
     p.prepare("10")
     p.prepare("11")
-    api = pub.gate.api
+    api = github_api.request
 
     def incomplete_jobs(path):
         if path == "actions/runs/10/attempts/1/jobs":
             return response
         return api(path)
 
-    monkeypatch.setattr(pub.gate, "api", incomplete_jobs)
+    monkeypatch.setattr(github_api, "request", incomplete_jobs)
     for operation, run in ((p.prepare, "12"), (p.inspect, "11")):
         with pytest.raises(ValueError, match="run 10.*job.*manual"):
             operation(run)

@@ -107,7 +107,7 @@ jobs:
           SOURCE: ${{ needs.inspect.outputs.source }}
         run: |
           mkdir -p scripts/python_release
-          for module in publish distributions pypi merge_gate candidate editorial evidence; do
+          for module in publish distributions pypi merge_gate github_api candidate editorial evidence; do
             file="scripts/python_release/$module.py"
             gh api -H 'Accept: application/vnd.github.raw+json' \
               "repos/$GITHUB_REPOSITORY/contents/$file?ref=$GITHUB_SHA" > "$file"

@@ -7,6 +7,7 @@ import pytest
 import yaml
 
 from scripts.python_release import docs_followup as docs
+from scripts.python_release import github_api
 from scripts.python_release.evidence import git
 from tests.releases.docs_support import FEATURE, INDEX, PAGE, SAMPLE, TAG, new_lesson, run
 from tests.releases.docs_support import package as package
@@ -24,7 +25,7 @@ def test_created_draft_response(release, service):
         "title": "Docs for the release",
         "body": "Pending review",
     }
-    created = docs.api("pulls", payload)
+    created = github_api.request("pulls", payload)
     assert docs.current_pr(TAG) == created
     assert created == {
         "number": 123,

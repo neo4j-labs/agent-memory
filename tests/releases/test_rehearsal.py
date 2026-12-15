@@ -11,7 +11,14 @@ from unittest.mock import Mock, call
 import pytest
 import yaml
 
-from scripts.python_release import candidate, distributions, editorial, github_release, merge_gate
+from scripts.python_release import (
+    candidate,
+    distributions,
+    editorial,
+    github_api,
+    github_release,
+    merge_gate,
+)
 from scripts.python_release import docs_followup as docs
 from scripts.python_release.consumers import update_pins
 from scripts.python_release.evidence import collect, git
@@ -141,8 +148,10 @@ def test_release_rehearsal(rehearsal_merge, rehearsal_publisher, monkeypatch, tm
     git("tag", TAG, rehearsal_merge.sha)
     monkeypatch.setenv("RELEASE_TAG", TAG)
     monkeypatch.setenv("RELEASE_RUN", record["run_id"])
-    run = merge_gate.api("actions/runs/10/attempts/1")
-    monkeypatch.setattr(docs, "api", lambda path: run if path == "actions/runs/10" else [])
+    run = github_api.request("actions/runs/10/attempts/1")
+    monkeypatch.setattr(
+        github_api, "request", lambda path: run if path == "actions/runs/10" else []
+    )
     p.get.side_effect = [index(files), *((200, (dist / name).read_bytes()) for name in files)]
     directory = tmp_path / "followup"
     (directory / "publisher").mkdir(parents=True)
