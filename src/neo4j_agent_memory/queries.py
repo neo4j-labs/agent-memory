@@ -4204,12 +4204,12 @@ CONTRIBUTIONS_WRITE = _stage(
 )
 CONTRIBUTION_ENTITIES = scoped(
     "MATCH (c:EntityContribution)-[:CONTRIBUTES_TO]->(e:Entity) "
-    "WHERE c.agentId = $agentId RETURN DISTINCT e.key AS key ORDER BY key", exact=True
+    "WHERE c.agentId = $agentId RETURN DISTINCT e.key AS key, e.id AS id ORDER BY key", exact=True
 )
 CONTRIBUTIONS_DELETE = scoped("UNWIND $ids AS id MATCH (c:EntityContribution {id:id}) DETACH DELETE c", exact=True)
 ERASE_USER_CONTRIBUTIONS = scoped(
     "MATCH (c:EntityContribution {forUserId:$user})-[:CONTRIBUTES_TO]->(e:Entity) "
-    "WHERE $run IS NULL OR $run IN c.runIds RETURN DISTINCT e.key AS key", exact=True
+    "WHERE $run IS NULL OR $run IN c.runIds RETURN DISTINCT e.id AS id", exact=True
 )
 # A relationship has no node of its own. Link its private support to both
 # endpoints, separately from the CONTRIBUTES_TO descriptions used by lookup.
@@ -4244,13 +4244,14 @@ ERASE_RELATION_CHOICE = scoped(
 )
 ERASE_OTHER_RELATIONS = scoped(
     "MATCH (e:Entity {key:$key})<-[:SUPPORTED_BY|TARGETS]-(c:EntityContribution) "
-    "WHERE c.forUserId IS NULL OR c.forUserId <> $user OR ($run IS NOT NULL AND NOT $run IN c.runIds) "
+    "WHERE $user IS NULL OR c.forUserId IS NULL OR c.forUserId <> $user OR ($run IS NOT NULL AND NOT $run IN c.runIds) "
     "RETURN c.id AS id LIMIT 1", exact=True
 )
 CONTRIBUTION_CHOICE = _stage(
     "MATCH (e:Entity {key:$key}) WHERE <<derived_entity>>e.space = 'org:' "
     + identity.update("e", "Entity", changed=identity.differs("e.description", "$description"))
-    + "SET e.description = $description, e.embedding = $embedding, e.updatedAt = $now", write=True
+    + "SET e.description = $description, e.embedding = $embedding, e.aliases = coalesce($aliases, e.aliases), "
+    "e.updatedAt = $now", write=True
 )
 UNSUPPORTED_ENTITY_DELETE = (
     "MATCH (e:Entity {key:$key}) WHERE e.space = 'org:' "
@@ -4278,7 +4279,7 @@ ERASE_LEVEL_RUNS_SHARED = _erase_level_runs(" {space:'org:'}")
 _ERASE_MESSAGE = {"message": "MATCH (m:Message {id:$message})", "run": "MATCH (m:Message {conversationId:$run})"}
 _ERASE_ITEM = " WHERE n.identifier IS NOT NULL AND NOT n.space STARTS WITH 'user:' RETURN DISTINCT n.id AS id"
 ERASE_ENTITY_KEYS = {
-    shape: scoped(anchor + "-[:MENTIONS|EXTRACTED_FROM]-(e:Entity) WHERE e.space='org:' RETURN DISTINCT e.key AS key",
+    shape: scoped(anchor + "-[:MENTIONS|EXTRACTED_FROM]-(e:Entity) WHERE e.space='org:' RETURN DISTINCT e.id AS id",
                   exact=True)
     for shape, anchor in _ERASE_MESSAGE.items()
 }
@@ -4294,19 +4295,38 @@ ERASE_RELATION_SOURCES = {
                   "MATCH (s)<-[:SUPPORTED_BY]-(c:EntityContribution) WHERE c.entityId=r.id } DELETE r", exact=True)
     for shape, anchor in _ERASE_MESSAGE.items()
 }
-ERASE_ENTITY = scoped(
-    "MATCH (e:Entity {key:$key}) WHERE e.space='org:' "
+# Read the actual owner. ENTITY_CONTRIBUTIONS follows mergedInto, which
+# would discard the merged-away entity's identity and provenance here.
+_entity_support = (
+    "OPTIONAL MATCH (c:EntityContribution)-[:CONTRIBUTES_TO]->(e) "
+    # Compare timestamps in their stored representation. A driver round trip
+    # can change the zone representation or discard sub-microsecond precision.
+    "WITH e, collect(properties(c)) AS contributions, collect(CASE WHEN c IS NOT NULL THEN "
+    "{id:c.id, rev:c.rev, agent:c.agentId, source:c.source, runs:coalesce(c.runIds,[]), "
+    "description:coalesce(c.description,''), created:coalesce(toString(c.createdAt),''), "
+    "updated:coalesce(toString(c.updatedAt),'')} END) AS versions "
     "OPTIONAL MATCH (e)-[:MENTIONS|EXTRACTED_FROM]-(m:Message) "
-    "WITH e, count(DISTINCT CASE WHEN m.conversationId IN $runs AND ($message IS NULL OR m.id=$message) "
-    "THEN null ELSE m.id END) AS kept, "
-    "count(DISTINCT CASE WHEN m.conversationId IN $runs AND ($message IS NULL OR m.id=$message) "
-    "THEN m.id END) AS gone, count(DISTINCT CASE WHEN m.conversationId IN $runs AND m.id<>$message "
-    "THEN m.id END) AS sameRunKept "
-    "OPTIONAL MATCH (e)<-[:CONTRIBUTES_TO]-(c:EntityContribution) "
-    "RETURN e.key AS key, e.name AS name, e.description AS description, e.identifier AS identifier, "
-    "e.space AS space, kept, gone, sameRunKept, collect(properties(c)) AS contributions", exact=True
+    "OPTIONAL MATCH (r:Conversation {id:m.conversationId}) "
+    "WITH e, contributions, versions, collect(DISTINCT CASE WHEN m IS NOT NULL THEN "
+    "{id:m.id, run:coalesce(m.conversationId,''), agent:coalesce(r.agentId,m.agentId,'')} END) AS sources "
+    "OPTIONAL MATCH (member:Entity {space:'org:', mergedInto:e.id}) "
+    "WITH e, contributions, versions, sources, collect(CASE WHEN member IS NOT NULL THEN "
+    "{id:member.id, name:member.name, aliases:coalesce(member.aliases,[])} END) AS members "
+)
+ERASE_ENTITY = scoped(
+    "UNWIND $ids AS id MATCH (e:Entity {space:'org:', id:id}) " + _entity_support +
+    "RETURN e.id AS id, e.identifier AS identifier, e.rev AS rev, e.key AS key, e.space AS space, "
+    "e.name AS name, e.aliases AS aliases, e.description AS description, e.mergedInto AS mergedInto, "
+    "contributions, versions, sources, members", exact=True
 )
 ERASE_CONTRIBUTION_RUNS = scoped("MATCH (c:EntityContribution {id:$id}) SET c.runIds=$runs", exact=True)
+ERASE_ENTITY_FACTS = scoped(
+    "UNWIND $ids AS id MATCH (e:Entity {id:id, space:'org:'})<-[:ABOUT]-(f:Statement:Fact) "
+    "MATCH (t:Entity {id:$target, space:'org:'}) MERGE (f)-[:ABOUT]->(t)", exact=True
+)
+ERASE_RESTORE_MEMBERS = scoped(
+    "MATCH (s:Entity {mergedInto:$target, space:'org:'}) REMOVE s.mergedInto, s.mergedAt", exact=True
+)
 ERASE_MENTIONS = scoped("MATCH (e:Entity {key:$key}) SET e.mentionCount=$count", exact=True)
 
 ERASE_STATEMENTS = {

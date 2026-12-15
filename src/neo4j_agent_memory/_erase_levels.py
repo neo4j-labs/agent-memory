@@ -95,62 +95,55 @@ def _drop(label: str, props: dict, context: dict) -> list[Op]:
 
 async def _entities(memory: Memory, params: dict, context: dict, *, whole: bool, agent: str | None = None,
                     user: str | None = None, conversation: str | None = None):
+    from neo4j_agent_memory.write.remove_contributions import read_entities, retire_entities
+
     batches = []
-    keys = set()
+    ids = set()
     if agent is not None:
-        keys.update(row["key"] for row in await memory._read(Q.CONTRIBUTION_ENTITIES, {"agentId": agent}))
+        ids.update(row["id"] for row in await memory._read(Q.CONTRIBUTION_ENTITIES, {"agentId": agent}))
     else:
         if user and not params["message"]:
-            keys.update(row["key"] for row in await memory._read(
+            ids.update(row["id"] for row in await memory._read(
                 Q.ERASE_USER_CONTRIBUTIONS, {"user": user, "run": conversation}))
         shape = "message" if params["message"] else "run"
         for run in params["runs"]:
             source = {"run": run, "message": params["message"]}
-            keys.update(row["key"] for row in await memory._read(Q.ERASE_ENTITY_KEYS[shape], source))
+            ids.update(row["id"] for row in await memory._read(Q.ERASE_ENTITY_KEYS[shape], source))
             batches.append([(Q.ERASE_RELATION_SOURCES[shape], source)])
         if user and not params["message"]:
             from neo4j_agent_memory._relationships import erase_support
 
             batches.extend(await erase_support(memory, user, conversation, context))
-    for key in sorted(keys):
-        rows = await memory._read(Q.ERASE_ENTITY, {**params, "key": key})
-        if not rows:
-            continue
-        row = rows[0]
+    entities = await read_entities(memory, ids)
+    survivors, lost_messages = {}, set()
+    for row in entities.values():
         if not row["identifier"]:
             continue
-        keep, removed, ops = [], [], []
+        gone = {s["id"] for s in row["sources"] if s["run"] in params["runs"]
+                and (not params["message"] or s["id"] == params["message"])}
+        lost_messages.update(gone)
+        other_runs = {s["run"] for s in row["sources"] if s["id"] not in gone}
+        keep, removed = [], []
         for item in row["contributions"]:
             runs = item.get("runIds") or []
-            remaining = [r for r in runs if r not in params["runs"] or (params["message"] and row["sameRunKept"])]
+            remaining = [r for r in runs if r not in params["runs"] or r in other_runs]
             # An administrator and Unassigned both have the empty agent id.
             owned = item["source"] != "admin" and item["agentId"] == agent
             served = (user and item.get("forUserId") == user and
                       (whole or (not params["message"] and item["source"] == "explicit" and conversation in runs)))
             if owned or served or (item["source"] == "extract" and runs and not remaining):
                 removed.append(item)
-                ops.append((Q.CONTRIBUTIONS_DELETE, {"ids": [item["id"]]}))
             else:
                 if remaining != runs and item["source"] == "extract":
-                    ops.append((Q.ERASE_CONTRIBUTION_RUNS, {"id": item["id"], "runs": remaining}))
-                    item["runIds"] = remaining
+                    item = {**item, "runIds": remaining}
                 keep.append(item)
-        if not ops and not row["gone"]:
+        if not gone and keep == row["contributions"]:
             continue
-        left = row["kept"]
-        if removed:
-            ops.append(record_op([{**row, "revision": c["rev"]} for c in removed], **context))
-        if (not left and not keep and (whole or any(c["source"] == "explicit" for c in removed))
-                and not await memory._read(Q.ERASE_OTHER_RELATIONS, {"key": key, "user": user, "run": conversation})):
-            batches.append([*ops, *_drop("Entity", row, context)])
-            continue
-        if row["gone"]:
-            ops.append((Q.ERASE_MENTIONS, {"key": row["key"], "count": left}))
-        if row["contributions"]:
-            from neo4j_agent_memory.write.contributions import _choice
-
-            ops.extend(await _choice(memory, row["key"], row, keep))
-        batches.append(ops)
+        drop = (not other_runs and not keep and (whole or any(c["source"] == "explicit" for c in removed))
+                and not await memory._read(Q.ERASE_OTHER_RELATIONS,
+                                           {"key": row["key"], "user": user, "run": conversation}))
+        survivors[row["id"]] = None if drop else keep
+    batches.extend(await retire_entities(memory, entities, survivors, context, lost_messages=lost_messages))
     return batches
 
 
