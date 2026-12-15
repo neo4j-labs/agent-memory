@@ -78,9 +78,8 @@ UVX_TAKES_VALUE = {
 }
 EXTRAS = r"(?:\[[^\]]+\])?"
 REQUIREMENT = re.compile(rf"(?P<name>[A-Za-z0-9._-]+){EXTRAS}(?P<pin>.*)")
-RELEASE_PIN = re.compile(
-    rf"""^[> *\t]*Python release:.*?(?<![\w.-]){PACKAGE}(?![\w.-]){EXTRAS}(?P<pin>[^\s'"`]*)"""
-)
+RELEASE_LINE = re.compile(r"^[> *\t]*Python release:")
+RELEASE_PIN = re.compile(rf"""(?<![\w.-]){PACKAGE}(?![\w.-]){EXTRAS}(?P<pin>[^\s'"`]*)""")
 PYTHON = ("src/", "tests/", "pyproject.toml", "uv.lock", "README-pypi.md")
 CHANGELOG = "CHANGELOG.md"
 
@@ -141,6 +140,7 @@ def rewrite_installs(text: str, version: str, *, prose: Callable[[str], str] | N
     """Rewrite exact install pins. Consumer docs supply their own non-command updates."""
     strict = prose is None
     has_install = False
+    fence = ""
 
     def replace(match: re.Match, source: str | None = None) -> str:
         if not re.fullmatch("==" + VERSION, match["pin"]):
@@ -155,11 +155,13 @@ def rewrite_installs(text: str, version: str, *, prose: Callable[[str], str] | N
             raise ValueError(f"Expected a literal README-pypi.md version in {source!r}")
         return prefix + version + suffix
 
-    def update(line: str) -> str:
+    def update(line: str, release: bool) -> str:
         nonlocal has_install
         arguments = _install_arguments(line)
         if arguments is None:
-            return prose(line) if prose else RELEASE_PIN.sub(replace, line)
+            if prose:
+                return prose(line)
+            return RELEASE_PIN.sub(replace, line) if release else line
         # Work from the end so changes in version length never shift later offsets.
         for word, token in reversed(arguments):
             match = REQUIREMENT.fullmatch(word)
@@ -170,22 +172,38 @@ def rewrite_installs(text: str, version: str, *, prose: Callable[[str], str] | N
         return line
 
     def update_inline(line: str) -> str:
-        # Only unquoted backticks outside shell comments delimit inline examples.
+        nonlocal fence
+        # Inside a listing a leading hash is a comment, never a heading.
+        if fence:
+            if line.strip().startswith(fence) and not line.strip().strip(fence[0]):
+                fence = ""
+            return update(line, False)
+        if marker := re.match(r" {0,3}(`{3,}|~{3,}|-{4,}(?=\s*$))", line):
+            fence = marker[1]
+            return line
+
+        # The release label applies to prose across the entire logical line.
+        release = bool(RELEASE_LINE.match(line))
         if "`" not in line:
-            return update(line)
+            return update(line, release)
+
+        # Skip Markdown heading markers when finding inline code. A shell
+        # comment or quoted argument still owns any backticks inside it.
+        heading = re.match(r" {0,3}#{1,6}[ \t]+", line)
+        offset = heading.end() if heading else 0
+        if heading and HISTORY.match(line[offset:]):
+            return line
         parts = []
         start = 0
-        for token in TOKEN.finditer(line):
+        for token in TOKEN.finditer(line, offset):
             if token[0] == "`":
-                parts.append(update(line[start : token.start()]))
+                parts.append(update(line[start : token.start()], release))
                 start = token.end()
-        parts.append(update(line[start:]))
+        parts.append(update(line[start:], release))
         return "`".join(parts)
 
-    if prose:
-        return rewrite_current(text, update_inline)
-    result = rewrite_current(text, update)
-    if not has_install:
+    result = rewrite_current(text, update_inline)
+    if strict and not has_install:
         raise ValueError("Missing current install examples in README-pypi.md")
     return result
 

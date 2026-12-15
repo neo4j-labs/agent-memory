@@ -13,6 +13,7 @@ HEADERS = "Name: neo4j-agent-memory\nVersion: 0.9.1\n\n"
 @pytest.mark.parametrize(
     "command",
     [
+        "## Install `pip install neo4j-agent-memory{pin}`",
         "uvx --with neo4j-agent-memory{pin} tool",
         "uvx --with=neo4j-agent-memory{pin} tool",
         "pip install neo4j-agent-\\\nmemory{pin}",
@@ -36,6 +37,7 @@ HEADERS = "Name: neo4j-agent-memory\nVersion: 0.9.1\n\n"
         "uvx --from neo4j-'agent-memory''{pin}' tool",
     ],
     ids=[
+        "markdown-heading",
         "uvx-with",
         "uvx-with-equals",
         "continued-name",
@@ -104,6 +106,21 @@ def test_preserve_install_text():
     assert pin_readme(template.format(version="0.7.0"), "0.9.1") == template.format(version="0.9.1")
 
 
+def test_release_pin_with_inline_install():
+    template = (
+        "> **Python release:** Use `neo4j-agent-memory{pin}` with "
+        "`pip install neo4j-agent-memory==0.9.1`.\n"
+    )
+    stale = template.format(pin="==0.8.0")
+    with pytest.raises(ValueError, match="current install"):
+        check_metadata(HEADERS + stale, "0.9.1", stale)
+    prepared = pin_readme(stale, "0.9.1")
+    assert prepared == template.format(pin="==0.9.1")
+    check_metadata(HEADERS + prepared, "0.9.1", prepared)
+    with pytest.raises(ValueError, match="exact"):
+        pin_readme(template.format(pin=""), "0.9.1")
+
+
 def test_uvx_launched_arguments():
     command = (
         "uvx --quiet --python 3.12 --from='neo4j-agent-memory[mcp]=={version}' "
@@ -150,10 +167,13 @@ def test_shared_install_rewrite(tmp_path, path):
         "uvx tool --from neo4j-agent-memory==0.8.0 'Install Python 0.8.0'\r\n"
         "pip install other==0.8.0 # neo4j-agent-memory==0.8.0\n"
         "pip install other # use `neo4j-agent-memory==0.8.0`\n"
+        "```bash\n# Install `pip install neo4j-agent-memory==0.8.0`\n```\n"
+        "## Previously `pip install neo4j-agent-memory==0.8.0`\n"
         "uvx tool 'use `neo4j-agent-memory==0.8.0`'\n"
     )
     template = (
         CURRENT
+        + "## Install `pip install neo4j-agent-memory=={version}`\n"
         + "pip install Neo4J_Agent.Memory=={version}\n"
         + 'uvx --with  "neo4j-agent-\\\r\nmemory[mcp]=={version}" tool '
         + "--from neo4j-agent-memory==0.8.0\r\n"
