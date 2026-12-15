@@ -1,6 +1,7 @@
 """Exercise only disposable checkouts, an offline wheel and local fixtures."""
 
 import importlib
+import os
 import subprocess
 import sys
 import zipfile
@@ -82,6 +83,13 @@ def test_release_pins(tmp_path, monkeypatch, version, cap):
     }
     for path in expectations:
         write(root / path, (ROOT / path).read_text())
+    # The manifest helper imports the release code's shared PEP 503 normalizer.
+    # Keep that dependency available to the nested sweep without treating it as
+    # one of the release-pinned fixture files above.
+    write(
+        root / "scripts/python_release/evidence.py",
+        (ROOT / "scripts/python_release/evidence.py").read_text(),
+    )
     # Start from the fixture release even when the checkout already pins the target.
     update_pins(root, "0.8.0")
 
@@ -151,9 +159,13 @@ neo4j-agent-memory={path="../../../..",editable=true}
     manifest = root / "examples/nams-quickstart/requirements.txt"
     write(manifest, f"neo4j-agent-memory>={version},<{cap}")
     sweep = [sys.executable, "-m", "pytest", "-q", samples]
-    subprocess.run(sweep, cwd=root, check=True)
+    nested_env = os.environ.copy()
+    nested_env.pop("PYTHONPATH", None)
+    subprocess.run(sweep, cwd=root, env=nested_env, check=True)
     write(manifest, f"neo4j-agent-memory>=0.8.0,<{cap}")
-    rejected = subprocess.run(sweep, cwd=root, capture_output=True, text=True)
+    rejected = subprocess.run(
+        sweep, cwd=root, env=nested_env, capture_output=True, text=True
+    )
     assert rejected.returncode == 1, rejected.stdout + rejected.stderr
     assert "examples/nams-quickstart/requirements.txt" in rejected.stdout
     assert f"below the current floor {version}" in rejected.stdout
