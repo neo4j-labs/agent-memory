@@ -58,16 +58,15 @@ def marker(head, body):
     return f"<!-- python-docs {head} {candidate.digest(body)} -->"
 
 
-def protected(pr):
-    if not pr:
-        return False
+def pending_draft(pr, head, marker_head):
     first, _, body = (pr.get("body") or "").partition("\n")
     return (
-        pr["state"] != "open"
-        or pr.get("merged_at")
-        or not pr["draft"]
-        or first != marker(pr["head"]["sha"], body)
-        or "## Pending" not in body
+        pr["state"] == "open"
+        and not pr.get("merged_at")
+        and pr["draft"]
+        and pr["head"]["sha"] == head
+        and first == marker(marker_head, body)
+        and "## Pending" in body
     )
 
 
@@ -90,8 +89,11 @@ def unchanged(pr, previous, head):
     """Only the push may have changed the PR since the verified draft was prepared."""
     if not previous or not pr:
         return previous is None and pr is None
-    return snapshot(pr) == dict(previous, head=head) and not protected(
-        dict(pr, head={"sha": previous["head"]})
+    return (
+        pending_draft(pr, head, previous["head"])
+        and pr["number"] == previous["number"]
+        and pr["body"] == previous["body"]
+        and pr.get("title") == previous["title"]
     )
 
 
@@ -116,18 +118,10 @@ def publisher_intent(record, head):
     return None
 
 
-def prior_changes(intent, pr):
+def prior_changes(intent):
     """Read the published diff while the read-only job has both branches' history."""
     head = intent["head"]
-    body = intent["body"]
-    previous = intent["previous"]
-    title = previous["title"] if previous else f"Docs and examples for {intent['release']['tag']}"
-    if (
-        pr["body"] != marker(head, body) + "\n" + body
-        or pr.get("title") != title
-        or (previous and pr["number"] != previous["number"])
-        or git("merge-base", "HEAD", head).strip() != intent["base"]
-    ):
+    if git("merge-base", "HEAD", head).strip() != intent["base"]:
         return None
     base = intent["base"]
     paths = git("diff", "--no-renames", "--name-only", "-z", base, head).split("\0")[:-1]
@@ -135,6 +129,42 @@ def prior_changes(intent, pr):
     if not paths or git("diff", "--name-only", base, "HEAD", "--", *paths):
         return None
     return {path: git("show", f"{head}:{path}") for path in paths}
+
+
+def classify_docs(record, head, pr):
+    """Return the action and, for resume or refresh, its verified input."""
+    if not head and not pr:
+        return "fresh", None
+    try:
+        intent = publisher_intent(record, head) if head else None
+        if not intent:
+            return "preserve", None
+        previous = intent["previous"]
+        body = intent["body"]
+        if unchanged(pr, previous, head) and (not previous or previous["head"] != head):
+            return "resume", intent
+
+        title = previous["title"] if previous else f"Docs and examples for {record['tag']}"
+        if (
+            pr
+            and pending_draft(pr, head, head)
+            and pr["body"] == marker(head, body) + "\n" + body
+            and pr.get("title") == title
+            and (not previous or pr["number"] == previous["number"])
+        ):
+            prior = prior_changes(intent)
+            if prior:
+                return "refresh", prior
+    except (
+        KeyError,
+        TypeError,
+        ValueError,
+        OSError,
+        subprocess.CalledProcessError,
+        zipfile.BadZipFile,
+    ):
+        return "preserve", None
+    return "preserve", None
 
 
 def summary(text):
@@ -163,32 +193,17 @@ def prepare(directory):
     pypi.download_verified(version, record["files"], dist)
     pr = current_pr(tag)
     head = remote_head(tag)
-    prior = None
-    if pr or head:
-        try:
-            intent = publisher_intent(record, head) if head else None
-            if intent and (protected(pr) or not pr):
-                if unchanged(pr, intent["previous"], head):
-                    (directory / "intent.json").write_text(json.dumps(intent))
-                    publish.output(base=git("rev-parse", "HEAD").strip(), resume="true")
-                    return
-            elif intent and pr["head"]["sha"] == head:
-                prior = prior_changes(intent, pr)
-        except (
-            KeyError,
-            TypeError,
-            ValueError,
-            OSError,
-            subprocess.CalledProcessError,
-            zipfile.BadZipFile,
-        ):
-            prior = None
-        if not prior:
-            summary(
-                f"Preserved existing PR or branch for {tag} — {pr['html_url'] if pr else head}. "
-                "Cannot verify publisher intent, unchanged draft and prior diff."
-            )
-            return
+    action, payload = classify_docs(record, head, pr)
+    if action == "preserve":
+        summary(
+            f"Preserved existing PR or branch for {tag} — {pr['html_url'] if pr else head}. "
+            "Cannot verify publisher intent, unchanged draft and prior diff."
+        )
+        return
+    if action == "resume":
+        (directory / "intent.json").write_text(json.dumps(payload))
+        publish.output(base=git("rev-parse", "HEAD").strip(), resume="true")
+        return
     if json.loads(Path(candidate.RECORD).read_text())["version"] != version:
         raise ValueError("main has moved to a different release")
     evidence = {
@@ -204,7 +219,7 @@ def prepare(directory):
         "pins": {path: Path(path).read_text() for path in paths},
         "release": record,
         "pr": snapshot(pr),
-        "prior": prior,
+        "prior": payload if action == "refresh" else None,
     }
     (directory / "context.json").write_text(json.dumps(context))
     (directory / "prompt.txt").write_text(PROMPT + json.dumps(evidence))
