@@ -93,6 +93,23 @@ def released_package(root: Path, version: str, wheel: Path):
         yield ReleasedPackage(root, version, python, tmp, env)
 
 
+def _pytest_report_status(report: Path) -> str:
+    """Require a passing test and explicit placeholder evidence on each skipped case."""
+    try:
+        cases = ET.parse(report).findall(".//testcase")
+    except FileNotFoundError:
+        return "skipped"
+    except ET.ParseError:
+        return "failed"
+    if any(case.find("failure") is not None or case.find("error") is not None for case in cases):
+        return "failed"
+    skipped = [case for case in cases if case.find("skipped") is not None]
+    placeholder = "properties/property[@name='nam_skip_reason'][@value='snippet_placeholder']"
+    if len(skipped) == len(cases) or any(case.find(placeholder) is None for case in skipped):
+        return "skipped"
+    return "passed"
+
+
 class ReleasedPackage:
     def __init__(self, root, version, python, tmp, env):
         self.root, self.version, self.python, self.tmp, self.env = root, version, python, tmp, env
@@ -117,6 +134,8 @@ class ReleasedPackage:
         status = "passed"
         if result.returncode == 91:
             status = "checkout-shadowed"
+        elif action == "pytest" and result.returncode == 5:  # No tests collected
+            status = "skipped"
         elif result.returncode:
             status = "failed"
             if action == "run" and re.search(r"(?m)^Skipped:", result.stderr):
@@ -126,16 +145,8 @@ class ReleasedPackage:
         elif action == "run" and re.search(r"(?im)^\s*skip(?:ped|ping)?\b", output):
             # Some examples report skipped sections and still exit successfully.
             status = "skipped"
-        if action == "pytest" and result.returncode in (0, 5):
-            cases = ET.parse(report).findall(".//testcase") if report.exists() else []
-            skipped = [case for case in cases if case.find("skipped") is not None]
-            if len(skipped) == len(cases) or any(
-                "TestSnippetSyntax" not in case.get("classname", "")
-                or case.find("skipped").get("message")
-                != "Placeholder snippet with ellipsis - not runnable Python"
-                for case in skipped
-            ):
-                status = "skipped"
+        elif action == "pytest":
+            status = _pytest_report_status(report)
         if status != "passed":
             print(output, file=sys.stderr)
         return {

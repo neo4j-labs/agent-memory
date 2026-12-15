@@ -4,6 +4,7 @@ import importlib
 import os
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
@@ -388,6 +389,81 @@ def verify(package, monkeypatch):
         return verify_changes(package, changes, context)
 
     return check
+
+
+def test_placeholder_skip_in_isolated_pytest_report(package):
+    for path in (
+        "tests/__init__.py",
+        "tests/docs/__init__.py",
+        "tests/docs/utils/__init__.py",
+        "tests/docs/utils/extract_code.py",
+        "tests/docs/test_code_snippets.py",
+    ):
+        write(package.root / path, (ROOT / path).read_text())
+    write(
+        package.root / "docs/sample.adoc",
+        "= Sample\n\n[source,python]\n----\nprint(1)\n----\n\n"
+        "[source,python]\n----\nexample(key=1, ...)\n----\n",
+    )
+    syntax = str(package.root / "tests/docs/test_code_snippets.py::TestSnippetSyntax")
+    assert package.check("pytest", syntax)["status"] == "passed"
+    cases = ET.parse(package.tmp / "report.xml").findall(".//testcase")
+    assert len(cases) == 2
+    [placeholder] = [case for case in cases if case.find("skipped") is not None]
+    signal = "properties/property[@name='nam_skip_reason']"
+    assert [case for case in cases if case.find(signal) is not None] == [placeholder]
+    assert placeholder.find(signal).get("value") == "snippet_placeholder"
+
+    service = str(package.root / "tests/docs/test_needs_service.py")
+    assert package.check("pytest", syntax, service)["status"] == "skipped"
+
+
+PASSING_CASE = "<testcase/>"
+PLACEHOLDER_CASE = (
+    '<testcase classname="Renamed"><properties>'
+    '<property name="nam_skip_reason" value="snippet_placeholder"/>'
+    '</properties><skipped message="Example omits some arguments"/></testcase>'
+)
+
+
+@pytest.mark.parametrize(
+    ("cases", "exit_code", "expected"),
+    [
+        pytest.param(PASSING_CASE + PLACEHOLDER_CASE, 0, "passed", id="renamed"),
+        pytest.param(
+            PASSING_CASE
+            + '<testcase classname="TestSnippetSyntax" name="test_snippet_is_valid_python">'
+            '<skipped message="Placeholder snippet with ellipsis - not runnable Python"/></testcase>',
+            0,
+            "skipped",
+            id="unmarked",
+        ),
+        pytest.param(
+            PASSING_CASE + PLACEHOLDER_CASE.replace("snippet_placeholder", "missing_service"),
+            0,
+            "skipped",
+            id="wrong-value",
+        ),
+        pytest.param(None, 0, "skipped", id="missing"),
+        pytest.param("", 0, "skipped", id="no-cases"),
+        pytest.param("<testcase", 0, "failed", id="malformed"),
+        pytest.param(PLACEHOLDER_CASE, 0, "skipped", id="all-skipped"),
+        pytest.param(PASSING_CASE + "<testcase><failure/></testcase>", 0, "failed", id="failure"),
+        pytest.param(PASSING_CASE + "<testcase><error/></testcase>", 0, "failed", id="error"),
+        pytest.param(PASSING_CASE, 1, "failed", id="nonzero-exit"),
+        pytest.param(PASSING_CASE, 5, "skipped", id="no-tests-exit"),
+    ],
+)
+def test_pytest_report(tmp_path, monkeypatch, cases, exit_code, expected):
+    package = verification.ReleasedPackage(tmp_path, "0.9.0", sys.executable, tmp_path, {})
+
+    def run(command, **kwargs):
+        if cases is not None:
+            write(tmp_path / "report.xml", f"<testsuite>{cases}</testsuite>")
+        return subprocess.CompletedProcess(command, exit_code, "", "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert package.check("pytest")["status"] == expected
 
 
 def test_verification_runs_program_and_omits_failed_dependencies(package, verify):
