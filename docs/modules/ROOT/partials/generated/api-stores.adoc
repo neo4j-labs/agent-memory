@@ -147,6 +147,7 @@ Neo4jStore(
     *,
     owns_driver: bool = False,
     read_only: bool = False,
+    notifications_min_severity: str | None = 'OFF',
 )
 ----
 
@@ -176,6 +177,11 @@ Wraps a driver you created. Creating the store does not connect.
 |`+bool+`
 |`+False+`
 |`True`: refuse `write()` and `write_batch()` with `ReadOnlyError` before anything is sent, and open every session in read access mode (`read()` is a read transaction either way). A `Memory` over the store is read-only. Other sessions of the same driver, and other drivers with the same credentials, can still write.
+
+|`+notifications_min_severity+` (keyword only)
+|`+str \| None+`
+|`+'OFF'+`
+|Minimum severity of server query notifications on the store’s sessions. Use `"OFF"` to disable them, `"WARNING"` or `"INFORMATION"` to receive them, or `None` to inherit the driver’s setting.
 
 |===
 

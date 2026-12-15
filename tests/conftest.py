@@ -17,6 +17,7 @@ Every Relate test gets a fresh store file.
 
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -185,3 +186,45 @@ def _library_statements_stay_scoped(request, monkeypatch):
 
     for module in (neo4j_module, relate_module):
         monkeypatch.setattr(module, "text_to_run", checked)
+
+
+@pytest.fixture(autouse=True)
+def _check_cypher_deprecations():
+    """Check Neo4j summaries after each read or write, even when the library catches a failure."""
+    session, run = Neo4jStore._session, Neo4jStore._run
+    deprecations = set()
+
+    def checked_session(store):
+        store._notifications_min_severity = "WARNING"
+        return session(store)
+
+    class CheckedResult:
+        def __init__(self, result):
+            self.result = result
+
+        async def data(self):
+            rows = await self.result.data()
+            await self.consume()
+            return rows
+
+        async def consume(self):
+            from neo4j import NotificationClassification
+
+            summary = await self.result.consume()
+            for status in summary.gql_status_objects:
+                if status.classification == NotificationClassification.DEPRECATION:
+                    deprecations.add(f"{status.status_description}\n{summary.query}")
+            return summary
+
+    async def checked_run(tx, cypher, params):
+        return CheckedResult(await run(tx, cypher, params))
+
+    # A separate context survives tests undoing their own monkeypatches between queries.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(Neo4jStore, "_session", checked_session)
+        patch.setattr(Neo4jStore, "_run", staticmethod(checked_run))
+        # The summaries above are authoritative. Avoid logging every unknown name in a fresh database.
+        patch.setattr(logging.getLogger("neo4j.notifications"), "disabled", True)
+        yield
+    if deprecations:
+        pytest.fail("Deprecated Cypher:\n" + "\n".join(sorted(deprecations)))

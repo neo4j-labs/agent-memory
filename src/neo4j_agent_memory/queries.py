@@ -787,18 +787,17 @@ _MESSAGE_FIELDS = f"{_MESSAGE_ROW}, score"
 # engines picked differently; so every vector leg asks the index for $fetch rows ($k times
 # `search.fulltext_overfetch`) and cuts to $k after this order. A tie wider than $fetch is still the
 # index's choice.
-# as the statement legs, each kind in alphabetical label order.
-_STATEMENT_KIND_ORDER = ("CASE WHEN 'Decision' IN labels(s) THEN 0 WHEN 'Fact' IN labels(s) THEN 1 "
-                         "WHEN 'Preference' IN labels(s) THEN 2 WHEN 'Rule' IN labels(s) THEN 3 ELSE 4 END")
-_TIME_ORDER = {"m": ("createdAt", "index", "id"), "s": ("saidAt", _STATEMENT_KIND_ORDER, "s.text", "s.id"),
-               "e": ("createdAt", "id"), "rt": ("startedAt", "id")}
+_STATEMENT_KIND_ORDER = ("CASE WHEN 'Decision' IN {labels} THEN 0 WHEN 'Fact' IN {labels} THEN 1 "
+                         "WHEN 'Preference' IN {labels} THEN 2 WHEN 'Rule' IN {labels} THEN 3 ELSE 4 END")
+_TIME_ORDER = {"m": "m.createdAt, m.index, m.id", "s": f"s.saidAt, {_STATEMENT_KIND_ORDER}, s.text, s.id",
+               "e": "e.createdAt, e.id", "rt": "rt.startedAt, rt.id"}
 
 
-def _by_score(v: str) -> str:
-    """The order of a search's rows of the node `v`: by score, then the older first (`_TIME_ORDER`;
-    a key written whole, such as a statement's kind, is used as it is)."""
-    return ", ".join(("score DESC", *(name if "." in name or "(" in name else f"{v}.{name}"
-                                      for name in _TIME_ORDER[v])))
+def _by_score(v: str, projected: Fields = ()) -> str:
+    """Order by score, then older first. Use the labels alias only when already projected.
+    Paged searches order before projection and the decision rows omit labels entirely."""
+    labels = "labels" if ("labels", "labels(s)") in projected else "labels(s)"
+    return "score DESC, " + _TIME_ORDER[v].format(labels=labels)
 
 
 _MESSAGE_VECTOR_SEARCH = (
@@ -825,17 +824,17 @@ MESSAGE_FULLTEXT_PAGED = scoped(_fulltext_paged(
 _STATEMENT_FILTER = "$label IN labels(s) AND ($category IS NULL OR s.category = $category)"
 
 
-def _statement_vector_search(where: str, row: str) -> str:
-    """The statement vector leg for the scope's `where` inside the index, returning `row`."""
+def _statement_vector_search(where: str, fields: Fields) -> str:
+    """The statement vector leg for the scope's `where` inside the index, returning `fields`."""
     return (
         "CYPHER 25 MATCH (s:Statement) "
         f"SEARCH s IN (VECTOR INDEX idx_statement_embedding FOR $embedding WHERE {where} LIMIT $fetch) SCORE AS score "
-        f"WHERE {_STATEMENT_FILTER} RETURN {row}, score ORDER BY {_by_score('s')} LIMIT $k"
+        f"WHERE {_STATEMENT_FILTER} RETURN {_returns(fields)}, score ORDER BY {_by_score('s', fields)} LIMIT $k"
     )
 
 
-STATEMENT_VECTOR_SEARCH_USER = _statement_vector_search("s.userId = $userId", _STATEMENT_ROW)
-STATEMENT_VECTOR_SEARCH_SHARED = _statement_vector_search("s.userId IS NULL", _STATEMENT_ROW)
+STATEMENT_VECTOR_SEARCH_USER = _statement_vector_search("s.userId = $userId", _STATEMENT_FIELDS)
+STATEMENT_VECTOR_SEARCH_SHARED = _statement_vector_search("s.userId IS NULL", _STATEMENT_FIELDS)
 STATEMENT_FULLTEXT_PAGED = scoped(_fulltext_paged(
     "s", "Statement", "idx_statement_fulltext", f"{_in_user('s')} AND {_STATEMENT_FILTER}", _STATEMENT_FIELDS,
     _by_score("s"),
@@ -852,8 +851,8 @@ _DECISION_FIELDS = (
               "'HAS_PRECEDENT'] RETURN {type: type(r), targetId: x.id, method: r.method, score: r.score, "
               "targetText: x.text, createdAt: x.createdAt} }"),
 )
-DECISION_VECTOR_SEARCH_USER = _statement_vector_search("s.userId = $userId", _returns(_DECISION_FIELDS))
-DECISION_VECTOR_SEARCH_SHARED = _statement_vector_search("s.userId IS NULL", _returns(_DECISION_FIELDS))
+DECISION_VECTOR_SEARCH_USER = _statement_vector_search("s.userId = $userId", _DECISION_FIELDS)
+DECISION_VECTOR_SEARCH_SHARED = _statement_vector_search("s.userId IS NULL", _DECISION_FIELDS)
 DECISION_FULLTEXT_PAGED = scoped(_fulltext_paged(
     "s", "Statement", "idx_statement_fulltext", f"{_in_user('s')} AND {_STATEMENT_FILTER}", _DECISION_FIELDS,
     _by_score("s"),
@@ -1623,7 +1622,7 @@ _CONTEXT_STATEMENT_ROW = _returns(_CONTEXT_STATEMENT_FIELDS)
 _CONTEXT_STATEMENT_VECTOR_SEARCH = (
     "CYPHER 25 MATCH (s:Statement) "
     "SEARCH s IN (VECTOR INDEX idx_statement_embedding FOR $embedding WHERE {where} LIMIT $fetch) SCORE AS score "
-    f"RETURN {_CONTEXT_STATEMENT_ROW}, score ORDER BY {_by_score('s')} LIMIT $k"
+    f"RETURN {_CONTEXT_STATEMENT_ROW}, score ORDER BY {_by_score('s', _CONTEXT_STATEMENT_FIELDS)} LIMIT $k"
 )
 CONTEXT_STATEMENT_VECTOR_SEARCH_USER = _CONTEXT_STATEMENT_VECTOR_SEARCH.format(where="s.userId = $userId")
 CONTEXT_STATEMENT_VECTOR_SEARCH_SHARED = _CONTEXT_STATEMENT_VECTOR_SEARCH.format(where="s.userId IS NULL")
@@ -1631,7 +1630,7 @@ CONTEXT_STATEMENT_VECTOR_SEARCH_SHARED = _CONTEXT_STATEMENT_VECTOR_SEARCH.format
 CONTEXT_STATEMENT_FULLTEXT_SEARCH = scoped(
     "CYPHER 25 MATCH (s:Statement) "
     "SEARCH s IN (FULLTEXT INDEX idx_statement_fulltext FOR $text LIMIT $fetch) SCORE AS score "
-    f"WHERE {_in_user('s')} RETURN {_CONTEXT_STATEMENT_ROW}, score ORDER BY {_by_score('s')} LIMIT $k"
+    f"WHERE {_in_user('s')} RETURN {_CONTEXT_STATEMENT_ROW}, score ORDER BY {_by_score('s', _CONTEXT_STATEMENT_FIELDS)} LIMIT $k"
 )
 CONTEXT_STATEMENT_FULLTEXT_PAGED = scoped(_fulltext_paged(
     "s", "Statement", "idx_statement_fulltext", _in_user("s"), _CONTEXT_STATEMENT_FIELDS, _by_score("s")
@@ -1952,7 +1951,7 @@ _CURRENT = f"AND NOT {_closed_successor('s')} "
 _STATEMENT_VECTOR_SEARCH_CURRENT = (
     "CYPHER 25 MATCH (s:Statement) "
     "SEARCH s IN (VECTOR INDEX idx_statement_embedding FOR $embedding WHERE <where> LIMIT $fetch) SCORE AS score "
-    f"WHERE {_STATEMENT_FILTER} {_CURRENT}RETURN {_STATEMENT_ROW}, score ORDER BY {_by_score('s')} LIMIT $k"
+    f"WHERE {_STATEMENT_FILTER} {_CURRENT}RETURN {_STATEMENT_ROW}, score ORDER BY {_by_score('s', _STATEMENT_FIELDS)} LIMIT $k"
 )
 STATEMENT_VECTOR_SEARCH_CURRENT_USER = _rewrite(_STATEMENT_VECTOR_SEARCH_CURRENT, "<where>", "s.userId = $userId")
 STATEMENT_VECTOR_SEARCH_CURRENT_SHARED = _rewrite(_STATEMENT_VECTOR_SEARCH_CURRENT, "<where>", "s.userId IS NULL")

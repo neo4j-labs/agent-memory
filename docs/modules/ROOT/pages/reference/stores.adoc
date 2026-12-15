@@ -88,6 +88,13 @@ A store of your own, or one that wraps a shipped store to record its calls, is g
 
 include::partial$generated/api-stores.adoc[tag=stores.Neo4jStore]
 
+=== Query notifications
+
+Whether you supply the driver or call `connect()`, server query notifications default to `"OFF"` on the store's sessions.
+This includes Cypher you send through the store yourself.
+Pass `notifications_min_severity=None` to inherit the driver's setting.
+Sessions you open directly on a driver you supply keep their own settings.
+
 include::partial$generated/api-stores.adoc[tag=stores.RelateStore]
 
 include::partial$generated/api-stores.adoc[tag=stores.to_native]

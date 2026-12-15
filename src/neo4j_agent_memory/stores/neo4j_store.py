@@ -32,15 +32,18 @@ class Neo4jStore:
     one bookmark manager, so on a cluster a read sees the store's earlier writes
     even when it is routed to another member.
 
+    Store sessions turn server notifications off by default. Pass
+    `notifications_min_severity=None` to inherit the driver's setting.
+
     With `read_only=True` (ADR 0251) every session is opened in read access mode
     (`read()` is a read transaction either way), and `write()` and `write_batch()`
     raise ReadOnlyError before anything is sent. It binds this store only: the
     driver and the credentials can still write through any other session.
     """
 
-
     def __init__(
-        self, driver: AsyncDriver, database: str = "neo4j", *, owns_driver: bool = False, read_only: bool = False
+        self, driver: AsyncDriver, database: str = "neo4j", *, owns_driver: bool = False, read_only: bool = False,
+        notifications_min_severity: str | None = "OFF",
     ) -> None:
         from neo4j import READ_ACCESS, WRITE_ACCESS, AsyncGraphDatabase
 
@@ -48,6 +51,7 @@ class Neo4jStore:
         self._read_only = bool(read_only)
         self._access_mode = READ_ACCESS if self._read_only else WRITE_ACCESS
         self._bookmarks = AsyncGraphDatabase.bookmark_manager()
+        self._notifications_min_severity = notifications_min_severity
         self._database = database
         self._owns_driver = owns_driver
         self._closed = False
@@ -58,9 +62,9 @@ class Neo4jStore:
     ) -> Neo4jStore:
         from neo4j import AsyncGraphDatabase
 
-        driver_options.setdefault("notifications_min_severity", "OFF")
+        severity = driver_options.setdefault("notifications_min_severity", "OFF")
         driver = AsyncGraphDatabase.driver(uri, auth=auth, **driver_options)
-        return cls(driver, database, owns_driver=True, read_only=read_only)
+        return cls(driver, database, owns_driver=True, read_only=read_only, notifications_min_severity=severity)
 
     @property
     def database(self) -> str:
@@ -160,7 +164,8 @@ class Neo4jStore:
         if self._closed:
             raise StoreError("Neo4jStore is closed")
         return self._driver.session(
-            database=self._database, bookmark_manager=self._bookmarks, default_access_mode=self._access_mode
+            database=self._database, bookmark_manager=self._bookmarks, default_access_mode=self._access_mode,
+            notifications_min_severity=self._notifications_min_severity,
         )
 
 
