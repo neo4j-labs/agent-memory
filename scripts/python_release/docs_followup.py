@@ -6,7 +6,8 @@ import re
 import subprocess
 import sys
 import zipfile
-from collections import Counter
+from collections import Counter, defaultdict, deque
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import candidate, drafts, publish, pypi
@@ -269,7 +270,19 @@ def lesson(edit, evidence, files):
         raise ValueError("supply a new program, setup, command, outcome, page and navigation")
 
 
-def render(edit, evidence):
+@dataclass(frozen=True)
+class _Span:
+    """One exact replacement, in the coordinates immediately before this edit."""
+
+    key: str
+    path: str
+    inherited: bool
+    start: int
+    before: str
+    after: str
+
+
+def render(edit, evidence, *, spans=None, inherited=False):
     if not edit["evidence"] or not set(edit["evidence"]) <= set(evidence["changes"]):
         raise ValueError("cite released changes")
     files = {}
@@ -280,13 +293,17 @@ def render(edit, evidence):
         file = Path(path)
         if file.is_file():
             original = file.read_text()
-            if not before or original.count(before) != 1:
+            start = original.find(before)
+            if not before or start < 0 or original.find(before, start + 1) >= 0:
                 raise ValueError("supply an exact unique source excerpt")
-            files[path] = original.replace(before, after)
+            files[path] = original[:start] + after + original[start + len(before) :]
         elif before or edit["group"] != "new" or not isinstance(after, str):
             raise ValueError("unexpected new file")
         else:
+            start = 0
             files[path] = after
+        if spans is not None and before != after:
+            spans.append(_Span(edit["id"], path, inherited, start, before, after))
     if edit["group"] == "new":
         lesson(edit, evidence, files)
     return files
@@ -392,8 +409,105 @@ def describe(text):
     return " ".join(str(text).split()).replace("`", "'").replace("@", "＠")[:500]
 
 
+def _affected(span):
+    """Exclude unchanged context used only to locate an inherited replacement."""
+    start = span.start
+    before = deque(span.before.splitlines(keepends=True))
+    after = deque(span.after.splitlines(keepends=True))
+    while before and after and before[0] == after[0]:
+        start += len(before.popleft())
+        after.popleft()
+    while before and after and before[-1] == after[-1]:
+        before.pop()
+        after.pop()
+    return start, start + sum(map(len, before))
+
+
+def retains_changes(spans):
+    """Carry protected occurrences through replacements in replay order."""
+    protected = defaultdict(list)
+    deleted = defaultdict(set)
+    for span in spans:
+        path = span.path
+        start, end = (
+            _affected(span) if span.inherited else (span.start, span.start + len(span.before))
+        )
+        delta = len(span.after) - len(span.before)
+        before = Counter(span.before.splitlines())
+        after = Counter(span.after.splitlines())
+        # A deletion can be undone elsewhere in the same file. Only count lines
+        # introduced by this replacement, never unrelated occurrences in the file.
+        if span.inherited:
+            deleted[path].update(line for line in before - after if line.strip())
+        elif deleted[path].intersection(after - before):
+            return False
+
+        # Ranges outside the match survive, shifted by its change in length.
+        ranges = protected[path]
+        updated = [(a, min(b, start)) for a, b in ranges if a < start]
+        updated.extend((max(a, end) + delta, b + delta) for a, b in ranges if b > end)
+        if span.inherited:
+            # The verified baseline can itself contain successive replacements.
+            if end + delta > start:
+                updated.append((start, end + delta))
+        else:
+            # Within a match each protected line must map unambiguously, in
+            # order. Insertions between steps remain outside the protected ranges.
+            positions = {m[0]: m for m in re.finditer(r"[^\n]+", span.after)}
+            cursor = 0
+            for line in re.finditer(r"[^\n]+", span.before):
+                left, right = start + line.start(), start + line.end()
+                if not line[0].strip() or not any(a < right and b > left for a, b in ranges):
+                    continue
+                if before[line[0]] != 1 or after[line[0]] != 1:
+                    return False
+                match = positions[line[0]]
+                if match.start() < cursor:
+                    return False
+                updated.append((start + match.start(), start + match.end()))
+                cursor = match.end()
+        protected[path] = updated
+    return True
+
+
+def replay(context, edits, results):
+    """Resolve immutable inputs once, before grouping file snapshots for Git."""
+    staged = {group: {} for group in GROUPS}
+    owners = {group: defaultdict(list) for group in GROUPS}
+    if context["pins"] and results["pins"]["status"] == "passed":
+        staged["pins"].update(context["pins"])
+        install(context["pins"])
+        for path in context["pins"]:
+            owners["pins"][path].append("pins")
+
+    retained = set()
+    spans = []
+    for index, edit in enumerate(edits):
+        key = edit["id"]
+        if results[key]["status"] != "passed":
+            continue
+        if not set(edit.get("depends_on", [])) <= retained:
+            raise ValueError("missing verified dependency")
+        current = []
+        files = render(
+            edit, context["evidence"], spans=current, inherited=index < len(context["inherited"])
+        )
+        install(files)
+        for span in current:
+            # An extension of a new page must travel with the commit creating it.
+            target = "new" if span.path in staged["new"] else edit["group"]
+            staged[target][span.path] = files[span.path]
+            owners[target][span.path].append(span.key)
+        spans.extend(current)
+        retained.add(key)
+
+    if context["prior"] and not retains_changes(spans):
+        raise ValueError("the refresh could drop verified changes")
+    return staged, owners
+
+
 def compose(context, edits, results):
-    """Replay only the immutable input edits, never execute test-job output."""
+    """Commit the replay and describe only the changes actually staged for each commit."""
     version, evidence = context["version"], context["evidence"]
     tag = evidence["tag"]
     report = [
@@ -404,7 +518,8 @@ def compose(context, edits, results):
         pending.append(
             "Codex unavailable or invalid output. Retry existing docs and examples with reviewed evidence."
         )
-    proposed = combined_edits(context, edits)
+    proposed = list(edits or [])
+    staged, owners = replay(context, proposed, results)
     if context["pins"]:
         proposed.insert(
             0,
@@ -414,65 +529,55 @@ def compose(context, edits, results):
                 "summary": "Update Python pins, locks and expectations.",
             },
         )
-    # Replay in verification order, including earlier lessons that new edits may refer to.
-    # Only group the snapshots for commits after all excerpts have been resolved.
-    retained = set()
-    staged = {group: {} for group in GROUPS}
     for edit in proposed:
-        key, group = edit["id"], edit["group"]
-        if results[key]["status"] != "passed":
-            continue
-        if not set(edit.get("depends_on", [])) <= retained:
-            raise ValueError("missing verified dependency")
-        files = context["pins"] if group == "pins" else render(edit, evidence)
-        install(files)
-        for path, text in files.items():
-            target = "new" if path in staged["new"] else group
-            staged[target][path] = text
-        retained.add(key)
+        result = results[edit["id"]]
+        if result["status"] != "passed":
+            paths = (
+                list(context["pins"])
+                if edit["group"] == "pins"
+                else [p["path"] for p in edit["files"]]
+            )
+            checks = ", ".join(edit.get("tests", [])) or "example and docs checks"
+            pending.append(
+                f"`{describe(edit['summary'])}` at `{describe(', '.join(paths))}` — "
+                f"`{describe(result['status'])} {describe(result['reason'])}`. "
+                f"Resolve the prerequisite or failure and rerun `{describe(checks)}` against {version}."
+            )
     for group, title in GROUPS.items():
+        if not staged[group]:
+            continue
+        install(staged[group])
+        git("add", "--", *staged[group])
+        changed = git("diff", "--cached", "--name-only", "-z").split("\0")[:-1]
+        if not changed:
+            continue
+        keys = {key for path in changed for key in owners[group][path]}
+        git(
+            "-c",
+            "user.name=github-actions[bot]",
+            "-c",
+            "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+            "commit",
+            "-m",
+            f"{tag}: {title}",
+        )
         lines = []
         for edit in proposed:
-            if edit["group"] != group:
-                continue
             key = edit["id"]
-            result = results[key]
-            if result["status"] != "passed":
-                paths = (
-                    list(context["pins"]) if group == "pins" else [p["path"] for p in edit["files"]]
-                )
-                checks = ", ".join(edit.get("tests", [])) or "example and docs checks"
-                pending.append(
-                    f"`{describe(edit['summary'])}` at `{describe(', '.join(paths))}` — "
-                    f"`{describe(result['status'])} {describe(result['reason'])}`. "
-                    f"Resolve the prerequisite or failure and rerun `{describe(checks)}` against {version}."
-                )
+            if key not in keys:
                 continue
             links = " ".join(f"[source]({url})" for url in edit.get("evidence", []))
             checks = ", ".join(
                 dict.fromkeys(
-                    c.split()[0] if c.startswith("pytest ") else c for c in result["checks"]
+                    c.split()[0] if c.startswith("pytest ") else c for c in results[key]["checks"]
                 )
             )
             lines.append(
                 f"- `{key}` — {describe(edit['summary'])} {links} · Passed `{describe(checks)}`"
             )
-        if staged[group]:
-            install(staged[group])
-            git("add", "--", *staged[group])
-        if lines and git("diff", "--cached", "--name-only"):
-            git(
-                "-c",
-                "user.name=github-actions[bot]",
-                "-c",
-                "user.email=41898282+github-actions[bot]@users.noreply.github.com",
-                "commit",
-                "-m",
-                f"{tag}: {title}",
-            )
-            report.append(
-                f"## {title} ({git('rev-parse', '--short', 'HEAD').strip()})\n\n" + "\n".join(lines)
-            )
+        report.append(
+            f"## {title} ({git('rev-parse', '--short', 'HEAD').strip()})\n\n" + "\n".join(lines)
+        )
     for feature in evidence["features"]:
         if not any(e.get("feature") == feature["text"] and e["group"] == "new" for e in proposed):
             pending.append(
@@ -481,42 +586,6 @@ def compose(context, edits, results):
     if pending:
         report.append("## Pending\n\n" + "\n".join("- " + line for line in pending))
     return "\n\n".join(report)
-
-
-def retains_changes(context, base, head):
-    """Require new material and preserve the additions and deletions from the published diff."""
-    prior = context["prior"]
-    changed = set(git("diff", "--name-only", "-z", base, head).split("\0")[:-1])
-    progress = bool(changed - prior.keys())
-    for path, previous in prior.items():
-        text = git("show", f"{head}:{path}")
-        if text == previous:
-            continue
-        progress = True
-        before = git("show", f"{base}:{path}") if git("ls-tree", base, "--", path) else ""
-        original = Counter(before.splitlines())
-        previous_lines = previous.splitlines()
-        current_lines = text.splitlines()
-        verified = Counter(previous_lines)
-        current = Counter(current_lines)
-        added = verified - original
-        deleted = original - verified
-        if added & (verified - current) or deleted & (current - verified):
-            return False
-        # A verified edit can reorder existing steps without changing counts.
-        # Protect its replacement lines even if the refresh dropped one. Blank
-        # separators can recur between new paragraphs without changing order.
-        ordered = verified.keys() & current.keys()
-        for edit in context["inherited"]:
-            for part in edit["files"]:
-                if part["path"] == path:
-                    ordered.update(part["after"].splitlines())
-        ordered = {line for line in ordered if line.strip()}
-        if [line for line in previous_lines if line in ordered] != [
-            line for line in current_lines if line in ordered
-        ]:
-            return False
-    return progress
 
 
 def plan_pr(context, edits, results):
@@ -538,8 +607,17 @@ def plan_pr(context, edits, results):
             "Preserved the previous PR. There is no verified addition or the refresh could drop verified changes."
         )
         return
-    body = compose(context, edits, results)
+    try:
+        body = compose(context, combined if edits is not None else None, results)
+    except ValueError as exc:
+        summary(f"Preserved the previous state because replay failed: {exc}.")
+        return
     head = git("rev-parse", "HEAD").strip()
+    if pr:
+        changed = git("diff", "--no-renames", "--name-only", "-z", base, head).split("\0")[:-1]
+        if not any(Path(path).read_text() != context["prior"].get(path) for path in changed):
+            summary("Preserved the previous PR because the refresh adds no verified material.")
+            return
     summary(body)
     if head == base:
         summary("No verified changes. No PR created.")
@@ -551,9 +629,6 @@ def plan_pr(context, edits, results):
             if digest != candidate.digest(Path(path).read_bytes().decode()):
                 summary("Preserved the previous state because replay differs from verification.")
                 return
-    if pr and not retains_changes(context, base, head):
-        summary("Preserved the previous PR because the new diff could drop verified changes.")
-        return
     return {
         "base": base,
         "head": head,

@@ -139,12 +139,12 @@ def test_preserve_more_verified_work(release, service, monkeypatch, proposals):
 
 @pytest.mark.parametrize(
     "change",
-    ["moved", "failed", "addition"],
+    ["moved", "failed", "addition", "repeated-line", "with-context"],
 )
 def test_refresh_deleted_line(release, service, monkeypatch, change):
-    pr = published_draft(
-        release, service, monkeypatch, [edit("remove", GUIDE, "Obsolete advice\n", "")]
-    )
+    context = "Retained text\n" if change == "with-context" else ""
+    remove = edit("remove", GUIDE, "Obsolete advice\n" + context, context)
+    pr = published_draft(release, service, monkeypatch, [remove])
     verified = Path.cwd()
     before = docs.snapshot(pr)
     original = "= Heading\nRetained text\n"
@@ -158,12 +158,13 @@ def test_refresh_deleted_line(release, service, monkeypatch, change):
     elif change == "failed":
         proposals = [edit("broken", "examples/second.py", "print(0)", "raise ValueError()")]
     else:
-        proposals = [edit("append", GUIDE, "Retained text", "Retained text\nExtra advice")]
+        extra = "Extra advice" if change == "addition" else "Retained text"
+        proposals = [edit("append", GUIDE, "Retained text", "Retained text\n" + extra)]
     _, results = run(release, monkeypatch, proposals)
-    if change == "addition":
+    if change in ("addition", "repeated-line", "with-context"):
         assert service.pushes == [service.head] and service.head != before["head"]
         assert service.writes == [("PATCH", pr["body"])]
-        assert git("show", f"{service.head}:{GUIDE}") == original + "Extra advice\n"
+        assert git("show", f"{service.head}:{GUIDE}") == original + extra + "\n"
         assert (verified / GUIDE).read_bytes() == Path(GUIDE).read_bytes()
     else:
         if change == "failed":
@@ -210,6 +211,46 @@ def test_refresh_verified_order(
         assert service.pushes == [service.head] and service.head != before["head"]
         assert service.writes == [("PATCH", pr["body"])]
         assert git("show", f"{service.head}:{path}") == expected
+
+
+@pytest.mark.parametrize(
+    ("replacement", "preserve"),
+    [
+        ("Call API\nNew note", True),
+        ("Call API\nRun setup\nNew note", True),
+        ("Run setup\nCall API\nRun setup", True),
+        ("Run setup\nNew note\nCall API", False),
+    ],
+    ids=["removed", "reversed", "ambiguous", "addition"],
+)
+def test_refresh_repeated_step(release, service, monkeypatch, replacement, preserve):
+    steps = "Run setup\nCall API"
+    pr = published_draft(
+        release, service, monkeypatch, [edit("order", STEPS, "Call API\nRun setup", steps)]
+    )
+    before = docs.snapshot(pr)
+    verified = Path.cwd()
+    # The new heading moves the protected occurrence and repeats one of its steps.
+    _, results = run(
+        release,
+        monkeypatch,
+        [
+            edit("heading", STEPS, "= Steps", "= New steps\nRun setup"),
+            edit("change", STEPS, steps, replacement),
+        ],
+    )
+    assert results["heading"]["status"] == results["change"]["status"] == "passed"
+    expected = f"= New steps\nRun setup\n\n{replacement}\n"
+    assert (verified / STEPS).read_text() == expected
+    if preserve:
+        assert docs.snapshot(pr) == before and service.head == before["head"]
+        assert not service.pushes and not service.writes
+        assert not (release[0] / "intent.json").exists()
+        assert "drop verified changes" in (release[0].parent / "summary").read_text()
+    else:
+        assert service.pushes == [service.head] and service.head != before["head"]
+        assert service.writes == [("PATCH", pr["body"])]
+        assert git("show", f"{service.head}:{STEPS}") == expected
 
 
 def test_refresh_rechecks_inherited_program(release, service, monkeypatch):
@@ -274,30 +315,51 @@ def test_preserve_main_drift(release, service, monkeypatch):
     assert not (release[0] / "intent.json").exists()
 
 
-def test_refresh_prior_lesson(release, service, monkeypatch):
+@pytest.mark.parametrize("repair", [False, True], ids=["extension", "with-repair"])
+def test_refresh_prior_lesson(release, service, monkeypatch, repair):
     unavailable = edit("later", GUIDE, "Retained text", "New text", requires=["MISSING_SERVICE"])
     pr = published_draft(release, service, monkeypatch, [new_lesson(), unavailable])
     runner = Path.cwd()
-    _, results = run(
-        release,
-        monkeypatch,
-        [
-            edit(
-                "extend", PAGE, "Expected output is 0.9.0", "Expected output is 0.9.0\nSee README."
-            ),
-            setup_fix("setup"),
-        ],
+    extension = edit(
+        "extend", PAGE, "Expected output is 0.9.0", "Expected output is 0.9.0\nSee README."
     )
+    edits = [extension, setup_fix("setup")] if repair else [extension]
+    _, results = run(release, monkeypatch, edits)
     assert service.pushes == [service.head]
     assert service.writes == [("PATCH", pr["body"])]
     assert (runner / SAMPLE).with_suffix(".ran").read_text() == "0.9.0"
-    assert any("run " + SAMPLE in row["checks"] for row in results.values())
-    assert git("log", "--reverse", "--format=%s", f"{TAG}..HEAD").splitlines() == [
-        f"{TAG}: {title}" for title in docs.GROUPS.values()
-    ]
-    assert "Run setup" in git("show", "HEAD~1:README.md")
+    assert not Path(SAMPLE).with_suffix(".ran").exists()
+    (lesson,) = [key for key, row in results.items() if "run " + SAMPLE in row["checks"]]
+    assert all(row["status"] == "passed" for row in results.values())
+
+    log = git("log", "--reverse", "--format=%h %s", f"{TAG}..HEAD").splitlines()
+    groups = ["Version updates", *(["Existing content"] if repair else []), "New material"]
+    assert [line.split(" ", 1)[1] for line in log] == [f"{TAG}: {title}" for title in groups]
+    shas = [line.split(" ", 1)[0] for line in log]
+    assert "old API" in git("show", f"{shas[0]}:README.md")
+    assert ("Run setup" in git("show", "HEAD~1:README.md")) == repair
     assert not git("ls-tree", "HEAD~1", "--", PAGE)
     assert "See README." in git("show", f"HEAD:{PAGE}") == (runner / PAGE).read_text()
+    assert git("show", "HEAD:README.md") == (runner / "README.md").read_text()
+
+    body = pr["body"].split("\n", 1)[1]
+    summary = (release[0].parent / "summary").read_text()
+    assert summary.endswith(body + "\n" + URL + "\n")
+    assert "## Pending" not in body
+    sections = body.split("\n\n## ")[1:]
+    assert [section.splitlines()[0] for section in sections] == [
+        f"{title} ({sha})" for title, sha in zip(groups, shas, strict=True)
+    ]
+    owners = [["pins"], *([["setup"]] if repair else []), [lesson, "extend"]]
+    for section, keys in zip(sections, owners, strict=True):
+        lines = section.splitlines()[2:]
+        assert len(lines) == len(keys)
+        for line, key in zip(lines, keys, strict=True):
+            assert line.startswith(f"- `{key}` — ")
+            assert "Passed " in line and "docs, pins, probe, pytest" in line
+            if key != "pins":
+                assert f"[source]({URL})" in line
+    assert "run " + SAMPLE in sections[-1]
 
 
 def test_refresh_renamed_fix_with_more_material(release, service, monkeypatch):
