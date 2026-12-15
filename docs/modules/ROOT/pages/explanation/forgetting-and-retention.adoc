@@ -21,7 +21,13 @@ Deletion can target different records.
 `clear_session` is `forget` for a conversation, under another name.
 With agents off, `forget` with the shared scope deletes the shared partition. With agents on, this scope is refused.
 With agents on, a program can erase an agent's private memory using `Scope.agent()`.
-Team memories can be erased only xref:how-to/forget-and-delete.adoc#team-memory[one at a time].
+There is no whole-team deletion. A reviewer can erase xref:how-to/forget-and-delete.adoc#team-memory[one team memory at a time].
+
+Forgetting a user also removes explicit team facts, preferences and decisions written on their behalf.
+A team can lose shared knowledge this way even if the writer had no access to the user's conversation.
+Promotion to the workspace and demotion back to the team preserve this link to the user.
+
+include::partial$known-limits/older-team-statements.adoc[]
 
 === What forgetting a conversation removes, and what it keeps
 
@@ -52,7 +58,7 @@ Erasure follows the content into agent, team and workspace spaces even when the 
 This differs from section 4.4 of the https://github.com/The-AI-Disclosures-Project/Open-Memory-Protocol/blob/2c4791f06c1e93a1016ca0e038c874875357fe43/RUNTIME.md[Open Memory Protocol runtime draft], which leaves erasure pending in spaces the caller cannot erase.
 
 * The library removes statements and summaries supported only by the forgotten content. Even if a reviewer released a fact from its user binding, forgetting its only source user erases the fact.
-* A statement with other support stays. Its earlier revisions can contain forgotten text, so the library removes that history. In agent, team and workspace spaces, each removed revision of a retained statement leaves a tombstone naming its revision. An agent statement left with evidence from one user becomes bound to that user. The same binding rule applies to agent reflections.
+* A derived statement with other support stays. Its earlier revisions can contain forgotten text, so the library removes that history. In agent, team and workspace spaces, each removed revision of a retained statement leaves a tombstone naming its revision. An agent statement left with evidence from one user becomes bound to that user. The same binding rule applies to agent reflections.
 * A xref:explanation/curated-memory.adoc[curated fact] and its merged members have separate identifiers and evidence. Each loses its own forgotten sources. Losing only a member leaves the published fact and its history intact. Losing the publication restores each surviving member to its original audience.
 * Each agent can supply a separate description of a workspace entity for each user. Forgetting a user removes those contributions and leaves a tombstone for each revision. Another user's contribution, an administrator's contribution or a surviving message can keep the entity. The library recounts mentions, chooses the description again and updates the embedding if the description changes. An entity that loses its last support leaves a whole-memory tombstone.
 * Forgetting a conversation removes explicit contributions recorded for that conversation, even if the agent never stored a message. An explicit write records no message id, so deleting one message leaves it alone. An extracted description goes when its last supporting run goes.

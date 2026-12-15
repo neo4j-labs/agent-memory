@@ -161,6 +161,10 @@ async def seeded(store) -> None:
     for label in ("Conversation", "ReasoningTrace", "Message", "Statement", "Entity", "Reflection", "Community"):
         await store.write(f"MATCH (n:{label}) SET n.space = CASE WHEN n.userId IS NULL THEN 'org:' "
                           "ELSE 'user:' + n.userId END", {})
+    await store.write(
+        "UNWIND range(1, $users) AS i WITH 'u' + toString(i) AS user "
+        "CREATE (:Statement:Fact {id:user+'-team', identifier:user+'-team', space:'team:t', forUserId:user})",
+        {"users": USERS})
 
 
 # --- Plans ----------------------------------------------------------------------------------------

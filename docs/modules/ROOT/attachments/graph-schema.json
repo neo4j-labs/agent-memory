@@ -3300,6 +3300,13 @@
           "about": "Team named by the space key."
         },
         {
+          "name": "forUserId",
+          "type": "STRING",
+          "present": "on explicit team writes, including after promotion",
+          "always": false,
+          "about": "End user the statement was written for. Used only for erasure and omitted from reads and sync slices."
+        },
+        {
           "name": "boundUserId",
           "type": "STRING",
           "present": "for an agent statement bound to a user",
@@ -4100,9 +4107,9 @@
         {
           "name": "userId",
           "type": "STRING",
-          "present": "on an emptied, bound agent summary head",
+          "present": "on an emptied head for a bound agent summary or an explicit team statement",
           "always": false,
-          "about": "The user whose conversations support the summary."
+          "about": "The summary's supporting user or the team statement's private erasure key."
         },
         {
           "name": "conversationId",
@@ -8802,6 +8809,18 @@
       "type": "range",
       "entity": "node",
       "on": "EntityContribution",
+      "properties": [
+        "forUserId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_statement_foruserid",
+      "type": "range",
+      "entity": "node",
+      "on": "Statement",
       "properties": [
         "forUserId"
       ],

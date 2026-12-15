@@ -241,17 +241,21 @@ async def across_levels(memory: Memory, scope: Scope, context: dict, message: st
             binding = row["bound"] == scope.user_id or scope.user_id in row["bindings"]
             private = not message and row["privateRun"] in runs
             direct = private or (not message and row["direct"] in runs)
-            if not removed and not (whole and binding) and not direct:
+            served = whole and row.get("served") == scope.user_id
+            if not removed and not (whole and binding) and not direct and not served:
                 continue
+            # Independent evidence can retain a derived statement. A team
+            # write made for this user goes with them even after publication.
+            drop = served or not left
             users = {s["user"] for s in left}
             survivor = next(iter(users)) if len(users) == 1 else None
             if label == "Statement" or row["proposed"]:
                 touched.add(row["id"])
-                if not left:
+                if drop:
                     gone.add(row["id"])
                 elif scope.user_id in row["bindings"]:
                     bindings[row["id"]] = survivor
-            if not left:
+            if drop:
                 ops = _drop(label, row, context)
                 if label == "Statement":
                     drops[key] = ops

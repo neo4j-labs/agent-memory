@@ -447,3 +447,31 @@ async def test_user_contributions_resume_after_committed_batch(store, config, mo
     assert {(r["rev"], r["reason"], r["actor"]) for r in await references(store)} == {
         (rev, "legal", "operator") for rev in revisions}
     assert await store.read("MATCH (e:Entity) RETURN e.description AS value", {}) == [{"value": "Spare"}] * 2
+
+
+async def test_team_erasure_reclaims_with_a_tombstone_for_each_removal(store, config, monkeypatch):
+    from test_forget_levels import references
+
+    memory = Memory(store, config=config.with_values({"agents.enabled": True, "forget.batch_nodes": 1}))
+    await memory.setup()
+    scope = Scope("alice", team_id="desk")
+    items = [await memory.long_term.add_fact(scope, name, "uses", "rail", level="team") for name in ("A", "B")]
+    expected = [dict(id=key, space="team:desk", rev=None, actor="admin", reason="legal")
+                for key in sorted(item.identifier for item in items)]
+    write = memory._forget.write_erasure
+
+    async def interrupt(job, ops, **kwargs):
+        await write(job, ops, **kwargs)
+        if any(q == Q.TOMBSTONE_RECORD for q, _ in ops):
+            raise RuntimeError("after first team batch")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(memory._forget, "write_erasure", interrupt)
+        with pytest.raises(RuntimeError, match="first team batch"):
+            await memory.forget(Scope("alice"), reason="legal", by="admin")
+    query = "MATCH (s:Statement) RETURN s.identifier AS id"
+    [remaining] = await store.read(query, {})
+    assert await references(store) == [r for r in expected if r["id"] != remaining["id"]]
+    assert await engine.reclaim(Memory(store, config=memory.config)) == 1
+    assert not await store.read(query, {})
+    assert await references(store) == expected

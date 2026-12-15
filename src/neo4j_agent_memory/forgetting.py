@@ -180,6 +180,10 @@ async def _revision_ops(memory: Memory, label: str, props: dict, rev: str) -> li
         # Keep only the routing state needed to protect earlier revisions,
         # erase them with their source and preserve the binding on a later edit.
         routing = {k: props[k] for k in ("boundUserId", "conversationId", "conflictId") if k in props}
+        if label == "Statement" and props.get("forUserId"):
+            # The empty head keeps the indexed erasure route to surviving
+            # revisions. Decode it before reading or reviving a statement.
+            routing["userId"] = props["forUserId"]
         if label in ("Observation", "Reflection") and props.get("userId") and props["space"].startswith("agent:"):
             routing["userId"] = props["userId"]
         if label in ("Observation", "Reflection") and props.get("curated"):
