@@ -496,9 +496,19 @@ writes use `runIds` for their source conversation when present. The
 `relationship` variant records an edge id in `entityId` and separates
 contributors by conversation. Its `SUPPORTED_BY` link to the source entity
 holds the write order for each caller property. Its `TARGETS` link to the
-destination holds the values. These private records and links cost additional
-storage. NAMS writers must retain this support when editing or copying an
-edge. Readers and slice exporters omit the attribution. See
+destination holds the values. A merge keys each copy by destination edge id
+and original contribution id so undo can distinguish it from an independent
+assignment by the same writer. The optional `copiedSource` and `copiedTarget`
+hold the original contribution id across successive merges at each endpoint.
+When both ends merge, copies retain both markers so either merge can be undone first.
+On the survivor's relationship, `mergedMessages` lists only the source message
+ids added by a resolver merge. Undo preserves earlier observations of the same
+message. The library reserves this field and omits it from slices.
+Earlier copies cannot be distinguished from independent assignments by writer
+alone. No user id, copy identity or message provenance is backfilled.
+These private records and links cost additional storage. NAMS writers must
+retain this support when editing or copying an edge. Readers and slice
+exporters omit the attribution. See
 [ADR 0457](../../../docs/adr/ADR/0457.md).
 
 ### Explicit team statements (ADR 0460, proposed)

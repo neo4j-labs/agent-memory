@@ -20,7 +20,9 @@ async def unrelated(store, n):
         "(r:Reflection {id:k,identifier:k+'r',space:'agent:'+k,userId:k}), "
         "(sk:Skill {id:k,identifier:k+'sk',space:'agent:'+k})-[:HAS_VERSION]->(:SkillVersion {id:k}), "
         "(e:Entity {id:k,key:k,identifier:k+'e',space:'org:'})-[:KNOWS {id:k,sourceMessages:[k]}]->"
-        "(:Entity {id:k+'d',key:k+'d',identifier:k+'d',space:'org:'}), "
+        "(d:Entity {id:k+'d',key:k+'d',identifier:k+'d',space:'org:'}), "
+        "(c:EntityContribution {id:k+'r',entityId:k,agentId:k,forUserId:k,source:'relationship',runIds:[k]})"
+        "-[:SUPPORTED_BY {note:1}]->(e), (c)-[:TARGETS {note:k}]->(d), "
         "(:EntityContribution {id:k,agentId:k,forUserId:k,source:'extract',runIds:[k]})-[:CONTRIBUTES_TO]->(e), "
         "(p:Proposal {id:k,itemId:k,kind:'fact',supportIds:[k],previousBinding:k})-[:PROPOSES]->(s), "
         "(p)-[:SUPPORTED_BY]->(s), "
@@ -182,12 +184,13 @@ async def test_entity_counts_distinct_messages_and_trims_incident_sources(store,
         "(:EntityContribution {id:'c',agentId:'a',source:'extract',runIds:['run'],rev:'r',updatedAt:$now})-[:CONTRIBUTES_TO]->(e), "
         "(d:Entity {key:'d',id:'d',identifier:'d',space:'org:'})-[:KNOWS {id:'k',sourceMessages:['one','two']}]->(e), "
         "(m)-[:MENTIONS]->(:Entity {key:'old',id:'old',identifier:'old',space:'org:',mergedInto:'live'}), "
-        "(d)-[:KNOWS {id:'copy',sourceMessages:['one']}]->(:Entity {key:'live',id:'live',identifier:'live',space:'org:'})",
+        "(d)-[:KNOWS {id:'copy',sourceMessages:['one'],mergedMessages:['one']}]->(:Entity {key:'live',id:'live',identifier:'live',space:'org:'})",
         {"now": memory._now()})
     assert await memory.short_term.delete_message(scope, "one")
     assert await store.read(
         "MATCH ()-[r:KNOWS]->(e:Entity)<-[:CONTRIBUTES_TO]-(c:EntityContribution) "
         "RETURN r.sourceMessages AS messages, e.mentionCount AS n, c.runIds AS runs", {}
     ) == [{"messages": ["two"], "n": 1, "runs": ["run"]}]
-    assert await store.read("MATCH ()-[r:KNOWS {id:'copy'}]->() RETURN r.sourceMessages AS sources", {}) == [
-        {"sources": []}]
+    assert await store.read(
+        "MATCH ()-[r:KNOWS {id:'copy'}]->() RETURN r.sourceMessages AS sources, r.mergedMessages AS copied", {}
+    ) == [{"sources": [], "copied": []}]

@@ -662,7 +662,8 @@ class _Ledger:
         return True
 
     def clean_sources(self, props: dict) -> dict:
-        for field, labels in (("sourceMessages", ("Message",)), ("sourceMsgIds", ("Message",)),
+        for field, labels in (("sourceMessages", ("Message",)), ("mergedMessages", ("Message",)),
+                              ("sourceMsgIds", ("Message",)),
                               ("sourceObsIds", ("Observation",)), ("sourceIds", ("Observation", "Reflection")),
                               ("runIds", ("Conversation",)), ("conversationIds", ("Conversation",)),
                               ("traceIds", ("ReasoningTrace",))):

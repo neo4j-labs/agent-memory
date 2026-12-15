@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, AbstractSet, Any, Mapping, Sequence
 
 from neo4j_agent_memory import forgetting, keys, queries as Q
+from neo4j_agent_memory._relationships import has_other_relationship
 from neo4j_agent_memory.forgetting import Op
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.write.contributions import _choice
@@ -82,7 +83,8 @@ async def _repair(memory: Memory, row: dict, choices: list[dict] | None, removed
 
 
 async def retire_entities(memory: Memory, entities: dict[str, dict], remaining: dict[str, list[dict] | None],
-                          context: dict, *, lost_messages: AbstractSet[str] = frozenset()) -> list[list[Op]]:
+                          context: dict, *, lost_messages: AbstractSet[str] = frozenset(),
+                          relationships: Sequence[tuple[tuple[str, str], list[Op]]] = ()) -> list[list[Op]]:
     """Plan one atomic batch per affected live identity, including its merged members.
 
     Pass read_entities rows and each affected id's post-erasure contributions.
@@ -93,7 +95,10 @@ async def retire_entities(memory: Memory, entities: dict[str, dict], remaining: 
     entities.update(await read_entities(memory, targets - entities.keys()))
     members = {m["id"] for i in targets for m in entities[i]["members"]}
     entities.update(await read_entities(memory, members - entities.keys()))
-    batches = []
+    # A retry finds an endpoint through the last relationship contribution
+    # until its retirement commits. Keep unrelated relationships in separate batches.
+    batches = [ops for _, ops in relationships]
+    last = {i: index for index, (ends, _) in enumerate(relationships) for i in ends}
     for target_id in sorted(targets):
         target = entities[target_id]
         group = [target_id, *(m["id"] for m in target["members"])]
@@ -144,9 +149,20 @@ async def retire_entities(memory: Memory, entities: dict[str, dict], remaining: 
                 records.append(entities[i])
         if records:
             ops.append(forgetting.record_op(records, **context))
-        if ops:
+        # A merge can give several members distinct copies of the same
+        # support. Their final edges must retire with the single group repair.
+        anchors = {last[i] for i in gone if i in last}
+        if anchors:
+            final = max(anchors)
+            for earlier in anchors - {final}:
+                batches[final].extend(batches[earlier])
+                batches[earlier].clear()
+            if len(anchors) > 1:
+                last = {i: final if index in anchors else index for i, index in last.items()}
+            batches[final].extend(ops)
+        elif ops:
             batches.append(ops)
-    return batches
+    return [batch for batch in batches if batch]
 
 
 async def remove_selected(memory: Memory, agent_id: str, selected: Sequence[Mapping[str, Any]], *,
@@ -178,7 +194,7 @@ async def remove_selected(memory: Memory, agent_id: str, selected: Sequence[Mapp
         # A different run can mention the entity without contributing a description.
         other = any(s["agent"] != agent_id or s["run"] not in runs for s in entity["sources"])
         if not kept and not other:
-            other = bool(await memory._read(Q.ERASE_OTHER_RELATIONS, {"key": entity["key"], "user": None, "run": None}))
+            other = await has_other_relationship(memory, entity["key"])
         remaining[entity["id"]] = kept if kept or other else None
     batches = await retire_entities(memory, entities, remaining, context)
     ops = [op for batch in batches for op in batch]

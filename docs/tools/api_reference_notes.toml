@@ -322,6 +322,7 @@ SchemaError = "The store has no schema record, because `setup()` has not run on 
 UpgradeRequiredError = "The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written."
 ReadOnlyError = "The `Memory` is read-only."
 ["Memory.forget".ignore]
+RuntimeError = "Only a mismatch between the fixed deletion queries and their registered erasure targets can trigger this internal guard. Caller input cannot change the query registry."
 QuotaError = "This call uses the common write admission but cannot write a chargeable statement or entity contribution."
 EmbeddingLengthError = "the length check runs on every write's parameters, and forget's statements carry no embedding"
 
@@ -443,6 +444,7 @@ SchemaError = "The store has no schema record, because `setup()` has not run on 
 UpgradeRequiredError = "The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written."
 ReadOnlyError = "The `Memory` is read-only."
 ["ShortTermMemory.delete_message".ignore]
+RuntimeError = "Only a mismatch between the fixed deletion queries and their registered erasure targets can trigger this internal guard. Caller input cannot change the query registry."
 QuotaError = "This call uses the common write admission but cannot write a chargeable statement or entity contribution."
 EmbeddingLengthError = "the length check runs on every write's parameters, and these statements carry no embedding"
 
@@ -461,6 +463,7 @@ UpgradeRequiredError = "The store is recorded at another schema version, or a de
 ValueError = "The scope has no `conversation_id`."
 ReadOnlyError = "The `Memory` is read-only."
 ["ShortTermMemory.clear_session".ignore]
+RuntimeError = "Only a mismatch between the fixed deletion queries and their registered erasure targets can trigger this internal guard. Caller input cannot change the query registry."
 QuotaError = "This call uses the common write admission but cannot write a chargeable statement or entity contribution."
 EmbeddingLengthError = "the length check runs on every write's parameters, and forget's statements carry no embedding"
 
@@ -541,7 +544,7 @@ scope = "Whose entities they are."
 source_id = "The id of the entity the relationship starts from."
 target_id = "The id of the entity it points to."
 relationship_type = "The relationship's name, such as `KNOWS`; matched against the allowed types after it is put in upper case with underscores."
-properties = "Additional properties. The library reserves `space`, `createdByAgent`, `id`, `predicate`, `firstSeenAt`, `lastSeenAt`, `method`, `sourceMessages`, `ontologyRevision`, `stage`, `prompt`, `model`, `principalId` and `principalKind` to protect the relationship’s identity, ownership and provenance. Supplying any of these names raises `ValueError` before the online call reads or writes the store."
+properties = "Additional properties. The library reserves `space`, `createdByAgent`, `id`, `predicate`, `firstSeenAt`, `lastSeenAt`, `method`, `sourceMessages`, `mergedMessages`, `ontologyRevision`, `stage`, `prompt`, `model`, `principalId` and `principalKind` to protect the relationship’s identity, ownership and provenance. Supplying any of these names raises `ValueError` before the online call reads or writes the store."
 ["LongTermMemory.add_relationship".raises]
 LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 VisibilityError = "A direct workspace write with agents enabled requires `curation.direct_writes`."

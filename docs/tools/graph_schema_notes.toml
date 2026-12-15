@@ -813,6 +813,7 @@ method = { type = "STRING", present = "always", about = "How it was written: `ex
 firstSeenAt = { type = "ZONED DATETIME", present = "always", about = "When it was first written, or, from the extract stage, its first message's time." }
 lastSeenAt = { type = "ZONED DATETIME", present = "always", about = "When it was last written, or its latest message's time." }
 sourceMessages = { type = "LIST<STRING>", present = "on relationships a stage derived", about = "The messages it was derived from." }
+mergedMessages = { type = "LIST<STRING>", present = "after a resolver merge with agents enabled", about = "Source message ids added by the merge. Undo keeps evidence the survivor already had." }
 
 [relationship._entity_relation]
 about = "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too."
@@ -828,6 +829,7 @@ method = { type = "STRING", present = "always", about = "How it was written: `ex
 firstSeenAt = { type = "ZONED DATETIME", present = "always", about = "When it was first written, or, from the extract stage, its first message's time." }
 lastSeenAt = { type = "ZONED DATETIME", present = "always", about = "When it was last written, or its latest message's time." }
 sourceMessages = { type = "LIST<STRING>", present = "on relationships a stage derived", about = "The messages it was derived from." }
+mergedMessages = { type = "LIST<STRING>", present = "after a resolver merge with agents enabled", about = "Source message ids added by the merge. Undo keeps evidence the survivor already had." }
 
 [relationship.ABOUT]
 about = "A statement is about an entity."
@@ -1078,6 +1080,8 @@ principalKind = { type = "STRING", present = "on a write attributed to a session
 revAt = { type = "ZONED DATETIME", present = "when a write time is known", about = "When this revision was written." }
 id = { type = "STRING", present = "always", about = "Derived from the entity or relationship id and the contributor. Relationship writes also distinguish conversations." }
 entityId = { type = "STRING", present = "always", about = "Id of the workspace entity or the supported relationship." }
+copiedSource = { type = "STRING", present = "when a merge copies an outgoing relationship", about = "Id of the original contribution before the source entity was merged." }
+copiedTarget = { type = "STRING", present = "when a merge copies an incoming relationship", about = "Id of the original contribution before the target entity was merged." }
 forUserId = { type = "STRING", present = "when written for a known user", about = "Served user for erasure only. Omitted from reads and slices." }
 agentId = { type = "STRING", present = "always", about = "The source agent, empty for Unassigned or an administrator." }
 source = { type = "STRING", present = "always", about = "Extracted (`extract`), explicit (`explicit`), administrative (`admin`) or relationship support (`relationship`)." }

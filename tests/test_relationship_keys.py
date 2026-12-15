@@ -124,4 +124,4 @@ def test_pair_writers_merge_on_endpoints_without_properties():
 def test_reserved_properties_cover_every_entity_relationship_in_slices():
     kinds = (*v1.NAMS_DEFAULT_ALLOWED_RELATIONS, v1.NAMS_FALLBACK_RELATION)
     fields = {name for kind in kinds for name in slices.RELATIONSHIPS[kind]}
-    assert keys.RESERVED_RELATIONSHIP_PROPERTIES == fields | set(keys.STAMP_PROPERTIES)
+    assert keys.RESERVED_RELATIONSHIP_PROPERTIES == fields | set(keys.STAMP_PROPERTIES) | {"mergedMessages"}

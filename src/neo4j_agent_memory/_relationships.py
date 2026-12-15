@@ -28,15 +28,18 @@ def relationship_row(source: str, target: str, kind: str, predicate: str | None,
     }
 
 
-def relationship_batch(scope: Scope, now, rows: Sequence[dict]) -> list[tuple[str, dict]]:
+def relationship_batch(scope: Scope, now, rows: Sequence[dict], *, merge_target: str | None = None) -> list[tuple[str, dict]]:
     typed, fallback = [], []
     for row in rows:
         (fallback if row["type"] == NAMS_FALLBACK_RELATION else typed).append(row)
-    return [
-        (statement, {**scope.params(), "now": now, "relationships": group})
-        for statement, group in ((Q.RELATIONSHIPS_WRITE, typed), (Q.RELATED_TO_WRITE, fallback))
-        if group
-    ]
+    if merge_target is None:
+        params = scope.params()
+        queries = Q.RELATIONSHIPS_WRITE, Q.RELATED_TO_WRITE
+    else:
+        params = {"targetId": merge_target}
+        queries = Q.MERGED_RELATIONSHIPS_WRITE, Q.MERGED_RELATED_TO_WRITE
+    return [(statement, {**params, "now": now, "relationships": group})
+            for statement, group in zip(queries, (typed, fallback)) if group]
 
 
 def _support(row, agent, user, run, props, position):
@@ -53,35 +56,87 @@ def _position(contributions):
     return max((i for c in contributions for i in c["positions"].values()), default=0)
 
 
+def _original(row, source, target):
+    a, b = (source, row["targetId"]) if row["sourceId"] == target else (row["sourceId"], source)
+    return dict(sourceId=a, targetId=b, id=relationship_id(a, row["type"], row["predicate"], b))
+
+
+def _copy_id(edge, contribution):
+    # Even the same writer and conversation can independently support both edges.
+    return keys.derived_id("relationship-copy", edge, contribution)
+
+
+def _origin(item):
+    # A copy at both ends must have the same key in either merge order.
+    return item.get("copiedSource") or item.get("copiedTarget") or item["id"]
+
+
 async def support_ops(memory, rows, now, *, writer=None, merged=None):
-    """Record explicit support or copy it together with the materialized relationship."""
-    writes = []
+    """Record explicit support or copy it, marking new message ids on the merge rows."""
+    from neo4j_agent_memory.forgetting import deletion_context
+
+    ops, writes = [], []
     for row in rows:
         old = await memory._read(Q.RELATION_CONTRIBUTIONS, row)
         current = old[0]["contributions"] if old else []
+        previous = old[0]["edge"] if old else {}
         patches = []
-        if old and not current and old[0]["edge"].get("method") != "llm":
+        if old and not current and previous.get("method") != "llm" and not previous.get("mergedMessages"):
             # The first attributed update of a pre-existing edge must not
             # make its previous, unattributed properties the new user's.
-            prior = copied_properties(old[0]["edge"])
+            prior = copied_properties(previous)
             patches.append(_support(row, "", None, None, prior, 0))
         position = _position(current) + 1
         if writer is not None:
             patches.append(_support(row, writer.agent_id or "", writer.user_id, writer.conversation_id,
                                     row["props"], position))
         else:
-            source, target = merged
-            a, b = (source, row["targetId"]) if row["sourceId"] == target else (row["sourceId"], source)
-            original = dict(sourceId=a, targetId=b, id=relationship_id(a, row["type"], row["predicate"], b))
+            original = _original(row, merged["sourceId"], merged["targetId"])
+            end = "copiedSource" if row["sourceId"] == merged["targetId"] else "copiedTarget"
             for entry in await memory._read(Q.RELATION_CONTRIBUTIONS, original):
+                # A member already merged into this endpoint is repointed to the
+                # new survivor. Move its copy, retaining the original assignment
+                # id so undo can still address that member independently.
+                moved = {}
                 for c in entry["contributions"]:
                     item = c["item"]
                     patch = _support(row, item["agentId"], item.get("forUserId"),
                                      next(iter(item["runIds"]), None), c["values"], position)
+                    origin = _origin(item)
+                    for field in ("copiedSource", "copiedTarget"):
+                        if field == end or field in item:
+                            patch["item"][field] = origin
+                    patch["item"]["id"] = _copy_id(row["id"], origin)
+                    if end in item:
+                        moved[item["id"]] = item["rev"]
                     patch["positions"] = {k: v + position for k, v in c["positions"].items()}
                     patches.append(patch)
+
+                if row.get("sourceMessages"):
+                    # Only the resolver unions messages. Mark the ids that
+                    # were absent before the union, even on a pre-existing edge.
+                    added = [i for i in row["sourceMessages"] if i not in previous.get("sourceMessages", ())]
+                    if added:
+                        row["props"]["mergedMessages"] = [*previous.get("mergedMessages", ()), *added]
+                transferred = set()
+                # Repoint only evidence from members at this end. A merge at
+                # the opposite end still needs its copy here until undone.
+                if added_messages := entry["edge"].get("mergedMessages"):
+                    params = {**Scope.workspace().params(), "entityId": merged["sourceId"]}
+                    for member in await memory._read(Q.RESOLVE_TOMBSTONES, params):
+                        prior = _original(row, member["id"], merged["targetId"])
+                        for r in await memory._read(Q.RELATION_CONTRIBUTIONS, prior):
+                            transferred.update(set(added_messages).intersection(r["edge"].get("sourceMessages", ())))
+                if moved or transferred:
+                    stamp = merged["stamp"]
+                    context = await deletion_context(memory, Scope.workspace(), "error", stamp.get("principalId"))
+                    context["by_kind"] = stamp.get("principalKind")
+                    ops.extend(_retire_support(original, entry["contributions"], moved, context,
+                                               current=entry["edge"], removed=transferred))
         writes.extend(dict(patch, sourceId=row["sourceId"], targetId=row["targetId"]) for patch in patches)
-    return [(Q.RELATION_CONTRIBUTIONS_WRITE, {"rows": writes, "now": now})] if writes else []
+    if writes:
+        ops.append((Q.RELATION_CONTRIBUTIONS_WRITE, {"rows": writes, "now": now}))
+    return ops
 
 
 def surviving_properties(contributions, lost):
@@ -94,22 +149,70 @@ def surviving_properties(contributions, lost):
     return values
 
 
-async def erase_support(memory, user, conversation, context):
-    """Erase one user's relationship support, with each edge repair and its evidence in one batch."""
+def _retire_support(edge, held, lost, context, *, current=None, removed=()):
+    """Remove private links, rechoose public properties and record the cut in one transaction."""
     from neo4j_agent_memory.forgetting import record_op
 
-    batches = []
-    for edge in await memory._read(Q.ERASE_USER_RELATIONS, {"user": user, "run": conversation}):
+    props = surviving_properties(held, lost)
+    if removed:
+        props["sourceMessages"] = [i for i in current["sourceMessages"] if i not in removed]
+        props["mergedMessages"] = [i for i in current["mergedMessages"] if i not in removed] or None
+    unsupported = all(c["item"]["id"] in lost for c in held)
+    ops = [(Q.ERASE_RELATION_CHOICE, dict(edge, props=props, unsupported=unsupported))]
+    if lost:
+        ops.insert(0, (Q.CONTRIBUTIONS_DELETE, {"ids": sorted(lost)}))
+        records = [dict(identifier=edge["id"], revision=rev, space="org:") for rev in lost.values() if rev]
+        if records:
+            ops.append(record_op(records, **context))
+    return ops
+
+
+async def has_other_relationship(memory, key, *, user=None, conversation=None, removed=()):
+    params = {"key": key, "user": user, "run": conversation, "ids": list(removed)}
+    return bool(await memory._read(Q.ERASE_OTHER_RELATIONS, params))
+
+
+async def undo_support(memory, copies, source, target, context):
+    """Undo just this member's copies, preserving direct writes and other members' support."""
+    from neo4j_agent_memory.write.remove_contributions import read_entities, retire_entities
+
+    ops, removed = [], []
+    for copy in copies:
+        edge = dict(sourceId=copy["sourceId"], targetId=copy["targetId"],
+                    id=relationship_id(copy["sourceId"], copy["type"], copy["predicate"], copy["targetId"]))
         for row in await memory._read(Q.RELATION_CONTRIBUTIONS, edge):
             held = row["contributions"]
-            lost = {c["item"]["id"]: c["item"]["rev"] for c in held if c["item"].get("forUserId") == user
-                    and (not conversation or conversation in c["item"]["runIds"])}
-            if not lost:
+            original = await memory._read(Q.RELATION_CONTRIBUTIONS, _original(copy, source, target))
+            copied = {_copy_id(edge["id"], _origin(c["item"])) for r in original for c in r["contributions"]}
+            lost = {c["item"]["id"]: c["item"]["rev"] for c in held if c["item"]["id"] in copied}
+            current = row["edge"]
+            removed_messages = copy["removed"].intersection(current.get("mergedMessages", ()))
+            # Erasing the last writer changes a message-backed copy to "llm".
+            # Undo must still retire it if the last message came from this merge.
+            if not (lost or removed_messages) and (current.get("method") != "merge" or copy["shared"]):
                 continue
-            batches.append([
-                (Q.CONTRIBUTIONS_DELETE, {"ids": sorted(lost)}),
-                (Q.ERASE_RELATION_CHOICE, dict(edge, props=surviving_properties(held, lost),
-                                               unsupported=len(lost) == len(held))),
-                record_op([dict(identifier=edge["id"], revision=rev, space="org:") for rev in lost.values()], **context),
-            ])
+            ops.extend(_retire_support(edge, held, lost, context, current=current, removed=removed_messages))
+            if len(held) == len(lost) and removed_messages.issuperset(current.get("sourceMessages", ())):
+                removed.append(edge["id"])
+
+    # The other endpoint still has the original relationship. The target
+    # may have outlived its creator solely through the copies we just undid.
+    if removed:
+        entities = await read_entities(memory, {target})
+        entity = entities[target]
+        if (entity["identifier"] and not entity["contributions"] and not entity["sources"]
+                and not await has_other_relationship(memory, entity["key"], removed=removed)):
+            for repair in await retire_entities(memory, entities, {target: None}, context):
+                ops.extend(repair)
+    return ops
+
+
+async def erase_support(memory, user, conversation, context):
+    """Return each affected endpoint pair and its atomic relationship retirement."""
+    batches = []
+    for edge in await memory._read(Q.ERASE_USER_RELATIONS, {"user": user, "run": conversation}):
+        lost = {c["id"]: c["rev"] for c in edge.pop("lost")}
+        rows = await memory._read(Q.RELATION_CONTRIBUTIONS, edge)
+        held = rows[0]["contributions"] if rows else []
+        batches.append(((edge["sourceId"], edge["targetId"]), _retire_support(edge, held, lost, context)))
     return batches

@@ -62,7 +62,7 @@ STAMP_PROPERTIES = ("stage", "prompt", "model", "principalId", "principalKind")
 # Core fields must never enter the caller property map applied after a relationship MERGE.
 RESERVED_RELATIONSHIP_PROPERTIES = frozenset({
     "space", "createdByAgent", "id", "predicate", "firstSeenAt", "lastSeenAt",
-    "method", "sourceMessages", "ontologyRevision", *STAMP_PROPERTIES,
+    "method", "sourceMessages", "mergedMessages", "ontologyRevision", *STAMP_PROPERTIES,
 })
 
 

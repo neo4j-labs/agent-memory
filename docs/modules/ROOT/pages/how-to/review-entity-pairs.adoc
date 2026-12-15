@@ -111,6 +111,8 @@ The merged-away entity's `merged_into` points to the survivor.
 Pass the merged-away entity's id to `unmerge()`.
 The entity becomes live again, and the pair is marked rejected.
 Earlier merges into that entity stay with the survivor, as do relationships extracted after this merge.
+Undo removes the relationship contributions copied by this merge.
+If the survivor already had the relationship, it keeps its own source messages and the latest remaining value of each property.
 A name both entities already had may be removed from the survivor.
 
 == Release an agent statement

@@ -513,3 +513,120 @@ async def test_forget_repointed_member_scrubs_intermediate_copies_and_keeps_admi
     await memory.review.unmerge(Scope.workspace(), middle.id)
     restored = await memory.long_term.get_entity(b, middle.id)
     assert not restored.aliases and restored.description is None
+
+
+async def _interrupt_relationship_forget(memory, monkeypatch, writer):
+    write = memory._forget.write_erasure
+
+    async def interrupt(job, ops, **kwargs):
+        await write(job, ops, **kwargs)
+        if any(q == Q.ERASE_RELATION_CHOICE for q, _ in ops):
+            raise RuntimeError("after relationship retirement")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(memory._forget, "write_erasure", interrupt)
+        with pytest.raises(RuntimeError, match="after relationship retirement"):
+            await memory.forget(writer)
+
+
+@pytest.mark.parametrize("creator_first", [True, False])
+@pytest.mark.parametrize("batch", ["default", "single", "interrupt"])
+@pytest.mark.parametrize("keep_one", [False, True])
+async def test_forget_last_relationship_rechecks_both_ends(store, config, monkeypatch, creator_first, batch, keep_one):
+    from neo4j_agent_memory import engine
+
+    if batch != "default":
+        config = config.with_values({"forget.batch_nodes": 1})
+    memory = Memory(store, config=config.with_values({"agents.enabled": True}))
+    await memory.setup()
+    owner, writer, viewer = Scope("owner"), Scope("writer"), Scope("viewer")
+    add = memory.long_term.add_entity
+    a = await add(owner, "One", "person")
+    b = await add(owner, "Two", "person")
+    if keep_one:
+        await add(viewer, "Two", "person", description="Independent")
+    edge = await memory.long_term.add_relationship(writer, a.id, b.id, "KNOWS", properties={"note": "sensitive"})
+    [relation] = await store.read("MATCH (c:EntityContribution {forUserId:'writer'}) RETURN c.rev AS rev", {})
+    created = await store.read("MATCH (c:EntityContribution {forUserId:'owner'})-[:CONTRIBUTES_TO]->(e) "
+                               "RETURN e.identifier AS id, c.rev AS rev", {})
+
+    async def erase_writer():
+        if batch != "interrupt":
+            await memory.forget(writer)
+            return
+        await _interrupt_relationship_forget(memory, monkeypatch, writer)
+        assert (edge.id, relation["rev"]) in {(r["id"], r["rev"]) for r in await references(store)}
+        assert await engine.reclaim(memory) == 1
+
+    if creator_first:
+        await memory.forget(owner)
+        assert [e.id for e in await memory.long_term.get_related_entities(viewer, a.id)] == [b.id]
+        await erase_writer()
+    else:
+        await erase_writer()
+        assert not await memory.long_term.get_related_entities(viewer, a.id)
+        assert (await memory.long_term.get_entity(viewer, a.id)).id == a.id
+        await memory.forget(owner)
+    assert not await store.read("MATCH ()-[r:KNOWS]->() RETURN r.id", {})
+    assert await store.read("MATCH (c:EntityContribution) RETURN c.forUserId AS owner", {}) == (
+        [{"owner": "viewer"}] if keep_one else [])
+    assert await store.read("MATCH (e:Entity) RETURN e.id AS id", {}) == ([{"id": b.id}] if keep_one else [])
+    records = {(r["id"], r["rev"]) for r in created} | {(edge.id, relation["rev"]), (a.identifier, None)}
+    if keep_one:
+        assert (await memory.long_term.get_entity(viewer, b.id)).description == "Independent"
+    else:
+        records.add((b.identifier, None))
+    for item in [a] if keep_one else [a, b]:
+        assert await memory.long_term.get_entity_by_name(viewer, item.name) is None
+        with pytest.raises(NotFoundError):
+            await memory.lookup(viewer, item.identifier)
+    refs = await references(store)
+    assert len(refs) == len(records)
+    assert {(r["id"], r["rev"]) for r in refs} == records
+
+
+async def test_forget_relationship_orphan_and_independent_message(memory, store):
+    owner = Scope("v", agent_id="a")
+    add = memory.long_term.add_entity
+    source = await add(owner, "One", "person")
+    target = await add(owner, "Two", "person")
+    link = memory.long_term.add_relationship
+    writer = Scope("u", agent_id="a")
+    orphan = await link(writer, source.id, target.id, "KNOWS", properties={"note": "orphan"})
+    live = await link(writer, target.id, source.id, "KNOWS", properties={"note": "explicit"})
+    other = await link(owner, source.id, target.id, "works with", properties={"note": "independent"})
+    # Older unmerges deleted only the public copy, leaving both private links.
+    await store.write("MATCH ()-[r:KNOWS {id:$id}]->() DELETE r", {"id": orphan.id})
+    await store.write("MATCH ()-[r:KNOWS {id:$id}]->() SET r.sourceMessages=['m-v']", {"id": live.id})
+    support = ("MATCH (:Entity)<-[o:SUPPORTED_BY]-(c:EntityContribution)-[p:TARGETS]->(:Entity) "
+               "RETURN c.entityId AS id, c.rev AS rev, o.note AS position, p.note AS note")
+    before = await store.read(support, {})
+    assert {r["note"] for r in before} == {"orphan", "explicit", "independent"}
+    await memory.forget(Scope("u"))
+    assert await store.read(support, {}) == [r for r in before if r["id"] == other.id]
+    assert not await store.read("MATCH (c:EntityContribution {forUserId:'u'}) RETURN c.id", {})
+    assert await store.read("MATCH ()-[r:KNOWS]->() RETURN r.id AS id, r.sourceMessages AS sources, "
+                            "r.note AS note, r.method AS method", {}) == [
+        dict(id=live.id, sources=["m-v"], note=None, method="llm")]
+    assert {(r["id"], r["rev"]) for r in await references(store)} == {
+        (r["id"], r["rev"]) for r in before if r["id"] != other.id}
+
+
+async def test_forget_merged_relationship_interrupted_with_both_ends_unsupported(store, config, monkeypatch):
+    from neo4j_agent_memory import engine
+
+    memory = Memory(store, config=config.with_values({"agents.enabled": True, "forget.batch_nodes": 1}))
+    await memory.setup()
+    owner, writer = Scope("owner"), Scope("writer")
+    source, target, other = [await memory.long_term.add_entity(owner, name, "person")
+                             for name in ("Source", "Target", "Other")]
+    await memory.long_term.add_relationship(writer, source.id, other.id, "KNOWS", properties={"note": "private"})
+    await _merge_pair(memory, source, target, "direct")
+    await memory.forget(owner)
+    assert len(await store.read("MATCH (e:Entity) RETURN e.id", {})) == 3
+    await _interrupt_relationship_forget(memory, monkeypatch, writer)
+    assert await engine.reclaim(memory) == 1
+    assert not await store.read("MATCH (e:Entity) RETURN e.id", {})
+    assert not await store.read("MATCH (c:EntityContribution) RETURN c.id", {})
+    assert {r["id"] for r in await references(store) if r["rev"] is None} == {
+        source.identifier, target.identifier, other.identifier}

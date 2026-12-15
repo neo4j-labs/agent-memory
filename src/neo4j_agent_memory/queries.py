@@ -445,25 +445,28 @@ ENTITIES_BY_NAME = scoped(
 
 # $relationships rows: {sourceId, targetId, type, id, method, props}. The type is
 # validated against the allowlist before it gets here (keys.relation_type).
-# Both ends must be live: an edge on a merged-away entity would be invisible.
-RELATIONSHIPS_WRITE = scoped(
-    "UNWIND $relationships AS row "
-    "MATCH (s:Entity {id: row.sourceId}), (t:Entity {id: row.targetId}) "
-    f"WHERE {_in_user('s')} AND {_in_user('t')} AND s.mergedInto IS NULL AND t.mergedInto IS NULL "
-    "MERGE (s)-[r:$(row.type)]->(t) "
-    "ON CREATE SET r.id = row.id, r.firstSeenAt = $now, r.method = row.method, r.space = s.space, r.createdByAgent = row.createdByAgent "
-    "SET r += row.props, r.lastSeenAt = $now"
-)
+# Explicit writes require two live ends. A workspace merge also copies the
+# other end's tombstone edges so undo can restore either end independently.
+def _relationship_write(*, fallback: bool, workspace_merge: bool = False) -> str:
+    relation = f"{v1.NAMS_FALLBACK_RELATION} {{predicate: row.predicate}}" if fallback else "$(row.type)"
+    if workspace_merge:
+        ends = ("s.space='org:' AND t.space='org:' AND "
+                "((s.id=$targetId AND s.mergedInto IS NULL) OR (t.id=$targetId AND t.mergedInto IS NULL))")
+    else:
+        ends = f"{_in_user('s')} AND {_in_user('t')} AND s.mergedInto IS NULL AND t.mergedInto IS NULL"
+    return scoped(
+        "UNWIND $relationships AS row "
+        "MATCH (s:Entity {id: row.sourceId}), (t:Entity {id: row.targetId}) "
+        f"WHERE {ends} MERGE (s)-[r:{relation}]->(t) "
+        "ON CREATE SET r.id = row.id, r.firstSeenAt = $now, r.method = row.method, r.space = s.space, r.createdByAgent = row.createdByAgent "
+        "SET r += row.props, r.lastSeenAt = $now", exact=workspace_merge
+    )
 
-# The fallback for a name not on the allowlist, as NAMS writes it.
-RELATED_TO_WRITE = scoped(
-    "UNWIND $relationships AS row "
-    "MATCH (s:Entity {id: row.sourceId}), (t:Entity {id: row.targetId}) "
-    f"WHERE {_in_user('s')} AND {_in_user('t')} AND s.mergedInto IS NULL AND t.mergedInto IS NULL "
-    f"MERGE (s)-[r:{v1.NAMS_FALLBACK_RELATION} {{predicate: row.predicate}}]->(t) "
-    "ON CREATE SET r.id = row.id, r.firstSeenAt = $now, r.method = row.method, r.space = s.space, r.createdByAgent = row.createdByAgent "
-    "SET r += row.props, r.lastSeenAt = $now"
-)
+
+RELATIONSHIPS_WRITE = _relationship_write(fallback=False)
+RELATED_TO_WRITE = _relationship_write(fallback=True)
+MERGED_RELATIONSHIPS_WRITE = _relationship_write(fallback=False, workspace_merge=True)
+MERGED_RELATED_TO_WRITE = _relationship_write(fallback=True, workspace_merge=True)
 
 RELATIONSHIP_GET = scoped(
     "MATCH (s:Entity {id: $sourceId})-[r]->(t:Entity {id: $targetId}) "
@@ -4245,9 +4248,11 @@ RELATION_CONTRIBUTIONS_WRITE = scoped(
 ERASE_USER_RELATIONS = scoped(
     # Bind the indexed candidates first. A single pattern can start with
     # a scan of every TARGETS link, including unrelated proposals.
-    "MATCH (c:EntityContribution {forUserId:$user}) WHERE $run IS NULL OR $run IN c.runIds "
-    "WITH DISTINCT c MATCH (s:Entity)<-[:SUPPORTED_BY]-(c)-[:TARGETS]->(t:Entity) "
-    "RETURN DISTINCT s.id AS sourceId, t.id AS targetId, c.entityId AS id", exact=True
+    # Keep the attributed revisions even when an older undo lost the edge.
+    "MATCH (c:EntityContribution {forUserId:$user}) "
+    "WHERE c.source='relationship' AND ($run IS NULL OR $run IN c.runIds) "
+    "OPTIONAL MATCH (c)-[:SUPPORTED_BY]->(s:Entity) OPTIONAL MATCH (c)-[:TARGETS]->(t:Entity) "
+    "RETURN s.id AS sourceId, t.id AS targetId, c.entityId AS id, collect({id:c.id,rev:c.rev}) AS lost", exact=True
 )
 ERASE_RELATION_CHOICE = scoped(
     "MATCH (s:Entity {id:$sourceId})-[r]->(t:Entity {id:$targetId}) "
@@ -4258,8 +4263,11 @@ ERASE_RELATION_CHOICE = scoped(
 )
 ERASE_OTHER_RELATIONS = scoped(
     "MATCH (e:Entity {key:$key})<-[:SUPPORTED_BY|TARGETS]-(c:EntityContribution) "
-    "WHERE $user IS NULL OR c.forUserId IS NULL OR c.forUserId <> $user OR ($run IS NOT NULL AND NOT $run IN c.runIds) "
-    "RETURN c.id AS id LIMIT 1", exact=True
+    "WHERE NOT c.entityId IN $ids AND ($user IS NULL OR c.forUserId IS NULL OR c.forUserId <> $user "
+    "OR ($run IS NOT NULL AND NOT $run IN c.runIds)) RETURN c.id AS id LIMIT 1 UNION ALL "
+    "MATCH (e:Entity {key:$key})-[r]-(:Entity) WHERE NOT r.id IN $ids UNWIND r.sourceMessages AS source "
+    "WITH r, source WHERE NOT EXISTS { MATCH (m:Message {id:source}) WHERE m.userId=$user "
+    "AND ($run IS NULL OR m.conversationId=$run) } RETURN r.id AS id LIMIT 1", exact=True
 )
 CONTRIBUTION_CHOICE = _stage(
     "MATCH (e:Entity {key:$key}) WHERE <<derived_entity>>e.space = 'org:' "
@@ -4304,7 +4312,8 @@ ERASE_RELATION_SOURCES = {
                   "WITH m,e UNWIND [e.id,e.mergedInto] AS id "
                   "MATCH (x:Entity {id:id})-[r]-(:Entity) WHERE x.space='org:' AND m.id IN r.sourceMessages "
                   "WITH r, collect(DISTINCT m.id) AS gone "
-                  "SET r.sourceMessages=[id IN r.sourceMessages WHERE NOT id IN gone] "
+                  "SET r.sourceMessages=[id IN r.sourceMessages WHERE NOT id IN gone], "
+                  "r.mergedMessages=[id IN r.mergedMessages WHERE NOT id IN gone] "
                   "WITH r, startNode(r) AS s WHERE r.method='llm' AND size(r.sourceMessages)=0 AND NOT EXISTS { "
                   "MATCH (s)<-[:SUPPORTED_BY]-(c:EntityContribution) WHERE c.entityId=r.id } DELETE r", exact=True)
     for shape, anchor in _ERASE_MESSAGE.items()

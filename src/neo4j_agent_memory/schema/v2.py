@@ -88,7 +88,7 @@ for _label in ("Observation", "Reflection", "Community", "EntityPath", "Skill", 
 ADDED_PROPERTIES["PipelineMeta"] += ("used",)
 ADDED_PROPERTIES["EntityContribution"] = (
     "id", "entityId", "agentId", "source", "description", "runIds", "createdAt", "updatedAt", "rev", "parentRevs", "revAt",
-    "forUserId",
+    "forUserId", "copiedSource", "copiedTarget",
 )
 WORKBENCH_LABELS = ("Ontology", "OntologyRevision", "Agent", "CriteriaRevision", "Marker", "EntityContribution", "Tombstone", "Withdrawal")
 WORKBENCH_LABELS += ("Verdict", "RunSet", "JournalEntry", "Proposal")
