@@ -95,6 +95,15 @@ include::example$forget-and-delete/forget_team_memory.py[]
 include::example$forget-and-delete/forget_team_memory.out[]
 ----
 
+To erase a user, call `forget(Scope(user))` on the central store without naming a team.
+This removes every explicit team fact, preference and decision written for the user, including writes without a conversation.
+The team loses that knowledge even if another member updated a decision's outcome.
+The deletion follows the item through promotion to the workspace and demotion back to the team.
+It leaves a whole-memory tombstone in the item's current space.
+Then xref:how-to/pull-and-push.adoc[refresh each cache].
+
+include::partial$known-limits/older-team-statements.adoc[]
+
 == Remove a user's contributions to shared entities
 
 With agents enabled, call `forget(Scope(user))` on the central store, then xref:how-to/pull-and-push.adoc[refresh each cache].
@@ -208,7 +217,7 @@ See xref:explanation/forgetting-and-retention.adoc#shared-erasure[How deletion a
 | The user's entities, their aliases and relationships; the user's preferences and facts written without that conversation in the scope.
 
 | `forget` with a user
-| Shared tool names, deletion records and memories still supported by other users. Each skill version needs its own remaining evidence.
+| Shared tool names, deletion records and derived memories still supported by other users. Each skill version needs its own remaining evidence.
 
 | Any of them
 | Copies outside the store: snapshots, backups, caches of model calls you configured, and whatever the models' providers keep.

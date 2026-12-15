@@ -182,6 +182,7 @@ releasedByKind = { type = "STRING", present = "for a session", about = "The prin
 space = { type = "STRING", present = "always", about = "The stored space key for this item." }
 agentId = { type = "STRING", present = "when agents are enabled", about = "Agent of the run or the agent that owns this statement. An empty run agent identifies Unassigned." }
 teamId = { type = "STRING", present = "for a team statement", about = "Team named by the space key." }
+forUserId = { type = "STRING", present = "on explicit team writes, including after promotion", about = "End user the statement was written for. Used only for erasure and omitted from reads and sync slices." }
 boundUserId = { type = "STRING", present = "for an agent statement bound to a user", about = "User whose evidence supports this statement." }
 conflictId = { type = "STRING", present = "while several revisions are current", about = "An opaque id shared by the concurrent heads of this memory." }
 rev = { type = "STRING", present = "always", about = "The current opaque revision id." }
@@ -959,7 +960,7 @@ default = true
 [label.MemoryRevision.properties]
 curated = { type = "BOOLEAN", present = "on an emptied promoted summary head", about = "Preserves the access check for a repeated revision deletion." }
 boundUserId = { type = "STRING", present = "on an emptied, bound statement head", about = "The user binding that still restricts access to retained revisions." }
-userId = { type = "STRING", present = "on an emptied, bound agent summary head", about = "The user whose conversations support the summary." }
+userId = { type = "STRING", present = "on an emptied head for a bound agent summary or an explicit team statement", about = "The summary's supporting user or the team statement's private erasure key." }
 conversationId = { type = "STRING", present = "on an emptied head restricted to a conversation", about = "The owning conversation for visibility and deletion." }
 space = { type = "STRING", present = "on an emptied head", about = "The original space of the erased revision." }
 emptied = { type = "BOOLEAN", present = "after erasure", about = "Content was erased from this revision." }

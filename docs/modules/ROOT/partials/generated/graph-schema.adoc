@@ -5,9 +5,9 @@
 :schema-label-count: 37
 :schema-written-label-count: 37
 :schema-relationship-type-count: 55
-:schema-index-count: 91
+:schema-index-count: 92
 :schema-constraint-count: 54
-:schema-statement-count: 145
+:schema-statement-count: 146
 :schema-embedding-dimensions: 1536
 :schema-default-labels: `Conversation`, `Message`, `Entity`, `PipelineMeta`, `ReasoningTrace`, `AgentStep`, `ToolCall`, `Tool`, `Statement`, `Fact`, `Preference`, `Decision`, `MemoryRevision`, `Tombstone` and `Withdrawal`
 // end::count[]
@@ -2623,6 +2623,11 @@ Written: With one of its other labels; see each.
 |for a team statement
 |Team named by the space key.
 
+|`forUserId`
+|STRING
+|on explicit team writes, including after promotion
+|End user the statement was written for. Used only for erasure and omitted from reads and sync slices.
+
 |`boundUserId`
 |STRING
 |for an agent statement bound to a user
@@ -3244,8 +3249,8 @@ Written: When a statement changes, or when a concurrent revision is received.
 
 |`userId`
 |STRING
-|on an emptied, bound agent summary head
-|The user whose conversations support the summary.
+|on an emptied head for a bound agent summary or an explicit team statement
+|The summary's supporting user or the team statement's private erasure key.
 
 |`conversationId`
 |STRING
@@ -5487,6 +5492,10 @@ A run selected when the set was created.
 
 |`idx_entitycontribution_foruserid`
 |`EntityContribution`
+|`forUserId`
+
+|`idx_statement_foruserid`
+|`Statement`
 |`forUserId`
 
 |`idx_proposal_previousbinding`

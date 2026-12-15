@@ -4251,7 +4251,10 @@ ERASE_DIRECT = scoped(
     " UNION ALL MATCH (:Conversation {id:$run})<-[:SUPPORTED_BY]-(p:Proposal)-[:PROPOSES]->(n:Statement) "
     "WHERE p.status='promoted' AND p.previousConversation=$run RETURN n.id AS id", exact=True
 )
-ERASE_BOUND = scoped("MATCH (n:Statement {boundUserId:$user})" + _ERASE_ITEM, exact=True)
+ERASE_BOUND = scoped(
+    "MATCH (n:Statement {boundUserId:$user})" + _ERASE_ITEM +
+    " UNION ALL MATCH (n:Statement {forUserId:$user})" + _ERASE_ITEM, exact=True
+)
 ERASE_PREVIOUS = scoped(
     "MATCH (p:Proposal {previousBinding:$user})-[:PROPOSES]->(n) "
     "RETURN DISTINCT n.id AS id, labels(n) AS labels", exact=True
@@ -4274,6 +4277,7 @@ ERASE_SKILLS = scoped(
 def _erase_support(label: str, path: str) -> str:
     version = ", version:v.id" if label == "Skill" else ""
     same = " WHERE peer.space=n.space" if label == "Statement" else ""
+    served = "n.forUserId AS served, " if label == "Statement" else ""
     return scoped(
         f"MATCH (n:{label} {{id:$id}}) WHERE n.identifier IS NOT NULL AND NOT n.space STARTS WITH 'user:' "
         "OPTIONAL MATCH (n)<-[:PROPOSES]-(p:Proposal) "
@@ -4282,7 +4286,7 @@ def _erase_support(label: str, path: str) -> str:
         f"OPTIONAL MATCH (n)-{path}->(s){same} "
         "OPTIONAL MATCH (c:Conversation {id:s.conversationId}) "
         "RETURN n.identifier AS identifier, n.id AS id, n.space AS space, n.boundUserId AS bound, "
-        "n.conversationId AS direct, previous[0] AS privateRun, proposed, bindings, "
+        f"{served}n.conversationId AS direct, previous[0] AS privateRun, proposed, bindings, "
         "collect(DISTINCT CASE WHEN c.id IS NOT NULL THEN "
         f"{{id:s.id, run:c.id, user:c.userId{version}}} END) AS sources", exact=True
     )

@@ -495,3 +495,20 @@ destination holds the values. These private records and links cost additional
 storage. NAMS writers must retain this support when editing or copying an
 edge. Readers and slice exporters omit the attribution. See
 [ADR 0457](../../../docs/adr/ADR/0457.md).
+
+### Explicit team statements (ADR 0460, proposed)
+
+Version 2 adds optional `Statement.forUserId` for the end user served by an
+explicit team fact, preference or decision. The erasure upgrade adds the
+range index `idx_statement_foruserid`. Without it Relate scans statements.
+Writers must preserve the field across promotion and demotion. Readers and
+slice exporters omit it. Whole-user erasure removes the statement in its
+current space, even without a source conversation. An emptied statement head
+uses the existing indexed `MemoryRevision.userId` for the private erasure
+route to retained history. Lookup and revival recover the private field
+before projecting the statement.
+
+Migration leaves older statements unattributed. They remain unless other
+evidence ties them to the erasure. Use `forget_memory` with the public
+identifier for individual removal. See
+[ADR 0460](../../../docs/adr/ADR/0460.md).

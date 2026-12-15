@@ -164,6 +164,8 @@ Activating an ontology creates constraints for its relationship types. These con
 * `Alias.id`, made from the alias's entity and normalised name, and `Alias.userId`, the user of that entity, on every alias the library writes; forgetting a user removes the aliases of the user's entities, whatever their own `userId`, and the aliases holding the user's `userId`, even when their entity is gone; aliases are still looked up through their entity;
 * the skill vector index rebuilt without a namespace filter. Migration removes `Skill.namespace` in batches and logs a warning with each affected skill's id, user and former namespace. A published skill becomes eligible for recall in all of its owner's conversations. Writers must stop setting this property because recall ignores it.
 * stage results assigned by space, including `boundUserId` on single-user domain statements;
+* Explicit team facts, preferences and decisions carry `Statement.forUserId` for erasure. The range index `idx_statement_foruserid` finds them even after promotion to the workspace. The field stays out of returned records and sync slices.
+* When the current revision of a team statement is erased on its own, the empty head uses the indexed `MemoryRevision.userId` to find surviving revisions during whole-user erasure. The id remains private.
 * `EntityContribution` has a unique id per entity, agent and served user. A `CONTRIBUTES_TO` link identifies the entity. Explicit contributions record the source conversation in `runIds` when available. The optional `forUserId` property has a range index for erasure. Neither reads nor slices expose the attribution.
 * For shared relationship writes, a separate `EntityContribution` links to the source with `SUPPORTED_BY` and the destination with `TARGETS`. The store tracks the order and values of property updates separately for each contributor.
 * Migration does not infer missing user ids. Older contributions remain unless existing evidence ties them to an erasure. See xref:how-to/forget-and-delete.adoc[manual removal].
@@ -176,6 +178,8 @@ Activating an ontology creates constraints for its relationship types. These con
 Graph snapshots preserve delivery state and omit temporary leases. See xref:how-to/snapshot-restore.adoc#recovery[Recover a sync store].
 * Entity keys gain an owner prefix. Migration preserves entity ids and all key qualifiers.
 * Optionally, `migrate` converts conversation judgements into `Verdict` nodes.
+
+include::partial$known-limits/older-team-statements.adoc[]
 
 include::partial$known-limits/migration-history.adoc[]
 

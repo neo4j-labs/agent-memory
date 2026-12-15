@@ -173,12 +173,13 @@ async def test_remove_by_agent_counts_name_only_at_creation_and_needs_forget(sto
     assert survivor.item.description == "Verified"
 
 
-async def test_two_equivalent_team_items_publish_one_workspace_fact_in_one_batch(store, config):
+@pytest.mark.parametrize("erase", [False, True])
+async def test_two_equivalent_team_items_publish_one_workspace_fact_in_one_batch(store, config, erase):
     memory = await setup(store, config)
     entity = await memory.long_term.add_entity(A, "Museum", "Place")
     items = []
-    for team in ("red", "blue"):
-        fact = await memory.long_term.add_fact(Scope("sam", team_id=team), "Museum", "opens", "Monday", level="team")
+    for user, team in (("sam", "red"), ("lee", "blue")):
+        fact = await memory.long_term.add_fact(Scope(user, team_id=team), "Museum", "opens", "Monday", level="team")
         items.append(fact)
         await store.write("MATCH (s:Statement {id:$id}), (e:Entity {id:$entity}) MERGE (s)-[:ABOUT]->(e)",
                           {"id": fact.id, "entity": entity.id})
@@ -186,9 +187,37 @@ async def test_two_equivalent_team_items_publish_one_workspace_fact_in_one_batch
     [owner, member] = [await props(store, item.id) for item in items]
     assert owner["space"] == "org:" and member["space"] == "team:blue" and member["mergedInto"] == owner["id"]
     assert member["rev"] == items[1].rev
-    await memory.curation.demote(W, [owner["id"]], reason="limit")
-    assert (await props(store, owner["id"]))["space"] == "team:red"
-    assert "mergedInto" not in await props(store, member["id"])
+    if erase:
+        await memory.forget(Scope("sam"))
+        with pytest.raises(NotFoundError):
+            await memory.lookup(W, items[0].identifier)
+    else:
+        await memory.curation.demote(W, [owner["id"]], reason="limit")
+        assert (await props(store, owner["id"]))["space"] == "team:red"
+    survivor = await props(store, member["id"])
+    assert "mergedInto" not in survivor and survivor["forUserId"] == "lee"
+
+
+@pytest.mark.parametrize("demote", [False, True])
+async def test_team_fact_follows_its_user_across_curation(store, config, demote):
+    from test_forget_levels import references
+
+    memory = await setup(store, config)
+    item = await memory.long_term.add_fact(Scope("sam", team_id="red"), "Pier", "opens", "Monday", level="team")
+    await memory.curation.promote(W, [item.id])
+    assert (await props(store, item.id))["forUserId"] == "sam"
+    if demote:
+        await memory.curation.demote(W, [item.id], reason="limit")
+        assert (await props(store, item.id))["forUserId"] == "sam"
+    space = "team:red" if demote else "org:"
+    await memory.forget(Scope("sam"), reason="legal", by="admin")
+    assert not await store.read("MATCH (s:Statement) RETURN s.id", {})
+    assert await references(store) == [
+        dict(id=item.identifier, space=space, rev=None, actor="admin", reason="legal")]
+    assert await store.read(
+        "MATCH (p:Proposal) RETURN p.status AS status, p.reviewText AS text, p.supportIds AS ids, "
+        "p.erasedBy AS actor, p.demotionReason AS reason", {}) == [
+        dict(status="erased", text=None, ids=[], actor="admin", reason=None)]
 
 
 async def test_removing_last_user_erases_a_published_agent_fact(store, config):

@@ -569,6 +569,33 @@ async def test_recovery_does_not_restore_an_erased_private_conversation(store, c
         assert not await database.read("MATCH (p:Proposal) WHERE p.previousConversation IS NOT NULL RETURN p", {})
 
 
+@pytest.mark.parametrize("erased", [False, True])
+async def test_team_history_restores_with_private_erasure_route(store, config, tmp_path, recovery_store, erased):
+    memory = Memory(store, config=config.with_values({"agents.enabled": True}))
+    await memory.setup()
+    owner = Scope("alice", team_id="t")
+    other = Scope("bob", team_id="t")
+    fact = await memory.long_term.add_fact(owner, "Desk", "uses", "rail", level="team")
+    decision = await memory.reasoning.record_decision(owner, chosen="bus", level="team")
+    edited = await memory.reasoning.set_decision_outcome(other, decision.id, "late")
+    await memory.forget_memory(owner, decision.identifier, rev=edited.rev, reason="error")
+    before = tmp_path / "before.jsonl"
+    await snapshot_graph(store, before)
+    if erased:
+        await memory.forget(Scope("alice"))
+    await restore_graph(recovery_store, before, forgotten=store)
+    if not erased:
+        recovered = Memory(recovery_store, config=memory.config)
+        await recovered.setup()
+        [live] = await recovered.lookup(other, fact.identifier)
+        [earlier] = await recovered.lookup(other, decision.identifier, rev=decision.rev)
+        assert live.item.id == fact.id and earlier.item.chosen == "bus"
+        assert "alice" not in repr((live, earlier))
+        await recovered.forget(Scope("alice"))
+    assert not await recovery_store.read("MATCH (s:Statement) RETURN s.id", {})
+    assert not await recovery_store.read("MATCH (r:MemoryRevision) RETURN r.rev", {})
+
+
 async def test_restore_rechecks_entity_and_relationship_support(store, config, tmp_path, recovery_store):
     memory = Memory(store, config=config.with_values({"agents.enabled": True}))
     await memory.setup()

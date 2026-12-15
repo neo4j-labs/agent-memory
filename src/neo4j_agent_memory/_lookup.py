@@ -11,7 +11,7 @@ from neo4j_agent_memory.forgetting import forgotten
 from neo4j_agent_memory.models import (
     Community, Decision, Entity, Fact, LookupResult, Observation, Preference, Provenance, Reflection, Rule, Skill,
 )
-from neo4j_agent_memory.revisions import _CONTENT, _STATEMENTS
+from neo4j_agent_memory.revisions import _CONTENT, _STATEMENTS, decode_head
 from neo4j_agent_memory.schema.v2 import MEMORY_LABELS, STAMP_PROPERTIES, read_origin
 from neo4j_agent_memory.scope import Principal, Scope
 from neo4j_agent_memory.search import _used
@@ -116,7 +116,7 @@ async def find_memory(memory: Memory, scope: Scope, identifier: str) -> tuple[st
     query = empty_head(f)
     records = await memory._read(query, _used(query, {**f.params, "identifier": identifier}))
     if records:
-        props = records[0]["props"]
+        props = decode_head(records[0]["props"])
         level, _, value = props["space"].partition(":")
         if level == "user":
             props["userId"] = value

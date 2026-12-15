@@ -200,6 +200,23 @@ async def test_forget_conversation_with_every_switch_off_after_they_wrote(store)
     assert of_u2(u2_after) == of_u2(u2_before)
 
 
+async def test_team_erasure_with_agents_off_keeps_unattributed_writes(store, config):
+    from test_forget_levels import references
+
+    memory = Memory(store, config=config.with_values({"agents.enabled": True}))
+    await memory.setup()
+    scope = Scope("alice", team_id="desk")
+    legacy = await memory.long_term.add_fact(scope, "Desk", "uses", "rail", level="team")
+    await store.write("MATCH (s:Statement {id:$id}) REMOVE s.forUserId", {"id": legacy.id})
+    new = await memory.long_term.add_fact(scope, "Desk", "uses", "road", level="team")
+    await Memory(store, config=config).forget(Scope("alice"), reason="error", by="admin")
+    assert await store.read("MATCH (s:Statement) RETURN s.id AS id", {}) == [{"id": legacy.id}]
+    assert await references(store) == [
+        dict(id=new.identifier, space="team:desk", rev=None, actor="admin", reason="error")]
+    await memory.forget_memory(scope, legacy.identifier, reason="user_request")
+    assert not await store.read("MATCH (s:Statement) RETURN s.id", {})
+
+
 async def test_forget_user_with_every_switch_off_after_they_wrote(store):
     await fill(store, "u1", "c")
     await fill(store, "u2", "d")

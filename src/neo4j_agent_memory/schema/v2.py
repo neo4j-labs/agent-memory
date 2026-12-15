@@ -78,7 +78,7 @@ for _label in SPACE_LABELS:
     ADDED_PROPERTIES[_label] = (*ADDED_PROPERTIES.get(_label, ()), "space")
 for _label in ("Conversation", "Message", "Statement", "ReasoningTrace", "AgentStep", "ToolCall"):
     ADDED_PROPERTIES[_label] += ("agentId",)
-ADDED_PROPERTIES["Statement"] += ("boundUserId", "teamId")
+ADDED_PROPERTIES["Statement"] += ("boundUserId", "teamId", "forUserId")
 ADDED_PROPERTIES["Entity"] += ("createdByAgent",)
 ADDED_PROPERTIES["Observation"] += ("summaryGeneration", "summaryInputVersion")
 ADDED_PROPERTIES["Reflection"] += ("summaryInputVersion",)
@@ -278,7 +278,7 @@ ERASURE_INDEXES = tuple(
         ("conversationId", ("MemoryRevision",)),
         ("boundUserId", ("Statement", "MemoryRevision")),
         ("userId", ("MemoryRevision",)),
-        ("forUserId", ("EntityContribution",)),
+        ("forUserId", ("EntityContribution", "Statement")),
         ("previousBinding", ("Proposal",)),
     )
     for label in labels

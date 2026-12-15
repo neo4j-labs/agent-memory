@@ -16,7 +16,7 @@ async def unrelated(store, n):
     await store.write(
         "UNWIND range(1,$n) AS i WITH 'other-' + toString(i) AS k "
         "CREATE (s:Statement:Fact {id:k,identifier:k,space:'agent:'+k,boundUserId:k}), "
-        "(t:Statement:Fact {id:k+'t',identifier:k+'t',space:'team:'+k}), "
+        "(t:Statement:Fact {id:k+'t',identifier:k+'t',space:'team:'+k,forUserId:k}), "
         "(r:Reflection {id:k,identifier:k+'r',space:'agent:'+k,userId:k}), "
         "(sk:Skill {id:k,identifier:k+'sk',space:'agent:'+k})-[:HAS_VERSION]->(:SkillVersion {id:k}), "
         "(e:Entity {id:k,key:k,identifier:k+'e',space:'org:'})-[:KNOWS {id:k,sourceMessages:[k]}]->"
@@ -52,6 +52,8 @@ async def measure(memory, monkeypatch, shape, suffix):
     assert await memory.store.read(support, {"key": key}) == [{"source": "relationship"}]
     released = await memory.review.release(Scope.workspace(), [key], by="reviewer")
     assert released.released == (key,)
+    if shape == "user":
+        team = await memory.long_term.add_fact(Scope(key, team_id="t"), "Desk", "uses", "rail", level="team")
     counts = Counter()
     read = memory._read
 
@@ -73,6 +75,9 @@ async def measure(memory, monkeypatch, shape, suffix):
     assert not await memory.store.read("MATCH (s:Statement {id:$key}) RETURN s.id", {"key": key})
     assert not await memory.store.read("MATCH (p:Proposal {id:$key}) RETURN p.id", {"key": key})
     assert sum(counts.values()) > 0
+    if shape == "user":
+        assert counts[Q.ERASE_BOUND] == 1
+        assert not await memory.store.read("MATCH (s:Statement {id:$id}) RETURN s.id", {"id": team.id})
     if shape in ("user", "conversation"):
         assert counts[Q.ERASE_USER_CONTRIBUTIONS] == 2
         assert counts[Q.ERASE_USER_RELATIONS] == 1

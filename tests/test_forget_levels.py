@@ -7,7 +7,7 @@ import pytest
 
 from neo4j_agent_memory import Grant, Memory, NotFoundError, Principal, Scope, SessionContext, VisibilityError
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory.spaces import grants_user_agent, grants_workspace
+from neo4j_agent_memory.spaces import grants_team_writer, grants_user, grants_user_agent, grants_workspace
 from support.recording import dump
 from test_write_extract import said
 from test_write_summarize import model
@@ -23,13 +23,38 @@ async def memory(store, config):
     return m
 
 
-def session(m, grants):
-    return m.session(SessionContext("run-u", "u", "a", m.origin, Principal("operator", "human"), grants))
+def session(m, grants, team=None):
+    return m.session(SessionContext("run-u", "u", "a", m.origin, Principal("operator", "human"), grants, team))
 
 
 async def references(store):
     return await store.read("MATCH (n:Tombstone) RETURN n.identifier AS id, n.rev AS rev, n.space AS space, "
                             "n.forgottenBy AS actor, n.reason AS reason ORDER BY id", {})
+
+
+@pytest.mark.parametrize("writer", ["scope", "session", "team-only"])
+async def test_explicit_team_writes_follow_user_without_team_grant(store, config, writer):
+    memory = Memory(store, config=config.with_values({"agents.enabled": True}))
+    await memory.setup()
+    if writer == "scope":
+        item = await memory.long_term.add_fact(Scope("u", team_id="t"), "Desk", "uses", "rail", level="team")
+    else:
+        grants = grants_team_writer("t")
+        if writer == "session":
+            grants += grants_user("u")
+        actor = session(memory, grants, "t")
+        item = await actor.long_term.add_fact("Desk", "uses", "rail", level="team")
+    assert item.conversation_id == ("run-u" if writer == "session" else None)
+    other = Scope("v", team_id="t")
+    keep = await memory.long_term.add_fact(other, "Desk", "uses", "road", level="team")
+    assert (await memory.lookup(other, item.identifier))[0].item.id == item.id
+    with pytest.raises(NotFoundError):
+        await memory.lookup(Scope("u"), item.identifier)
+    await memory.forget(Scope("u"), reason="legal", by="operator")
+    assert await store.read("MATCH (s:Statement) RETURN s.id AS id", {}) == [{"id": keep.id}]
+    assert await references(store) == [
+        {"id": item.identifier, "space": "team:t", "rev": None, "actor": "operator", "reason": "legal"}]
+    assert (await memory.lookup(other, keep.identifier))[0].item == keep
 
 
 @pytest.mark.parametrize("erase", ["user", "conversation", "message"])

@@ -98,7 +98,7 @@ class Scope:
         return "user:" + self.user_id
 
     def _statement_properties(self, space: str) -> dict[str, Any]:
-        """An explicit agent statement belongs to the agent and remains bound to this user."""
+        """Agent writes bind visibility to the user. Team writes record the user only for erasure."""
         if space == "org:":
             # Callers use this branch only in the workbench. Preserve shared
             # statements from the default configuration without an extra mark.
@@ -106,7 +106,7 @@ class Scope:
         if space.startswith("agent:"):
             return {"space": space, "agentId": self.agent_id or "", "boundUserId": self.user_id}
         if space.startswith("team:"):
-            return {"space": space, "teamId": self.team_id or ""}
+            return {"space": space, "teamId": self.team_id or "", "forUserId": self.user_id}
         return {}
 
     def params(self) -> dict[str, Any]:

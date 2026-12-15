@@ -11,6 +11,25 @@ from support.sync_cases import NOW, seed, server, session
 from support.sync_cases import cache
 
 
+async def test_team_slice_keeps_the_statement_without_its_served_user(store, cache, config, tmp_path):
+    from neo4j_agent_memory import Scope
+
+    memory = await server(store, config)
+    writer = Scope("private-customer", team_id="red")
+    item = await memory.long_term.add_fact(writer, "Desk", "uses", "rail", level="team")
+    decision = await memory.reasoning.record_decision(writer, chosen="bus", level="team")
+    edited = await memory.reasoning.set_decision_outcome(writer, decision.id, "late")
+    await memory.forget_memory(writer, decision.identifier, rev=edited.rev, reason="error")
+    path = tmp_path / "pull"
+    info = await session(memory).slices.export(path=path)
+    assert "team:red" in info.spaces
+    content = path.read_text()
+    assert "private-customer" not in content and "forUserId" not in content
+    await cache.slices.apply(path)
+    [record] = await cache.lookup(Scope("sam", agent_id="desk", team_id="red"), item.identifier)
+    assert record.item.id == item.id and record.space == "team:red"
+
+
 async def test_refresh(store, cache, config, tmp_path):
     now = NOW
     memory = await server(store, config, clock=lambda: now)
