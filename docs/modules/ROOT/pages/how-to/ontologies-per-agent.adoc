@@ -1,4 +1,4 @@
-= Assign an ontology to an agent
+= Assign an extraction schema to an agent
 :description: Store a GraphSchema, pin an agent to one revision and choose a workspace default.
 
 include::partial$unreleased.adoc[]
@@ -7,6 +7,10 @@ Pin an agent to a tested schema while letting the rest of the workspace use the 
 Set `agents.enabled` to `True`.
 Manage ontologies with a trusted workspace scope or a session with share permission on `org:`.
 To use the chosen schema during extraction, also enable `extract.enabled` and supply an LLM.
+
+The methods below accept neo4j-graphrag `GraphSchema` JSON for extraction.
+For example, a rail schema can ask the extractor to find a `Station`. The database stores it as an `Entity` with `type` set to `station`.
+Assigning a revision leaves the store's xref:how-to/database-ontology.adoc[database ontology] unchanged.
 
 == Pin and upgrade a planner
 

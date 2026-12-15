@@ -126,7 +126,7 @@ include::partial$known-limits/relate-read-writes.adoc[]
 
 == Know what it does not cover
 
-* *On Relate, a reader cannot open a file a writer holds.* With relate-db 1.2.0, several read-only opens of one file can be held at the same time, but a read-only open fails with `storage locked` while a writable store holds the file, in the same process or another, and a writable open fails while a read-only one holds it (xref:how-to/use-relate.adoc[]). A process that reads a store while another process writes it needs Neo4j.
+* *On Relate, a reader cannot open a file a writer holds.* With relate-db 1.5.0, several read-only opens of one file can be held at the same time, but a read-only open fails with `storage locked` while a writable store holds the file, in the same process or another, and a writable open fails while a read-only one holds it (xref:how-to/use-relate.adoc[]). A process that reads a store while another process writes it needs Neo4j.
 * *On Neo4j, read access mode binds the store, not the credentials.* The server refuses writes in the store's own transactions; the same user can still write through any other session, including a second store or the driver you passed to `Neo4jStore`.
 
 For a guarantee on Neo4j whatever the code does, connect the read-only process as a database user that has only read privileges, on an edition of Neo4j that has roles; Neo4j then refuses any write, whatever the library or your code sends.

@@ -30,7 +30,7 @@
 # --- Conversations and messages ------------------------------------------------------------
 
 [label.Conversation]
-about = "A conversation: the messages and agent runs of one `conversation_id`, owned by one user."
+about = "The messages and reasoning traces for one `conversation_id`. With agents enabled, the conversation represents a run."
 written = "On first use of a scope's conversation, by `remember()`, `short_term.add_messages()` or `reasoning.start_trace()`."
 default = true
 
@@ -106,7 +106,7 @@ retentionRetrievals = { type = "INTEGER", present = "while `retention.record_ret
 # --- Entities ----------------------------------------------------------------------------
 
 [label.Entity]
-about = "A person, place, organisation or other thing a user's memory is about. One node per user, type and normalised name."
+about = "A person, place, organisation or other subject of memory. With agents enabled, new extracted entities belong to the workspace. The domain type is stored in `Entity.type`."
 written = "By `long_term.add_entity()`, and by the extract stage while `extract.enabled` is on."
 default = true
 
@@ -125,7 +125,7 @@ parentRevs = { type = "LIST<STRING>", present = "when a revision was replaced", 
 identifier = { type = "STRING", present = "always", about = "Public memory id, a random UUID kept through edits." }
 revAt = { type = "ZONED DATETIME", present = "when a write time is known", about = "The time of the content write that created this revision." }
 id = { type = "STRING", present = "always", about = "The entity id, derived from its key." }
-key = { type = "STRING", present = "always", about = "`<user>|<type>|<normalised name>`, unique. The extract stage can add a part for a conversation (`extract.key_scope`) or for a conflicting identifying property." }
+key = { type = "STRING", present = "always", about = "Unique key combining ownership, type and normalised name. Extraction can qualify the key by conversation or an identifying property." }
 name = { type = "STRING", present = "always", about = "The first surface form written." }
 canonicalName = { type = "STRING", present = "always", about = "The preferred name: the first name, or the one a merge gave." }
 normName = { type = "STRING", present = "always", about = "The name normalised for matching." }
@@ -161,7 +161,7 @@ userId = { type = "STRING", present = "unless its entity is shared, or was gone,
 # --- Statements -----------------------------------------------------------------------------
 
 [label.Statement]
-about = "A statement about the user: a fact, a preference, a decision or a policy rule. Every statement also has one of the labels `Fact`, `Preference`, `Decision` or `Rule`."
+about = "A claim or instruction with a source and a scope. Each statement also carries one of the labels `Fact`, `Preference`, `Decision` or `Rule`."
 written = "With one of its other labels; see each."
 default = true
 
@@ -206,7 +206,7 @@ retentionRetrievedAt = { type = "ZONED DATETIME", present = "while `retention.re
 retentionRetrievals = { type = "INTEGER", present = "while `retention.record_retrievals` is on", about = "How many times `context()` returned it." }
 
 [label.Fact]
-about = "A fact: subject, predicate and object."
+about = "A claim expressed as subject, predicate and object. With `extract.properties` enabled, a fact with `kind` set to `property` records an extracted entity property."
 written = "By `long_term.add_fact()`; by the distill stage while `distill.enabled` is on; and, from entity properties, by the extract stage while `extract.properties` is on."
 extends = "Statement"
 default = true
@@ -425,8 +425,8 @@ updatedAt = { type = "ZONED DATETIME", present = "on user-level reflections", ab
 # --- Procedural memory ----------------------------------------------------------------------
 
 [label.Skill]
-about = "A procedure an agent can follow, learned from the agent's past runs."
-written = "By `learn()` while `learn.enabled` is on."
+about = "A procedure learned from past runs. Only published skills enter recall."
+written = "By `learn()` with learning enabled or by the `skills` stage for a requested draft."
 
 [label.Skill.properties]
 stage = { type = "STRING", present = "when the writer is known", about = "The stage or operation that wrote this revision." }
@@ -448,7 +448,7 @@ parentRevs = { type = "LIST<STRING>", present = "when a revision was replaced", 
 identifier = { type = "STRING", present = "always", about = "Public memory id, a random UUID kept through edits." }
 revAt = { type = "ZONED DATETIME", present = "when a write time is known", about = "The time of the content write that created this revision." }
 id = { type = "STRING", present = "always", about = "The skill id." }
-origin = { type = "STRING", present = "always", about = "`learn`." }
+origin = { type = "STRING", present = "always", about = "`learn` for automatic learning or `skills` for requested distillation." }
 userId = { type = "STRING", present = "except on shared items", about = "The user whose runs it was learned from." }
 workspaceId = { type = "STRING", present = "when the scope has a `workspace_id`", about = "The scope's `workspace_id`." }
 name = { type = "STRING", present = "always", about = "A short name." }
@@ -458,7 +458,7 @@ topics = { type = "LIST<STRING>", present = "always", about = "Labels for the ru
 toolChain = { type = "LIST<STRING>", present = "always", about = "The tools its runs called, in order." }
 status = { type = "STRING", present = "after learning or a publication decision", about = "`published`, `unpublished` or `archived`. Absent on a new draft." }
 latestVersionId = { type = "STRING", present = "always", about = "Its newest `SkillVersion`." }
-publishedVersionId = { type = "STRING", present = "always", about = "The version that is served." }
+publishedVersionId = { type = "STRING", present = "on learned skills and published workbench skills", about = "The version selected for recall when the skill is published." }
 leaderTraceId = { type = "STRING", present = "always", about = "The run the family of runs it was learned from is grouped around." }
 embedding = { type = "LIST<FLOAT>", present = "with an embedder, while published", about = "The embedding used to find it." }
 retiredAt = { type = "ZONED DATETIME", present = "once archived", about = "When it was archived." }
@@ -467,8 +467,8 @@ createdAt = { type = "ZONED DATETIME", present = "always", about = "When it was 
 updatedAt = { type = "ZONED DATETIME", present = "always", about = "When it was last written." }
 
 [label.SkillVersion]
-about = "One version of a skill."
-written = "By `learn()` while `learn.enabled` is on."
+about = "One version of a procedure, with its Markdown text, steps, components and links to the traces it was distilled from."
+written = "By `learn()` with learning enabled or by the `skills` stage for a requested draft."
 
 [label.SkillVersion.properties]
 redacted = { type = "BOOLEAN", present = "on a requested draft", about = "Whether a redaction hook processed the draft before storage." }
@@ -502,7 +502,7 @@ provenanceJson = { type = "STRING", present = "while `learn.grounding` is on", a
 
 [label.SkillStep]
 about = "One step of a skill version."
-written = "By `learn()` while `learn.enabled` is on."
+written = "By `learn()` with learning enabled or by the `skills` stage for a requested draft."
 
 [label.SkillStep.properties]
 coverage = { type = "FLOAT", present = "on requested skills", about = "Share of selected runs grounding the step." }
@@ -522,7 +522,7 @@ completionCriterion = { type = "STRING", present = "when the model gave one", ab
 
 [label.SkillComponent]
 about = "A part of a skill version other than a step: a success criterion, an anti-pattern or a piece of domain model."
-written = "By `learn()` while `learn.enabled` is on."
+written = "By `learn()` with learning enabled or by the `skills` stage for a requested draft."
 
 [label.SkillComponent.properties]
 agentId = { type = "STRING", present = "on agent-owned results", about = "The agent owning this result, empty for Unassigned." }
@@ -626,6 +626,7 @@ written = "The store and schema records by `setup()`; cursors by `flush()` while
 default = true
 
 [label.PipelineMeta.properties]
+graphOntology = { type = "STRING", present = "on the schema record when the store uses Cypher for ontology storage", about = "The database ontology as JSON. Embedded Relate keeps it in its native catalog." }
 unitState = { type = "STRING", present = "during a resumable summary unit", about = "Internal state for resuming observation reconciliation or conversation reflection." }
 eraseGeneration = { type = "INTEGER", present = "after a whole-partition erasure starts", about = "Generation that fences erasure recovery and writes admitted before erasure." }
 erasePage = { type = "INTEGER", present = "while batched erasure is pending", about = "Version that binds page selection to its guarded deletion, audit evidence, and progress update." }
@@ -688,8 +689,8 @@ written = "With each message."
 default = true
 
 [relationship.HAS_STEP]
-about = "A trace has a step; the conversation is linked to the step too. A skill version has its steps."
-written = "By `reasoning.add_step()`; by `learn()` for skill steps."
+about = "A trace and its conversation both link to each agent step. A skill version links to the steps of its procedure."
+written = "By `reasoning.add_step()` for agent steps and by `learn()` or the `skills` stage for skill steps."
 default = true
 
 [relationship.HAS_STEP.properties]
@@ -759,8 +760,8 @@ about = "A conversation has a reflection."
 written = "By the summarize stage."
 
 [relationship.GROUNDED_IN]
-about = "What a node rests on: a reflection on the observations and reflections it was drawn from; a decision on the messages, statements, steps and tool calls it was based on; a rule on the system message it was copied from; a skill's steps and components on the steps and calls that show them."
-written = "By the summarize stage, `reasoning.record_decision()` (with `based_on`) and `learn()`."
+about = "Links a memory to its evidence. Reflections cite observations or reflections. Decisions cite messages, statements, steps or tool calls. Rules cite system messages. Skill steps and components cite agent steps or tool calls."
+written = "By the summarize stage, `reasoning.record_decision()` (with `based_on`), `learn()` and the `skills` stage."
 default = true
 
 [relationship.GROUNDED_IN.properties]
@@ -772,18 +773,18 @@ status = { type = "STRING", present = "to tool calls, from skill parts and rules
 
 [relationship.HAS_VERSION]
 about = "A skill has a version."
-written = "By `learn()`."
+written = "By `learn()` or the `skills` stage."
 
 [relationship.DERIVED_BY]
 about = "Part of the hosted service's skill model."
 
 [relationship.HAS_COMPONENT]
 about = "A skill version has a component."
-written = "By `learn()`."
+written = "By `learn()` or the `skills` stage."
 
 [relationship.DISTILLED_FROM]
 about = "A skill version was learned from a trace."
-written = "By `learn()`."
+written = "By `learn()` or the `skills` stage."
 
 [relationship.SUPERSEDES]
 about = "A skill version replaces an earlier one."
@@ -809,7 +810,7 @@ lastSeenAt = { type = "ZONED DATETIME", present = "always", about = "When it was
 sourceMessages = { type = "LIST<STRING>", present = "on relationships a stage derived", about = "The messages it was derived from." }
 
 [relationship._entity_relation]
-about = "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too."
+about = "A relationship between two entities, with one of the types on `long_term.allowed_relations`. Properties given to `add_relationship()` are stored on it too."
 written = "By `long_term.add_relationship()`, by `merge_duplicate_entities()` and by the extract stage."
 default = true
 
@@ -921,7 +922,7 @@ createdAt = { type = "ZONED DATETIME", present = "always", about = "When it was 
 # --- What each engine reports for the settings the statements leave to it ------------------
 
 [engines.relate]
-name = "Embedded Relate 1.2.0"
+name = "Embedded Relate 1.5.0"
 
 [engines.relate.vector]
 "vector.quantization.type" = "BINARY"
@@ -1140,14 +1141,14 @@ createdAt = { type = "ZONED DATETIME", present = "always", about = "Creation tim
 workspaceDefault = { type = "BOOLEAN", present = "always", about = "Whether unassigned runs use the latest revision." }
 
 [label.OntologyRevision]
-about = "One immutable GraphSchema."
+about = "An immutable revision of an extraction schema. An agent can pin this revision while the workspace default advances."
 written = "When the ontology is created or revised."
 
 [label.OntologyRevision.properties]
 id = { type = "STRING", present = "always", about = "The id to assign to an agent." }
 ontologyId = { type = "STRING", present = "always", about = "The ontology it belongs to." }
 revision = { type = "INTEGER", present = "always", about = "A sequence number starting at one within this ontology." }
-schema = { type = "STRING", present = "always", about = "GraphSchema JSON." }
+schema = { type = "STRING", present = "always", about = "The neo4j-graphrag `GraphSchema` as JSON text for entity and relationship extraction." }
 createdAt = { type = "ZONED DATETIME", present = "always", about = "When the revision was stored." }
 createdBy = { type = "STRING", present = "when supplied", about = "Who created the revision." }
 createdByKind = { type = "STRING", present = "for a session", about = "The principal's kind." }

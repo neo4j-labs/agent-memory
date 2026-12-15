@@ -74,7 +74,7 @@ ScopeError = "The session names a retired agent or another store."
 TypeError = "`context` is not a `SessionContext`."
 
 ["Memory.setup"]
-text = "Creates the schema on an empty store or checks the schema and node keys on an existing store. On a writable store it also records a missing embedding model and creates constraints for additional types in `long_term.allowed_relations`. Call it once after creating the `Memory`, before any other call."
+text = "Creates the schema on an empty store or checks the schema and node keys on an existing store. On a writable store it also initializes a missing database ontology, records a missing embedding model and creates constraints for additional types in `long_term.allowed_relations`. Call it once after creating the `Memory`, before any other call."
 returns = "What the store holds: its schema version, its embedding model and dimensions, and whether the schema was `created` or `verified`."
 ["Memory.setup".raises]
 LocalStoreError = "The local cache has conflicting slice records."
@@ -1581,7 +1581,7 @@ ReadOnlyError = "The store is read-only. Nothing is sent."
 text = "Closes the store, and the driver when the store owns it. Closing twice does nothing."
 
 ["stores.RelateStore"]
-text = "An embedded Relate store: one file, opened in the same process, with no server. The connection is used from one thread of its own, so calls are awaited without blocking the event loop; where `sys.platform` is `\"emscripten\"`, each call runs on the calling thread instead and blocks the event loop until it returns. Each write is its own short transaction, retried when the engine marks an error as retryable."
+text = "An embedded Relate store opens one file in the same process with the ontology preview enabled. The connection is used from one thread of its own, so calls are awaited without blocking the event loop; where `sys.platform` is `\"emscripten\"`, each call runs on the calling thread instead and blocks the event loop until it returns. Each write is its own short transaction, retried when the engine marks an error as retryable."
 
 ["stores.RelateStore.__init__"]
 text = "Opens the store file, creating it when it does not exist (unless `read_only`), and blocks until it is open. Use it outside an event loop; inside one, use `open()`. Opening a file that another open store holds fails with relate-db's `storage locked` error, read-only or not."
@@ -1652,8 +1652,16 @@ returns = "The value with its times converted."
 ["stores.to_native".params]
 value = "A row, or any value in one."
 
+[database_ontology]
+text = "Reads the store's database ontology, including messages, statements, skills and the relationships between memory records. Use this to discover the graph independently of any agent's extraction schema."
+returns = "The installed Ontology Graph Specification document as a dictionary, or `None` when no document is installed."
+[database_ontology.params]
+store = "The store to inspect. A read-only store is sufficient."
+[database_ontology.raises]
+SchemaError = "The stored document is not a JSON object."
+
 [setup]
-text = "Creates the schema on an empty store, or checks the store's schema: what `Memory.setup()` does, for a store and configuration without a `Memory`."
+text = "Creates or verifies the schema and initializes a missing database ontology on a writable store. Does the work of `Memory.setup()` for a store and configuration without a `Memory`."
 returns = "What the store holds, and whether the schema was `created` or `verified`."
 [setup.params]
 store = "The store."
@@ -1672,7 +1680,7 @@ ValueError = "Setup never runs migration backfills, which call keys.mint without
 TypeError = "Setup never runs migration backfills, which call keys.mint without a stage, session or by."
 
 [migrate]
-text = "Moves a store forward to the current schema version, one recorded step at a time, so an interrupted run resumes where it stopped. On an empty store it does what `setup()` does; on a current store it changes nothing. It has no read-only mode: on a store opened read-only, it raises `ReadOnlyError` wherever it would write."
+text = "Moves a store forward to the current schema version, one recorded step at a time, so an interrupted run resumes where it stopped. On an empty store it does what `setup()` does; on a writable current store it can initialize a missing database ontology or record a missing embedding model. It has no read-only mode: on a store opened read-only, it raises `ReadOnlyError` wherever it would write."
 returns = "The store's version and embedding settings, and whether it was `migrated`, `current` or `created`."
 [migrate.params]
 convert_judgements = "Set to `True` during the step from version 1 to append one verdict per judged conversation. The default keeps only the original judgement fields."

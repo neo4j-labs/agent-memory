@@ -98,12 +98,12 @@ Graph assertions read the schema the library writes; xref:reference/graph-schema
 
 == What a test on Relate does not catch
 
-The library sends the same queries to both engines and its own suite runs them on both (xref:explanation/two-engines.adoc[]).
+The library uses the same queries for memory records on both engines and tests them on both (xref:explanation/two-engines.adoc[]).
 Your tests on Relate therefore test your code's use of the library well; they do not test how the same program behaves against a Neo4j server.
 Run at least the tests that touch these points against a Neo4j database before you rely on them there:
 
 * *Writes sent through `read()`.* On a Relate store opened for writing, `memory.store.read()` runs any statement, a write included; on Neo4j it runs in a read transaction, which refuses writes. A test that writes through `read()` passes on Relate and fails on Neo4j.
-* *Your own Cypher.* The library's statements stay within what both engines run; a query your code or your tests write may use something only one of them supports.
+* *Your own Cypher.* A query you write may use something only one engine supports. For example, use xref:how-to/database-ontology.adoc[`database_ontology(store)`] for portable access to the ontology. The `db.ontology.get` procedure belongs to Relate's preview.
 * *Several writers.* A Relate file has one writer. On Neo4j, several processes or `Memory` objects can write at once, and a test on Relate cannot show what happens then.
 * *Scores and limits.* The engines rank fulltext matches differently, and the largest query the fulltext index accepts can differ with Neo4j's version and settings (the library cuts a longer query at what its index accepts on each engine, so a query of more than 512 distinct words searches entities differently on Neo4j). Assert on which items come back, and on their order only where it does not depend on ties, not on vector score values.
 * *Transactions and timeouts.* A Neo4j server can limit transaction memory and time; a large `forget()` that succeeds on Relate can fail there.

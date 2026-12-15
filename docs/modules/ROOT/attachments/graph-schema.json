@@ -4,7 +4,7 @@
   "labels": [
     {
       "name": "Conversation",
-      "about": "A conversation: the messages and agent runs of one `conversation_id`, owned by one user.",
+      "about": "The messages and reasoning traces for one `conversation_id`. With agents enabled, the conversation represents a run.",
       "written": "On first use of a scope's conversation, by `remember()`, `short_term.add_messages()` or `reasoning.start_trace()`.",
       "writtenByLibrary": true,
       "writtenByDefault": true,
@@ -528,7 +528,7 @@
     },
     {
       "name": "Entity",
-      "about": "A person, place, organisation or other thing a user's memory is about. One node per user, type and normalised name.",
+      "about": "A person, place, organisation or other subject of memory. With agents enabled, new extracted entities belong to the workspace. The domain type is stored in `Entity.type`.",
       "written": "By `long_term.add_entity()`, and by the extract stage while `extract.enabled` is on.",
       "writtenByLibrary": true,
       "writtenByDefault": true,
@@ -637,7 +637,7 @@
           "type": "STRING",
           "present": "always",
           "always": true,
-          "about": "`<user>|<type>|<normalised name>`, unique. The extract stage can add a part for a conversation (`extract.key_scope`) or for a conflicting identifying property."
+          "about": "Unique key combining ownership, type and normalised name. Extraction can qualify the key by conversation or an identifying property."
         },
         {
           "name": "name",
@@ -897,6 +897,13 @@
       "writtenByDefault": true,
       "extends": null,
       "properties": [
+        {
+          "name": "graphOntology",
+          "type": "STRING",
+          "present": "on the schema record when the store uses Cypher for ontology storage",
+          "always": false,
+          "about": "The database ontology as JSON. Embedded Relate keeps it in its native catalog."
+        },
         {
           "name": "unitState",
           "type": "STRING",
@@ -2347,8 +2354,8 @@
     },
     {
       "name": "Skill",
-      "about": "A procedure an agent can follow, learned from the agent's past runs.",
-      "written": "By `learn()` while `learn.enabled` is on.",
+      "about": "A procedure learned from past runs. Only published skills enter recall.",
+      "written": "By `learn()` with learning enabled or by the `skills` stage for a requested draft.",
       "writtenByLibrary": true,
       "writtenByDefault": false,
       "extends": null,
@@ -2491,7 +2498,7 @@
           "type": "STRING",
           "present": "always",
           "always": true,
-          "about": "`learn`."
+          "about": "`learn` for automatic learning or `skills` for requested distillation."
         },
         {
           "name": "userId",
@@ -2559,9 +2566,9 @@
         {
           "name": "publishedVersionId",
           "type": "STRING",
-          "present": "always",
-          "always": true,
-          "about": "The version that is served."
+          "present": "on learned skills and published workbench skills",
+          "always": false,
+          "about": "The version selected for recall when the skill is published."
         },
         {
           "name": "leaderTraceId",
@@ -2630,8 +2637,8 @@
     },
     {
       "name": "SkillVersion",
-      "about": "One version of a skill.",
-      "written": "By `learn()` while `learn.enabled` is on.",
+      "about": "One version of a procedure, with its Markdown text, steps, components and links to the traces it was distilled from.",
+      "written": "By `learn()` with learning enabled or by the `skills` stage for a requested draft.",
       "writtenByLibrary": true,
       "writtenByDefault": false,
       "extends": null,
@@ -2858,7 +2865,7 @@
     {
       "name": "SkillStep",
       "about": "One step of a skill version.",
-      "written": "By `learn()` while `learn.enabled` is on.",
+      "written": "By `learn()` with learning enabled or by the `skills` stage for a requested draft.",
       "writtenByLibrary": true,
       "writtenByDefault": false,
       "extends": null,
@@ -2987,7 +2994,7 @@
     {
       "name": "SkillComponent",
       "about": "A part of a skill version other than a step: a success criterion, an anti-pattern or a piece of domain model.",
-      "written": "By `learn()` while `learn.enabled` is on.",
+      "written": "By `learn()` with learning enabled or by the `skills` stage for a requested draft.",
       "writtenByLibrary": true,
       "writtenByDefault": false,
       "extends": null,
@@ -3153,7 +3160,7 @@
     },
     {
       "name": "Statement",
-      "about": "A statement about the user: a fact, a preference, a decision or a policy rule. Every statement also has one of the labels `Fact`, `Preference`, `Decision` or `Rule`.",
+      "about": "A claim or instruction with a source and a scope. Each statement also carries one of the labels `Fact`, `Preference`, `Decision` or `Rule`.",
       "written": "With one of its other labels; see each.",
       "writtenByLibrary": true,
       "writtenByDefault": true,
@@ -3471,7 +3478,7 @@
     },
     {
       "name": "Fact",
-      "about": "A fact: subject, predicate and object.",
+      "about": "A claim expressed as subject, predicate and object. With `extract.properties` enabled, a fact with `kind` set to `property` records an extracted entity property.",
       "written": "By `long_term.add_fact()`; by the distill stage while `distill.enabled` is on; and, from entity properties, by the extract stage while `extract.properties` is on.",
       "writtenByLibrary": true,
       "writtenByDefault": true,
@@ -4426,7 +4433,7 @@
     },
     {
       "name": "OntologyRevision",
-      "about": "One immutable GraphSchema.",
+      "about": "An immutable revision of an extraction schema. An agent can pin this revision while the workspace default advances.",
       "written": "When the ontology is created or revised.",
       "writtenByLibrary": true,
       "writtenByDefault": false,
@@ -4458,7 +4465,7 @@
           "type": "STRING",
           "present": "always",
           "always": true,
-          "about": "GraphSchema JSON."
+          "about": "The neo4j-graphrag `GraphSchema` as JSON text for entity and relationship extraction."
         },
         {
           "name": "createdAt",
@@ -5624,8 +5631,8 @@
     },
     {
       "name": "HAS_STEP",
-      "about": "A trace has a step; the conversation is linked to the step too. A skill version has its steps.",
-      "written": "By `reasoning.add_step()`; by `learn()` for skill steps.",
+      "about": "A trace and its conversation both link to each agent step. A skill version links to the steps of its procedure.",
+      "written": "By `reasoning.add_step()` for agent steps and by `learn()` or the `skills` stage for skill steps.",
       "writtenByLibrary": true,
       "writtenByDefault": true,
       "configurable": false,
@@ -5991,8 +5998,8 @@
     },
     {
       "name": "GROUNDED_IN",
-      "about": "What a node rests on: a reflection on the observations and reflections it was drawn from; a decision on the messages, statements, steps and tool calls it was based on; a rule on the system message it was copied from; a skill's steps and components on the steps and calls that show them.",
-      "written": "By the summarize stage, `reasoning.record_decision()` (with `based_on`) and `learn()`.",
+      "about": "Links a memory to its evidence. Reflections cite observations or reflections. Decisions cite messages, statements, steps or tool calls. Rules cite system messages. Skill steps and components cite agent steps or tool calls.",
+      "written": "By the summarize stage, `reasoning.record_decision()` (with `based_on`), `learn()` and the `skills` stage.",
       "writtenByLibrary": true,
       "writtenByDefault": true,
       "configurable": false,
@@ -6012,12 +6019,6 @@
           "to": [
             "Reflection"
           ]
-        },
-        {
-          "from": [
-            "Reflection"
-          ],
-          "to": []
         },
         {
           "from": [
@@ -6125,7 +6126,7 @@
     {
       "name": "HAS_VERSION",
       "about": "A skill has a version.",
-      "written": "By `learn()`.",
+      "written": "By `learn()` or the `skills` stage.",
       "writtenByLibrary": true,
       "writtenByDefault": false,
       "configurable": false,
@@ -6154,7 +6155,7 @@
     {
       "name": "HAS_COMPONENT",
       "about": "A skill version has a component.",
-      "written": "By `learn()`.",
+      "written": "By `learn()` or the `skills` stage.",
       "writtenByLibrary": true,
       "writtenByDefault": false,
       "configurable": false,
@@ -6173,7 +6174,7 @@
     {
       "name": "DISTILLED_FROM",
       "about": "A skill version was learned from a trace.",
-      "written": "By `learn()`.",
+      "written": "By `learn()` or the `skills` stage.",
       "writtenByLibrary": true,
       "writtenByDefault": false,
       "configurable": false,
@@ -6303,7 +6304,7 @@
     },
     {
       "name": "WORKS_AT",
-      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.",
+      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations`. Properties given to `add_relationship()` are stored on it too.",
       "written": "By `long_term.add_relationship()`, by `merge_duplicate_entities()` and by the extract stage.",
       "writtenByLibrary": true,
       "writtenByDefault": true,
@@ -6379,7 +6380,7 @@
     },
     {
       "name": "FOUNDED_BY",
-      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.",
+      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations`. Properties given to `add_relationship()` are stored on it too.",
       "written": "By `long_term.add_relationship()`, by `merge_duplicate_entities()` and by the extract stage.",
       "writtenByLibrary": true,
       "writtenByDefault": true,
@@ -6455,7 +6456,7 @@
     },
     {
       "name": "LIVES_IN",
-      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.",
+      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations`. Properties given to `add_relationship()` are stored on it too.",
       "written": "By `long_term.add_relationship()`, by `merge_duplicate_entities()` and by the extract stage.",
       "writtenByLibrary": true,
       "writtenByDefault": true,
@@ -6531,7 +6532,7 @@
     },
     {
       "name": "LOCATED_IN",
-      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.",
+      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations`. Properties given to `add_relationship()` are stored on it too.",
       "written": "By `long_term.add_relationship()`, by `merge_duplicate_entities()` and by the extract stage.",
       "writtenByLibrary": true,
       "writtenByDefault": true,
@@ -6607,7 +6608,7 @@
     },
     {
       "name": "MEMBER_OF",
-      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.",
+      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations`. Properties given to `add_relationship()` are stored on it too.",
       "written": "By `long_term.add_relationship()`, by `merge_duplicate_entities()` and by the extract stage.",
       "writtenByLibrary": true,
       "writtenByDefault": true,
@@ -6683,7 +6684,7 @@
     },
     {
       "name": "SUBSIDIARY_OF",
-      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.",
+      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations`. Properties given to `add_relationship()` are stored on it too.",
       "written": "By `long_term.add_relationship()`, by `merge_duplicate_entities()` and by the extract stage.",
       "writtenByLibrary": true,
       "writtenByDefault": true,
@@ -6759,7 +6760,7 @@
     },
     {
       "name": "PARTICIPATED_IN",
-      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.",
+      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations`. Properties given to `add_relationship()` are stored on it too.",
       "written": "By `long_term.add_relationship()`, by `merge_duplicate_entities()` and by the extract stage.",
       "writtenByLibrary": true,
       "writtenByDefault": true,
@@ -6835,7 +6836,7 @@
     },
     {
       "name": "KNOWS",
-      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.",
+      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations`. Properties given to `add_relationship()` are stored on it too.",
       "written": "By `long_term.add_relationship()`, by `merge_duplicate_entities()` and by the extract stage.",
       "writtenByLibrary": true,
       "writtenByDefault": true,
@@ -7639,7 +7640,25 @@
           "from": [
             "Proposal"
           ],
-          "to": []
+          "to": [
+            "Observation"
+          ]
+        },
+        {
+          "from": [
+            "Proposal"
+          ],
+          "to": [
+            "Reflection"
+          ]
+        },
+        {
+          "from": [
+            "Proposal"
+          ],
+          "to": [
+            "Statement"
+          ]
         }
       ],
       "properties": []
@@ -8138,7 +8157,7 @@
       ],
       "filters": [],
       "options": {},
-      "writtenByLibrary": true
+      "writtenByLibrary": false
     },
     {
       "name": "idx_sameas_status",
@@ -8292,7 +8311,7 @@
         "vector.dimensions": 1536,
         "vector.similarity_function": "cosine"
       },
-      "writtenByLibrary": true
+      "writtenByLibrary": false
     },
     {
       "name": "idx_statement_embedding",
@@ -9111,7 +9130,7 @@
   ],
   "engines": {
     "relate": {
-      "name": "Embedded Relate 1.2.0",
+      "name": "Embedded Relate 1.5.0",
       "vector": {
         "vector.quantization.type": "BINARY",
         "vector.hnsw.m": 16,

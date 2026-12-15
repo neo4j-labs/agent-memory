@@ -8,7 +8,8 @@ An agent stores what it hears and does: conversations, the people and things the
 It reads them back as search results, or as a block of text sized to fit a model's prompt.
 
 The memory runs on Neo4j, or on Relate, a graph database that runs inside your Python process and keeps its data in one file.
-Both run the same queries over the same data model, so you can start on Relate with no server and run the same code on Neo4j later.
+Both use the same memory graph, so you can start on Relate with no server and run the same code on Neo4j later.
+You can xref:how-to/database-ontology.adoc[inspect and export the database ontology] to see how messages, statements, skills and other records connect.
 
 It works with no model at all.
 Add an embedder and search also finds memories by meaning; add a large language model (LLM) and optional write stages turn raw messages into facts, entities and summaries.

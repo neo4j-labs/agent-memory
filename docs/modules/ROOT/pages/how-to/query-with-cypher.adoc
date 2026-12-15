@@ -33,6 +33,9 @@ include::example$trip-planning/trip_planning.out[]
 
 == Run a query on the store
 
+To look up a property name or the direction of a relationship, xref:how-to/database-ontology.adoc[inspect the database ontology].
+It includes paths for optional features even when the store has no records of those kinds.
+
 The store you give to `Memory` runs Cypher with `read(cypher, params)`, which returns a list of dictionaries, one per row.
 Pass values as parameters rather than writing them into the query text.
 Save this as `read_with_cypher.py` in the folder holding the sample store:

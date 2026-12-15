@@ -492,7 +492,7 @@ A coroutine: call it with `await`.
 
 `RelateStore`, from `neo4j_agent_memory.stores`.
 
-An embedded Relate store: one file, opened in the same process, with no server. The connection is used from one thread of its own, so calls are awaited without blocking the event loop; where `sys.platform` is `"emscripten"`, each call runs on the calling thread instead and blocks the event loop until it returns. Each write is its own short transaction, retried when the engine marks an error as retryable.
+An embedded Relate store opens one file in the same process with the ontology preview enabled. The connection is used from one thread of its own, so calls are awaited without blocking the event loop; where `sys.platform` is `"emscripten"`, each call runs on the calling thread instead and blocks the event loop until it returns. Each write is its own short transaction, retried when the engine marks an error as retryable.
 
 // end::stores.RelateStore.head[]
 
@@ -861,7 +861,7 @@ async def setup(
 
 From `neo4j_agent_memory`.
 
-Creates the schema on an empty store, or checks the store's schema: what `Memory.setup()` does, for a store and configuration without a `Memory`.
+Creates or verifies the schema and initializes a missing database ontology on a writable store. Does the work of `Memory.setup()` for a store and configuration without a `Memory`.
 
 A coroutine: call it with `await`.
 
@@ -941,7 +941,7 @@ async def migrate(
 
 From `neo4j_agent_memory`.
 
-Moves a store forward to the current schema version, one recorded step at a time, so an interrupted run resumes where it stopped. On an empty store it does what `setup()` does; on a current store it changes nothing. It has no read-only mode: on a store opened read-only, it raises `ReadOnlyError` wherever it would write.
+Moves a store forward to the current schema version, one recorded step at a time, so an interrupted run resumes where it stopped. On an empty store it does what `setup()` does; on a writable current store it can initialize a missing database ontology or record a missing embedding model. It has no read-only mode: on a store opened read-only, it raises `ReadOnlyError` wherever it would write.
 
 A coroutine: call it with `await`.
 
@@ -1005,6 +1005,47 @@ A coroutine: call it with `await`.
 |===
 
 // end::migrate[]
+
+// tag::database_ontology[]
+[#api-database-ontology]
+== `database_ontology()`
+
+[source,python]
+----
+async def database_ontology(store: GraphStore) -> dict[str, Any] | None
+----
+
+From `neo4j_agent_memory`.
+
+Reads the store's database ontology, including messages, statements, skills and the relationships between memory records. Use this to discover the graph independently of any agent's extraction schema.
+
+A coroutine: call it with `await`.
+
+.Parameters of `database_ontology()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+store+`
+|`+GraphStore+`
+|required
+|The store to inspect. A read-only store is sufficient.
+
+|===
+
+*Returns* `+dict[str, Any] \| None+`. The installed Ontology Graph Specification document as a dictionary, or `None` when no document is installed.
+
+.Errors `database_ontology()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The stored document is not a JSON object.
+
+|===
+
+// end::database_ontology[]
 
 // tag::snapshot.SnapshotInfo[]
 // tag::snapshot.SnapshotInfo.head[]

@@ -45,7 +45,17 @@ On Relate, indexes are online as soon as they are created.
 xref:reference/graph-schema.adoc[] lists every index and constraint.
 
 On Neo4j the database user needs privileges to create indexes and constraints for the first `setup()`.
-Adding a type to `long_term.allowed_relations` or activating an ontology with new relationship types also requires permission to create constraints.
+Adding a type to `long_term.allowed_relations` or activating an agent's extraction schema with new relationship types also requires permission to create constraints.
+
+[#inspect-ontology]
+== Inspect the database ontology
+
+On either built-in store, writable `setup()` installs the database ontology if it is missing.
+It takes the vector dimensions and direct entity relationship types from the configuration at that point.
+Subsequent calls preserve the installed document. A read-only check leaves a missing document absent.
+
+Import `database_ontology` from `neo4j_agent_memory` and call `await database_ontology(memory.store)` to read it.
+xref:how-to/database-ontology.adoc[] shows how to find a path for a Cypher query and save the document for another tool.
 
 == Check an existing store
 
@@ -58,7 +68,7 @@ On a store already set up, `setup()` reads the schema record, the indexes and th
 
 It also scans each keyed label for nodes missing any key property.
 Uniqueness constraints alone permit missing properties. If `setup()` raises `SchemaError` with a label and count, check the original source of those records and restore the missing keys before you retry.
-On a writable store it records an unrecorded embedding model and adds missing constraints for additional types in `long_term.allowed_relations`.
+On a writable store it initializes a missing database ontology, records an unrecorded embedding model and adds missing constraints for additional types in `long_term.allowed_relations`.
 
 === When an index or constraint is missing
 

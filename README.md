@@ -18,7 +18,7 @@ uv sync --extra relate        # or: pip install -e ".[relate]"
 |---|---|
 | `neo4j-graphrag` (>=1.24, <2), required | The model interfaces (`Embedder`, `LLMInterfaceV2`), ontology types and the `GraphRAG` integration. It brings the `neo4j` driver, numpy and scipy. |
 | `graphdatascience` (>=2.4, <3), required | Declared for the Graph Data Science (GDS) features; it brings pandas and pyarrow. The core calls GDS through the store's own connection and does not import this client. |
-| `relate-db` (>=1.2), the `relate` extra | Embedded Relate. On PyPI with prebuilt wheels for macOS, Linux (x86_64, aarch64) and Windows; this repository's `uv.lock` pins 1.2.0. |
+| `relate-db` (>=1.5), the `relate` extra | Embedded Relate. On PyPI with prebuilt wheels for macOS, Linux (x86_64, aarch64) and Windows; this repository's `uv.lock` pins 1.5.0. |
 | `httpx` (>=0.28, <1), the `nams` extra | The asynchronous HTTP client and sync transport. |
 | `starlette` (>=0.47, <2) and `uvicorn` (>=0.30, <1), the `server` extra | A reference sync server for one workspace. |
 | A model provider, optional | Whatever neo4j-graphrag's provider classes need, through its own extras, for example `pip install "neo4j-graphrag[openai]"`. |
@@ -85,7 +85,11 @@ The same program on Neo4j 2026.x changes only the store: `Memory(Neo4jStore.conn
 | `RelateStore(path, *, read_only=False)`, or `await RelateStore.open(path, *, read_only=False)` from async code | Embedded Relate, one file | No server and no network. A writable open holds the file alone: another open, read-only or not, fails with `storage locked`; several read-only opens can be held together. No GDS, so the GDS features are unavailable. |
 | `Neo4jStore.connect(uri, auth, database="neo4j", *, read_only=False)`, or `Neo4jStore(driver, database)` | Neo4j 2026.x or Aura, over Bolt | GDS is optional. The suites run against Neo4j 2026.10.2 in a container; Aura is not part of them. |
 
-Both run the same Cypher (a portable subset with no APOC) against the same schema, version 2 (see `reference/schema-changelog.adoc`), which starts from the schema of the Neo4j Agent Memory Service (NAMS) and adds to it. Running the core inside NAMS as an engine service is planned. The operations on `Memory` are `async`, except for the `session()` factory. `neo4j_agent_memory.sync.SyncMemory` wraps a `Memory` for synchronous code.
+Both use portable Cypher without APOC for memory records and share [schema version 2](docs/modules/ROOT/pages/reference/schema-changelog.adoc), which starts from the schema of the Neo4j Agent Memory Service (NAMS) and adds to it. Running the core inside NAMS as an engine service is planned. The operations on `Memory` are `async`, except for the `session()` factory. `neo4j_agent_memory.sync.SyncMemory` wraps a `Memory` for synchronous code.
+
+On a writable store, `await memory.setup()` installs the [database ontology](src/neo4j_agent_memory/schema/graph-ontology.json) if one is missing. It describes messages, statements, reasoning traces, skills and the rest of the memory graph in the [Neo4j Ontology Graph Specification](https://neo4j.com/docs/ontology-graph-spec/). Relate enables the ontology preview on each connection and stores the document in its catalog. Neo4j stores it as JSON on the schema record.
+
+Import `database_ontology` from `neo4j_agent_memory` and call `await database_ontology(memory.store)` to [inspect and export the installed ontology](docs/modules/ROOT/pages/how-to/database-ontology.adoc), even on an empty graph. The [graph schema reference](docs/modules/ROOT/pages/reference/graph-schema.adoc#database-ontology) explains its coverage. [Per-agent extraction schemas](docs/modules/ROOT/pages/how-to/ontologies-per-agent.adoc) choose the domain entities and relationships the extractor looks for.
 
 ### Scope
 
@@ -196,7 +200,7 @@ The default configuration stores explicit writes. Enable processing, optional co
 | Fulltext search, and vector search when an embedder is given (`search.fulltext`, `search.vector`) | `learn.enabled`: skills distilled from traces |
 | `context()` with one section, `excerpts`: the top 20 messages of the search, oldest first | The other context sections: `context.instructions`, `statements`, `entities`, `timeline`, `traces`, `contradictions`, `outline`, `communities`, `paths`, `guidance` |
 | `forget`, `delete_message`, read-only mode, schema setup and checks | Graph legs and steps, most of them needing GDS: `context.pagerank_leg`, `context.spread_leg`, `communities.enabled`, `salience.enabled`, `structural.enabled`, `path_embeddings.enabled`, `link_prediction.enabled`, `betweenness.enabled` |
-| | Workbench spaces, runs, review, ontologies and skill jobs require `agents.enabled`. |
+| | Workbench spaces, runs, review, per-agent extraction schemas and skill jobs require `agents.enabled`. |
 | | Publication review uses `curation.enabled`. Direct workspace writes require `curation.direct_writes`. Both require `agents.enabled`. |
 | | Embedded caches use `local.enabled` with `agents.enabled`. Sending offline writes also requires `outbox.enabled`. |
 | | Retention, which demotes and archives old or covered memory without deleting it: `retention.enabled` |
@@ -255,7 +259,7 @@ Everything here is exported from `neo4j_agent_memory` unless a module is named.
 
 | Call | Returns | What it does |
 |---|---|---|
-| `setup()` | `SchemaStatus` | Creates the current schema (version 2) in an empty store, or verifies one. On a writable store it also records an unrecorded embedding model and creates constraints for additional types in `long_term.allowed_relations`. Raises `UpgradeRequiredError` (a store at another version or draft, or one NAMS provisioned), `EmbeddingMismatchError`, `SchemaError` (a missing node key or a missing or failed schema object) or `ReadOnlyError` (a read-only `Memory` over an empty store). |
+| `setup()` | `SchemaStatus` | Creates the current schema (version 2) in an empty store, or verifies one. On a writable store it also initializes a missing database ontology, records an unrecorded embedding model and creates constraints for additional types in `long_term.allowed_relations`. Raises `UpgradeRequiredError` (a store at another version or draft, or one NAMS provisioned), `EmbeddingMismatchError`, `SchemaError` (a missing node key or a missing or failed schema object) or `ReadOnlyError` (a read-only `Memory` over an empty store). |
 | `session(context)` | `neo4j_agent_memory.session.MemorySession` | Bind the scoped operations to a `SessionContext`. The factory is synchronous. |
 | `remember(scope, messages)` | `list[Message]` | Stores messages in the scope's conversation, creating it on first use. Each is a mapping with `role` (`user`, `assistant`, `system` or `tool`) and `content`, and optionally `metadata`, `created_at` (timezone-aware), `id`, `after_step_id` and `token_count`. |
 | `flush(scope=None)` | `FlushResult` | Runs enabled write stages in the selected user, conversation or shared scope until drained or deferred by a ceiling or another worker’s lease. `None` selects the whole store. A conversation scope only reports per-user after-pass analyses. Raises `ProcessingError`, carrying the result, after doing what it can. |
@@ -277,7 +281,7 @@ Each `LookupResult` contains the memory in `item`, its revision and parents, and
 
 A deletion reason is one of `user_request`, `legal`, `retention_expiry` and `error`. A user's erasure also removes memories supported only by that user in other spaces. Memories still supported by others can retain text from the deleted sources. The store keeps deletion records, including the local space key and the user id on a whole-user erasure.
 
-The package also exports `setup(store, config)` and `migrate(store, config)` as functions; `migrate` moves a store forward to the current schema version, a version 1 store and a store NAMS provisioned included, and is never run implicitly. Earlier version 2 drafts require rebuilding the store. Migration checks for duplicate node and relationship keys before writing, including keys it would derive. Pass `convert_judgements=True` to `migrate` to create verdicts from stored conversation judgements. Shared records become workspace memory without curation. Every write through a `Memory` into a store with no schema record, or one at another schema version or draft, is refused before anything is written. Identifier lookup, graph snapshots, slice export and slice import also require a current store. Other reads can still run. A search needs its indexes.
+The package also exports `setup(store, config)`, `database_ontology(store)` and `migrate(store, config)`. The ontology reader returns the installed document as a dictionary, or `None` if absent. Call `migrate` explicitly to bring a version 1 or NAMS-provisioned store to the current schema version. Earlier version 2 drafts require rebuilding the store. Migration checks for duplicate node and relationship keys before writing, including keys it would derive. Pass `convert_judgements=True` to `migrate` to create verdicts from stored conversation judgements. Shared records become workspace memory without curation. Every write through a `Memory` into a store with no schema record, or one at another schema version or draft, is refused before anything is written. Identifier lookup, graph snapshots, slice export and slice import also require a current store. Other reads can still run. A search needs its indexes.
 
 ### Individual stages, analyses and forget jobs
 

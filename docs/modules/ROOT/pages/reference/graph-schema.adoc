@@ -126,9 +126,11 @@ live-cypher::example$cypher/graph-schema-record.cypher[]
 [#engines]
 == Neo4j and Relate
 
-`setup()` sends the same statements to both engines, and the library writes the same labels, relationship types and properties on both.
-What differs:
+Both engines use the same labels and relationship types for memory records.
+`setup()` creates the same indexes and constraints on each.
 
+* *Database ontology.*
+Neo4j keeps the <<database-ontology,database ontology>> on the schema record. Relate keeps it in its ontology catalog.
 * *When indexes are ready.*
 Neo4j builds a new index in the background; `setup()` waits until every index is online, for at most 300 seconds, and raises `SchemaError` if one fails or is still building.
 On embedded Relate an index is online as soon as it is created.
@@ -147,8 +149,44 @@ The indexes and constraints listed on this page are compared with what `setup()`
 [#machine-readable]
 == The schema as data
 
-The same description is published as JSON, for programs such as schema viewers: xref:attachment$graph-schema.json[graph-schema.json].
-It holds `labels` (each with its `properties`: `name`, `type`, `present`, `always` and `about`), `relationshipTypes` (each with `ends`, a list of `from` and `to` label lists, and its `properties`), `indexes` and `constraints`.
+The generator produces two JSON files from the same model.
+The diagrams on this site use xref:attachment$graph-schema.json[graph-schema.json].
+It lists labels, relationship types, properties, indexes and constraints, including which features write each kind of record.
+
+[#database-ontology]
+=== Database ontology
+
+Download xref:attachment$graph-ontology.json[graph-ontology.json] for tools that read the https://neo4j.com/docs/ontology-graph-spec/[Neo4j Ontology Graph Specification].
+It describes the memory graph on Neo4j and embedded Relate, including the parts that optional features write.
+The `schema` URL identifies the https://neo4j.com/docs/ontology-graph-spec/1.1.0/schema.json[1.1.0 document format].
+The `version` field tracks memory schema {schema-version}.
+
+* Each node definition names its identifying label. The `Fact`, `Preference`, `Decision` and `Rule` definitions imply the `Statement` label, where their shared properties live.
+* Each relationship definition gives one directed pair of endpoints. For example, `HAS_STEP` connects a `ReasoningTrace` to an `AgentStep` and a `SkillVersion` to a `SkillStep` in separate definitions. A repeated constraint name denotes one constraint on the whole relationship type.
+* The download uses the default entity relationship allowlist and embedding dimensions. A deployment can add entity relationship types and properties. Types reserved for the hosted service with no known endpoints are omitted.
+* Property descriptions say when the library writes each value. The `constraints` sections list the uniqueness constraints that `setup()` creates. Indexes appear under `extensions.indexes`, with vector filters in `custom.filterableProperties`. A property indexed only for hosted service compatibility has type `ANY`.
+
+On a writable store, `setup()` and `migrate()` initialize a missing document with the configured `embedding.dimensions` and `long_term.allowed_relations`.
+They preserve an existing document, including operator edits. Later configuration changes do not update it.
+The document describes possible records, including those of disabled features. It contains no conversation data or agent-specific extraction rules.
+Schema creation and verification use the library's executable schema. Registering the description never applies a graph type or enables extraction.
+
+* `RelateStore` enables the ontology preview for each connection. The document lives in the database's native catalog and is available through `db.ontology.get('json')`.
+* `Neo4jStore` uses the `graphOntology` JSON string on the `PipelineMeta` node with `id` equal to `schema` and `workspaceId` equal to the empty string. This works on Neo4j Community without an ontology procedure.
+
+Use xref:reference/stores.adoc#api-database-ontology[`database_ontology(store)`] to read the installed document on either engine.
+See xref:how-to/database-ontology.adoc[] for a runnable example and a JSON export.
+Tools can use the definitions to draw a graph or choose relationship endpoints for a Cypher query.
+The document describes the entire database. It does not grant access to any records.
+A third-party store that implements only the `GraphStore` protocol has no catalog. `database_ontology()` returns `None` for such stores.
+
+=== Extraction schemas
+
+The xref:how-to/ontologies-per-agent.adoc[ontology assigned to an agent] controls what the extractor looks for in messages.
+Each `OntologyRevision.schema` holds a neo4j-graphrag `GraphSchema` as JSON text.
+For example, an extracted `Station` is stored as an `Entity` with `type` set to `station`.
+With `extract.properties` enabled, the extractor records property values as `Statement` nodes with the additional label `Fact` and `kind` set to `property`.
+Assigning a revision can create uniqueness constraints for additional relationship types. The `long_term.allowed_relations` setting still determines which types the extractor writes directly.
 
 [#known-limits]
 == Known limits

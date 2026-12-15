@@ -229,13 +229,13 @@ async def test_a_short_vector_skill_leg_from_a_page_that_is_not_full_reads_once(
     assert ids == ["sk-own"] and fetches == [100] and not report.crowded
 
 
-@pytest.mark.own_cypher  # runs the statements the starting commit sent, as written
+@pytest.mark.own_cypher  # compares the old projections over the same unfiltered page
 async def test_the_paged_vector_skill_statement_returns_what_the_two_it_replaced_did(store):
     """The old vector statement's rows and the old count read's `n`, against the paged statement's
     `rows` and `pageSize`, for every scope shape, crowded or not, ties included (the other users'
     skills all score the same): the leg's rows at each fetch are the same, and so is its decision
     to read deeper, so with the same sequence of fetches it returns the same rows."""
-    from support.fulltext import bound
+    from support.fulltext import bound, filter_after_search
     from support.recording_compatibility import RECALL_SKILL_VECTOR_PAGE, old_statement
 
     memory = await crowded_skills(store, 150)
@@ -243,7 +243,7 @@ async def test_the_paged_vector_skill_statement_returns_what_the_two_it_replaced
     await store.write("MATCH (sk:Skill {id: 'sk-0004'}) SET sk.userId = null", {})
     # Run the original pair on the current index. All these skills lack a namespace.
     retired = " WHERE sk.namespace IS NULL"
-    old = old_statement(Q.RECALL_SKILL_VECTOR_PAGED).replace(retired, "")
+    old = filter_after_search(old_statement(Q.RECALL_SKILL_VECTOR_PAGED).replace(retired, ""))
     page = RECALL_SKILL_VECTOR_PAGE.replace(retired, "")
     for user in ("alice", "other-5", "other-3", None):
         for k, fetch in ((10, 100), (10, 1000), (3, 30), (10, 151), (5, 7)):

@@ -32,8 +32,8 @@ Enterprise Edition, clusters and Aura are not tested (see the notes below the ta
 |The release that the Neo4j 2026.10.2 Docker image installs through its plugin setting, Community Edition. The release is not pinned; the test run prints it.
 
 |Relate, embedded (the `relate-db` package, through the `relate` extra)
-|1.2 or later, no upper bound (`relate-db>=1.2`)
-|1.2.0, the version the project's lock file pins.
+|1.5 or later, no upper bound (`relate-db>=1.5`)
+|1.5.0, the version the project's lock file pins.
 Later releases are allowed and not run by the library's suite.
 
 |neo4j-graphrag
@@ -486,8 +486,8 @@ None calls a model; every one but the PageRank leg reads only what is already st
 [NOTE]
 .Known limit: what is tested is narrower than what is declared
 ====
-The test suites run on Linux only, on Python 3.11, 3.13 and 3.14 (not 3.12), on `relate-db` 1.2.0 and on Neo4j 2026.10.2 Community Edition with GDS.
-A fresh install of `relate-db>=1.2` gets the newest release, which the library's suite has not run on.
+The test suites run on Linux only, on Python 3.11, 3.13 and 3.14 (not 3.12), on `relate-db` 1.5.0 and on Neo4j 2026.10.2 Community Edition with GDS.
+A fresh install of `relate-db>=1.5` gets the newest release, which the library's suite has not run on.
 Neo4j Enterprise Edition, clusters and Aura are not tested, and a Neo4j server without the GDS plugin is tested only through a stand-in store that answers as one would.
 Where you can, use the versions in the project's lock file, and run the library's test suite against your own setup before you rely on it.
 ====

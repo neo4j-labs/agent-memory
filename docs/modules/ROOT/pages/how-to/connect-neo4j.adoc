@@ -72,6 +72,9 @@ The store reads and writes one database, named by `database`, `neo4j` by default
 Every call of the memory goes to that database; the library never creates, drops or switches databases.
 Create the database with Neo4j's own tools first, for example `CREATE DATABASE` on an edition of Neo4j that holds more than one database.
 
+The first writable `setup()` stores the database ontology as JSON in `PipelineMeta.graphOntology` on the schema record if that property is missing.
+Use xref:how-to/database-ontology.adoc[the read-only export example] to inspect the document for the selected database.
+
 Several memories that must not see each other's data belong in separate databases, one store each.
 A memory's users share one database and are kept apart by the scope of each call; xref:how-to/scope-memory.adoc[] says what that does and does not separate.
 

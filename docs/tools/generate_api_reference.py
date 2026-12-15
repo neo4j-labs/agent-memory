@@ -17,7 +17,7 @@ What the public API is (the line this script draws, in `inventory()`):
   and `SchemaStatus`; their fields, properties and methods, except `from_row`, which builds a
   result from a stored row for the library's own queries;
 - the errors: every exception class in `neo4j_agent_memory.errors`, exported or not;
-- the stores: what `neo4j_agent_memory.stores` exports, `setup` and `migrate`, and the
+- the stores: what `neo4j_agent_memory.stores` exports, `setup`, `migrate` and `database_ontology`, and the
   public functions of `neo4j_agent_memory.snapshot`;
 - the tools: what `neo4j_agent_memory.tools` exports, and each tool's schema.
 
@@ -415,7 +415,7 @@ def inventory() -> dict[str, list[Entry]]:
                                            kind, key, attribute))
             pages["errors"].append(entry)
 
-    # stores: what neo4j_agent_memory.stores exports, setup and migrate, and the snapshot functions.
+    # stores: what neo4j_agent_memory.stores exports, the schema functions, and the snapshot functions.
     for name in nam_stores.__all__:
         obj = getattr(nam_stores, name)
         key = f"stores.{name}"
@@ -433,7 +433,7 @@ def inventory() -> dict[str, list[Entry]]:
             entry = Entry(key, "function", "stores", anchor(name), obj, title=f"{name}()",
                           access="neo4j_agent_memory.stores")
         pages["stores"].append(entry)
-    for name in ("setup", "migrate"):
+    for name in ("setup", "migrate", "database_ontology"):
         pages["stores"].append(Entry(name, "function", "stores", anchor(name), getattr(nam, name),
                                      title=f"{name}()", access="neo4j_agent_memory"))
     for name, obj in vars(nam_snapshot).items():

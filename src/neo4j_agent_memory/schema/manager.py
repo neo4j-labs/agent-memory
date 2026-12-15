@@ -2,7 +2,7 @@
 
 DESIGN.md sections 6.4 and 6.6. The store records its schema version and
 embedding configuration in one `PipelineMeta` node. `setup()` creates the
-current version on an empty store and otherwise only verifies; it never alters
+current version on an empty store and verifies an existing one. It never alters
 a store at another version or one that NAMS provisioned. `migrate()` is the
 explicit call that moves a store forward through ordered, idempotent steps.
 
@@ -24,6 +24,7 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.errors import EmbeddingMismatchError, ReadOnlyError, SchemaError, UpgradeRequiredError
 from neo4j_agent_memory.schema import v1
 from neo4j_agent_memory.schema import v2 as current
+from neo4j_agent_memory.schema.ontology import ensure_database_ontology
 from neo4j_agent_memory.schema.shared import SchemaKind
 from neo4j_agent_memory.stores.base import GUARD_ABORT_KEYS, GUARD_ABORT_LABEL, GraphStore, is_read_only
 
@@ -318,9 +319,9 @@ async def setup(
 ) -> SchemaStatus:
     """Create the current schema on an empty store, or verify a store already at it.
 
-    Verification checks node keys. A writable store also gains constraints for
-    newly allowed relationship types and an unrecorded model is pinned to the
-    configured one. Raises UpgradeRequiredError for a store at another version or one NAMS
+    Verification checks node keys. Writable setup also adds missing relationship
+    constraints, initializes a missing database ontology and pins an unrecorded
+    embedding model. Raises UpgradeRequiredError for a store at another version or one NAMS
     provisioned, and EmbeddingMismatchError when the configured embedding does
     not match the store's. Neither case changes the store.
 
@@ -344,6 +345,8 @@ async def setup(
         remember_key_format(store, False)
         await _write_record(store, CURRENT_VERSION, config.embedding.model, config.embedding.dimensions)
         applied = await _run(store, config, CURRENT_VERSION, target, migrations, config.embedding.model, index_timeout)
+        if target == CURRENT_VERSION:
+            await ensure_database_ontology(store, config)
         _BATCH_GUARDS.add(store)
         _SET_UP.add(store)
         return SchemaStatus(target, config.embedding.model, config.embedding.dimensions, "created", applied)
@@ -374,10 +377,12 @@ async def setup(
         if missing:
             await current.ensure_relationship_keys(store, [key.label for key in missing])
             await _await_indexes(store, index_timeout)
+    model = record.embedding_model
+    if not read_only:
+        model = await _pin_model(store, record, config, version, dimensions)
+        if version == CURRENT_VERSION:
+            await ensure_database_ontology(store, config)
     _SET_UP.add(store)
-    if read_only:
-        return SchemaStatus(version, record.embedding_model, dimensions, "verified")
-    model = await _pin_model(store, record, config, version, dimensions)
     return SchemaStatus(version, model, dimensions, "verified")
 
 
@@ -392,7 +397,7 @@ async def migrate(
     """Move the store forward to the current schema version, one step at a time.
 
     The version record is written after each step, so an interrupted run
-    resumes where it stopped. On a store already current this changes nothing.
+    resumes where it stopped. A writable current store also gains a missing database ontology.
     """
     if type(convert_judgements) is not bool:
         raise TypeError("convert_judgements must be a bool")
@@ -418,6 +423,8 @@ async def migrate(
         model = await _pin_model(store, state.record, config, version, config.embedding.dimensions)
     else:
         _BATCH_GUARDS.add(store)
+    if target == CURRENT_VERSION and not is_read_only(store):
+        await ensure_database_ontology(store, config)
     _SET_UP.add(store)
     return SchemaStatus(target, model, config.embedding.dimensions, "migrated" if applied else "current", applied)
 

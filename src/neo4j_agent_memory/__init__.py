@@ -69,7 +69,7 @@ from neo4j_agent_memory.models import (
     ToolStats,
     Trace,
 )
-from neo4j_agent_memory.schema import SchemaStatus, migrate, setup
+from neo4j_agent_memory.schema import SchemaStatus, database_ontology, migrate, setup
 from neo4j_agent_memory.scope import Grant, Principal, Scope, SessionContext
 
 __all__ = [
@@ -157,6 +157,7 @@ __all__ = [
     "ToolStats",
     "Trace",
     "UpgradeRequiredError",
+    "database_ontology",
     "migrate",
     "setup",
     # Retention's audit (ADR 0114); a plain dataclass in `models`, so exporting it

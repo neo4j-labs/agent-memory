@@ -1,12 +1,12 @@
 """Generate the graph schema reference from the code.
 
-    uv run python docs/tools/generate_schema_reference.py          # writes the partial and the JSON
-    uv run python docs/tools/generate_schema_reference.py --check  # exits 1 if either is stale
+    uv run python docs/tools/generate_schema_reference.py          # writes the partial and both JSON documents
+    uv run python docs/tools/generate_schema_reference.py --check  # exits 1 if any output is stale
 
 What it reads, and from where:
 
 - The labels and relationship types of the current schema version, its indexes and its
-  constraints: `neo4j_agent_memory.schema.v1`, the module whose statements `setup()` runs
+  constraints: `neo4j_agent_memory.schema.v2`, the module whose statements `setup()` runs
   (`fresh_store_statements`, sized with the default `embedding.dimensions`).
 - What the library writes: every Cypher statement in `neo4j_agent_memory.queries`, read for
   the labels it creates or adds, the properties it sets on each label and relationship type,
@@ -29,8 +29,9 @@ The outputs:
 - `modules/ROOT/partials/generated/graph-schema.adoc`, included by
   `pages/reference/graph-schema.adoc`;
 - `modules/ROOT/attachments/graph-schema.json`, the same model for programs, published with
-  the site. The site's schema diagrams draw it (`extensions/live-cypher/schema.js`): it is the
-  one description of the schema the site has.
+  the site. The site's schema diagrams draw it (`extensions/live-cypher/schema.js`).
+- `src/neo4j_agent_memory/schema/graph-ontology.json`, the database model expressed in the
+  Neo4j Ontology Graph Specification.
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ import re
 import sys
 import tomllib
 from collections import defaultdict
+from itertools import product
 from pathlib import Path
 from typing import Sequence
 
@@ -49,6 +51,7 @@ from neo4j_agent_memory.config import MemoryConfig
 from neo4j_agent_memory.schema import CURRENT_VERSION, v1
 from neo4j_agent_memory.schema import v2 as current
 from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.write.curation import LABELS as CURATION_LABELS
 
 HERE = Path(__file__).resolve().parent
 NOTES = HERE / "graph_schema_notes.toml"
@@ -56,6 +59,7 @@ MODULE = HERE.parent / "modules" / "ROOT"
 OUT = MODULE / "partials" / "generated" / "graph-schema.adoc"
 JSON_OUT = MODULE / "attachments" / "graph-schema.json"
 SOURCE = Path(v1.__file__).resolve().parents[1]
+ONTOLOGY_OUT = SOURCE / "schema" / "graph-ontology.json"
 
 # The relationship types written between two entities with the type the caller (or the extract
 # stage) gave: those on `long_term.allowed_relations`. The queries write them as `$(row.type)`.
@@ -150,8 +154,11 @@ def query_strings() -> dict[str, str]:
                     visit(f"{name}.{key}", item, depth + 1)
 
     for name, value in vars(Q).items():
-        if not name.startswith("__") and name not in _RESTORE:
+        if not name.startswith("__") and name not in _RESTORE and name != "_PROPOSAL_WRITE_TAIL":
             visit(name, value)
+    # write.curation._write binds the candidate before appending the shared query tail.
+    for label in sorted(set(CURATION_LABELS.values())):
+        visit(f"proposal_{label}", f"MATCH (item:{label} {{id:$item}}) " + Q._PROPOSAL_WRITE_TAIL)
     for kind in revisions._CONTENT:
         visit(f"branch_{kind}", revisions._write_revision(kind, replace=False, retiring=False))
     for scope in (Scope("u"), Scope("u", conversation_id="c"), Scope(""), Scope("", conversation_id="c")):
@@ -166,7 +173,7 @@ _CLAUSE = re.compile(
     r"\b(OPTIONAL MATCH|MATCH|MERGE|CREATE|WITH|UNWIND|RETURN|ON CREATE SET|ON MATCH SET|SET|REMOVE|"
     r"DETACH DELETE|DELETE|FOREACH|CALL|WHERE|ORDER BY|LIMIT|UNION|YIELD)\b"
 )
-_NODE = re.compile(r"\((\w*)((?:\s*:\s*\w+)*)\s*(\{[^{}]*\})?\s*\)")
+_NODE = re.compile(r"\((\w*)((?:\s*[:|]\s*\w+)*)\s*(\{[^{}]*\})?\s*\)")
 _REL = re.compile(
     r"(?=\((\w*)((?::\w+)*)[^()]*\)\s*(<?-)\[(\w*)\s*:\s*(\$\([^)]*\)|\w+)\s*(\{[^{}]*\})?\]\s*(->?)\s*\((\w*)((?::\w+)*))"
 )
@@ -177,7 +184,7 @@ def _keys(mapping: str | None) -> list[str]:
 
 
 def _labels(text: str) -> frozenset[str]:
-    return frozenset(part.strip() for part in text.split(":") if part.strip())
+    return frozenset(part.strip() for part in re.split(r"[:|]", text) if part.strip())
 
 
 def scan(text: str) -> tuple[list[tuple[str, frozenset[str] | str, str]], list[tuple[str, frozenset, frozenset]]]:
@@ -241,7 +248,7 @@ def written() -> dict:
     node_props: dict[frozenset[str], set[str]] = defaultdict(set)
     rel_props: dict[str, set[str]] = defaultdict(set)
     labels: set[str] = set()
-    ends: dict[str, set[tuple[frozenset[str], frozenset[str]]]] = defaultdict(set)
+    ends: dict[str, set[tuple[str, str]]] = defaultdict(set)
     for name, text in query_strings().items():
         items, created = scan(text)
         for kind, owner, prop in items:
@@ -254,7 +261,10 @@ def written() -> dict:
         for match in re.finditer(r"\b(?:MERGE|CREATE)\s*\(\w*((?::\w+)+)", text):
             labels |= _labels(match.group(1))
         for kind, start, end in created:
-            ends[kind].add((start, end))
+            # A bound endpoint may match alternatives such as Reflection|Observation.
+            if not start or not end:
+                raise SystemExit(f"{name}: cannot determine the endpoints of {kind}")
+            ends[kind].update(product(start, end))
     for kind in [k for k in ends if k.startswith("$(")]:
         for relation in ENTITY_RELATIONS:
             ends[relation] |= ends[kind]
@@ -392,7 +402,7 @@ def build() -> dict:
         for prop in sorted(missing):
             problems.append(f"[relationship.{kind}.properties] {prop}: the code writes it and it has no note")
         rows = _property_rows(f"relationship.{kind}", props, source, problems)
-        ends = sorted(([sorted(a), sorted(b)] for a, b in found["ends"].get(kind, ())), key=str)
+        ends = sorted(found["ends"].get(kind, ()))
         out_rels.append({
             "name": kind,
             "about": note.get("about", ""),
@@ -400,7 +410,7 @@ def build() -> dict:
             "writtenByLibrary": is_written,
             "writtenByDefault": _written_by_default(f"relationship.{kind}", note, is_written, problems),
             "configurable": dynamic,
-            "ends": [{"from": a, "to": b} for a, b in ends],
+            "ends": [{"from": [a], "to": [b]} for a, b in ends],
             "properties": rows,
         })
     for extra in sorted(k for k in rel_notes if k.startswith("_") and k != "_entity_relation"):
@@ -408,8 +418,7 @@ def build() -> dict:
 
     noted = {label["name"]: {p["name"] for p in label["properties"]} for label in out_labels}
     for index in indexes:
-        index["writtenByLibrary"] = all(p in noted.get(index["on"], set()) or
-                                        any(p in noted.get(l, set()) for l in STATEMENT_FAMILY)
+        index["writtenByLibrary"] = all(any(p in noted.get(l, set()) for l in _family(index["on"]))
                                         for p in index["properties"]) if index["entity"] == "node" else (
             index["on"] in {r["name"] for r in out_rels if r["writtenByLibrary"]})
     engines = notes.get("engines", {})
@@ -590,9 +599,84 @@ def render_json(model: dict) -> str:
     return json.dumps(model, indent=2, ensure_ascii=False) + "\n"
 
 
+def _ontology_fields(model: dict, item: dict, entity: str) -> dict:
+    """Keep writer guarantees separate from constraints enforced by setup()."""
+    properties = {}
+    for prop in item["properties"]:
+        presence = "Always present." if prop["always"] else f"Present {prop['present']}."
+        properties[prop["name"]] = {"type": prop["type"], "description": f"{prop['about']} {presence}"}
+    fields = {"description": item["about"]}
+    owner = (entity, item["name"])
+    constraints = {
+        c["name"]: {"type": "UNIQUE", "name": c["name"], "properties": c["properties"]}
+        for c in model["constraints"] if (c["entity"], c["on"]) == owner
+    }
+    indexes = {}
+    for index in model["indexes"]:
+        if (index["entity"], index["on"]) != owner:
+            continue
+        kind = index["type"].upper()
+        definition = {"type": kind, "name": index["name"], "properties": index["properties"]}
+        if entity == "node":
+            definition["labels"] = [item["name"]]
+        if index["options"]:
+            definition["options"] = {"type": kind, **index["options"]}
+        if index["filters"]:
+            definition["custom"] = {"filterableProperties": index["filters"]}
+        indexes[index["name"]] = definition
+        # Compatibility indexes can refer to fields the library never writes.
+        for name in index["properties"]:
+            properties.setdefault(name, {"type": "ANY", "description": "Indexed for hosted service compatibility."})
+    if properties:
+        fields["properties"] = properties
+    if constraints:
+        fields["constraints"] = constraints
+    if indexes:
+        fields["extensions"] = {"indexes": indexes}
+    return fields
+
+
+def ontology(model: dict) -> dict:
+    """The shared memory graph in Ontology Graph Spec 1.1.0, supported by the
+    pinned Relate package. The model version tracks the store schema."""
+    nodes = {}
+    for label in model["labels"]:
+        labels = {"identifier": label["name"]}
+        if label["extends"]:
+            labels["implied"] = [label["extends"]]
+        nodes[label["name"]] = {"labels": labels, **_ontology_fields(model, label, "node")}
+
+    relationships = {}
+    for rel in model["relationshipTypes"]:
+        # A relationship definition has one pair of endpoints. Types reserved for
+        # compatibility with no library writer have no known ends.
+        fields = _ontology_fields(model, rel, "relationship")
+        for ends in rel["ends"]:
+            source, = ends["from"]
+            target, = ends["to"]
+            kind = rel["name"]
+            relationships[f"{source}_{kind}_{target}"] = {
+                "type": kind, "from": {"node": source}, "to": {"node": target}, **fields,
+            }
+
+    return {
+        "schema": "https://neo4j.com/docs/ontology-graph-spec/1.1.0/schema.json",
+        "id": "neo4j-agent-memory",
+        "name": "Neo4j Agent Memory",
+        "version": str(model["schemaVersion"]),
+        "description": (
+            "The memory graph shared by Neo4j and Relate, including optional features. "
+            "Entity types are values of Entity.type. Entity relationships and vector dimensions "
+            "reflect the configuration at initialization. An OntologyRevision holds an agent's extraction schema."
+        ),
+        "nodes": nodes,
+        "relationships": relationships,
+    }
+
+
 def main(argv: list[str]) -> int:
     model = build()
-    outputs = {OUT: render(model), JSON_OUT: render_json(model)}
+    outputs = {OUT: render(model), JSON_OUT: render_json(model), ONTOLOGY_OUT: render_json(ontology(model))}
     if argv[1:] == ["--check"]:
         stale = [path for path, text in outputs.items() if (path.read_text(encoding="utf-8") if path.exists() else "") != text]
         for path in stale:
