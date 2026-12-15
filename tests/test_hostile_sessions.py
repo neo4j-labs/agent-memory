@@ -11,6 +11,7 @@ from neo4j_agent_memory.spaces import (
 from support.recording import unchanged
 from test_hostile_isolation import GRANTS, UA, VB, refused, seeded
 from test_w1_isolation import A, ORG, TEAM, UA as BOUND, W, bind, identifier_answers
+from test_w1_permissions import expected_tombstones
 
 
 async def test_no_session_overrides(store, config):
@@ -79,10 +80,9 @@ async def test_foreign_run_matches_absent(store, config):
         assert hidden == await answers(target, "no-such-run", "absent", "no-such-set")
 
 
-async def check_removed(store, item):
-    assert await store.read(
-        "MATCH (t:Tombstone {identifier:$id}) RETURN t.reason AS reason", {"id": item.identifier}
-    ) == [{"reason": "error"}]
+async def check_removed(store, item, space, call):
+    async with expected_tombstones(store, item.identifier, space, "error"):
+        await call
     assert not await store.read("MATCH (n {id:$id}) RETURN n.id AS id", {"id": item.id})
 
 
@@ -102,8 +102,7 @@ async def test_readable_is_insufficient_for_session_forget(store, config):
         assert (await reader.lookup(item.identifier))[0].item.id == item.id
         await refused(store, VisibilityError, reader.forget_memory(item.identifier, reason="error"))
     personal = refs["tokPersonalU"]
-    await ua.forget_memory(personal.identifier, reason="error")
-    await check_removed(store, personal)
+    await check_removed(store, personal, "user:U", ua.forget_memory(personal.identifier, reason="error"))
 
 
 PERSONAL = {"tokPersonalU"}
@@ -120,7 +119,7 @@ async def test_program_forget_follows_lookup(store, config, scope, expected):
     if scope.agent_id or scope.team_id:
         await refused(store, ValueError, m.forget(scope))
     memories = {token: item for token, item in refs.items() if getattr(item, "identifier", None)}
-    readable = set()
+    readable = {}
     for token, item in memories.items():
         async with unchanged(store):
             try:
@@ -128,13 +127,12 @@ async def test_program_forget_follows_lookup(store, config, scope, expected):
             except NotFoundError:
                 continue
             assert head.item.id == item.id
-            readable.add(token)
-    assert readable == expected
+            readable[token] = head.space
+    assert readable.keys() == expected
     for token, item in memories.items():
         call = m.forget_memory(scope, item.identifier, reason="error")
         if token in readable:
-            await call
-            await check_removed(store, item)
+            await check_removed(store, item, readable[token], call)
         else:
             await refused(store, NotFoundError, call)
 
