@@ -1,6 +1,7 @@
 name: Python CI
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths:
@@ -19,7 +20,10 @@ on:
       - 'Makefile'
       - 'docker-compose.test.yml'
       - 'codecov.yml'
-      - '.github/workflows/ci-python.yml'
+      - '.github/workflows/*-python.yml'
+      - '.github/python-release/**'
+      - '.agents/skills/python-release/**'
+      - 'CHANGELOG.md'
   pull_request:
     branches: [main]
     paths:
@@ -38,7 +42,10 @@ on:
       - 'Makefile'
       - 'docker-compose.test.yml'
       - 'codecov.yml'
-      - '.github/workflows/ci-python.yml'
+      - '.github/workflows/*-python.yml'
+      - '.github/python-release/**'
+      - '.agents/skills/python-release/**'
+      - 'CHANGELOG.md'
 
 # Least privilege by default; widen per job if one ever needs to write.
 permissions:
@@ -51,6 +58,13 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  release-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - run: uv run pytest -q tests/releases
+
   lint:
     runs-on: ubuntu-latest
     steps:

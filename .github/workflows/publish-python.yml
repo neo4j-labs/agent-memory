@@ -1,87 +1,174 @@
 name: Publish Python
 
 on:
-  push:
-    tags:
-      - "python-v*"
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Merged release PR number
+        required: true
+        type: string
+      sha:
+        description: Full merge commit SHA
+        required: true
+        type: string
+      tag:
+        description: Verified python-vX.Y.Z tag
+        required: true
+        type: string
+      merge_run:
+        description: Tag creation workflow run ID
+        required: true
+        type: string
+      tag_attempt:
+        description: Successful tag creation attempt
+        required: true
+        type: string
+      mode:
+        description: Publish or retry only one completion job
+        type: choice
+        default: publish
+        options: [publish, github, docs]
 
-permissions:
-  contents: write
-  id-token: write
+permissions: {}
+concurrency:
+  group: python-publish-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  build:
+  prepare:
+    name: Prepare
     runs-on: ubuntu-latest
+    permissions: &read
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      original: ${{ steps.prepare.outputs.original }}
+      previous: ${{ steps.prepare.outputs.previous }}
     steps:
-      - uses: actions/checkout@v7
-
-      # The tag is the only thing that names the version being released, but
-      # `uv build` reads the version out of `pyproject.toml`. When the two
-      # disagree the build still succeeds and the failure surfaces two jobs
-      # later, as a duplicate-file rejection from PyPI — so compare them here,
-      # before anything is built or uploaded.
-      - name: Verify the tag matches the package version
-        run: |
-          tag_version="${GITHUB_REF_NAME#python-v}"
-          pyproject_version="$(awk '/^\[project\]$/{f=1;next} /^\[/{f=0} \
-            f && /^version *= *"/{gsub(/^version *= *"|"$/,""); print; exit}' pyproject.toml)"
-          dunder_version="$(sed -n 's/^__version__ *= *"\(.*\)"$/\1/p' \
-            src/neo4j_agent_memory/__init__.py)"
-          echo "tag=${tag_version} pyproject=${pyproject_version} __version__=${dunder_version}"
-          if [ "$tag_version" != "$pyproject_version" ]; then
-            echo "::error::tag ${GITHUB_REF_NAME} releases ${tag_version}, but pyproject.toml declares ${pyproject_version}"
-            exit 1
-          fi
-          if [ "$tag_version" != "$dunder_version" ]; then
-            echo "::error::tag ${GITHUB_REF_NAME} releases ${tag_version}, but __version__ is ${dunder_version}"
-            exit 1
-          fi
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v7
-
-      - name: Set up Python
-        run: uv python install 3.12
-
-      - name: Build package
-        run: uv build
-
-      - name: Store distribution packages
+      - &checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+      - id: prepare
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -m scripts.python_release.publish prepare
+      - name: Retain release
+        if: steps.prepare.outputs.retain == 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: python-package-distributions
-          path: dist/
+          name: python-release-${{ inputs.tag }}
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          overwrite: false
 
-  publish-pypi:
-    needs: build
+  inspect:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions: *read
+    outputs:
+      upload: ${{ steps.inspect.outputs.upload }}
+      source: ${{ steps.inspect.outputs.source }}
+      upload_run: ${{ steps.inspect.outputs.upload_run }}
+    steps:
+      - *checkout
+      - id: inspect
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ORIGINAL: ${{ needs.prepare.outputs.original }}
+          UPLOAD_RUN: ${{ needs.prepare.outputs.previous }}
+        run: python3 -m scripts.python_release.publish inspect
+
+  upload:
+    name: Upload
+    needs: inspect
+    if: >-
+      needs.inspect.outputs.upload == 'true' && github.run_attempt == '1' &&
+      inputs.mode == 'publish'
     runs-on: ubuntu-latest
     environment:
       name: pypi
       url: https://pypi.org/p/neo4j-agent-memory
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+      id-token: write
     steps:
-      - name: Download distributions
-        uses: actions/download-artifact@v8
+      # Only the workflow's own stdlib verification helpers, pinned to its commit.
+      # Never install, import or execute the retained package on this runner.
+      - name: Confirm protected approval and original bytes
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SOURCE: ${{ needs.inspect.outputs.source }}
+        run: |
+          mkdir -p scripts/python_release
+          for module in publish distributions pypi merge_gate github_api candidate editorial evidence; do
+            file="scripts/python_release/$module.py"
+            gh api -H 'Accept: application/vnd.github.raw+json' \
+              "repos/$GITHUB_REPOSITORY/contents/$file?ref=$GITHUB_SHA" > "$file"
+          done
+          python3 -m scripts.python_release.publish approve
+      - name: Retain approval before upload
+        uses: actions/upload-artifact@v7
         with:
-          name: python-package-distributions
-          path: dist/
-
+          name: python-approval
+          path: ${{ runner.temp }}/release/receipt.json
+          if-no-files-found: error
+          overwrite: false
+      - name: Require confirmed absence immediately before upload
+        run: |
+          python3 -m scripts.python_release.publish before-upload
+          mv "$RUNNER_TEMP/release/dist" dist
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          attestations: true
+
+  verify:
+    needs: [prepare, inspect, upload]
+    if: "!cancelled() && needs.inspect.result == 'success'"
+    runs-on: ubuntu-latest
+    permissions: *read
+    steps:
+      - *checkout
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ORIGINAL: ${{ needs.prepare.outputs.original }}
+          UPLOAD_RUN: ${{ needs.inspect.outputs.upload_run }}
+        run: python3 -m scripts.python_release.publish verify
 
   github-release:
-    needs: publish-pypi
+    needs: [prepare, inspect, verify]
+    if: "!cancelled() && needs.verify.result == 'success' && inputs.mode != 'docs'"
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: read
     steps:
-      - uses: actions/checkout@v7
+      - *checkout
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+          ORIGINAL: ${{ needs.prepare.outputs.original }}
+          UPLOAD_RUN: ${{ needs.inspect.outputs.upload_run }}
+        run: python3 -m scripts.python_release.publish github
 
-      - name: Download distributions
-        uses: actions/download-artifact@v8
-        with:
-          name: python-package-distributions
-          path: dist/
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3
-        with:
-          files: dist/*
-          generate_release_notes: true
+  docs:
+    needs: [prepare, verify]
+    if: "!cancelled() && needs.verify.result == 'success' && inputs.mode != 'github'"
+    uses: ./.github/workflows/docs-python.yml
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+    with:
+      tag: ${{ inputs.tag }}
+      run_id: ${{ needs.prepare.outputs.original }}
+    secrets:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}

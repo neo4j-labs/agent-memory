@@ -13,7 +13,6 @@ from __future__ import annotations
 import pytest
 
 from tests.examples._manifests import (
-    MIN_EXAMPLE_PIN,
     LibraryPin,
     _at_least,
     assert_library_pin,
@@ -21,6 +20,8 @@ from tests.examples._manifests import (
     find_python_pin,
     iter_example_python_manifests,
 )
+
+SAMPLE_MINIMUM = "0.5.0"
 
 PYPROJECT_TEMPLATE = """\
 [project]
@@ -49,7 +50,9 @@ def _write_pyproject(tmp_path, requirement: str):
 
 @pytest.mark.syntax
 def test_accepts_a_correctly_pinned_pyproject(tmp_path):
-    pin = assert_library_pin(_write_pyproject(tmp_path, "neo4j-agent-memory[openai]>=0.5.0,<0.7"))
+    pin = assert_library_pin(
+        _write_pyproject(tmp_path, "neo4j-agent-memory[openai]>=0.5.0,<0.7"), minimum=SAMPLE_MINIMUM
+    )
     assert pin.floor == "0.5.0"
     assert pin.cap == "0.7"
     assert pin.extras == ("openai",)
@@ -57,7 +60,9 @@ def test_accepts_a_correctly_pinned_pyproject(tmp_path):
 
 @pytest.mark.syntax
 def test_accepts_a_floor_above_the_minimum(tmp_path):
-    pin = assert_library_pin(_write_pyproject(tmp_path, "neo4j-agent-memory>=0.6.1,<0.7"))
+    pin = assert_library_pin(
+        _write_pyproject(tmp_path, "neo4j-agent-memory>=0.6.1,<0.7"), minimum=SAMPLE_MINIMUM
+    )
     assert pin.floor == "0.6.1"
 
 
@@ -65,13 +70,17 @@ def test_accepts_a_floor_above_the_minimum(tmp_path):
 def test_rejects_a_stale_floor(tmp_path):
     """The whole point: `>=0.1.0` must fail, and say so."""
     with pytest.raises(AssertionError, match=r"below the current floor"):
-        assert_library_pin(_write_pyproject(tmp_path, "neo4j-agent-memory>=0.1.0,<0.7"))
+        assert_library_pin(
+            _write_pyproject(tmp_path, "neo4j-agent-memory>=0.1.0,<0.7"), minimum=SAMPLE_MINIMUM
+        )
 
 
 @pytest.mark.syntax
 def test_rejects_a_missing_cap(tmp_path):
     with pytest.raises(AssertionError, match=r"no upper bound"):
-        assert_library_pin(_write_pyproject(tmp_path, "neo4j-agent-memory>=0.5.0"))
+        assert_library_pin(
+            _write_pyproject(tmp_path, "neo4j-agent-memory>=0.5.0"), minimum=SAMPLE_MINIMUM
+        )
 
 
 @pytest.mark.syntax
@@ -83,7 +92,7 @@ def test_rejects_a_floating_git_reference(tmp_path):
         encoding="utf-8",
     )
     with pytest.raises(AssertionError, match=r"direct reference"):
-        assert_library_pin(path)
+        assert_library_pin(path, minimum=SAMPLE_MINIMUM)
 
 
 @pytest.mark.syntax
@@ -91,7 +100,7 @@ def test_rejects_a_manifest_that_never_requires_the_library(tmp_path):
     path = tmp_path / "requirements.txt"
     path.write_text("fastapi>=0.115.0\nuvicorn>=0.30.0\n", encoding="utf-8")
     with pytest.raises(AssertionError, match=r"does not require neo4j-agent-memory"):
-        assert_library_pin(path)
+        assert_library_pin(path, minimum=SAMPLE_MINIMUM)
 
 
 @pytest.mark.syntax
@@ -99,7 +108,7 @@ def test_unrelated_dependency_with_an_old_floor_is_not_mistaken_for_the_library(
     """The old substring assertion passed on exactly this file. This one must not."""
     path = tmp_path / "requirements.txt"
     path.write_text("some-other-package>=0.1.0\nneo4j-agent-memory>=0.5.0,<0.7\n", encoding="utf-8")
-    assert assert_library_pin(path).floor == "0.5.0"
+    assert assert_library_pin(path, minimum=SAMPLE_MINIMUM).floor == "0.5.0"
 
 
 @pytest.mark.syntax
@@ -108,7 +117,7 @@ def test_comments_are_not_requirements(tmp_path):
     path.write_text(
         "# neo4j-agent-memory from GitHub\nneo4j-agent-memory>=0.5.0,<0.7\n", encoding="utf-8"
     )
-    assert assert_library_pin(path).raw == "neo4j-agent-memory>=0.5.0,<0.7"
+    assert assert_library_pin(path, minimum=SAMPLE_MINIMUM).raw == "neo4j-agent-memory>=0.5.0,<0.7"
 
 
 @pytest.mark.syntax
@@ -120,13 +129,13 @@ def test_optional_dependency_groups_are_searched(tmp_path):
         'memory = ["neo4j-agent-memory[nams]>=0.5.0,<0.7"]\n',
         encoding="utf-8",
     )
-    assert assert_library_pin(path).extras == ("nams",)
+    assert assert_library_pin(path, minimum=SAMPLE_MINIMUM).extras == ("nams",)
 
 
 @pytest.mark.syntax
 def test_missing_manifest_fails_rather_than_skips(tmp_path):
     with pytest.raises(AssertionError, match=r"manifest not found"):
-        assert_library_pin(tmp_path / "nope" / "pyproject.toml")
+        assert_library_pin(tmp_path / "nope" / "pyproject.toml", minimum=SAMPLE_MINIMUM)
 
 
 @pytest.mark.syntax

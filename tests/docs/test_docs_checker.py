@@ -132,6 +132,40 @@ def test_leftover_scaffolding_heading_is_rejected(tmp_path):
     )
 
 
+def test_include_extractor_respects_markdown_fences(tmp_path):
+    from tests.docs.utils.extract_code import extract_snippets_from_file
+
+    page = tmp_path / "README.md"
+    page.write_text(
+        "  ```` python  \n  print(1)\n  ````\n"
+        "~~~~text\n```python\nprint(2)\n```\n~~~~\n"
+        "~~~python\nprint(3)\n~~~\n"
+        "````python\nprint(4)\n```\n~~~~\n"
+    )
+    assert [(s.language, s.code) for s in extract_snippets_from_file(page)] == [
+        ("python", "print(1)"),
+        ("text", "```python\nprint(2)\n```"),
+        ("python", "print(3)"),
+    ]
+
+
+@pytest.mark.parametrize("fence", ["----", "-----", "--------"])
+def test_code_blocks_recognizes_matching_asciidoc_fences(fence, tmp_path):
+    from scripts.docs_listings import code_blocks
+
+    page = tmp_path / "lesson.adoc"
+    interior = "---" if fence == "----" else "----"
+    content = (
+        f".A title\n[source,Python]\n{fence}\nprint(1)\n{interior}\nprint(2)\n"
+        f"{fence}\n[source,python]\n----\nprint(3)\n----\n"
+    )
+    blocks = list(code_blocks(content, page))
+    assert blocks == [
+        (1, "A title", "python", f"print(1)\n{interior}\nprint(2)"),
+        (8, None, "python", "print(3)"),
+    ]
+
+
 def test_syntax_checker_reads_the_actual_example_include(tmp_path):
     from tests.docs.utils.extract_code import extract_snippets_from_file
 
@@ -220,7 +254,7 @@ def test_snippet_parse_keeps_future_import_and_top_level_await(tmp_path):
         ("def f(a, a):\n    pass\n", "duplicate argument"),
     ],
 )
-def test_snippet_syntax_check_catches_compile_phase_errors(tmp_path, code, message):
+def test_snippet_syntax_check_catches_compile_phase_errors(tmp_path, code, message, request):
     """The syntax check must run the full compiler, not only the parser.
 
     These errors come from the symbol table and compiler pass, so a
@@ -237,7 +271,7 @@ def test_snippet_syntax_check_catches_compile_phase_errors(tmp_path, code, messa
     with pytest.raises(SyntaxError, match=re.escape(message)):
         snippet.check_compiles()
     with pytest.raises(pytest.fail.Exception, match=re.escape(message)):
-        TestSnippetSyntax().test_snippet_is_valid_python(snippet)
+        TestSnippetSyntax().test_snippet_is_valid_python(snippet, request)
 
     # Top-level await stays legal under the full compile.
     page.write_text("= Page\n\n[source,python]\n----\nawait g()\n----\n")
@@ -246,7 +280,7 @@ def test_snippet_syntax_check_catches_compile_phase_errors(tmp_path, code, messa
 
 
 def test_tagged_example_includes_select_real_regions(tmp_path):
-    from tests.docs.utils.extract_code import expand_example_includes
+    from scripts.docs_listings import expand_example_includes
 
     pages = tmp_path / "modules/ROOT/pages"
     pages.mkdir(parents=True)
@@ -272,7 +306,7 @@ def test_tagged_example_includes_select_real_regions(tmp_path):
 )
 def test_syntax_checker_reads_every_registered_example(target, source):
     """The snippet checker and Antora must read identical Python and JSON resources."""
-    from tests.docs.utils.extract_code import expand_example_includes
+    from scripts.docs_listings import expand_example_includes
 
     root = Path(__file__).resolve().parents[2]
     page = root / "docs/modules/ROOT/pages/how-to/team-memory-in-your-editor.adoc"
@@ -311,31 +345,101 @@ def test_registered_example_is_expanded_during_snippet_collection(registered_exa
         extract_snippets_from_file(page)
 
 
-def test_registered_example_supports_tags_and_rejects_invalid_includes(registered_example):
-    from tests.docs.utils.extract_code import expand_example_includes
+@pytest.mark.parametrize("line", ["   ", "x = 1"], ids=["blank", "authored"])
+def test_include_evidence_with_snapshot(registered_example, line):
+    from scripts.docs_listings import (
+        ExampleIncludes,
+        ExampleRegion,
+        expand_example_includes,
+    )
+
+    page, _, source = registered_example
+    source = source.resolve()
+    snapshot = {source: "# tag::run[]\nprint('snapshot')\n# end::run[]\n"}
+    whole = "include::example$team-memory/program.py[]"
+    tagged = "include::example$team-memory/program.py[tag=run]"
+    code = f"{whole}\n{line}\n{tagged}"
+    expected = f"{snapshot[source].rstrip()}\n{line}\nprint('snapshot')"
+    includes = ExampleIncludes()
+    assert expand_example_includes(code, page, read_source=snapshot.__getitem__) == expected
+    assert (
+        expand_example_includes(code, page, includes=includes, read_source=snapshot.__getitem__)
+        == expected
+    )
+    assert includes == ExampleIncludes(
+        sources={source},
+        regions=[ExampleRegion(source, whole, None), ExampleRegion(source, tagged, frozenset({2}))],
+        authored=bool(line.strip()),
+    )
+
+
+@pytest.mark.parametrize("code", [" \n", "x = 1\n"], ids=["blank", "authored"])
+def test_include_evidence_without_directives(registered_example, code):
+    from scripts.docs_listings import ExampleIncludes, expand_example_includes
 
     page, _, _ = registered_example
+    includes = ExampleIncludes()
+    assert expand_example_includes(code, page, includes=includes) == code
+    assert includes == ExampleIncludes(authored=bool(code.strip()))
+
+
+def test_registered_example_supports_tags_and_rejects_invalid_includes(registered_example):
+    from scripts.docs_listings import ExampleIncludes, expand_example_includes
+
+    page, _, source = registered_example
     assert (
         expand_example_includes("include::example$team-memory/program.py[tag=run]", page)
         == "print('actual source')"
     )
+    includes = ExampleIncludes()
     with pytest.raises(ValueError, match="Missing example tags"):
-        expand_example_includes("include::example$team-memory/program.py[tag=absent]", page)
+        expand_example_includes(
+            "include::example$team-memory/program.py[tag=absent]", page, includes=includes
+        )
+    assert includes == ExampleIncludes(sources={source.resolve()})
     with pytest.raises(ValueError, match="Unsupported example include options"):
         expand_example_includes("include::example$team-memory/program.py[lines=1]", page)
     with pytest.raises(FileNotFoundError):
         expand_example_includes("include::example$team-memory/unknown.py[]", page)
 
 
+def test_include_registers_source_before_read(registered_example):
+    from scripts.docs_listings import ExampleIncludes, expand_example_includes
+
+    page, _, source = registered_example
+    includes = ExampleIncludes()
+
+    def missing(path):
+        assert includes.sources == {path}
+        raise FileNotFoundError(path)
+
+    with pytest.raises(FileNotFoundError):
+        expand_example_includes(
+            "include::example$team-memory/program.py[]",
+            page,
+            includes=includes,
+            read_source=missing,
+        )
+    assert includes == ExampleIncludes(sources={source.resolve()})
+
+
 def test_registered_examples_preserve_include_path_boundaries(registered_example):
-    from tests.docs.utils.extract_code import expand_example_includes
+    from scripts.docs_listings import expand_example_includes
 
     page, manifest, _ = registered_example
+
+    def unexpected_read(path):
+        pytest.fail(f"Read rejected path {path}")
+
     with pytest.raises(ValueError, match="escapes module examples"):
-        expand_example_includes("include::example$../outside.py[]", page)
+        expand_example_includes(
+            "include::example$../outside.py[]", page, read_source=unexpected_read
+        )
     manifest.write_text(json.dumps({"team-memory/program.py": "../outside.py"}))
     with pytest.raises(ValueError, match="Registered example escapes repository"):
-        expand_example_includes("include::example$team-memory/program.py[]", page)
+        expand_example_includes(
+            "include::example$team-memory/program.py[]", page, read_source=unexpected_read
+        )
 
 
 def test_section_baseline_reports_a_missing_id_and_a_missing_page(tmp_path):

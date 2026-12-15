@@ -1,12 +1,13 @@
-"""Utility to extract code blocks from AsciiDoc documentation files."""
+"""Utility to extract code blocks from AsciiDoc and Markdown documentation files."""
 
 from __future__ import annotations
 
 import ast
-import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from scripts.docs_listings import code_blocks, expand_example_includes
 
 
 @dataclass
@@ -129,80 +130,13 @@ class CodeSnippet:
 
 # Regex patterns for AsciiDoc parsing
 SECTION_PATTERN = re.compile(r"^(=+)\s+(.+)$", re.MULTILINE)
-CODE_BLOCK_PATTERN = re.compile(
-    r"""
-    (?:\.([^\n]+)\n)?                    # Optional title (e.g., .Example title)
-    \[source,(\w+)\]                      # [source,language]
-    \n                                    # Newline
-    ----\n                                # Opening delimiter
-    (.*?)                                 # Code content (non-greedy)
-    \n----                                # Closing delimiter
-    """,
-    re.DOTALL | re.VERBOSE,
-)
-
-
-def expand_example_includes(code: str, file_path: Path) -> str:
-    """Resolve the full Antora example resources used by maintained programs.
-
-    Missing files and unsupported include options fail visibly instead of
-    silently certifying a block that contains only an include directive.
-    """
-    module = next((parent for parent in file_path.parents if parent.name == "pages"), None)
-    if module is None or "include::example$" not in code:
-        return code
-    examples = (module.parent / "examples").resolve()
-    docs_root = module.parents[2]
-    manifest = docs_root / "extensions/example-files.json"
-    external_examples = (
-        json.loads(manifest.read_text(encoding="utf-8")) if manifest.is_file() else {}
-    )
-    repository = docs_root.parent.resolve()
-
-    def include(match: re.Match[str]) -> str:
-        target, options = match.groups()
-        tags = None
-        if options:
-            option = re.fullmatch(r"tags?=([\w;-]+)", options)
-            if not option:
-                raise ValueError(f"Unsupported example include options in {file_path}: {options}")
-            tags = set(option[1].split(";"))
-        source = (examples / target).resolve()
-        if not source.is_relative_to(examples):
-            raise ValueError(f"Example include escapes module examples: {target}")
-        if target in external_examples:
-            source = (repository / external_examples[target]).resolve()
-            if not source.is_relative_to(repository):
-                raise ValueError(f"Registered example escapes repository: {target}")
-        text = source.read_text(encoding="utf-8")
-        if tags is None:
-            return text.rstrip()
-        active: set[str] = set()
-        found: set[str] = set()
-        selected = []
-        for line in text.splitlines():
-            marker = re.search(r"(?:#|//)\s*(tag|end)::([\w-]+)\[\]", line)
-            if marker:
-                if marker[1] == "tag":
-                    active.add(marker[2])
-                    found.add(marker[2])
-                else:
-                    active.discard(marker[2])
-                continue
-            if active & tags:
-                selected.append(line)
-        if tags - found:
-            raise ValueError(f"Missing example tags in {source}: {sorted(tags - found)}")
-        return "\n".join(selected).rstrip()
-
-    return re.sub(r"^include::example\$([^\[]+)\[([^\]]*)\]$", include, code, flags=re.MULTILINE)
 
 
 def extract_snippets_from_file(file_path: Path) -> list[CodeSnippet]:
-    """Extract all code blocks from an AsciiDoc file.
+    """Extract all code blocks from an AsciiDoc or Markdown file.
 
     Args:
-        file_path: Path to the .adoc file
+        file_path: Path to the .adoc or .md file
 
     Returns:
         List of CodeSnippet objects
@@ -217,13 +151,8 @@ def extract_snippets_from_file(file_path: Path) -> list[CodeSnippet]:
         sections[line_num] = match.group(2).strip()
 
     # Find all code blocks
-    for match in CODE_BLOCK_PATTERN.finditer(content):
-        title = match.group(1)
-        language = match.group(2)
-        code = expand_example_includes(match.group(3), file_path)
-
-        # Calculate line number
-        line_num = content[: match.start()].count("\n") + 1
+    for line_num, title, language, code in code_blocks(content, file_path):
+        code = expand_example_includes(code, file_path)
 
         # Find the most recent section heading
         section = None

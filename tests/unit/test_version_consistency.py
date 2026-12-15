@@ -1,14 +1,8 @@
 """``__version__`` must match the ``[project] version`` in ``pyproject.toml``.
 
-The two are maintained by hand and nothing reads one against the other, so
-they could drift silently. That matters at release time: ``uv build`` takes the
-*pyproject* value, so a tag cut from a bumped ``__version__`` alone builds an
-artifact under the old number — and ``publish-python.yml`` only finds out when
-PyPI rejects the upload as a duplicate, after the build job has already
-reported success.
-
-The version is read with a regex rather than :mod:`tomllib`, which does not
-exist on Python 3.10 — the floor the unit suite still runs on.
+Release preparation updates both values and checks them again at the merge.
+Keep this independent unit check for other changes. Package metadata comes
+from ``pyproject.toml`` and must agree with the installed runtime version.
 """
 
 from __future__ import annotations

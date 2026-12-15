@@ -44,7 +44,7 @@ class TestSnippetSyntax:
     """Test that all Python snippets have valid syntax."""
 
     @pytest.mark.parametrize("snippet", ALL_SNIPPETS, ids=snippet_id)
-    def test_snippet_is_valid_python(self, snippet: CodeSnippet):
+    def test_snippet_is_valid_python(self, snippet: CodeSnippet, request: pytest.FixtureRequest):
         """Every Python snippet should be valid Python syntax.
 
         Snippets are compiled as written, with top-level ``await`` allowed, so
@@ -53,6 +53,7 @@ class TestSnippetSyntax:
         items are skipped.
         """
         if snippet.is_placeholder_snippet:
+            request.node.user_properties.append(("nam_skip_reason", "snippet_placeholder"))
             pytest.skip("Placeholder snippet with ellipsis - not runnable Python")
 
         try:
