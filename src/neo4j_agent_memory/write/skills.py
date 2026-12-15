@@ -12,9 +12,10 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._scope_filter import PENDING_SKILL_JOBS
 from neo4j_agent_memory.errors import ConfigError
 from neo4j_agent_memory.models import StageReport
-from neo4j_agent_memory.namespaces.skills import _access, _load_job
+from neo4j_agent_memory.namespaces.skills import _load_job
 from neo4j_agent_memory.schema.erasure_records import erasure_id
 from neo4j_agent_memory.scope import Scope, _SessionScope
+from neo4j_agent_memory.spaces import _access
 from neo4j_agent_memory.stores.base import GuardRefused, write_guarded
 from neo4j_agent_memory.write import learn
 from neo4j_agent_memory.write.families import Family, LearnTrace

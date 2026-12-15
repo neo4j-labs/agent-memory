@@ -17,7 +17,7 @@ from neo4j_agent_memory.namespaces.runs import run_id
 from neo4j_agent_memory.namespaces._run_read import user_reads
 from neo4j_agent_memory.queries import VERDICT_HISTORY, Workbench
 from neo4j_agent_memory.scope import Scope, _SessionScope
-from neo4j_agent_memory.spaces import check
+from neo4j_agent_memory.spaces import _access, check
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -77,7 +77,7 @@ async def _run(memory: Memory, scope: Scope, cid: str | None, *, action: str) ->
     if numbers and user not in users and users.get("*") == "numbers":
         agent = "agent:" + (row["agentId"] or "")
         spaces = await memory._reader(scope).store.spaces()
-        if not any(s.space in (agent, "agent:*") for s in spaces):
+        if _access(spaces, agent) is None:
             raise NotFoundError("run not found")
     if isinstance(scope, _SessionScope) and action in ("share", "write"):
         check(scope, action, "user:" + user)

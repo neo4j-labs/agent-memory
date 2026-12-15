@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from neo4j_agent_memory._levels import filters
 from neo4j_agent_memory.errors import ConfigError
+from neo4j_agent_memory.spaces import _access
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -41,7 +42,7 @@ async def attributed(memory: Memory, scope: Scope, agent_id: str) -> list[dict[s
     if not memory.config.agents.enabled:
         raise ConfigError("attribution needs agents.enabled")
     spaces = await memory._reader(scope).store.spaces()
-    if not any(s.space in ("agent:" + agent_id, "agent:*") and s.part is None for s in spaces):
+    if _access(spaces, "agent:" + agent_id) is None:
         return []
     excluded = await memory._forget.excluded_users()
     view = filters(spaces, excluded, scope.conversation_id, curated=memory.config.curation.enabled)
