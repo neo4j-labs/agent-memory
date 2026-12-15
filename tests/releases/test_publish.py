@@ -7,6 +7,7 @@ import sys
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 import yaml
@@ -16,6 +17,7 @@ from scripts.python_release import publish as pub
 
 from .test_distributions import ABSENT, get
 from .test_distributions import index as pypi_index
+from .test_github_release import NOTES, URL, GitHub
 from .test_merge_gate import RUN_REPO, TAG, created, remote
 
 FILES = {
@@ -217,6 +219,7 @@ def publisher(tmp_path, monkeypatch, request):
             monkeypatch.setenv("ORIGINAL", values["original"])
             monkeypatch.setenv("UPLOAD_RUN", values["previous"])
             if "retain" in values:
+                state.bundle = state.directory
                 state.original = save(run, "python-release-" + TAG, state.directory.rglob("*"))
                 state.jobs[run].append(
                     {
@@ -231,6 +234,7 @@ def publisher(tmp_path, monkeypatch, request):
             save(run, pub.RECEIPT, [state.directory / "receipt.json"])
         return values
 
+    state.save = save
     state.invoke = invoke
     return state
 
@@ -427,38 +431,80 @@ def test_completion_requires_original_receipt(publisher, monkeypatch, mode):
     assert len(p.builds) == 1
 
 
+@pytest.mark.parametrize(
+    ("change", "error"),
+    [
+        ("file", "Expected .*found"),
+        ("record", "in original run"),
+        ("notes", "Expected reviewed release"),
+        ("blank", "Empty reviewed notes"),
+        ("pypi", "expected.*observed"),
+    ],
+)
+def test_github_rejects_changed_inputs(publisher, monkeypatch, change, error):
+    p = publisher
+    server = GitHub()
+    monkeypatch.setattr(github_release, "_api", server)
+    if change == "blank":
+        Path(pub.candidate.NOTES).write_text("  \n")
+    attempt(p, conclusion="success")
+    p.get.return_value = index()
+    if change in {"file", "record"}:
+        p.directory = p.bundle
+        if change == "file":
+            (p.directory / "dist" / next(iter(FILES))).write_bytes(b"changed")
+        else:
+            path = p.directory / "record.json"
+            path.write_text(json.dumps(dict(json.loads(path.read_text()), run_id="11")))
+        p.save("10", p.original["name"], p.directory.rglob("*"))
+    elif change == "notes":
+        Path(pub.candidate.NOTES).write_text("Changed notes")
+    elif change == "pypi":
+        p.get.return_value = index(dict.fromkeys(FILES, "b" * 64))
+    with pytest.raises(ValueError, match=error):
+        p.invoke("github")
+    assert not server.writes
+
+
 def test_interrupted_upload_and_independent_completion(publisher, monkeypatch):
     p = publisher
+    Path(pub.candidate.NOTES).write_bytes(NOTES.encode())
     attempt(p, conclusion="timed_out")
     p.get.return_value = index()
     p.invoke("verify")
 
-    def unavailable(*args):
-        raise OSError("GitHub unavailable")
-
-    monkeypatch.setattr(github_release, "finish", unavailable)
+    reconcile = Mock(wraps=pub.pypi.reconcile)
+    monkeypatch.setattr(pub.pypi, "reconcile", reconcile)
+    monkeypatch.setattr(github_release, "_api", Mock(side_effect=OSError("GitHub unavailable")))
     with pytest.raises(OSError, match="GitHub unavailable"):
         p.invoke("github")
-    finished = []
+    assert reconcile.call_count == 1
 
-    def finish(record, dist):
-        pub.distributions.verify_files(dist, record)
-        finished.append(record["run_id"])
-        return "https://example.org/release"
-
-    monkeypatch.setattr(github_release, "finish", finish)
+    server = GitHub()
+    server.tags[TAG] = p.inputs["sha"]
+    monkeypatch.setattr(github_release, "_api", server)
     for run, mode in (("11", "docs"), ("12", "github"), ("13", "publish")):
         p.inputs["mode"] = mode
         assert p.invoke("prepare", run) == {"original": "10", "previous": "10"}
         assert p.invoke("inspect", run) == {"upload_run": "10"}
         p.invoke("verify", run)
         if mode != "docs":
+            reconcile.reset_mock()
             p.invoke("github", run)
-    assert len(p.builds) == 1 and finished == ["10", "10"]
-    assert (
-        "attestations" in p.summary.read_text()
-        and "https://example.org/release" in p.summary.read_text()
-    )
+            assert reconcile.call_count == 1
+            assert reconcile.call_args.args[0]["run_id"] == "10"
+            if run == "12":
+                assert server.releases[0]["body"] == NOTES
+                assert {
+                    path.split("?name=")[1]: data
+                    for _, path, data in server.writes
+                    if "?name=" in path
+                } == {name: name.encode() for name in FILES}
+                server.writes.clear()
+            else:
+                assert not server.writes
+    assert len(p.builds) == 1
+    assert "attestations" in p.summary.read_text() and URL in p.summary.read_text()
 
 
 def test_new_approval_preserves_build_after_upload_failure(publisher):

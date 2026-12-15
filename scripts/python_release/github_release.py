@@ -1,16 +1,13 @@
 """Finish a reviewed release, or preview the separate draft-only 0.8.0 recovery."""
 
 import argparse
-import hashlib
 import json
 import os
-import subprocess
 import tempfile
 from http.client import HTTPSConnection
 from pathlib import Path
 
 from . import distributions, pypi
-from .candidate import NOTES
 from .evidence import CHANGELOG, PYTHON, REPO, git
 
 REPO_PATH = "/repos/" + REPO.removeprefix("https://github.com/")
@@ -114,19 +111,11 @@ def _attach(release, tag, sha, notes, files, dist):
     return release
 
 
-def finish(record: dict, dist: Path) -> str:
-    """Use the validated original run record and distributions, including on retry."""
-    distributions.verify_files(dist, record)
+def finish(record: dict, notes: str, dist: Path) -> str:
+    """Publish the notes and files verified by the publisher for this invocation."""
     tag, sha, files = record["tag"], record["sha"], record["files"]
     if tag == HISTORICAL:
         raise ValueError("Use draft-only recover-080 for 0.8.0")
-    data = subprocess.check_output(["git", "show", f"{sha}:{NOTES}"])
-    if not data.strip() or hashlib.sha256(data).hexdigest() != record["notes_sha256"]:
-        raise ValueError("Reviewed notes digest mismatch")
-    notes = data.decode("utf-8")
-    status = pypi.reconcile(record, after_upload=True)
-    if status["state"] != "match":
-        raise ValueError(f"Cannot confirm PyPI publication: {status}")
     _require_tag(tag, sha)
     release = _attach(_existing(tag), tag, sha, notes, files, dist)
     if release["draft"]:

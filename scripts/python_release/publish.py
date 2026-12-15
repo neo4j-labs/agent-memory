@@ -289,14 +289,15 @@ def reviewed_build(release, directory, original):
     expected = evidence(release)
     if proof != expected or notes != Path(candidate.NOTES).read_bytes():
         raise ValueError(f"Expected reviewed release {expected}, found {proof}")
+    text = notes.decode()
     version, sha, tag = record["version"], record["sha"], record["tag"]
     report(
         f"## {distributions.PROJECT} {version} · [{tag}]({REPO}/tree/{tag})\n\n"
         f"[PR {record['pr']}]({REPO}/pull/{record['pr']}) · [{sha}]({REPO}/commit/{sha}) · "
         f"[Python CI]({release['ci']['html_url']})\n\nPassed — {CHECKS}\n\n"
-        f"Reviewed notes · SHA-256 {record['notes_sha256']}\n\n{notes.decode()}\n"
+        f"Reviewed notes · SHA-256 {record['notes_sha256']}\n\n{text}\n"
     )
-    return record, source
+    return record, text, source
 
 
 def confirm_publication(release, run, source):
@@ -359,7 +360,7 @@ def main():
         return
     if command not in {"inspect", "verify", "github"}:
         raise ValueError(f"Unsupported publisher command: {command}")
-    record, source = reviewed_build(release, directory, os.environ["ORIGINAL"])
+    record, notes, source = reviewed_build(release, directory, os.environ["ORIGINAL"])
     run = os.environ["UPLOAD_RUN"]
     if command == "inspect":
         inspect(release, record, source, mode, run)
@@ -368,7 +369,9 @@ def main():
     if command == "github":
         from .github_release import finish
 
-        report(f"Published or already complete — {finish(record, directory / 'dist')}")
+        if not notes.strip():
+            raise ValueError("Empty reviewed notes")
+        report(f"Published or already complete — {finish(record, notes, directory / 'dist')}")
 
 
 if __name__ == "__main__":
