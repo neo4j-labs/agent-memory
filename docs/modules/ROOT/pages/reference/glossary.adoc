@@ -302,6 +302,6 @@ Each is off by default and is turned on by its section's `enabled` value. `disti
 * `reconcile`: links statements that replace or contradict each other (<<glossary-reconciliation,reconciliation>>);
 * `summarize`: writes observations and reflections;
 * `outcome` judges whether traces and conversations succeeded.
-* `curation` compares agent memories for publication. Promotions and demotions also record this stage on the revision they create.
+* `curation` compares agent memories for publication. Promotions and demotions record this stage on the new revision, except that an edited fact records `review` and the editor.
 +
 _Also called_: stage.

@@ -171,7 +171,7 @@ curated = { type = "BOOLEAN", present = "on curated items", about = "Marks a pub
 promotedAt = { type = "ZONED DATETIME", present = "on promotion", about = "Time the current publication took effect." }
 promotedFrom = { type = "STRING", present = "on promotion", about = "The source of this promoted item." }
 mergedInto = { type = "STRING", present = "on hidden supporting statements", about = "Internal id of the curated fact absorbing this member." }
-stage = { type = "STRING", present = "when the writer is known", about = "The writer of this revision. Promotions and demotions record `curation`." }
+stage = { type = "STRING", present = "when the writer is known", about = "The writer of this revision. A reviewer edit records `review`. Other promotions and demotions record `curation`." }
 prompt = { type = "STRING", present = "on a model-assisted write", about = "The name of the prompt used." }
 model = { type = "STRING", present = "on a model-assisted write", about = "The model used with that prompt." }
 principalId = { type = "STRING", present = "when the caller is recorded", about = "The session principal id or the optional writer id supplied by the program." }
@@ -963,7 +963,7 @@ userId = { type = "STRING", present = "on an emptied, bound agent summary head",
 conversationId = { type = "STRING", present = "on an emptied head restricted to a conversation", about = "The owning conversation for visibility and deletion." }
 space = { type = "STRING", present = "on an emptied head", about = "The original space of the erased revision." }
 emptied = { type = "BOOLEAN", present = "after erasure", about = "Content was erased from this revision." }
-stage = { type = "STRING", present = "when the writer is known", about = "The writer of this revision. Promotions and demotions record `curation`." }
+stage = { type = "STRING", present = "when the writer is known", about = "The writer of this revision. A reviewer edit records `review`. Other promotions and demotions record `curation`." }
 prompt = { type = "STRING", present = "on a model-assisted write", about = "The name of the prompt used." }
 model = { type = "STRING", present = "on a model-assisted write", about = "The model used with that prompt." }
 principalId = { type = "STRING", present = "when the caller is recorded", about = "The session principal id or the optional writer id supplied by the program." }
@@ -1260,6 +1260,8 @@ supersedesId = { type = "STRING", present = "on a conflict", about = "Curated fa
 comparisonRevs = { type = "LIST<STRING>", present = "on comparison", about = "Revisions of the curated comparison items, in id order." }
 closeEarlier = { type = "BOOLEAN", present = "on comparison", about = "Whether reconciliation would close the earlier fact on promotion." }
 reviewText = { type = "STRING", present = "when applicable", about = "Redacted text of a summary offered for review." }
+textFrom = { type = "STRING", present = "when a supporting fact supplies the wording, until removal or erasure", about = "Member id that supplied the wording before redaction." }
+textEditedBy = { type = "STRING", present = "when a reviewer edits a fact for publication", about = "Id of the reviewer who supplied the text." }
 sourceSpace = { type = "STRING", present = "when applicable", about = "Space the item left during promotion." }
 promotedRev = { type = "STRING", present = "when applicable", about = "Revision produced by the move." }
 previousBinding = { type = "STRING", present = "when applicable", about = "User binding to restore on demotion. If that user is forgotten, this holds the sole remaining supporting user or is absent for several users." }

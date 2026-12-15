@@ -45,6 +45,19 @@ An entity object uses its identity.
 Text objects use normalized names, so “Bay Trust LLC” and “Bay Trust” can agree.
 An assertion and its negation never support each other.
 
+Agreement on a fact can hide a difference that matters to readers.
+One agent might add a visitor's email address or an instruction to a report of the same opening time.
+The stage compares each fact's `subject`, `predicate`, `object` and `text` after Unicode NFC normalization.
+It preserves case and every space.
+If any field differs, the stage sends the group to review regardless of its score.
+The `wording` code in `inputs["blocked"]` identifies this condition.
+When the fields agree, the usual thresholds apply.
+
+The representative fact keeps its identity when it moves.
+The reviewer can select a supporting fact's four fields or edit just the representative's sentence.
+The library runs the redaction hook on the selected content before publication.
+Replacing the original wording clears the representative's earlier revisions and leaves a tombstone for each.
+
 The score adds four contributions.
 
 * Distinct agents contribute up to 0.35, in equal steps up to three agents.
@@ -70,7 +83,7 @@ The test suite uses invented cases to measure precision and recall for both prom
 Those cases cannot establish which threshold is suitable for a particular workspace.
 
 At the default `curation.review_at` of 0.4, both museum examples reach review.
-Below the threshold a comparable fact stays private without a proposal.
+Below the threshold a comparable fact with matching wordings stays private without a proposal.
 A rejected proposal can return for review if the score changes by more than `curation.reopen_delta`, which defaults to 0.1.
 
 Even at a lower promotion threshold, the stage requires two or more agents, two or more users and trusted sources.
@@ -100,7 +113,8 @@ When equivalent agent facts are combined in the workspace, one fact appears in r
 Other contributors' facts remain in their original spaces as merged members.
 An exact `lookup()` by a member's own identifier still checks its original permissions.
 A demotion restores the previous space and records the revision that left it.
-The new revision on either move records the `curation` stage and the caller, if supplied.
+The revision created by a reviewer edit records the `review` stage and the reviewer.
+Other moves record the `curation` stage and the caller, if supplied.
 Automatic promotions have no principal.
 Bulk demotion by agent includes both team and workspace publications.
 It requires read and share access to the workspace and every affected team before any withdrawal.
@@ -113,6 +127,9 @@ The removal record keeps its deletion reason.
 
 Forgetting source material treats the publication and each merged member as separate memories.
 A member can corroborate the claim without providing evidence for the published wording.
+The private proposal records the source member in `textFrom` or the editor in `textEditedBy`.
+If another member supplied the published wording, forgetting that member's user also removes the publication.
+The library writes a tombstone, marks the proposal `erased` and makes any surviving members available for a fresh proposal.
 The publication depends on its own sources and those of statements linked by `RESTATES` in the same space.
 If it loses its last source, a tombstone retires the publication and surviving members return to ordinary recall in their original spaces.
 A local copy receives the tombstone and any members it can read on a later pull.

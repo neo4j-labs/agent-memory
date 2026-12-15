@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -13,7 +14,8 @@ from neo4j_agent_memory.errors import NotFoundError, VisibilityError
 from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.scope import Scope, _SessionScope
 from neo4j_agent_memory.spaces import check
-from neo4j_agent_memory.write.curation import LABELS
+from neo4j_agent_memory.write.curation import LABELS, WORDING_FIELDS, wordings_differ
+from neo4j_agent_memory.write.distill import speaker_reference
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -67,7 +69,8 @@ def _decided(scope: Scope, by: str | None, reason: str | None, status: str, now:
 
 def _revision(item: dict, fields: dict, decision: dict) -> Op:
     """Capture the previous head before changing its space. No member gets a revision."""
-    fields.update(stage="curation", prompt=None, model=None, principalId=decision["decidedBy"],
+    stage = "review" if decision.get("textEditedBy") else "curation"
+    fields.update(stage=stage, prompt=None, model=None, principalId=decision["decidedBy"],
                   principalKind=decision["decidedByKind"])
     label = item["label"]
     archive = revisions.archive_statement("n", item["itemKind"].title(), "true") if label == "Statement" else ""
@@ -102,7 +105,7 @@ async def _failure(memory: Memory, proposal: dict, reason: str) -> None:
     raise ValueError(reason) from None
 
 
-async def check_promotion(memory: Memory, proposal: dict) -> None:
+async def check_promotion(memory: Memory, proposal: dict) -> list[dict]:
     """Refuse a changed group or an unresolved head before publishing any text."""
     from neo4j_agent_memory.write.curation import admitted, current
 
@@ -110,8 +113,11 @@ async def check_promotion(memory: Memory, proposal: dict) -> None:
             or not await admitted(memory, proposal)):
         raise ValueError("review item is no longer pending")
     items = await _items(memory, proposal["supportIds"])
+    if [item["rev"] for item in items] != proposal["supportRevs"]:
+        raise ValueError("review item is no longer pending")
     if any(item.get("conflictId") for item in items):
         await _failure(memory, proposal, "resolve the conflicting revisions before promotion")
+    return items
 
 
 async def _empty_history(memory: Memory, item: dict, context: dict) -> list[Op]:
@@ -204,13 +210,22 @@ def _pending(proposal: dict) -> Op:
                  ids=proposal["supportIds"]))
 
 
-async def _redacted(memory: Memory, item: dict, proposal: dict) -> dict:
+def _check_wording(item: dict, edited: bool) -> None:
+    if (any(speaker_reference(item.get(k)) for k in ("subject", "object"))
+            or edited and any(speaker_reference(word) for word in re.findall(r"\w+", item["text"]))):
+        raise ValueError("cannot publish a fact about the speaker")
+
+
+async def _redacted(memory: Memory, item: dict, proposal: dict, replacement: dict, edited: bool) -> dict:
     hook = memory.config.curation.redact
-    if hook is None:
+    if not replacement and hook is None:
         return {}
+    candidate = {**item, **replacement}
+    if replacement:
+        _check_wording(candidate, edited)
 
     def apply(text: str) -> str:
-        result = hook(text)
+        result = hook(text) if hook is not None else text
         if not isinstance(result, str):
             raise TypeError("curation.redact must return text")
         return result
@@ -218,7 +233,7 @@ async def _redacted(memory: Memory, item: dict, proposal: dict) -> dict:
     fields = {}
     try:
         for name in revisions._CONTENT[item["itemKind"].title()]:
-            value = item.get(name)
+            value = candidate.get(name)
             if isinstance(value, str):
                 fields[name] = apply(value)
             elif isinstance(value, (list, tuple)):
@@ -227,7 +242,9 @@ async def _redacted(memory: Memory, item: dict, proposal: dict) -> dict:
         await _failure(memory, proposal, "redaction failed during promotion")
     if "reviewText" in proposal and fields.get("content") != proposal["reviewText"]:
         await _failure(memory, proposal, "redaction changed, refresh the review queue")
-    if any(value != item.get(name) for name, value in fields.items()):
+    if hook is not None and item["itemKind"] == "fact":
+        _check_wording(fields, edited)
+    if replacement or any(value != item.get(name) for name, value in fields.items()):
         # Drop a stale vector even when this Memory has no embedder.
         fields["embedding"], = await memory._embed([fields.get("text", fields.get("content"))])
         return fields
@@ -235,12 +252,18 @@ async def _redacted(memory: Memory, item: dict, proposal: dict) -> dict:
 
 
 async def _promotion(memory: Memory, scope: Scope, proposal: dict, item: dict, *, target: str,
-                     reason: str | None, by: str | None, automatic: bool, team_source: bool) -> list[Op]:
+                     reason: str | None, by: str | None, automatic: bool, team_source: bool,
+                     wording: dict | None = None, text: str | None = None) -> list[Op]:
     from neo4j_agent_memory.write.curation import charges
 
     now = memory._now()
     decision = _decided(scope, by, reason, "promoted", now)
-    changes = await _redacted(memory, item, proposal)
+    replacement = {}
+    if text is not None:
+        replacement["text"] = text
+    elif wording and wording["id"] != item["id"]:
+        replacement = {k: wording[k] for k in WORDING_FIELDS}
+    changes = await _redacted(memory, item, proposal, replacement, text is not None)
     ops = []
     if team_source:
         ops.append((f"MATCH (n:{item['label']} {{id:$itemId}}) CREATE (p:Proposal) SET p=$props "
@@ -263,12 +286,19 @@ async def _promotion(memory: Memory, scope: Scope, proposal: dict, item: dict, *
         # A team decision covers only the representative. Leave the rest
         # available to the scorer and never close a workspace comparison.
         owner = None
-        decision.update(targetId=None, supersedesId=None, comparisonRevs=[], closeEarlier=False, supportIds=[item["id"]], supportRevs=[item["rev"]])
+        decision.update(targetId=None, supersedesId=None, comparisonRevs=[], closeEarlier=False)
+        if not replacement:
+            decision.update(supportIds=[item["id"]], supportRevs=[item["rev"]])
         ops.append(("MATCH (p:Proposal {id:$id})-[r:TARGETS]->() DELETE r", {"id": proposal["id"]}))
     else:
         ops.extend(_merge_members(owner or item["id"], [i for i in proposal["supportIds"]
                                                       if owner or i != item["id"]]))
     if not owner:
+        # Joining an existing workspace fact does not publish new wording.
+        if text is not None:
+            decision["textEditedBy"] = decision["decidedBy"]
+        elif item["itemKind"] == "fact" and not team_source:
+            decision["textFrom"] = wording["id"] if wording else item["id"]
         rev = keys.new_rev()
         decision.update(promotedRev=rev, previousBinding=item.get("boundUserId") or item.get("userId"),
                         previousConversation=item.get("conversationId"), previousMessageIndex=item.get("messageIndex"))
@@ -289,11 +319,15 @@ async def _promotion(memory: Memory, scope: Scope, proposal: dict, item: dict, *
 
 
 async def move(memory: Memory, scope: Scope, proposal: dict, *, target: str,
-               reason: str | None, by: str | None, automatic: bool = False) -> None:
+               reason: str | None, by: str | None, automatic: bool = False,
+               wording: str | None = None, text: str | None = None) -> None:
     """Run hooks without a database lock. Admit exactly this review at commit."""
     from neo4j_agent_memory.write.curation import commit
 
-    await check_promotion(memory, proposal)
+    items = await check_promotion(memory, proposal)
+    if wordings_differ(items) and wording is None and text is None:
+        raise ValueError("choose a wording or supply edited text")
+    members = {item["id"]: item for item in items}
     if target == "org:" and proposal["kind"] == "fact" and not automatic:
         from neo4j_agent_memory.write.curation import _catalogue, equivalence
 
@@ -303,9 +337,9 @@ async def move(memory: Memory, scope: Scope, proposal: dict, *, target: str,
         if key and any(other["id"] not in (proposal.get("targetId"), proposal.get("supersedesId"))
                        and (other_key := equivalence(other)) and other_key[:-1] == key[:-1] for other in curated):
             raise ValueError("workspace comparison changed, refresh the review queue")
-    [item] = await _items(memory, [proposal["itemId"]])
-    ops = await _promotion(memory, scope, proposal, item, target=target, reason=reason, by=by,
-                           automatic=automatic, team_source=False)
+    ops = await _promotion(memory, scope, proposal, members[proposal["itemId"]], target=target, reason=reason,
+                           by=by, automatic=automatic, team_source=False,
+                           wording=members[wording] if wording is not None else None, text=text)
     if not await commit(memory, dict(proposal, _publishing=True), ops):
         raise ValueError("review item is no longer pending")
 

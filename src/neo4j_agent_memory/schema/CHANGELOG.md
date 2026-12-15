@@ -389,6 +389,18 @@ fields. Earlier demotions, removals and erasures can have overwritten the
 approver. There is no backfill. See [ADR 0456](../../../docs/adr/ADR/0456.md)
 and [the move tests](../../../tests/test_curation_moves.py).
 
+### Published wording (2026-12-15, schema version 2)
+
+An approved fact proposal records the member id in `textFrom` or the editor
+in `textEditedBy`. A reviewer edit uses the existing `stage` property with
+value `review`. Member links let erasure find a publication that took its
+wording from another member. Removal and erasure clear `textFrom`.
+
+Both proposal properties are optional. No DDL, backfill or migration is
+required. NAMS writers supporting curation must preserve the source fields
+and links for erasure. See [ADR 0459](../../../docs/adr/ADR/0459.md)
+and the [erasure tests](../../../tests/test_curation_agent_erasure.py).
+
 ### Additive sync and processing fields (2026-12-13)
 
 Local journal entries retain `stepId` and `traceId` for dependency checks and

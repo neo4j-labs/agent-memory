@@ -113,7 +113,8 @@ async def measure(memory, case):
                     answer = (reply["default"], reply["expected"])
                     assert answers.setdefault(group, answer) == answer
     stored = await memory.store.read(
-        "MATCH (n:Statement|Observation|Reflection) RETURN n.id AS id, n.conversationId AS run, "
+        "MATCH (n:Statement|Observation|Reflection) OPTIONAL MATCH (n)<-[:PROPOSES]-(p:Proposal {status:'promoted'}) "
+        "RETURN n.id AS id, coalesce(n.conversationId,p.previousConversation) AS run, "
         "labels(n) AS labels, n.kind AS kind, n.space AS space", {})
     groups = {}
     published = set()

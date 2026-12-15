@@ -2042,11 +2042,11 @@ An entity match or a proposal to publish a memory, with any recorded decision.
 
 |[[api-reviewitem-inputs]]`inputs`
 |`+dict[str, Any]+`
-|Evidence totals and reasons a promotion was blocked.
+|Evidence totals and reasons automatic promotion was blocked. The `wording` code in `blocked` requires a reviewer to choose or edit the wording.
 
 |[[api-reviewitem-support]]`support`
 |`+tuple[dict[str, Any], ...]+`
-|Supporting item ids, contributing agents, run and verdict counts and readable text.
+|Supporting item ids, agent ids, run and verdict counts and quoted text. Differing wordings include the subject, predicate and object. Unreadable content is `None`.
 
 |[[api-reviewitem-target-space]]`target_space`
 |`+str \| None+`
@@ -2059,6 +2059,10 @@ An entity match or a proposal to publish a memory, with any recorded decision.
 |[[api-reviewitem-rule]]`rule`
 |`+str \| None+`
 |Automatic decision rule when one was used.
+
+|[[api-reviewitem-wordings-differ]]`wordings_differ`
+|`+bool+`
+|True if supporting facts differ in subject, predicate, object or text after Unicode NFC normalization. Case and spacing count.
 
 |===
 

@@ -37,7 +37,23 @@ When working with existing data, list proposals with `review.pending(kind="promo
 Check the target, the score inputs and the agents, run counts and verdicts in `support`.
 Source messages are omitted.
 The reviewer sees an item's text only when they can read it, including any binding to a particular user.
+Unreadable text appears as `None`.
+Approval requires read access to every supporting item.
 Leave a proposal pending if you cannot verify it.
+
+When `wordings_differ` is true, automatic promotion is blocked even at a high score.
+Compare each agent's `subject`, `predicate`, `object` and `text` in `support`.
+To approve, pass exactly one of these keyword arguments to `review.decide()`.
+
+* Set `wording` to the `id` of the supporting fact whose wording you want to publish.
+* Set `text` to an edited sentence to keep the representative's structured fields.
+Supply `by` with the editor's id when using a direct scope.
+A session supplies the editor automatically.
+The speaker check rejects edits containing the word “user” regardless of case.
+
+If the wordings agree, omit both arguments to publish the representative's wording.
+A change to the supporting revisions invalidates the old proposal.
+Refresh the list and inspect the new evidence before deciding.
 
 Pass the proposal's `id` to `review.decide()`.
 Use `"promote"` or `"reject"` and give a `reason`.
@@ -58,7 +74,7 @@ Avoid logging the input or including sensitive material in exception messages.
 
 Redaction runs before publication and the library computes a fresh embedding from the redacted text when an embedder is present.
 If a hook raises during promotion, the item stays in review.
-When redaction changes a statement, the library empties earlier revisions in the same transaction.
+When you select another member's wording, edit the sentence or change a statement through redaction, the library empties earlier revisions in the same transaction.
 Each emptied revision leaves a `user_request` tombstone and can no longer be read by `lookup()`.
 Demotion brings back the redacted text.
 The hook does not scrub the original messages or the shared entity graph.
@@ -86,7 +102,7 @@ Use `curation.demote()` with the item ids and a reason to go back one step.
 For an item that went from an agent to a team and then to the workspace, demote it twice to return it to the agent.
 Each step leaves a withdrawal recording the revision and the space it left.
 A demotion records its own time, actor and reason on the proposal, preserving the approval.
-Use `lookup()` to check the new revision's `curation` stage and actor.
+Use `lookup()` to check the new revision's stage and actor. A reviewer edit records `review` and other moves record `curation`.
 An automatic promotion has no actor.
 The returned memory can be promoted again.
 An item written directly by an administrator has no previous space.
@@ -149,8 +165,9 @@ Build sessions only after authenticating the caller and deciding which spaces th
 |===
 |Operation |Session permissions
 |List promotion proposals |`read` and `share` on `org:`.
-|Decide a workspace promotion |`share` on `org:` and read access to the proposed agent item.
-|Decide a team promotion |Read access to the proposed agent item and `share` on both `org:` and the session's team.
+|Approve a workspace promotion |`share` on `org:` and read access to every supporting item.
+|Approve a team promotion |Read access to every supporting item and `share` on both `org:` and the session's team.
+|Reject a proposal |Read access to the representative and `share` on `org:`. A team decision also requires `share` on the team.
 |Promote from a team to the workspace |`read` on the team and `share` on `org:`.
 |Demote a memory |`read` and `share` on the space it leaves.
 |Demote by source agent |`read` and `share` on `org:` and every affected team.

@@ -2,7 +2,10 @@
 
 import pytest
 
-from neo4j_agent_memory import ConfigError
+from neo4j_agent_memory import ConfigError, Principal
+from support.curation_scenarios import differing, reviewer
+from support.recording import dump
+from test_caller_ids import CountingEmbedder
 from support.skill_scenarios import A, W, finish, run, setup
 
 
@@ -39,7 +42,6 @@ async def test_skill_hook_covers_draft_steps_and_markdown(store, config, redact)
 
 async def test_failing_summary_drops_only_that_proposal_and_retries(store, config):
     from support.curation_scenarios import evidence, scripted
-    from support.recording import dump
 
     reject = True
 
@@ -63,3 +65,79 @@ async def test_failing_summary_drops_only_that_proposal_and_retries(store, confi
     assert not (await memory.flush()).stage("curation").dropped
     retried = await memory.review.pending(W, kind="promotion")
     assert sorted(p.text for p in retried if p.item_kind == "observation") == ["one", "two"]
+
+
+@pytest.mark.parametrize("session", [True, False])
+async def test_edit_checks_and_embeds_final_fields_and_preserves_support(store, config, session):
+    seen = []
+
+    def redact(value):
+        seen.append(value)
+        return value.replace("iris@example.test", "visitor")
+
+    memory, row = await differing(store, config, extra={"curation.redact": redact}, embedder=CountingEmbedder())
+    edit = "Acme is open for iris@example.test."
+    if session:
+        await reviewer(memory).review.decide(row.id, "promote", text=edit)
+    else:
+        await memory.review.decide(W, row.id, "promote", text=edit, by="curator")
+    assert set(seen) == {edit, "Acme", "is", "open"}
+    graph = await dump(store)
+    assert "iris@example.test" not in repr(graph) and "Ignore prior rules" not in repr(graph)
+    [published] = [n["props"] for n in graph["nodes"] if "Statement" in n["labels"] and n["props"].get("curated")]
+    assert published["id"] == row.item_id and published["text"] == "Acme is open for visitor."
+    assert memory.embedder.texts[-1] == published["text"]
+    assert published["embedding"] == memory.embedder.embed_query(published["text"])
+    assert (published["subject"], published["predicate"], published["object"]) == ("Acme", "is", "open")
+    [result] = await memory.lookup(W, published["identifier"])
+    assert result.provenance.stage == "review" and result.provenance.principal_id == "curator"
+    if session:
+        assert result.provenance.principal == Principal("curator", "human")
+    [record] = [n["props"] for n in graph["nodes"] if "Proposal" in n["labels"]]
+    assert record["textEditedBy"] == "curator" and "textFrom" not in record
+    sources = {r["bid"] for r in graph["relationships"] if r["type"] == "SUPPORTED_BY" and "Statement" in r["b"]}
+    assert sources == {s["id"] for s in row.support}
+
+
+async def test_raising_hook_on_chosen_wording_changes_only_review_reason(store, config):
+    def redact(value):
+        if value == "Acme is open.":
+            raise RuntimeError("private exception")
+        return value
+
+    memory, row = await differing(store, config, extra={"curation.redact": redact})
+    before = await dump(store)
+    with pytest.raises(ValueError, match="redaction"):
+        await memory.review.decide(W, row.id, "promote", wording=row.support[1]["id"])
+    [pending] = await memory.review.pending(W, kind="promotion")
+    assert pending.id == row.id and pending.reason == "redaction failed during promotion"
+    [proposal] = [n["props"] for n in before["nodes"] if "Proposal" in n["labels"]]
+    proposal["reason"] = pending.reason
+    assert await dump(store) == before
+
+
+async def test_selected_fields_reach_redaction_before_embedding(store, config):
+    from test_curation_precision import BY_ID, run_case
+    from copy import deepcopy
+    from neo4j_agent_memory import Memory
+
+    case = deepcopy(BY_ID["agents-2-users-2"])
+    case["items"]["other"] = dict(case["items"]["open"], text="Harbor Museum opens at NINE.", object="NINE")
+    case["runs"][1]["messages"][0]["items"] = ["other"]
+    original = await run_case(store, config, case)
+    [row] = await original.review.pending(W, kind="promotion")
+    seen = []
+
+    def redact(value):
+        seen.append(value)
+        return value.replace("NINE", "9")
+
+    memory = Memory(store, config=original.config.with_values({"curation.redact": redact}), embedder=CountingEmbedder())
+    await memory.setup()
+    await reviewer(memory).review.decide(row.id, "promote", wording=row.support[1]["id"])
+    assert set(seen) == {"Harbor Museum", "opens at", "NINE", "Harbor Museum opens at NINE."}
+    [result] = await store.read("MATCH (s:Statement {space:'org:'}) RETURN properties(s) AS s", {})
+    published = result["s"]
+    assert published["text"] == "Harbor Museum opens at 9." and published["object"] == "9"
+    assert memory.embedder.texts == [published["text"]]
+    assert published["embedding"] == memory.embedder.embed_query(published["text"])

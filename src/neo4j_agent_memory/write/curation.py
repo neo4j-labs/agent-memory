@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import unicodedata
 from collections import Counter, defaultdict
 from contextlib import AsyncExitStack, nullcontext
 from datetime import datetime, timezone
@@ -190,6 +191,15 @@ def equivalence(item: dict) -> tuple | None:
     return tuple(sorted(entities)), relation, obj, bool(item.get("denial"))
 
 
+WORDING_FIELDS = ("subject", "predicate", "object", "text")
+
+
+def wordings_differ(items: Sequence[dict]) -> bool:
+    """Compare the original spellings, independently of claim equivalence."""
+    return len({tuple(unicodedata.normalize("NFC", item[k]) if item.get(k) is not None else None
+                      for k in WORDING_FIELDS) for item in items}) > 1
+
+
 def _inputs(items: Sequence[dict], verdicts: dict[str, str | None]) -> dict:
     """Only a message from a conversation establishes the user behind an item."""
     agents = set()
@@ -261,6 +271,8 @@ async def recount(memory: Memory, support_ids: Sequence[str], *, excluding_runs:
         inputs["contradicts_curated"] = int(bool(proposal.get("supersedesId")))
         previous = json.loads(proposal["inputs"]).get("blocked", ())
         inputs["blocked"] = [b for b in previous if b in ("structured_fact", "about", "sources")]
+        if wordings_differ([items[i] for i in ids]):
+            inputs["blocked"].append("wording")
         _support_blocks(inputs)
         if "daily_cap" in previous and not inputs["blocked"]:
             inputs["blocked"].append("daily_cap")
@@ -444,6 +456,8 @@ def _band(items: Sequence[dict], inputs: dict, config: CurationConfig, spent: Co
         blocked.append("structured_fact")
     elif not item["entities"] or not item.get("sources"):
         blocked.append("about" if not item["entities"] else "sources")
+    elif wordings_differ(items):
+        blocked.append("wording")
     elif score(inputs) < config.review_at:
         return None
     _support_blocks(inputs)

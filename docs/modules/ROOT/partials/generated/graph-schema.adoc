@@ -2571,7 +2571,7 @@ Written: With one of its other labels; see each.
 |`stage`
 |STRING
 |when the writer is known
-|The writer of this revision. Promotions and demotions record `curation`.
+|The writer of this revision. A reviewer edit records `review`. Other promotions and demotions record `curation`.
 
 |`prompt`
 |STRING
@@ -3265,7 +3265,7 @@ Written: When a statement changes, or when a concurrent revision is received.
 |`stage`
 |STRING
 |when the writer is known
-|The writer of this revision. Promotions and demotions record `curation`.
+|The writer of this revision. A reviewer edit records `review`. Other promotions and demotions record `curation`.
 
 |`prompt`
 |STRING
@@ -4362,6 +4362,16 @@ Written: When curation finds eligible memories. Review and erasure update the re
 |STRING
 |when applicable
 |Redacted text of a summary offered for review.
+
+|`textFrom`
+|STRING
+|when a supporting fact supplies the wording, until removal or erasure
+|Member id that supplied the wording before redaction.
+
+|`textEditedBy`
+|STRING
+|when a reviewer edits a fact for publication
+|Id of the reviewer who supplied the text.
 
 |`sourceSpace`
 |STRING
