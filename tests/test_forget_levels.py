@@ -434,6 +434,24 @@ async def test_forget_merged_entity(store, config, monkeypatch, method, erase, b
     await check_repair()
 
 
+@pytest.mark.parametrize("method", ["confirm", "direct"])
+async def test_forget_prunes_spellings_added_after_merge(memory, store, method):
+    a, b = Scope("u", agent_id="a"), Scope("v", agent_id="a")
+    add = memory.long_term.add_entity
+    source = await add(a, "PRIVATE NAME", "company")
+    target = await add(b, "Public Name", "company")
+    await _merge_pair(memory, source, target, method)
+    await add(a, "Private Name", "company")
+    await add(b, "PUBLIC NAME", "company")
+    get = memory.long_term.get_entity_by_name
+    assert (await get(b, "Private Name")).id == target.id
+
+    await memory.forget(Scope("u"))
+    assert await get(b, "Private Name") is None
+    assert (await get(b, "Public Name")).aliases == ("PUBLIC NAME",)
+    assert not await store.read("MATCH (a:Alias) RETURN a.norm AS norm", {})
+
+
 @pytest.mark.parametrize("nested", [False, True])
 async def test_forget_rechooses_merged_member_while_preserving_other_support(store, config, nested):
     from test_write_extract import Embedder

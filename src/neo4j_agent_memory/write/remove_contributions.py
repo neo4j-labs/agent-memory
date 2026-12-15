@@ -50,33 +50,34 @@ async def read_entities(memory: Memory, ids: set[str]) -> dict[str, dict]:
     return {row["id"]: row for row in rows}
 
 
-def _removed_names(entities: dict[str, dict], gone: set[str], kept: dict) -> set[str]:
+def _removed_norms(entities: dict[str, dict], gone: set[str], kept: dict) -> set[str]:
     # Merges flatten mergedInto. A name can have been copied onto another
     # member before both reached the current target. Only surviving identities
     # independently support their own name and its alternate surface forms.
     supported = {keys.normalise_name(entities[i]["name"]) for i in kept if entities[i]["name"]}
-    return {name for i in gone for name in [entities[i]["name"], *(entities[i]["aliases"] or ())]
-            if name and keys.normalise_name(name) not in supported}
+    retired = {keys.normalise_name(name) for i in gone
+               for name in [entities[i]["name"], *(entities[i]["aliases"] or ())] if name}
+    return retired - supported
 
 
-async def _repair(memory: Memory, row: dict, choices: list[dict] | None, removed_names: set[str],
+async def _repair(memory: Memory, row: dict, choices: list[dict] | None, removed_norms: set[str],
                   context: dict) -> list[Op]:
     """Replace aliases and the chosen description together in one revision."""
     aliases = row["aliases"] or []
-    pruned = [a for a in aliases if a not in removed_names] if removed_names.intersection(aliases) else None
+    # New spellings written after a merge appear only on the live entity.
+    pruned = [a for a in aliases if keys.normalise_name(a) not in removed_norms] if removed_norms else aliases
+    if pruned == aliases:
+        pruned = None
     ops = []
     if choices is not None:
         ops.extend(await _choice(memory, row["key"], row, choices, aliases=pruned))
-    if removed_names:
+    if removed_norms:
         params = {**Scope("").params(), "targetId": row["id"]}
         if not ops and pruned is not None:
             ops.append((Q.UNMERGE_TARGET_ALIASES, {
                 **params, **keys.mint("choose"), "aliases": pruned, "now": context["at"],
             }))
-        norms = {keys.normalise_name(n) for n in removed_names} - {
-            keys.normalise_name(n) for n in aliases if n not in removed_names}
-        if norms:
-            ops.append((Q.DELETE_UNMERGED_ALIASES, {**params, "norms": sorted(norms)}))
+        ops.append((Q.DELETE_UNMERGED_ALIASES, {**params, "norms": sorted(removed_norms)}))
     return ops
 
 
@@ -115,7 +116,7 @@ async def retire_entities(memory: Memory, entities: dict[str, dict], remaining: 
         if removed_ids:
             ops.append((Q.CONTRIBUTIONS_DELETE, {"ids": removed_ids}))
 
-        removed_names = _removed_names(entities, gone, kept) if gone and kept else set()
+        removed_norms = _removed_norms(entities, gone, kept) if gone and kept else set()
         for i, contributions in kept.items():
             row = entities[i]
             choices = contributions if i in remaining and row["contributions"] else None
@@ -128,7 +129,7 @@ async def retire_entities(memory: Memory, entities: dict[str, dict], remaining: 
                 if copies:
                     choices = ([c for m in inherited for c in kept.get(m, [])]
                                if copies.intersection(remaining) else None)
-            ops.extend(await _repair(memory, row, choices, removed_names, context))
+            ops.extend(await _repair(memory, row, choices, removed_norms, context))
             if len(group) > 1 or len(mentions[i]) != len(row["sources"]):
                 count = len(set().union(*mentions.values())) if i == target_id else len(mentions[i])
                 ops.append((Q.ERASE_MENTIONS, {"key": row["key"], "count": count}))
