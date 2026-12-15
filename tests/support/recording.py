@@ -4,6 +4,7 @@ calls or stores: the "off means unchanged" recordings and the write tests."""
 from __future__ import annotations
 
 import json
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping, Sequence
 
@@ -84,6 +85,14 @@ async def dump(store: Any) -> dict[str, Any]:
         (plain({**r, "a": sorted(r["a"]), "b": sorted(r["b"])}) for r in rels), key=json.dumps
     )
     return {"nodes": as_nodes, "relationships": as_rels}
+
+
+@asynccontextmanager
+async def unchanged(store: Any):
+    """Check that a refused operation leaves every node and relationship unchanged."""
+    before = await dump(store)
+    yield
+    assert await dump(store) == before
 
 
 async def recording_memory(store: Any, embedder: Any, config: MemoryConfig, start: datetime) -> Memory:
