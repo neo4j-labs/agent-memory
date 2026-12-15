@@ -410,6 +410,7 @@ class _Segment:
     key: str | None = None
     gap: bool = False
     move: str | None = None
+    order: tuple[int, int] | None = None
 
 
 def _split(parts, at, *, include_gaps=False):
@@ -481,6 +482,7 @@ def _apply(parts, span):
     base = span.start - len(span.prefix)
     kept = []
     chunks = []
+    anchor = next((p.origin for p in reversed(left) if p.origin is not None), -1)
     cursor = start
     for line in re.finditer(r"[^\n]+", source):
         match = matches.get(line[0])
@@ -494,17 +496,31 @@ def _apply(parts, span):
         chunk, block = _split(block, base + line.start() - cursor)
         chunks.append(chunk)
         pieces, block = _split(block, len(line[0]))
-        kept.append((base + match.start(), base + match.end(), pieces))
+        # A renamed line keeps its parent position through the gap. Inserted
+        # lines share the preceding anchor in their order before the first move.
+        anchor = next((p.origin for p in pieces if p.origin is not None), anchor)
+        order = next((p.order for p in pieces if p.order), (anchor, base + line.start()))
+        kept.append((base + match.start(), base + match.end(), pieces, order))
         cursor = base + line.end()
-    crossed = _crossed([a for a, _, _ in kept])
+    crossed = _crossed([a for a, _, _, _ in kept])
     cursor = start
-    for old, (a, b, pieces) in zip(chunks, sorted(kept), strict=True):
+    for old, (a, b, pieces, order) in zip(chunks, sorted(kept), strict=True):
         left.extend(_replace(old, span.content[cursor:a], span.key))
         if a in crossed:
-            pieces = [replace(part, move=span.key) for part in pieces]
+            pieces = [replace(part, move=span.key, order=order) for part in pieces]
         left.extend(pieces)
         cursor = b
-    left.extend(_replace(block, span.content[cursor:stop], span.key))
+    text = span.content[cursor:stop]
+    if right and right[0].gap:
+        # A replacement may restore the gap just before its unchanged suffix.
+        # Do not take a shared ending (e.g. the heading's newline) from the gap.
+        gaps, tail = _split(right, 0, include_gaps=True)
+        missing = "".join(p.text for p in gaps)
+        restored = os.path.commonprefix([missing[::-1], text[::-1]])[::-1]
+        if restored and not span.original[start:end].endswith(restored):
+            text = text.removesuffix(restored)
+            right = _replace(gaps, restored, span.key) + tail
+    left.extend(_replace(block, text, span.key))
     return left + right
 
 
@@ -518,9 +534,7 @@ def _net_changes(spans):
         parts = _apply(parts, span)
 
     # Reversing an earlier move re-establishes the original occurrence order.
-    moved = [p for p in parts if p.move and not p.gap]
-    crossed = _crossed([p.origin for p in moved if p.origin is not None])
-    moves = {p.move for p in moved if p.origin is None or p.origin in crossed}
+    crossed = _crossed([p.order for p in parts if p.move and not p.gap])
     ranges = []
     keys = {spans[0].key} if spans[0].original is None else set()
     offset = 0
@@ -529,9 +543,9 @@ def _net_changes(spans):
             keys.add(part.key)
         if part.gap:
             continue
-        if part.move in moves:
+        if part.order in crossed:
             keys.add(part.move)
-        if part.key or part.move in moves:
+        if part.key or part.order in crossed:
             ranges.append((offset, offset + len(part.text)))
         offset += len(part.text)
 

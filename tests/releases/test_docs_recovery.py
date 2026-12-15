@@ -613,6 +613,20 @@ def test_report_surviving_edits(release, monkeypatch, initial, replacement, surv
             {"heading", "remove"},
         ),
         (
+            "Top\nOne\nEnd\n",
+            [("remove", "One\n", ""), ("heading", "Top\nEnd", "Header\nOne\nEnd")],
+            [(0, 6)],
+            {"Top"},
+            {"heading"},
+        ),
+        (
+            "Top\nOne\nTwo\nEnd\n",
+            [("remove", "One\nTwo\n", ""), ("heading", "Top\nEnd", "Header\nTwo\nEnd")],
+            [(0, 6)],
+            {"Top", "One"},
+            {"heading", "remove"},
+        ),
+        (
             "Run old setup\n",
             [("remove", "Run old setup", "Run setup")],
             [],
@@ -651,14 +665,41 @@ def test_report_surviving_edits(release, monkeypatch, initial, replacement, surv
             {"End"},
             {"heading"},
         ),
+        (
+            "One\nTwo\nEnd\n",
+            [
+                ("rename", "One", "First"),
+                ("move", "First\nTwo", "Two\nFirst"),
+                ("undo", "Two\nFirst", "First\nTwo"),
+            ],
+            [(0, 5)],
+            {"One"},
+            {"rename"},
+        ),
+        (
+            "Original heading\nOne\nTwo\nRed\nGold\n",
+            [
+                ("move", "One\nTwo", "Two\nOne"),
+                ("heading", "Original heading", "X"),
+                ("swap", "Red\nGold", "Gold\nRed"),
+                ("undo", "Gold\nRed", "Red\nGold"),
+            ],
+            [(0, 1), (2, 5), (6, 9)],
+            {"Original heading"},
+            {"heading", "move"},
+        ),
     ],
     ids=[
         "shifted-restoration",
+        "trailing-restoration",
+        "partial-trailing-restoration",
         "inline-deletion",
         "copy-elsewhere",
         "duplicate",
         "move",
         "move-back",
+        "renamed-move-back",
+        "shifted-move-back",
     ],
 )
 def test_attribution(tmp_path, parent, operations, protected, deleted, contributors):
