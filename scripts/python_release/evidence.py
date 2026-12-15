@@ -5,9 +5,10 @@ from __future__ import annotations
 import re
 import shlex
 import subprocess
-from collections.abc import Callable
+from collections.abc import Iterator
 from itertools import groupby
 from os.path import basename
+from typing import Literal, NamedTuple
 
 REPO = "https://github.com/neo4j-labs/agent-memory"
 PACKAGE = "neo4j-agent-memory"
@@ -17,13 +18,22 @@ HISTORY = re.compile(
     r"verified against|in (?:python )?v?\d+\.\d+)\b",
     re.I,
 )
+# Don't pair a prose apostrophe across inline code.
+QUOTED = r"""
+    (?<!\w)'[^']*' | (?<=\w)'[^'`]*' | "(?:\\\r?\n|\\.|[^"\\])*"
+"""
+# Outside inline code, skip quoted arguments, escapes and shell comments.
+# Inside it, the closing backtick takes precedence over any shell syntax.
+INLINE = re.compile(
+    rf"`(?P<code>[^`]*)` | {QUOTED} | \\[^\r\n] | (?<![^\s;&|])[#](?s:.*)",
+    re.VERBOSE,
+)
 # Keep source offsets. A hash begins a comment only at the start of a word.
 TOKEN = re.compile(
-    r"""
+    rf"""
     (?P<boundary> [#](?s:.*) | [;&|`] )
     | (?!\\\r?\n)  # A continuation can join word fragments, never start a word.
-      (?: (?<!\w)'[^']*' | (?<=\w)'[^'`]*'  # Don't pair a prose apostrophe across inline code.
-        | "(?:\\\r?\n|\\.|[^"\\])*" | \\\r?\n(?=[^\s;&|`]) | \\[^\r\n] | [^\s"'\\`;&|] )+
+      (?: {QUOTED} | \\\r?\n(?=[^\s;&|`]) | \\[^\r\n] | [^\s"'\\`;&|] )+
     | ['"]
     """,
     re.VERBOSE,
@@ -31,6 +41,7 @@ TOKEN = re.compile(
 EXTRAS = r"(?:\[[^\]]+\])?"
 REQUIREMENT = re.compile(rf"(?P<name>[A-Za-z0-9._-]+){EXTRAS}(?P<pin>.*)")
 RELEASE_LINE = re.compile(r"^[> *\t]*Python release:")
+SETUP_PROSE = re.compile(r"^(?:=+ |Install Python |Use |This |These |\* |:description:)")
 LISTING = re.compile(
     r"^ {0,3}(?:"
     r"(?P<markdown>`{3,}|~{3,})[ \t]*(?P<language>\S*)[^\n]*"
@@ -49,10 +60,81 @@ def normalize_project_name(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
-def rewrite_current(text: str, update: Callable[[str], str]) -> str:
-    """Keep a shell continuation with its first line when excluding historical examples."""
-    lines = re.split(r"(?<!\\)(?<!\\\r)\n", text)
-    return "\n".join(line if HISTORY.match(line) else update(line) for line in lines)
+def _line_spans(text: str, *, shell: bool) -> Iterator[tuple[str, str]]:
+    """Keep history and shell continuations together inside each physical block."""
+    for line in re.split(r"((?<!\\)(?<!\\\r)\n)", text):
+        if not line:
+            continue
+        if line == "\n" or HISTORY.match(line):
+            yield "literal", line
+        elif shell:
+            yield "shell", line
+        else:
+            yield from _inline_spans(line)
+
+
+def _inline_spans(line: str) -> Iterator[tuple[str, str]]:
+    # A heading can contain inline code. Quoted arguments and shell comments
+    # own any backticks inside them.
+    heading = re.match(r" {0,3}#{1,6}[ \t]+", line)
+    offset = heading.end() if heading else 0
+    if heading and HISTORY.match(line[offset:]):
+        yield "literal", line
+        return
+
+    prose = "release" if RELEASE_LINE.match(line) else "prose"
+    start = 0
+    for match in INLINE.finditer(line, offset) if "`" in line else ():
+        source = match["code"]
+        if source is None:
+            continue
+        yield prose, line[start : match.start()]
+        yield "literal", "`"
+        if line[: match.start()] == "Expected: ":
+            yield "expected", source
+        elif RELEASE_PIN.fullmatch(source):
+            yield prose, source
+        else:
+            yield "inline", source
+        yield "literal", "`"
+        start = match.end()
+    if not start and prose != "release" and not SETUP_PROSE.match(line):
+        # Unfenced instructions can be direct commands or standalone pins.
+        yield "unfenced", line
+    else:
+        yield prose, line[start:]
+
+
+def document_spans(text: str) -> Iterator[tuple[str, str]]:
+    """Resolve physical fences before logical lines, then inline code before commands."""
+    start = 0
+    while opening := LISTING.search(text, start):
+        yield from _line_spans(text[start : opening.start()], shell=False)
+        yield "literal", opening[0]
+        fence = opening["markdown"] or opening["asciidoc"]
+        language = (opening["source"] or opening["language"]).lower()
+        closer = re.compile(rf"^ {{0,3}}{fence}{fence[0]}*[ \t]*\r?$", re.MULTILINE)
+        closing = closer.search(text, opening.end())
+        body = text[opening.end() : closing.start() if closing else len(text)]
+        if language in {"", "bash", "sh", "shell", "console"}:
+            yield from _line_spans(body, shell=True)
+        else:
+            yield ("json" if language == "json" else "literal"), body
+        if closing:
+            yield "literal", closing[0]
+        start = closing.end() if closing else len(text)
+    yield from _line_spans(text[start:], shell=False)
+
+
+class Command(NamedTuple):
+    """One shell command's SDK version offsets or a diagnostic, independent of policy."""
+
+    kind: Literal["install", "unsupported", "non-install"]
+    versions: tuple[tuple[int, int], ...] = ()
+    diagnostic: str = ""
+
+
+NON_INSTALL = Command("non-install")
 
 
 def _sdk_requirement(word: str) -> re.Match | None:
@@ -60,9 +142,29 @@ def _sdk_requirement(word: str) -> re.Match | None:
     return match if match and normalize_project_name(match["name"]) == PACKAGE else None
 
 
-def _reject_ambiguous_install(words: list[tuple[str, re.Match]], reason: str) -> None:
+def _ambiguous_install(words: list[tuple[str, re.Match]], reason: str) -> Command:
     if any(_sdk_requirement(w.partition("=")[2] if w.startswith("-") else w) for w, _ in words):
-        raise ValueError(f"Unsupported SDK install {reason} in README-pypi.md")
+        return Command("unsupported", diagnostic=f"Unsupported SDK install {reason}")
+    return NON_INSTALL
+
+
+def _requirements(arguments: list[tuple[str, re.Match]]) -> Command:
+    versions = []
+    for word, token in arguments:
+        match = _sdk_requirement(word)
+        if not match:
+            continue
+        if not re.fullmatch("==" + VERSION, match["pin"]):
+            return Command("unsupported", diagnostic=f"Expected an exact SDK pin in {word!r}")
+        # A decoded exact pin may still be split by quotes or escapes.
+        prefix, old, suffix = token[0].rpartition(match["pin"][2:])
+        if not old or suffix.strip("\"'"):
+            return Command(
+                "unsupported", diagnostic=f"Expected a literal SDK version in {token[0]!r}"
+            )
+        start = token.start() + len(prefix)
+        versions.append((start, start + len(old)))
+    return Command("install", tuple(versions)) if versions else NON_INSTALL
 
 
 def _python_pip_start(words: list[tuple[str, re.Match]]) -> int | None:
@@ -93,10 +195,8 @@ def _python_pip_start(words: list[tuple[str, re.Match]]) -> int | None:
     return None
 
 
-def _command_arguments(
-    words: list[tuple[str, re.Match]], strict: bool, listing: bool
-) -> list[tuple[str, re.Match]] | None:
-    """Parse one supported command. An empty result protects its text from prose edits."""
+def _command_arguments(words: list[tuple[str, re.Match]]) -> Command:
+    """Find actual SDK requirements, excluding options and launched tool arguments."""
     tool = basename(words[0][0])
     i = 1
     # Parse unsupported launchers only to distinguish installs from other
@@ -114,23 +214,16 @@ def _command_arguments(
     elif re.fullmatch(r"python(?:3(?:\.\d+)?)?", tool):
         pip_start = _python_pip_start(words)
         if pip_start is None:
-            return []
+            return NON_INSTALL
         unsupported = words[1][0] != "-m"
         tool, i = "pip", pip_start
 
     if tool not in {"pip", "uvx"}:
-        if tool in {"echo", "printf"}:
-            return []
-        # An unknown launcher in a listing can hide an install behind options
-        # or a wrapper. Diagnose the syntax without guessing the executable.
-        uv_options = tool == "uv" and len(words) > 1 and words[1][0].startswith("-")
-        if (listing or uv_options) and any(
+        if tool not in {"echo", "printf"} and any(
             w.partition("=")[0] in {"install", "--from", "--with"} for w, _ in words[1:]
         ):
-            if strict:
-                _reject_ambiguous_install(words, f"via {tool!r}")
-            return []
-        return [] if uv_options else None
+            return _ambiguous_install(words, f"via {tool!r}")
+        return NON_INSTALL
 
     arguments = []
     installing = False
@@ -181,120 +274,78 @@ def _command_arguments(
                 continue
 
         # Never guess an unknown option's arity. Discard just this command.
-        if strict:
-            _reject_ambiguous_install(words, f"option {word!r}")
-        return []
+        return _ambiguous_install(words, f"option {word!r}")
     if unsupported:
-        if strict and any(_sdk_requirement(word) for word, _ in arguments):
-            raise ValueError(f"Unsupported SDK install via {words[0][0]!r} in README-pypi.md")
-        return []
-    return arguments
+        return _ambiguous_install(arguments, f"via {words[0][0]!r}")
+    return _requirements(arguments)
 
 
-def _install_arguments(line: str, strict: bool, listing: bool) -> list[tuple[str, re.Match]] | None:
-    """Return decoded install arguments and source tokens, or None for prose."""
-    arguments = []
-    command = False
+def _commands(line: str) -> Iterator[Command]:
     for boundary, tokens in groupby(TOKEN.finditer(line), lambda t: t.lastgroup):
         if boundary:
-            if any(token[0].startswith("#") for token in tokens):
-                command = True  # Never treat a shell comment as release prose.
             continue
         # Decode adjacent quoted and unquoted segments before comparing any words.
-        words = [
-            (shlex.split(re.sub(r"\\\r?\n", "", token[0]))[0], token)
-            for token in tokens
-            if token[0] not in {"'", '"'}
-        ]
-        if words and (found := _command_arguments(words, strict, listing)) is not None:
-            command = True
-            arguments.extend(found)
-    return arguments if command else None
+        words = []
+        unmatched = False
+        for token in tokens:
+            if token[0] in {"'", '"'}:
+                unmatched = True
+                continue
+            words.append((shlex.split(re.sub(r"\\\r?\n", "", token[0]))[0], token))
+        if words:
+            command = _command_arguments(words)
+            if unmatched and command.kind == "install":
+                command = Command("unsupported", diagnostic="Unsupported SDK install quoting")
+            yield command
 
 
-def rewrite_installs(text: str, version: str, *, prose: Callable[[str], str] | None = None) -> str:
-    """Rewrite exact install pins. Consumer docs supply their own non-command updates."""
-    strict = prose is None
-    has_install = False
+def replace_versions(source: str, ranges: tuple[tuple[int, int], ...], version: str) -> str:
+    """Replace only recognized versions, working backwards to preserve offsets."""
+    for start, end in reversed(ranges):
+        source = source[:start] + version + source[end:]
+    return source
 
-    def replace(match: re.Match, source: str | None = None) -> str:
-        if not re.fullmatch("==" + VERSION, match["pin"]):
-            if not strict:
-                return source or match[0]
-            raise ValueError(f"Expected an exact README-pypi.md pin in {match[0]!r}")
-        # Replace only the literal version in the original spelling of the word.
-        prefix, old, suffix = (source or match[0]).rpartition(match["pin"][2:])
-        if not old or suffix.strip("\"'"):
-            if not strict:
-                return source or match[0]
-            raise ValueError(f"Expected a literal README-pypi.md version in {source!r}")
-        return prefix + version + suffix
 
-    def update(line: str, release: bool, *, listing: bool = False) -> str:
-        nonlocal has_install
-        arguments = _install_arguments(line, strict, listing)
-        if arguments is None:
-            if prose:
-                return prose(line)
-            return RELEASE_PIN.sub(replace, line) if release else line
-        # Work from the end so changes in version length never shift later offsets.
-        for word, token in reversed(arguments):
-            if match := _sdk_requirement(word):
-                has_install = True
-                start, end = token.span()
-                line = line[:start] + replace(match, token[0]) + line[end:]
-        return line
+class Span(NamedTuple):
+    kind: str
+    source: str
+    commands: tuple[Command, ...]
 
-    def update_inline(line: str) -> str:
-        # The release label applies to prose across the entire logical line.
-        release = bool(RELEASE_LINE.match(line))
-        if "`" not in line:
-            return update(line, release)
+    def pinned(self, version: str) -> str:
+        ranges = tuple(span for command in self.commands for span in command.versions)
+        return replace_versions(self.source, ranges, version)
 
-        # Skip Markdown heading markers when finding inline code. A shell
-        # comment or quoted argument still owns any backticks inside it.
-        heading = re.match(r" {0,3}#{1,6}[ \t]+", line)
-        offset = heading.end() if heading else 0
-        if heading and HISTORY.match(line[offset:]):
-            return line
-        parts = []
-        start = 0
-        for token in TOKEN.finditer(line, offset):
-            if token[0] == "`":
-                parts.append(update(line[start : token.start()], release))
-                start = token.end()
-        parts.append(update(line[start:], release))
-        return "`".join(parts)
 
-    # Split on physical boundaries first. Even a historical line ending in
-    # a shell continuation must not swallow a listing's opener or closer.
-    result = []
-    start = 0
-    while opening := LISTING.search(text, start):
-        result.append(rewrite_current(text[start : opening.start()], update_inline))
-        result.append(opening[0])
-        fence = opening["markdown"] or opening["asciidoc"]
-        language = (opening["source"] or opening["language"]).lower()
-        closer = re.compile(rf"^ {{0,3}}{fence}{fence[0]}*[ \t]*\r?$", re.MULTILINE)
-        closing = closer.search(text, opening.end())
-        body = text[opening.end() : closing.start() if closing else len(text)]
-        if language in {"", "bash", "sh", "shell", "console"}:
-            body = rewrite_current(body, lambda line: update(line, False, listing=True))
-        elif language == "json" and not strict:
-            body = MCP_JSON_PIN.sub(rf"\g<1>{version}", body)
-        result.append(body)
-        if closing:
-            result.append(closing[0])
-        start = closing.end() if closing else len(text)
-    result.append(rewrite_current(text[start:], update_inline))
-    if strict and not has_install:
-        raise ValueError("Missing current install examples in README-pypi.md")
-    return "".join(result)
+def recognize_installs(text: str) -> Iterator[Span]:
+    """Recognize shell commands in listings, inline code and unfenced instructions."""
+    for kind, source in document_spans(text):
+        commands = tuple(_commands(source)) if kind in {"shell", "inline", "unfenced"} else ()
+        yield Span(kind, source, commands)
 
 
 def pin_readme(text: str, version: str) -> str:
     """Require a current install example and exact pins in the packaged README."""
-    return rewrite_installs(text, version)
+
+    def replace(match: re.Match) -> str:
+        if not re.fullmatch("==" + VERSION, match["pin"]):
+            raise ValueError(f"Expected an exact README-pypi.md pin in {match[0]!r}")
+        return match[0].removesuffix(match["pin"]) + "==" + version
+
+    has_install = False
+    result = []
+    for span in recognize_installs(text):
+        for command in span.commands:
+            if command.kind == "unsupported":
+                raise ValueError(f"{command.diagnostic} in README-pypi.md")
+            if command.kind == "install":
+                has_install = True
+        if span.kind == "release":
+            result.append(RELEASE_PIN.sub(replace, span.source))
+        else:
+            result.append(span.pinned(version))
+    if not has_install:
+        raise ValueError("Missing current install examples in README-pypi.md")
+    return "".join(result)
 
 
 def git(*args: str) -> str:

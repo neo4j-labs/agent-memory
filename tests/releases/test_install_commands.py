@@ -1,8 +1,10 @@
 """README install instructions must agree during preparation and package validation."""
 
+from pathlib import Path
+
 import pytest
 
-from scripts.python_release.consumers import update_pins
+from scripts.python_release.consumers import read_consumer_version, update_pins
 from scripts.python_release.distributions import check_metadata
 from scripts.python_release.evidence import pin_readme
 
@@ -425,3 +427,108 @@ def test_install_listing(tmp_path, path, opening, closing, command):
     assert page.read_bytes() == expected.encode()
     assert not update_pins(tmp_path, "0.9.1", check=True)
     assert not update_pins(tmp_path, "0.9.1")
+
+
+@pytest.mark.parametrize("tutorial", ["first-agent-memory", "knowledge-graph"])
+def test_tutorial_setup_versions(tmp_path, tutorial):
+    root = Path(__file__).resolve().parents[2]
+    path = f"docs/modules/ROOT/pages/tutorials/{tutorial}.adoc"
+    text = (root / path).read_text()
+    start = text.index("== 1. Install the lesson dependencies")
+    section = text[start : text.index("=== Create and check the local files", start)]
+    published = read_consumer_version(root)
+    assert section.count(published) == 4
+    # Use the complete shipped setup, with a fixed starting point in the copy only.
+    before = section.replace(published, "0.8.0").replace("\n", "\r\n")
+    expected = before.replace("0.8.0", "0.9.0")
+    page = tmp_path / path
+    page.parent.mkdir(parents=True)
+    page.write_bytes(before.encode())
+
+    assert update_pins(tmp_path, "0.9.0", check=True) == [path]
+    assert page.read_bytes() == before.encode()
+    assert update_pins(tmp_path, "0.9.0") == [path]
+    assert page.read_bytes() == expected.encode()
+    assert not update_pins(tmp_path, "0.9.0", check=True)
+    assert not update_pins(tmp_path, "0.9.0")
+
+    for site in (
+        "assert version('neo4j-agent-memory') == '0.9.0'",
+        "print('SDK 0.9.0 import verified')",
+    ):
+        assert expected.count(site) == 1
+        stale = expected.replace(site, site.replace("0.9.0", "0.8.0"))
+        page.write_bytes(stale.encode())
+        assert update_pins(tmp_path, "0.9.0", check=True) == [path]
+        assert page.read_bytes() == stale.encode()
+        assert update_pins(tmp_path, "0.9.0") == [path]
+        assert page.read_bytes() == expected.encode()
+
+
+def test_protected_tutorial_lookalikes(tmp_path):
+    page = tmp_path / "docs/modules/ROOT/pages/tutorials/demo.adoc"
+    page.parent.mkdir(parents=True)
+    message = "SDK 0.8.0 import verified"
+    check = (
+        'python -c "from importlib.metadata import version; import neo4j_agent_memory; '
+        f"assert version('neo4j-agent-memory') == '0.8.0'; print('{message}')\""
+    )
+    source = (
+        f"Previously `{message}`.\nAn unrelated `{message}` sentence.\n"
+        f'message = "{message}"\n'
+        f"[source,python]\n----\n{check}\nprint('{message}')\n----\n"
+        f"[source,bash]\n----\n# {check}\necho {check}\n"
+        f"python -c \"print('{message}')\"\nuvx tool {check}\n"
+        f"log '{OPERAND}' 'Install Python 0.8.0'\n----\n"
+        f"Example `log {OPERAND}`.\n"
+        "uvx tool 'published Python 0.8.0 package'\n"
+        "log 'published Python 0.8.0 package'\n"
+        "# published Python 0.8.0 package\n"
+    )
+    page.write_bytes(source.encode())
+    assert not update_pins(tmp_path, "0.9.0", check=True)
+    assert not update_pins(tmp_path, "0.9.0")
+    assert page.read_bytes() == source.encode()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        f"sudo pip install {OPERAND}",
+        f"pip install --unsupported {OPERAND}",
+        f"pip install --unsupported {OPERAND} # test",
+        'pip install neo4j-agent-memory=="0.8".0',
+        f'pip install "{OPERAND}',
+    ],
+    ids=["wrapper", "option", "commented-option", "nonliteral", "unclosed-quote"],
+)
+def test_unsupported_install_policies(tmp_path, command):
+    source = CURRENT + f"Use `{command}`.\n"
+    with pytest.raises(ValueError, match="Unsupported|literal"):
+        pin_readme(source, "0.9.1")
+    with pytest.raises(ValueError, match="Unsupported|literal"):
+        check_metadata(HEADERS + source, "0.9.1", source)
+    page = tmp_path / "README.md"
+    page.write_text(source)
+    assert not update_pins(tmp_path, "0.9.1", check=True)
+    assert not update_pins(tmp_path, "0.9.1")
+    assert page.read_text() == source
+
+
+def test_inline_comment_boundaries(tmp_path):
+    template = (
+        f"Use `pip install other # pip install {OPERAND}` "
+        f"or `uvx tool --from {OPERAND} # test`.\r\n"
+        f"Use `pip install neo4j-agent-memory=={{version}} # {OPERAND}` "
+        f"and `uvx --from neo4j-agent-memory=={{version}} tool --with {OPERAND}`.\r\n"
+    )
+    stale = template.format(version="0.8.0")
+    expected = template.format(version="0.9.1")
+    assert pin_readme(stale, "0.9.1") == expected
+    check_metadata(HEADERS + expected, "0.9.1", expected)
+
+    page = tmp_path / "README.md"
+    page.write_bytes(stale.encode())
+    assert update_pins(tmp_path, "0.9.1") == ["README.md"]
+    assert page.read_bytes() == expected.encode()
+    assert not update_pins(tmp_path, "0.9.1", check=True)
