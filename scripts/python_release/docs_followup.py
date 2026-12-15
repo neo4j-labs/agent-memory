@@ -280,6 +280,8 @@ class _Span:
     start: int
     before: str
     after: str
+    prefix: str
+    suffix: str
 
 
 def render(edit, evidence, *, spans=None, inherited=False):
@@ -303,7 +305,12 @@ def render(edit, evidence, *, spans=None, inherited=False):
             start = 0
             files[path] = after
         if spans is not None and before != after:
-            spans.append(_Span(edit["id"], path, inherited, start, before, after))
+            # A substitution can complete a line assembled by an earlier edit.
+            end = start + len(after)
+            text = files[path]
+            prefix = text[text.rfind("\n", 0, start) + 1 : start]
+            suffix = text[end:].partition("\n")[0]
+            spans.append(_Span(edit["id"], path, inherited, start, before, after, prefix, suffix))
     if edit["group"] == "new":
         lesson(edit, evidence, files)
     return files
@@ -410,7 +417,7 @@ def describe(text):
 
 
 def _affected(span):
-    """Exclude unchanged context used only to locate an inherited replacement."""
+    """Exclude unchanged context used only to locate a replacement."""
     start = span.start
     before = deque(span.before.splitlines(keepends=True))
     after = deque(span.after.splitlines(keepends=True))
@@ -420,7 +427,43 @@ def _affected(span):
     while before and after and before[-1] == after[-1]:
         before.pop()
         after.pop()
-    return start, start + sum(map(len, before))
+    left, right = "".join(before), "".join(after)
+    end = start + len(left)
+    # Inserting or deleting text at one edge also preserves a partial line.
+    if left.startswith(right) or right.startswith(left):
+        start += min(len(left), len(right))
+    elif left.endswith(right) or right.endswith(left):
+        end -= min(len(left), len(right))
+    return start, end
+
+
+def _outside(ranges, start, end, delta):
+    """Keep the parts outside a replacement in their new coordinates."""
+    updated = [(a, min(b, start)) for a, b in ranges if a < start]
+    updated.extend((max(a, end) + delta, b + delta) for a, b in ranges if b > end)
+    return updated
+
+
+def _contributors(owners, span):
+    """Track each edit's surviving ranges in this file and commit."""
+    start, end = _affected(span)
+    delta = len(span.after) - len(span.before)
+    for key, ranges in list(owners.items()):
+        if not ranges:  # A pure deletion contributes no inserted bytes.
+            continue
+        remaining = _outside(ranges, start, end, delta)
+        # An earlier contribution can also survive inside a larger replacement.
+        for left, right in ranges:
+            if start <= left and right <= end:
+                text = span.before[left - span.start : right - span.start]
+                if span.before.count(text) == span.after.count(text) == 1:
+                    position = span.start + span.after.index(text)
+                    remaining.append((position, position + len(text)))
+        if remaining:
+            owners[key] = remaining
+        else:
+            del owners[key]
+    owners[span.key] = [(start, end + delta)] if end + delta > start else []
 
 
 def retains_changes(spans):
@@ -433,19 +476,16 @@ def retains_changes(spans):
             _affected(span) if span.inherited else (span.start, span.start + len(span.before))
         )
         delta = len(span.after) - len(span.before)
-        before = Counter(span.before.splitlines())
-        after = Counter(span.after.splitlines())
-        # A deletion can be undone elsewhere in the same file. Only count lines
-        # introduced by this replacement, never unrelated occurrences in the file.
+        # Compare the complete lines touched, even for a mid-line substitution.
+        before = Counter((span.prefix + span.before + span.suffix).splitlines())
+        after = Counter((span.prefix + span.after + span.suffix).splitlines())
         if span.inherited:
             deleted[path].update(line for line in before - after if line.strip())
         elif deleted[path].intersection(after - before):
             return False
 
-        # Ranges outside the match survive, shifted by its change in length.
         ranges = protected[path]
-        updated = [(a, min(b, start)) for a, b in ranges if a < start]
-        updated.extend((max(a, end) + delta, b + delta) for a, b in ranges if b > end)
+        updated = _outside(ranges, start, end, delta)
         if span.inherited:
             # The verified baseline can itself contain successive replacements.
             if end + delta > start:
@@ -453,6 +493,8 @@ def retains_changes(spans):
         else:
             # Within a match each protected line must map unambiguously, in
             # order. Insertions between steps remain outside the protected ranges.
+            before = Counter(span.before.splitlines())
+            after = Counter(span.after.splitlines())
             positions = {m[0]: m for m in re.finditer(r"[^\n]+", span.after)}
             cursor = 0
             for line in re.finditer(r"[^\n]+", span.before):
@@ -473,12 +515,12 @@ def retains_changes(spans):
 def replay(context, edits, results):
     """Resolve immutable inputs once, before grouping file snapshots for Git."""
     staged = {group: {} for group in GROUPS}
-    owners = {group: defaultdict(list) for group in GROUPS}
+    owners = {group: defaultdict(dict) for group in GROUPS}
     if context["pins"] and results["pins"]["status"] == "passed":
         staged["pins"].update(context["pins"])
         install(context["pins"])
         for path in context["pins"]:
-            owners["pins"][path].append("pins")
+            owners["pins"][path]["pins"] = [(0, len(context["pins"][path]))]
 
     retained = set()
     spans = []
@@ -497,7 +539,7 @@ def replay(context, edits, results):
             # An extension of a new page must travel with the commit creating it.
             target = "new" if span.path in staged["new"] else edit["group"]
             staged[target][span.path] = files[span.path]
-            owners[target][span.path].append(span.key)
+            _contributors(owners[target][span.path], span)
         spans.extend(current)
         retained.add(key)
 

@@ -139,7 +139,7 @@ def test_preserve_more_verified_work(release, service, monkeypatch, proposals):
 
 @pytest.mark.parametrize(
     "change",
-    ["moved", "failed", "addition", "repeated-line", "with-context"],
+    ["moved", "reassembled", "failed", "addition", "repeated-line", "with-context"],
 )
 def test_refresh_deleted_line(release, service, monkeypatch, change):
     context = "Retained text\n" if change == "with-context" else ""
@@ -154,6 +154,11 @@ def test_refresh_deleted_line(release, service, monkeypatch, change):
             edit("tidy", GUIDE, "Obsolete advice\n", ""),
             edit("heading", GUIDE, "= Heading", "= New heading"),
             edit("append", GUIDE, "Retained text", "Retained text\nObsolete advice"),
+        ]
+    elif change == "reassembled":
+        proposals = [
+            edit("append", GUIDE, "Retained text", "Retained text\nObsolete note"),
+            edit("restore", GUIDE, "note", "advice"),
         ]
     elif change == "failed":
         proposals = [edit("broken", "examples/second.py", "print(0)", "raise ValueError()")]
@@ -170,9 +175,9 @@ def test_refresh_deleted_line(release, service, monkeypatch, change):
         if change == "failed":
             assert results["broken"]["status"] == "failed"
         else:
-            assert (
-                verified / GUIDE
-            ).read_text() == "= New heading\nRetained text\nObsolete advice\n"
+            heading = "= Heading" if change == "reassembled" else "= New heading"
+            assert (verified / GUIDE).read_text() == f"{heading}\nRetained text\nObsolete advice\n"
+            assert "drop verified changes" in (release[0].parent / "summary").read_text()
         assert docs.snapshot(pr) == before and service.head == before["head"]
         assert git("-C", str(verified), "show", f"{service.head}:{GUIDE}") == original
         assert not service.pushes and not service.writes
@@ -360,6 +365,38 @@ def test_refresh_prior_lesson(release, service, monkeypatch, repair):
             if key != "pins":
                 assert f"[source]({URL})" in line
     assert "run " + SAMPLE in sections[-1]
+
+
+@pytest.mark.parametrize(
+    ("replacement", "survives"),
+    [
+        ("Complete migration", False),
+        ("Run setup\nComplete migration", True),
+        ("Before migration\nRun setup\nComplete migration", True),
+    ],
+    ids=["overwritten", "extended", "wrapped"],
+)
+def test_report_surviving_edits(release, monkeypatch, replacement, survives):
+    verified = Path.cwd()
+    prs, results = run(
+        release,
+        monkeypatch,
+        [
+            edit("first", "README.md", "old API", "Run setup"),
+            edit("second", "README.md", "Run setup", replacement, depends_on=["first"]),
+        ],
+    )
+    assert results["first"]["status"] == results["second"]["status"] == "passed"
+    assert git("show", "HEAD:README.md") == (verified / "README.md").read_text()
+    assert git("show", "HEAD:README.md").endswith(replacement + "\n")
+    assert "old API" in git("show", "HEAD~1:README.md")
+    body = prs[0]["body"].split("\n", 1)[1]
+    assert (release[0].parent / "summary").read_text().endswith(body + "\n" + URL + "\n")
+    sha = git("rev-parse", "--short", "HEAD").strip()
+    section = body.split(f"## Existing content ({sha})\n\n")[1].split("\n\n")[0]
+    assert ("- `first`" in section) == survives
+    assert "- `second`" in section
+    assert section.count(f"[source]({URL}) · Passed") == 1 + survives
 
 
 def test_refresh_renamed_fix_with_more_material(release, service, monkeypatch):
