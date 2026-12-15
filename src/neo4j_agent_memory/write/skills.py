@@ -17,7 +17,7 @@ from neo4j_agent_memory.schema.erasure_records import erasure_id
 from neo4j_agent_memory.scope import Scope, _SessionScope
 from neo4j_agent_memory.spaces import _access
 from neo4j_agent_memory.stores.base import GuardRefused, write_guarded
-from neo4j_agent_memory.write import learn
+from neo4j_agent_memory.write import curation, learn
 from neo4j_agent_memory.write.families import Family, LearnTrace
 from neo4j_agent_memory.write.flush_budget import FlushBudget
 from neo4j_agent_memory.write.runner import check_stages
@@ -35,31 +35,31 @@ def _progress(job_id: str, stage: str, **props: Any):
     return Q.WorkbenchSkills.PROGRESS, {"id": job_id, "props": {"stage": stage, **props}}
 
 
-async def _select(memory: Memory, job: dict) -> list[str]:
+async def _select(memory: Memory, job: dict) -> dict[str, str]:
     ids = job.get("conversationIds")
     limit = job["maxRuns"]
     if ids:
         selected = await memory._read(Q.WorkbenchSkills.SELECT_IDS, {
             "ids": ids, "agentId": job["agentId"], "workspace": job.get("workspaceSelection", False),
         })
-        eligible = {row["id"] for row in selected}
-        return [cid for cid in ids if cid in eligible][:limit]
-    selected = await memory._read(Q.WorkbenchSkills.SELECT, {"agentId": job["agentId"], "limit": limit})
-    return [row["id"] for row in selected]
+        eligible = {row["id"]: row for row in selected}
+        selected = [eligible[cid] for cid in ids if cid in eligible][:limit]
+    else:
+        selected = await memory._read(Q.WorkbenchSkills.SELECT, {"agentId": job["agentId"], "limit": limit})
+    return {row["id"]: row["userId"] or "" for row in selected}
 
 
-async def _family(memory: Memory, ids: list[str], job: dict) -> tuple[Family, set[str]]:
+async def _family(memory: Memory, owners: dict[str, str], job: dict) -> Family | None:
     # Re-check held-out membership before reading any of the trace text.
     rows = await memory._read(Q.WorkbenchSkills.TRACES, {
         "judged": memory.config.learn.judged_outcomes,
-        "ids": ids, "agentId": job["agentId"], "workspace": job.get("workspaceSelection", False),
+        "ids": list(owners), "agentId": job["agentId"], "workspace": job.get("workspaceSelection", False),
     })
     traces = {}
     users = {}
-    excluded = await memory._forget.excluded_users()
     for row in rows:
-        if (row["userId"] or "") in excluded:
-            continue
+        if owners.get(row["conversationId"]) != (row["userId"] or ""):
+            return None
         trace = LearnTrace(row["id"], row["conversationId"], row["task"] or "", None, row["success"],
                            row["outcome"], row["startedAt"], row["completedAt"],
                            judged_succeeded=row["judgedVerdict"] == "succeeded")
@@ -68,7 +68,7 @@ async def _family(memory: Memory, ids: list[str], job: dict) -> tuple[Family, se
     for user, trace_ids in users.items():
         for step in await memory._read(Q.TRACES_STEPS, {"ids": trace_ids, "userId": user}):
             traces[step["traceKey"]].steps.append(step)
-    return Family(list(traces.values())), {user or "" for user in users}
+    return Family(list(traces.values()))
 
 
 def _lint(done: learn.Distilled, selected: list[str], threshold: float):
@@ -225,9 +225,16 @@ async def execute(memory: Memory, scope: Scope, job_ids: Sequence[str], budget: 
         run.windows += 1
         before = run.written.copy()
         try:
-            selected = await _select(memory, job)
+            owners = await _select(memory, job)
+            users = set(owners.values())
+            # Snapshot generations before reading any trace text or calling the model.
+            jobs = await curation._jobs(memory, users)
+            selected = list(owners)
             await memory._write_metadata([_progress(job_id, "grounding", conversationIds=selected)])
-            family, users = await _family(memory, selected, job)
+            family = await _family(memory, owners, job) if jobs is not None else None
+            if family is None:
+                await _fail_job(run, job_id, "source_erased")
+                continue
             if not family.traces:
                 await _fail_job(run, job_id, "no_completed_traces")
                 continue
@@ -241,16 +248,22 @@ async def execute(memory: Memory, scope: Scope, job_ids: Sequence[str], budget: 
                 await _fail_job(run, job_id, "no_grounded_skill")
                 continue
             ops = await _draft(run, job, selected, done)
-            # A batch erase runs outside the flush lock. Protect the final
-            # check and commit for every source user, never the model call.
+            sources = [{"id": t.id, "conversationId": t.conversation_id, "userId": owners[t.conversation_id]}
+                       for t in family.traces]
+            guards = [(curation._GUARD_JOBS, {"jobs": jobs}), (Q.WorkbenchSkills.CHECK_TRACES, {
+                "sources": sources, "agentId": job["agentId"], "workspace": job.get("workspaceSelection", False),
+            })]
+            batch = await memory._prepare_batch(ops, "metadata")
+            # Hold local locks only at commit. The store guards also cover peer workers.
             async with AsyncExitStack() as stack:
                 for user in sorted(users):
                     await stack.enter_async_context(memory._serial(erasure_id(user)))
-                if users & await memory._forget.excluded_users():
-                    run.written = before
-                    await _fail_job(run, job_id, "source_erased")
-                    continue
-                await memory._write_metadata(ops)
+                if any(memory._forget.interrupted(user) for user in users):
+                    raise GuardRefused(None, "erased")
+                await write_guarded(memory.store, guards, batch, reasons=("erased",))
+        except GuardRefused:
+            run.written = before
+            await _fail_job(run, job_id, "source_erased")
         except Exception as error:
             run.written = before
             await _fail_job(run, job_id, type(error).__name__)
