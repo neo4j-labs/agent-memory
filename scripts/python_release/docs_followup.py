@@ -219,14 +219,14 @@ def prepare(directory):
             "Cannot verify publisher intent, unchanged draft and prior diff."
         )
         return
+    if json.loads(Path(candidate.RECORD).read_text())["version"] != version:
+        raise ValueError("main has moved to a different release")
     if action == "resume":
         if pr_description(payload["head"], payload["body"]) is None:
             return
         (directory / "intent.json").write_text(json.dumps(payload))
         publish.output(base=git("rev-parse", "HEAD").strip(), resume="true")
         return
-    if json.loads(Path(candidate.RECORD).read_text())["version"] != version:
-        raise ValueError("main has moved to a different release")
     evidence = {
         "tag": tag,
         "previous_tag": reviewed["previous_tag"],
@@ -787,16 +787,10 @@ def write_pr(intent, *, resume=False):
         summary("PR or branch changed. Preserving reviewer work.")
         return
     if pr:
+        endpoint = f"repos/{{owner}}/{{repo}}/pulls/{pr['number']}"
         subprocess.run(
-            [
-                "gh",
-                "api",
-                "--method",
-                "PATCH",
-                f"repos/{{owner}}/{{repo}}/pulls/{pr['number']}",
-                "-f",
-                "body=" + description,
-            ],
+            ["gh", "api", endpoint, "--method", "PATCH", "--input", "-"],
+            input=json.dumps({"body": description}).encode(),
             check=True,
         )
         url = pr["html_url"]

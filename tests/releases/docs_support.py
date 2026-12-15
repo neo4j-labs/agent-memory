@@ -210,8 +210,9 @@ def release(package, tmp_path, monkeypatch, service, request):
     def patch(command, *args, **kwargs):
         if command[0] != "gh":
             return original(command, *args, **kwargs)
-        assert "PATCH" in command and command[-3].endswith("/pulls/123")
-        description = command[-1].removeprefix("body=")
+        endpoint = "repos/{owner}/{repo}/pulls/123"
+        assert command == ["gh", "api", endpoint, "--method", "PATCH", "--input", "-"]
+        description = json.loads(kwargs["input"])["body"]
         service.writes.append(("PATCH", description))
         if service.fail:
             raise RuntimeError("API failure")
