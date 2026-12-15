@@ -38,7 +38,7 @@ USER, SHARED = "user", "shared"
 # which callers send the one that fits the scope (`queries.for_user`, `scope.shared`): each member
 # is planned in its own user shape only.
 SCOPE_PAIRS = ("ANCHORED_MESSAGES", "ANCHORED_STATEMENTS", "CONTEXT_ENTITY_STATEMENTS", "DELETE_MESSAGE_MENTION_COUNTS",
-               "FORGET_MENTION_COUNTS", "MENTION_COUNTS_WRITE", "PROPERTY_FACTS_OF_ENTITIES",
+               "ERASE_LEVEL_RUNS", "FORGET_MENTION_COUNTS", "MENTION_COUNTS_WRITE", "PROPERTY_FACTS_OF_ENTITIES",
                "RESOLVE_PROPERTY_CANDIDATES", "SPREAD_MESSAGE_LINKS", "SPREAD_STATEMENT_LINKS")
 _SENT_IN = {**{f"{stem}_USER": UserHalf.USER for stem in SCOPE_PAIRS},
             **{f"{stem}_SHARED": UserHalf.SHARED for stem in SCOPE_PAIRS}}
@@ -101,6 +101,16 @@ SAMPLES = {
     "leaseUntil": datetime(2026, 11, 24, 12, 5, tzinfo=timezone.utc),
     "identity": {"step": "salience", "userId": "alice"},
     "message": None,
+    "run": "c-alice",
+    "gone": ["m1"],
+    "owner": "st-1",
+    "changes": {"supportIds": ["st-1"]},
+    "lost": ["sv-1"],
+    "counts": [{"id": "sv-1", "count": 1}],
+    "count": 1,
+    "clearRun": False,
+    "bind": True,
+    "user": "alice",
     "id": "schema",
     "stamp": {"stage": "explicit"},
     "identifier": "test-identifier",
@@ -449,6 +459,9 @@ def parameters(cypher: str) -> set[str]:
 def built_queries() -> dict[str, str]:
     """The statements the query module builds at run time, for every label they accept."""
     out = {"snapshot_unknown_labels": Q.snapshot_unknown_labels()}
+    for label in Q.ERASE_AGENT_ITEMS:
+        for i, query in enumerate(Q.erase_owned(label)):
+            out[f"erase_owned({label})[{i}]"] = query
     for label in Q.SNAPSHOT_LABELS:
         out[f"snapshot_nodes_read({label})"] = Q.snapshot_nodes_read(label)
         out[f"snapshot_relationships_read({label})"] = Q.snapshot_relationships_read(label)

@@ -15,8 +15,9 @@ recorded: `all` (every kind of verdict) and `no-failed` (no current judged failu
 what `learn()` does with the switch off. Every model is a scripted fake.
 
 The statements a later change replaced are expected in their current form through the one
-translation table, `tests/support/recording_compatibility.py`; every result must still be what
-was recorded."""
+translation table, `tests/support/recording_compatibility.py`. The three families without
+a successful trace no longer produce skills under #501. Only those changes are translated
+in `tests/support/recording_learn.py`."""
 
 from __future__ import annotations
 
@@ -35,6 +36,7 @@ from support.recording import RecordingStore, plain
 from write_fakes import LearnLLM
 from support.recording_compatibility import assert_as_recorded, translate
 from support.recording_identity import normalise_minted
+from support.recording_learn import require_success
 
 pytestmark = pytest.mark.w0_exit
 
@@ -207,7 +209,7 @@ def _expected(backend: str, variant: str) -> dict[str, Any]:
     saved = json.loads(FIXTURE.read_text())
     if backend not in saved:
         pytest.skip(f"no recording for {backend}: the recording on the unchanged commit was made without it")
-    return translate("learn_judged", saved[backend][variant])
+    return require_success(translate("learn_judged", saved[backend][variant]))
 
 
 @pytest.mark.parametrize("variant", VARIANTS)

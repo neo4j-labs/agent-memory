@@ -433,6 +433,19 @@ async def recovery_store(tmp_path, config):
         await store.close()
 
 
+async def test_recovery_adds_membership_to_an_older_version_two_snapshot(store, config, tmp_path, recovery_store):
+    from test_curation_proposals import pair
+
+    _, proposal = await pair(store, config)
+    await store.write("MATCH (:Proposal)-[r:SUPPORTED_BY]->() DELETE r", {})
+    before = tmp_path / "before.jsonl"
+    await snapshot_graph(store, before)
+    await restore_graph(recovery_store, before)
+    assert await recovery_store.read(
+        "MATCH (p:Proposal)-[:SUPPORTED_BY]->(s:Statement) RETURN s.id AS id ORDER BY id", {}
+    ) == [{"id": i} for i in sorted(row["id"] for row in proposal.support)]
+
+
 @pytest.mark.parametrize("lost", ["candidate", "supporter"])
 async def test_recovery_cannot_restore_stale_review_evidence(store, config, tmp_path, recovery_store, lost):
     from test_curation_proposals import W, pair
@@ -444,7 +457,7 @@ async def test_recovery_cannot_restore_stale_review_evidence(store, config, tmp_
         await memory.forget(Scope("sam"))
         survivor = proposal.support[1]["id"]
     else:
-        # An unmerged supporter occurs only in the proposal's arrays and inputs.
+        # An unmerged supporter has no PROPOSES edge.
         [item] = await store.read(
             "MATCH (s:Statement {id:$id}) RETURN s.identifier AS identifier, s.rev AS rev",
             {"id": proposal.support[1]["id"]})

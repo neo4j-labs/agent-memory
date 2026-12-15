@@ -408,3 +408,38 @@ for the identity, digest, pins and time of an unfinished refresh. Temporary
 reconnection. See [ADR 0453](../../../docs/adr/ADR/0453.md) and the
 [interruption tests](../../../tests/test_slice_refresh.py). No labels, DDL,
 workspace migration or NAMS changes are required.
+
+### Bounded erasure lookups (2026-12-15, schema version 2)
+
+`Proposal` links to every existing statement in `supportIds` with
+`SUPPORTED_BY`. The single `PROPOSES` edge still identifies the representative.
+Writers update these links and the list atomically. Reverse list membership
+requires a label scan on Neo4j and Relate. An exact statement seek and reverse
+traversal also finds nonrepresentative supporters.
+
+The erasure queries use single-property range indexes on the following fields.
+
+- `agentId` on EntityContribution, RunSet, Marker, DistillationRun, Conversation,
+  Message, ReasoningTrace, AgentStep and ToolCall.
+- `space` on Observation, Skill and MemoryRevision.
+- `conversationId`, `boundUserId` and `userId` on MemoryRevision.
+- `boundUserId` on Statement and `previousBinding` on Proposal.
+
+The EXPLAIN tests cover these lookups on both engines. The existing composite
+Conversation index excludes assignments without a start time. The composite
+MemoryRevision key serves history deletion with a non-null revision predicate.
+
+**Upgrade and cost to NAMS.** Stop writers, take a native backup and call
+`migrate(store, config)` on an existing version 2 store. The upgrade pages
+through proposal ids, merging links to live supporters and skipping missing
+endpoints. It installs the 17 indexes after the links so a retry repeats the
+backfill safely. Repeat with the same options after an interruption and run
+`setup()` before resuming writes. A current store needs no further migration.
+Fresh stores and upgrades from version 1 include the indexes. Graph restoration
+also builds missing links. Allow time and storage for the builds and one edge
+per live statement membership. Writers that edit proposals must maintain both
+representations.
+
+### Pending skill jobs (ADR 0454, proposed)
+
+New version 2 stores and upgrades from version 1 include `idx_distillationrun_stage`, a range index on `DistillationRun(stage)`. Both engines can find jobs at `selecting` with one indexed read. The existing `status` index covers a different property. Earlier version 2 stores remain usable without this index. An operator can add it to improve discovery without rewriting any job. No migration, NAMS change or new property is required.

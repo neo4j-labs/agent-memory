@@ -162,6 +162,7 @@ async def test_forget_needs_full_read_and_forget_on_each_item(store, config):
 
 async def test_review_and_publication_permissions(store, config):
     memory = await enabled(store, config)
+    await memory.agents.create(W, "A", name="Delivery")
     sid = await draft(memory, "A")
     for role, (_, _, share, _) in TABLE.items():
         view = session(memory, role)

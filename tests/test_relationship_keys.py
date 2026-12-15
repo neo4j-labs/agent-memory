@@ -107,7 +107,7 @@ def test_pair_writers_merge_on_endpoints_without_properties():
                    HAS_OBSERVATION HAS_REFLECTION IN_COMMUNITY HAS_VERSION SUPERSEDES HAS_COMPONENT
                    DISTILLED_FROM HAS_CRITERIA HAS_VERDICT CONTRIBUTES_TO ALIAS_OF CHOSE REJECTED
                    GOVERNED_BY HAS_PRECEDENT STRUCT_SIMILAR SUGGESTED_RELATION SAME_AS SUPERSEDED_BY
-                   PROPOSES TARGETS PROMOTED_FROM
+                   PROPOSES SUPPORTED_BY TARGETS PROMOTED_FROM
                    RESTATES CONTRADICTS INFLUENCED HAS_REVISION USES_ONTOLOGY""".split())
     written = set()
     link = re.compile(r"(CREATE|MERGE)\s*\(\w+\)\s*-\[\w*:([A-Z_]+)([^\]]*)\]->\(\w+\)")

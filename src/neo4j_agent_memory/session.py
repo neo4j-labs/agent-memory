@@ -147,6 +147,11 @@ def _authorize(scope: _SessionScope, config: MemoryConfig, name: str, supplied: 
     if name in ("counts", "wipe", "forget_memory"):
         # The operation validates its target before any mutation.
         return
+    if name == "learn":
+        if scope._agents_enabled:
+            return  # Memory.learn always directs these callers to skills.distill().
+        if not scope.user_id:
+            raise VisibilityError("write permission required on a user space")
     if name == "lookup":
         # The lookup itself checks each label and hides a denial as a missing identifier.
         return
@@ -249,8 +254,10 @@ class MemorySession:
         self._memory = memory
         config = memory.config
         self._scope = scope
+        user = replace(scope, conversation_id=None)
         for name in _VERBS:
-            setattr(self, name, _bind(getattr(memory, name), scope, memory))
+            bound = user if name == "learn" else scope
+            setattr(self, name, _bind(getattr(memory, name), bound, memory))
         for namespace, names in _NAMESPACES.items():
             target = getattr(memory, namespace)
             setattr(self, namespace, SimpleNamespace(**{n: _bind(getattr(target, n), scope, memory) for n in names}))
@@ -264,9 +271,7 @@ class MemorySession:
                     n: _bind(getattr(target, n), scope, memory, workbench=True) for n in names
                 }))
 
-        # Only the three reads used by tools and adapters may drop the conversation.
-        # In particular, there is no path from here to a whole-user forget or flush.
-        user = replace(scope, conversation_id=None)
+        # Tools and adapters may also read across conversations. Forget and flush stay bound.
         self._user_reads = SimpleNamespace(**{n: _bind(getattr(memory, n), user, memory) for n in _USER_READS})
 
     @property

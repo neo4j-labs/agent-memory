@@ -74,7 +74,8 @@ async def run_stage(memory: Memory, stage: str, scope: Scope, message_ids: Seque
     if stage == "skills" and memory.config.agents.enabled:
         from neo4j_agent_memory.write.skills import execute
 
-        return await execute(memory, scope, message_ids)
+        async with memory._flush_lock(), memory._forget.flush():
+            return await execute(memory, scope, message_ids)
     try:
         return await runner.run_stage(memory, stage, scope, message_ids)
     except (ModelCallError, OutputError, WindowAbandoned) as error:

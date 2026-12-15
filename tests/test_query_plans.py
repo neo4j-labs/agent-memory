@@ -3,7 +3,8 @@ index could serve it, on either engine, unless `tests/plan_allowlist.toml` says 
 
 Every statement of the query module is discovered as the conformance test discovers it
 (`QUERY_NAMES`, `built_queries()`, and `connecting_paths` for each depth). A statement is
-scoped when it takes `$userId`; the few reads that find a record by its key whatever its user
+scoped when it takes `$userId` or declares an exact dependency key. The few reads that
+find a record by its key whatever its user
 (`OWNER_READS`) are planned too, as written. Each scoped statement is bound as the shipped stores bind it
 (`_scope_filter.text_to_run`) in every shape of scope that changes its text, and each shape is
 EXPLAINed on a set-up store holding many users' data, so the engine's planner sees a store in
@@ -38,7 +39,7 @@ import pytest
 from conftest import DIM, open_neo4j
 from neo4j_agent_memory import EmbeddingConfig, MemoryConfig, setup
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory._scope_filter import USER_FRAGMENT, text_to_run
+from neo4j_agent_memory._scope_filter import USER_FRAGMENT, ExactStatement, text_to_run
 from neo4j_agent_memory.stores import RelateStore
 from support.query_catalog import QUERY_NAMES, SHARED, SCOPE_PAIRS, SAMPLES, USER, sample_params, shapes, statements
 from support.space_queries import space_targets
@@ -61,8 +62,9 @@ OWNER_READS = ("STATEMENT_HELD", "TRACE_HELD", "STEP_HELD", "TOOL_CALL_HELD", "C
 
 
 def scoped() -> dict[str, str]:
-    """The statements the gate plans: every one that takes `$userId`, and the OWNER_READS."""
-    return {name: cypher for name, cypher in statements().items() if "$userId" in cypher or name in OWNER_READS}
+    """The statements the gate plans: user templates, exact dependency queries and owner reads."""
+    return {name: cypher for name, cypher in statements().items()
+            if "$userId" in cypher or name in OWNER_READS or isinstance(cypher, ExactStatement)}
 
 
 def test_the_owner_reads_are_unscoped_reads_of_the_query_module():
@@ -150,6 +152,8 @@ async def seeded(store) -> None:
     await store.write(SEED, {"users": USERS, "now": now})
     await store.write(SEED_LINKS, {"users": USERS, "now": now})
     await store.write(SEED_SHARED, {"now": now})
+    await store.write("UNWIND range(1, $users) AS i CREATE (:DistillationRun {id:'job'+toString(i), "
+                      "agentId:'a', stage:CASE WHEN i = 1 THEN 'selecting' ELSE 'done' END})", {"users": USERS})
     await store.write(
         "MATCH (e:Entity) WHERE e.userId IS NOT NULL CREATE (:EntityContribution "
         "{id: e.id + '-writer', agentId: e.userId})-[:CONTRIBUTES_TO]->(e)", {})

@@ -61,7 +61,10 @@ class SkillsMemory:
     @local_unsupported
     async def distill(self, scope: Scope, *, conversation_ids: Sequence[str] | None = None, name: str | None = None,
                       max_runs: int = 12, agent_id: str | None = None) -> DistillJob:
-        """Request one draft. Run the job through engine.run_stage with its id."""
+        """Request one draft for flush() or direct execution by engine.run_stage."""
+        from neo4j_agent_memory.namespaces.agents import agent_record
+        from neo4j_agent_memory.write.skills import checked_stage
+
         agent = _holder(scope, agent_id)
         check_count(max_runs, "max_runs", maximum=12)
         name = _text_arg(name, "name")
@@ -73,6 +76,11 @@ class SkillsMemory:
             if not ids:
                 raise ValueError("conversation_ids must not be empty")
         self._m._writable()
+        checked_stage(self._m)
+        if agent:  # The empty id denotes the built-in Unassigned bucket.
+            record = await agent_record(self._m, agent)
+            if not record or record["status"] == "deleted":
+                raise NotFoundError("no such agent")
         wide = any(s.space == "user:*" and s.part != "numbers" for s in readable(scope))
         if ids and not wide:
             rows = await self._m._read(Q.WorkbenchSkills.REQUESTABLE, {"ids": ids, "agentId": agent})

@@ -110,20 +110,26 @@ QuotaError = "This call uses the common write admission but cannot write a charg
 KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause; a message mapping with no `role` or `content` also raises KeyError, from a subscript, not a raise statement"
 
 ["Memory.flush"]
-text = "Runs every write stage and after-pass step the configuration switches on until the selected work finishes or is deferred. The order is distill, extract, resolve, reconcile, summarize and outcome, then the after-pass steps. With every stage off, the default, it returns an empty result at once without touching the store and calls no model. A stage's lookup meeting a store whose `fulltext_limits()` raised or did not return a pair of positive integers makes `flush()` raise the same `StoreError` `learn()` raises."
-scope = "`None` selects the whole store. A user scope selects that user’s conversations. A conversation must exist and belong to the user. A conversation flush reports deferred analyses. With agents off, `Scope(\"\")` selects shared memory. With agents on, a user scope limits message processing and retention while graph analyses cover workspace entities and agent statements."
-needs = "At least one write stage or after-pass step switched on in the configuration, such as xref:reference/configuration.adoc#config-extract[`extract.enabled`] or xref:reference/configuration.adoc#config-distill[`distill.enabled`]; an `llm` for the stages that call a model; Graph Data Science for the analysis steps that use it."
+text = "Runs every write stage and after-pass step the configuration switches on until the selected work finishes or is deferred. The order is distill, extract, resolve, reconcile, summarize and outcome, then requested skill jobs with agents enabled, then the after-pass steps. With agents and every stage off, the default, it returns an empty result at once without touching the store and calls no model. A stage's lookup meeting a store whose `fulltext_limits()` raised or did not return a pair of positive integers makes `flush()` raise the same `StoreError` `learn()` raises."
+scope = "`None` selects the whole store. A user scope selects that user’s conversations. A conversation must exist and belong to the user. A conversation flush reports deferred analyses. With agents off, `Scope(\"\")` selects shared memory. With agents on, a user scope limits message processing and retention while graph analyses cover workspace entities and agent statements. A scope naming an agent includes its skill jobs. Wide scopes run only jobs, for one agent or the entire workspace."
+needs = "A requested job with agents enabled or a configured write stage or after-pass step, such as xref:reference/configuration.adoc#config-extract[`extract.enabled`] or xref:reference/configuration.adoc#config-distill[`distill.enabled`]; an `llm` for the stages that call a model; Graph Data Science for the analysis steps that use it."
 returns = "One report per stage, pass and unindexed message counts, and work held by other flushers. Repeat with the same scope while `deferred` is true. Wait between calls when `held` is nonempty."
 ["Memory.flush".params]
 scope = "The work to process: one user, one conversation, or shared items. `None`: the whole store. Any other type is refused before store access."
 ["Memory.flush".raises]
-NotFoundError = "A proposed item disappeared during automatic promotion."
+NotFoundError = "A proposed item disappeared during automatic promotion or a selected skill job became unavailable."
+StoreError = "A store lookup, job claim or write failed."
+VisibilityError = "The caller lacks access to the requested space."
 ValueError = "A curation input or hook result is invalid."
 ReadOnlyError = "The `Memory` is read-only, even when no stage is on."
 ConfigError = "Before anything is written: a stage that calls a model is on and `Memory` has no `llm`; a stage's `<stage>.model` names a model the `llm` (or the `llm` mapping) does not provide; a stage needs structured output that the LLM does not support; a step needs Graph Data Science and the store has none; or a cache is used and the model's name is not set."
-ProcessingError = "After doing everything it could: a window of messages failed, or some messages in the selected scope have no `index`. The error's `result` holds the `FlushResult`."
+ProcessingError = "After doing everything it could: a window or skill job failed, or some messages in the selected scope have no `index`. The error's `result` holds the `FlushResult`."
 ScopeError = "A conversation scope names a conversation that does not exist or belongs to another user, or the selected user's whole-user forget job is pending."
 TypeError = "`scope` is neither a `Scope` nor `None`; raised before store access."
+
+["Memory.flush".ignore]
+KeyError = "The skills worker records internal lookup failures on the job."
+OutputError = "The skills worker converts model output errors to job failures."
 
 # --- Individual write stages and analyses ---------------------------------------------------
 
@@ -145,7 +151,7 @@ scope = "The conversation, user, or shared scope whose cursors to delete."
 TypeError = "`stage` is not a string; stage objects are internal."
 
 ["engine.run_stage"]
-text = "For `curation`, compares eligible agent memories within the selected scope on the server and updates the review queue. For `skills`, runs the requested distillation jobs and records progress on each job. Otherwise runs one named message-processing stage over the given messages as one window, writing the same derived items as `flush()` but reading and writing no cursor. The caller keeps progress and retries. Listed messages are targets whatever their roles; overlap before the first and unlisted messages between targets are context."
+text = "For `curation`, compares eligible agent memories within the selected scope on the server and updates the review queue. For `skills`, claims pending distillation jobs just as `flush()` does. A worker without a usable model fails the named pending jobs with `no_model` and raises `ConfigError`. Otherwise runs one named message-processing stage over the given messages as one window, writing the same derived items as `flush()` but reading and writing no cursor. The caller keeps progress and retries. Listed messages are targets whatever their roles; overlap before the first and unlisted messages between targets are context."
 scope = "Message stages require a conversation scope owning the messages. The `skills` stage takes the agent or workspace scope with access to the requested jobs. Use `Scope.workspace()` to reconsider eligible items across agents with `curation`."
 needs = "The named stage's model, embedder, or other configuration requirements, as for `flush()`."
 returns = "The stage report. A message stage reports model or output failure through `ProcessingError`. For `skills`, check the job's error code."
@@ -235,8 +241,8 @@ ConfigError = "`context.pagerank_leg` is on and the store has no Graph Data Scie
 EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
 
 ["Memory.learn"]
-text = "Distils reusable skills, and optionally policy rules, from the scope's completed reasoning traces, with one model call per family of similar tasks that needs one. `flush()` does not run it."
-scope = "Pass a user or shared scope without a conversation. Sessions always bind a conversation. With agents enabled this call raises `ConfigError`. Use xref:how-to/distill-skills.adoc[skill jobs] instead."
+text = "Distils reusable skills, and optionally policy rules, from the scope's completed reasoning traces, with one model call per eligible family that needs one. Each family needs at least one recorded success or a current judged success with `learn.judged_outcomes` on. `flush()` does not run it."
+scope = "Pass a user or shared scope without a conversation. A session needs write permission on its own user space and learns across that user's conversations. With agents enabled this call raises `ConfigError`. Use xref:how-to/distill-skills.adoc[skill jobs] instead."
 needs = "With agents disabled, a valid writable call returns an empty result unless xref:reference/configuration.adoc#config-learn[`learn.enabled`] is on. Learning requires an LLM. The `gds` grouping also needs an embedder and Graph Data Science."
 returns = "An empty result when disabled, otherwise a report for the `learn` stage."
 ["Memory.learn".params]
@@ -1367,11 +1373,11 @@ name = "The section's name, such as `excerpts`."
 text = "What one write stage, after-pass step or `learn()` did in one `flush()` or `learn()` call."
 [StageReport.fields]
 stage = "The stage's name."
-windows = "Windows of messages (or other units of work) it wrote."
+windows = "Windows or other work units written. For `skills`, the number of jobs claimed."
 model_calls = "Chat model calls it made, answers from a cache included."
 written = "Items written, by kind."
 dropped = "Items it refused to write, by the reason."
-failed = "One line per window that failed in this call."
+failed = "One line per failed window or one code per failed skill job."
 skipped = "One line per window it gave up on in this call."
 notes = "Other remarks of the stage."
 
@@ -1385,7 +1391,7 @@ deferred = "`True` when another worker held work or a `flush.max_model_calls`, `
 held = "The `(stage, conversation_id)` pairs skipped because another flush held a lease. For a per-user step the pair is `(step, user_id)`, or the space key for a workspace analysis. Empty when only a ceiling deferred work."
 
 ["FlushResult.failed"]
-text = "`True` when a window of some stage failed."
+text = "`True` when a stage reports a failure, including a failed skill job."
 
 ["FlushResult.complete"]
 text = "`True` when nothing failed and every message has an index. Check `deferred` separately to decide whether to resume. `flush()` raises `ProcessingError` instead of returning a result that is not complete."
@@ -2200,8 +2206,8 @@ published_by_kind = "The session principal's kind, when visible."
 text = "Request distillation, review drafts and manage publication. Requires `agents.enabled`."
 
 ["SkillsMemory.distill"]
-text = "Queue one draft for the requested agent. Run it with `engine.run_stage()`."
-scope = "Use `Scope.agent(id)`, a workspace scope with an explicit `agent_id`, or a session with read permission on the target agent. The worker runs the requested job separately with `engine.run_stage()`."
+text = "Queue one draft for an active agent or Unassigned. Run it with `flush()` or `engine.run_stage()`."
+scope = "Use `Scope.agent(id)`, a workspace scope with an explicit `agent_id`, or a session with read permission on the target agent. The requesting memory needs a usable structured-output model."
 returns = "The requested job in its selecting stage."
 ["SkillsMemory.distill".params]
 scope = "The caller’s agent or workspace scope."
@@ -2272,9 +2278,9 @@ by = "Optional actor. A session supplies its principal and refuses this argument
 
 ["SkillsMemory.distill".ignore]
 EmbeddingLengthError = "This call writes metadata without embedding any text."
-ConfigError = "The namespace is only constructed with agents enabled. This method does not call a model."
 
 ["SkillsMemory.distill".raises]
+ConfigError = "The requesting memory has no usable model for this stage."
 LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 VisibilityError = "The caller lacks the required permission for the target space."
 ValueError = "An id, count, audience or other argument is outside the documented range."
@@ -2282,7 +2288,7 @@ UpgradeRequiredError = "The store needs a schema upgrade or rebuild."
 TypeError = "A value has the wrong type."
 SchemaError = "The store has not been set up."
 ReadOnlyError = "The memory or its store is read-only."
-NotFoundError = "The requested run, skill or job is missing or outside the readable spaces."
+NotFoundError = "A named agent is unknown or retired, or a selected conversation is unavailable."
 
 ["SkillsMemory.job".raises]
 ValueError = "An id, count, audience or other argument is outside the documented range."

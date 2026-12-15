@@ -306,10 +306,8 @@ class ShortTermMemory:
         user_reflections: list[str] = []
         if observations:
             params = {**scope.params(), "conversationId": row["conversationId"]}
-            for r in await self._m._read(Q.DELETE_MESSAGE_REFLECTIONS, params):
-                sources = [s for s in r["sources"] or () if s]
-                if sources and set(sources) <= set(observations):
-                    reflections.append(r["id"])
+            rows = await self._m._read(Q.DELETE_MESSAGE_REFLECTIONS, {**params, "drawnObservations": observations})
+            reflections = [row["id"] for row in rows]
             gone = set(observations) | set(reflections)
             rows = await self._m._read(Q.DELETE_MESSAGE_USER_REFLECTIONS, {**params, "ids": sorted(gone)})
             targets = {r["id"]: {t for t in r["targets"] or () if t} for r in rows}

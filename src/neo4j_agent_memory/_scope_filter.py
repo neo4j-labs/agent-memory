@@ -156,8 +156,16 @@ class ScopedStatement(str):
         return self._variants[key]
 
 
-def scoped(text: str) -> ScopedStatement:
-    """Declares a statement that holds a scope fragment, so the shipped stores bind it."""
+class ExactStatement(str):
+    """A dependency lookup scoped by an exact key already selected by the caller."""
+
+
+def scoped(text: str, *, exact: bool = False) -> ScopedStatement | ExactStatement:
+    """Declare a binding template or a fixed query scoped by a previously authorized key."""
+    if exact:
+        if holds_fragment(text) or "$" not in text:
+            raise ValueError("an exact dependency query must take a key and no scope fragments")
+        return ExactStatement(text)
     return ScopedStatement(text)
 
 
@@ -338,6 +346,12 @@ SUMMARY_VECTORS = {
 # A quarantined run retains its user id for retry. Check its current space
 # before paging it or exposing its existence through a verdict read.
 RUN_SPACE = "c.space = 'user:' + c.userId"
+
+
+PENDING_SKILL_JOBS = (
+    "MATCH (j:DistillationRun {stage:'selecting'}) "
+    "WHERE $agentId IS NULL OR j.agentId = $agentId RETURN j.id AS id ORDER BY j.createdAt, id"
+)
 
 
 def run_query(*, mode: str, exact: bool, wildcard: bool, agent: bool, after: bool) -> str:

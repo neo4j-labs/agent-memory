@@ -266,17 +266,19 @@ class Memory:
         `None` processes the whole store; a Scope processes one
         user's conversations, one conversation, or the shared scope. A conversation
         scope must name an existing conversation of its user. After-pass analyses are
-        per user, so a conversation scope only reports them with a note. With every
-        stage off (the default) it returns an empty FlushResult at once without touching
-        the store. Raises ProcessingError, after doing what it can, when a window failed
+        per user, so a conversation scope only reports them with a note. With agents
+        enabled a wide scope runs only pending skill jobs. With every stage and agents
+        off (the default) it returns an empty FlushResult at once without touching
+        the store. Raises ProcessingError, after doing what it can, when a window or skill job failed
         or some messages in the selected scope cannot be processed (`neo4j_agent_memory.write`)."""
         self._writable()
         if scope is not None and not isinstance(scope, Scope):
             raise TypeError(f"scope must be a Scope or None, got {type(scope).__name__}")
         self._check_agent_stages()
         if scope is not None:
-            scope._check_write(self.config)
-            await self._refuse_forgetting(scope)
+            scope._check_enabled(self.config)
+            if not scope._wide:
+                await self._refuse_forgetting(scope)
         if not any_flush_work(self.config):
             return FlushResult((), 0, 0)
         from neo4j_agent_memory.write import runner  # nothing of the write path is imported otherwise

@@ -52,14 +52,13 @@ async def test_the_fixed_list_and_nothing_else_with_every_value_off(store):
     reader = Memory(recording, config=BASE)
     assert await reader.short_term.delete_message(Scope("u1", conversation_id="c1"), "c1-1") is True
     [batch] = [call for call in recording.calls if call[0] == "write_batch"]
-    from neo4j_agent_memory._erase_levels import _TRIM_RELATION_SOURCES
     from neo4j_agent_memory._write_batch import WRITE_GUARD_REASONS
     from neo4j_agent_memory.stores.base import abort_on_refusal
 
     assert [cypher for cypher, _ in batch[1]] == [
         abort_on_refusal(Q.FORGET_WRITE_GUARD, WRITE_GUARD_REASONS),
         abort_on_refusal(Q.REFLECTION_INPUT_GUARD, WRITE_GUARD_REASONS),
-        _TRIM_RELATION_SOURCES, *Q.delete_message_statements(Scope("u1")),
+        Q.ERASE_RELATION_SOURCES["message"], *Q.delete_message_statements(Scope("u1")),
     ]
     params = batch[1][3][1]
     assert (params["messageId"], params["conversationId"], params["messageIndex"], params["userId"]) == ("c1-1", "c1", 1, "u1")

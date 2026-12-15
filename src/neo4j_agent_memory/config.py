@@ -1489,8 +1489,8 @@ def resolve_graph_enabled(config: MemoryConfig) -> bool:
 
 
 def any_flush_work(config: MemoryConfig) -> bool:
-    """True when `flush()` has anything to run: a window stage, or a step after them."""
-    return any_stage_enabled(config) or any_analysis_enabled(config) or config.curation.enabled
+    """Include requested skill jobs even when there is no window or analysis work."""
+    return config.agents.enabled or any_stage_enabled(config) or any_analysis_enabled(config) or config.curation.enabled
 
 
 @dataclass(frozen=True, slots=True)

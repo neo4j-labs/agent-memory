@@ -4,10 +4,10 @@
 :schema-version: 2
 :schema-label-count: 37
 :schema-written-label-count: 37
-:schema-relationship-type-count: 54
-:schema-index-count: 72
+:schema-relationship-type-count: 55
+:schema-index-count: 90
 :schema-constraint-count: 54
-:schema-statement-count: 126
+:schema-statement-count: 144
 :schema-embedding-dimensions: 1536
 :schema-default-labels: `Conversation`, `Message`, `Entity`, `PipelineMeta`, `ReasoningTrace`, `AgentStep`, `ToolCall`, `Tool`, `Statement`, `Fact`, `Preference`, `Decision`, `MemoryRevision`, `Tombstone` and `Withdrawal`
 // end::count[]
@@ -397,6 +397,11 @@ Written: By `remember()` and `short_term.add_messages()`.
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`formerAgentId`
+|STRING
+|after agent erasure
+|Previous agent assignment of the retained run.
 
 |`afterStepId`
 |STRING
@@ -1120,6 +1125,11 @@ Written: By `reasoning.start_trace()`, and updated by `add_step()` and `complete
 |===
 |Property |Type |Present |What it holds
 
+|`formerAgentId`
+|STRING
+|after agent erasure
+|Previous agent assignment of the retained run.
+
 |`space`
 |STRING
 |always
@@ -1283,6 +1293,11 @@ Written: By `reasoning.add_step()`.
 |===
 |Property |Type |Present |What it holds
 
+|`formerAgentId`
+|STRING
+|after agent erasure
+|Previous agent assignment of the retained run.
+
 |`space`
 |STRING
 |always
@@ -1375,6 +1390,11 @@ Written: By `reasoning.record_tool_call()`.
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`formerAgentId`
+|STRING
+|after agent erasure
+|Previous agent assignment of the retained run.
 
 |`space`
 |STRING
@@ -4633,6 +4653,11 @@ Written: A refused guarded write attempts duplicate keys. The transaction rolls 
 |The memory considered for publication.
 |From the proposal to its candidate.
 
+|`SUPPORTED_BY`
+|`Proposal` → `Statement`
+|A statement named in the proposal's supportIds, including the representative.
+|From a proposal to each supporting statement. Membership changes in the same transaction as the support list.
+
 |`TARGETS`
 |`Proposal` → `Statement`
 |An existing curated fact that could absorb the candidate.
@@ -5313,6 +5338,78 @@ A run selected when the set was created.
 |`idx_conversation_session`
 |`Conversation`
 |`sessionId`
+
+|`idx_entitycontribution_agentid`
+|`EntityContribution`
+|`agentId`
+
+|`idx_runset_agentid`
+|`RunSet`
+|`agentId`
+
+|`idx_marker_agentid`
+|`Marker`
+|`agentId`
+
+|`idx_distillationrun_agentid`
+|`DistillationRun`
+|`agentId`
+
+|`idx_conversation_agentid`
+|`Conversation`
+|`agentId`
+
+|`idx_message_agentid`
+|`Message`
+|`agentId`
+
+|`idx_reasoningtrace_agentid`
+|`ReasoningTrace`
+|`agentId`
+
+|`idx_agentstep_agentid`
+|`AgentStep`
+|`agentId`
+
+|`idx_toolcall_agentid`
+|`ToolCall`
+|`agentId`
+
+|`idx_observation_space`
+|`Observation`
+|`space`
+
+|`idx_skill_space`
+|`Skill`
+|`space`
+
+|`idx_memoryrevision_space`
+|`MemoryRevision`
+|`space`
+
+|`idx_memoryrevision_conversationid`
+|`MemoryRevision`
+|`conversationId`
+
+|`idx_statement_bounduserid`
+|`Statement`
+|`boundUserId`
+
+|`idx_memoryrevision_bounduserid`
+|`MemoryRevision`
+|`boundUserId`
+
+|`idx_memoryrevision_userid`
+|`MemoryRevision`
+|`userId`
+
+|`idx_proposal_previousbinding`
+|`Proposal`
+|`previousBinding`
+
+|`idx_distillationrun_stage`
+|`DistillationRun`
+|`stage`
 
 |`idx_conversation_space`
 |`Conversation`

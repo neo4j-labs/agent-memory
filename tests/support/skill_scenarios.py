@@ -31,6 +31,7 @@ async def setup(store, config):
     ])))
     memory = Memory(store, config=config.with_values({"agents.enabled": True}), llm=llm, clock=_clock())
     await memory.setup()
+    await memory.agents.create(W, "a", name="A")
     return memory
 
 
@@ -50,6 +51,8 @@ def _clock():
 
 async def draft_skill(store, config, *, agent, conversations):
     memory = await setup(store, config)
+    if agent != "a":
+        await memory.agents.create(W, agent, name=agent.upper())
     traces = tuple([await run(memory, cid, agent=agent) for cid in conversations])
     scope = Scope.agent(agent)
     skill = await finish(memory, scope, await memory.skills.distill(scope, conversation_ids=list(conversations)))

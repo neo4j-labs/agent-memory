@@ -121,7 +121,8 @@ The model must say whether each statement is about the speaker.
 Keep `extract.key_scope` at its default so that agents can meet on one shared entity.
 Use xref:how-to/distill-skills.adoc[requested skill distillation] with agents enabled.
 
-With agents disabled, `learn()` distils skills from a user's completed traces; it is turned on by `learn.enabled` and runs only when you call `memory.learn(scope)`, never in `flush()`.
+With agents enabled, `flush()` also runs xref:how-to/distill-skills.adoc[requested skill jobs].
+With agents disabled, turn on `learn.enabled` and call `memory.learn(scope)` or `session.learn()` separately to distil skills from a user's completed traces.
 Entity communities and their summaries, which `flush()` runs after the stages, are covered in xref:how-to/graph-legs.adoc[].
 
 == Run or reset one stage directly
