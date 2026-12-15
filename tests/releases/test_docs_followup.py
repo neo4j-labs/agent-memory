@@ -215,6 +215,11 @@ def run(release, monkeypatch, proposals):
     docs.prepare(directory)
     assert FEATURE in (directory / "prompt.txt").read_text()
     context = json.loads((directory / "context.json").read_text())
+    assert context["pr"] == docs.snapshot(prs[0] if prs else None)
+    if prs:
+        assert context["prior"]["README.md"] == git("show", f"{prs[0]['head']['sha']}:README.md")
+    else:
+        assert context["prior"] is None
     if proposals is not None:
         write(directory / "draft.json", json.dumps(proposals))
     edits = docs.proposals(directory)
@@ -604,12 +609,22 @@ def fresh_directory(directory):
     write(directory / "publisher/record.json", record)
 
 
-def retry(release, monkeypatch):
+def retry(release, monkeypatch, *, resume=False):
     directory, _ = release
     fresh_directory(directory)
     docs.prepare(directory)
     assert not (directory / "context.json").exists()
-    if (directory / "intent.json").exists():
+    assert not (directory / "prompt.txt").exists()
+    assert (directory / "intent.json").exists() == resume
+    if resume:
+        intent = json.loads((directory / "intent.json").read_text())
+        if intent["previous"]:
+            (pr,) = release[1]
+            assert pr["head"]["sha"] == intent["head"] != intent["previous"]["head"]
+            first, body = pr["body"].split("\n", 1)
+            assert first == docs.marker(intent["previous"]["head"], body)
+        else:
+            assert not release[1]
         monkeypatch.setattr(sys, "argv", ["docs_followup", "resume"])
         docs.main()
 
@@ -617,7 +632,7 @@ def retry(release, monkeypatch):
 @pytest.mark.parametrize("update", [False, True], ids=["create", "update"])
 def test_resume_interrupted_pr(release, service, monkeypatch, update):
     interrupt(release, service, monkeypatch, update)
-    retry(release, monkeypatch)
+    retry(release, monkeypatch, resume=True)
     (pr,) = release[1]
     if not update:
         assert pr["head"] == docs.branch(TAG)
@@ -662,15 +677,13 @@ def test_preserve_changes_after_interruption(release, service, monkeypatch, chan
 
 def test_preserve_edit_between_recovery_and_write(release, service, monkeypatch):
     interrupt(release, service, monkeypatch, True)
-    prepare = docs.prepare
-
-    def edit_after_prepare(directory):
-        prepare(directory)
-        assert (directory / "intent.json").exists()
-        release[1][0]["body"] += "Reviewer notes"
-
-    monkeypatch.setattr(docs, "prepare", edit_after_prepare)
-    retry(release, monkeypatch)
+    directory, prs = release
+    fresh_directory(directory)
+    docs.prepare(directory)
+    assert (directory / "intent.json").exists()
+    prs[0]["body"] += "Reviewer notes"
+    monkeypatch.setattr(sys, "argv", ["docs_followup", "resume"])
+    docs.main()
     assert len(service.writes) == len(service.pushes) == 1
 
 
