@@ -16,7 +16,7 @@ WRITES = Q._local_writes
 
 
 _CURSORS = "MATCH (p:PipelineMeta) WHERE p.workspaceId = '' AND p.id STARTS WITH 'stage:' "
-RESET_CURSORS = _CURSORS + "DETACH DELETE p"
+RESET_CURSORS = _CURSORS + "WITH p AS n"
 
 
 def invalidate(failures: Sequence[JournalEntry]) -> list[tuple[str, dict]]:

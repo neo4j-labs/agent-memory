@@ -280,7 +280,7 @@ class RefreshJournal:
     discard: set[str]
     accepted: set[str]
     failed: set[str]
-    has_relationships: bool
+    pending_relationships: set[str]
 
 
 async def classify_for_refresh(memory: Memory, erased: Mapping[str, datetime]) -> RefreshJournal:
@@ -299,7 +299,7 @@ async def classify_for_refresh(memory: Memory, erased: Mapping[str, datetime]) -
         elif row["state"] in ("rejected", "blocked") and row["identifier"]:
             failed.add(row["id"])
     return RefreshJournal(discard | accepted, accepted, failed,
-                          any(row["op"] == "long_term.add_relationship" for row in rows))
+                          {r["id"] for r in rows if r["op"] == "long_term.add_relationship" and r["state"] == "pending"})
 
 
 async def pending_relationship_endpoints(memory: Memory) -> set[str]:

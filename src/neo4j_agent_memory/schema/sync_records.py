@@ -23,7 +23,9 @@ class SyncRecord:
         return f"{variable}.id {comparison} '{self.prefix}'"
 
 
-SLICE = SyncRecord("slice:", ("sliceId", "issuedAt", "expiresAt", "expired", "origin", "agent", "users", "spaces"))
+SLICE = SyncRecord("slice:", ("sliceId", "issuedAt", "expiresAt", "expired", "applying",
+                              "origin", "agent", "users", "spaces"))
 JOURNAL_COUNTER = SyncRecord("journal:seq", ("seq",))
 REPLAY_RECEIPT = SyncRecord("replay:", ("digest",))
-SYNC_RECORDS = (SLICE, JOURNAL_COUNTER, REPLAY_RECEIPT)
+REFRESH_LINK = SyncRecord("refresh-link:", ("applying",))
+SYNC_RECORDS = (SLICE, JOURNAL_COUNTER, REPLAY_RECEIPT, REFRESH_LINK)

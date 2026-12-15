@@ -103,10 +103,10 @@ def tombstone_id(origin: str, identifier: str, rev: str | None) -> str:
     return keys.derived_id("tombstone", origin, identifier, rev or "")
 
 
-def confirm_tombstone(origin: str, identifier: str, rev: str | None) -> Op:
-    """A confirmed deletion cannot be undone by discarding blocked work."""
-    return ("MATCH (t:Tombstone {id:$id}) REMOVE t.provisionalEntry",
-            {"id": tombstone_id(origin, identifier, rev)})
+def confirm_tombstone(tombstone: Op) -> Op:
+    """Confirm the imported tombstone atomically, even if it already exists."""
+    query, params = tombstone
+    return query + " WITH t REMOVE t.provisionalEntry", params
 
 
 def record_op(records: Iterable[Mapping[str, Any]], *, origin: str, reason: str, at: datetime,

@@ -2016,10 +2016,12 @@ SUMMARY_INVALIDATE_LOCAL_RUNS = (
     "MATCH (c)-[:HAS_OBSERVATION|HAS_REFLECTION]->(x) WHERE x.syncState = 'derived' } "
     + _TOUCH_SUMMARY_INPUTS.rstrip()
 )
-SUMMARY_INVALIDATE_CACHE = (
-    "MATCH (c:Conversation) WHERE EXISTS { MATCH (c)-[:HAS_OBSERVATION|HAS_REFLECTION]->(x) "
-    "WHERE x.syncState IN ['pulled','derived'] } " + _TOUCH_SUMMARY_INPUTS.rstrip()
+_SUMMARY_CACHE_INPUTS = (
+    "MATCH (c:Conversation)-[r:HAS_OBSERVATION|HAS_REFLECTION]->(x) "
+    "WHERE c.syncState='local' AND x.syncState IN ['pulled','derived']"
 )
+SUMMARY_CACHE_HAS_INPUTS = _SUMMARY_CACHE_INPUTS + " RETURN 1 AS found LIMIT 1"
+SUMMARY_INVALIDATE_CACHE = _SUMMARY_CACHE_INPUTS + " WITH c, r LIMIT $limit " + _TOUCH_SUMMARY_INPUTS + "DELETE r"
 SUMMARY_TOUCH_OBSERVATION = (
     "MATCH (c:Conversation)-[:HAS_OBSERVATION]->(:Observation {identifier:$identifier}) WITH DISTINCT c "
     + _TOUCH_SUMMARY_INPUTS.rstrip()

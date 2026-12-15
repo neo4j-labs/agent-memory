@@ -57,6 +57,19 @@ Use `long_term.add_entity` to create a new entity as the agent's contribution.
 Leave updates to a pulled entity, relationship or message to the server.
 The cache refuses team and workspace statements, human verdicts, review decisions and whole-user erasure.
 
+== Recover an interrupted refresh
+
+If an apply stops after it starts writing, ordinary reads and writes raise `LocalStoreError` until a refresh finishes.
+Reopen the cache if the connection failed.
+For a file you supplied, call `cache.slices.apply(path)` again with the same valid file and the original pins.
+If the file expired or is unavailable, request a newer one for the same agent from the same server.
+For a remote refresh, call `cache.slices.pull(remote, users=...)` again.
+The cache refuses a file older than the interrupted attempt.
+You can still use `cache.outbox.push(remote)` to deliver queued operations when journalling is enabled.
+
+A single record too large for a transaction raises `LocalStoreError` before the cache changes.
+Reduce the size of that record on the server and export again.
+
 == Send offline work
 
 Set `outbox.enabled` on the local store before the first write that needs to reach the server.

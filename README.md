@@ -403,7 +403,7 @@ Store, schema, configuration and processing errors are `AgentMemoryError`s. A ca
 | `ConfigError` (also a `ValueError`) | A configuration value is invalid or unknown, or a stage cannot run with the models given. |
 | `VisibilityError` | The operation requires another permission or a different scope. Exact reads can instead hide unreadable items with `NotFoundError`. |
 | `QuotaError` | An agent exceeds its configured daily limit. |
-| `LocalStoreError` | A slice fails validation, the local cache has expired or a local operation is outside its scope. |
+| `LocalStoreError` | A slice fails validation, a refresh is unfinished, the local cache has expired or a local operation is outside its scope. |
 | `RemoteError` | An HTTP request fails or the remote service returns an invalid response. Check `status` for the HTTP status code when available. |
 | `ScopeError` | A write targets something that belongs to another scope, such as a conversation id another user has. |
 | `IdConflictError` (a `ScopeError`) | A caller-supplied id the scope already holds is given again with other values. Nothing is written. |
