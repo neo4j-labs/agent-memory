@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 from urllib.request import urlopen
 
-from . import candidate, drafts, editorial
+from . import candidate, drafts, editorial, prompt_batches
 from .candidate import NOTES, PATHS, RECORD, digest, read
 from .evidence import CHANGELOG, PACKAGE, REPO, collect, git
 
@@ -98,8 +100,15 @@ def review(directory: Path, version: str | None) -> str:
         if git("status", "--porcelain"):
             raise ValueError("use a clean checkout")
         overlay = restore(state, data)
-    draft = drafts.load(directory / "draft.json")
-    record, files = candidate.proposal(data, draft, version, overlay)
+    path = directory / "draft.json"
+    draft = drafts.load(path)
+    fallback = "invalid" if path.exists() else os.getenv("DRAFT_FAILURE", "absent")
+    record, files = candidate.proposal(data, draft, version, overlay, fallback=fallback)
+    if not record["draft"] and os.getenv("GITHUB_ACTIONS"):
+        print(
+            f"::warning::{editorial.FALLBACK[record['fallback']]} Review the changelog fallback.",
+            file=sys.stderr,
+        )
     preview = editorial.preview(record, files[Path(NOTES)])
     files[directory / "preview.md"] = preview
     files[saved] = json.dumps(state)
@@ -158,15 +167,28 @@ def submit(directory: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("prompt", "review", "submit"))
+    parser.add_argument("command", choices=("prompt", "combine", "review", "submit"))
     parser.add_argument("directory", type=Path, help="fresh working directory outside the checkout")
     parser.add_argument("--version", help="override the version during review")
     args = parser.parse_args()
     directory = args.directory
     directory.mkdir(parents=True, exist_ok=True)
     if args.command == "prompt":
-        (directory / "prompt.txt").write_text(editorial.prompt(evidence()))
-        (directory / "schema.json").write_text(json.dumps(editorial.schema()))
+        try:
+            indices = prompt_batches.write_prompts(directory, evidence())
+        except prompt_batches.Oversize as exc:
+            if not os.getenv("GITHUB_OUTPUT"):
+                raise
+            print(f"::warning::{exc}")
+            with Path(os.environ["GITHUB_OUTPUT"]).open("a") as out:
+                print("failure=budget", file=out)
+            return
+        (directory / "batches.json").write_text(json.dumps(indices))
+        if os.getenv("GITHUB_OUTPUT"):
+            with Path(os.environ["GITHUB_OUTPUT"]).open("a") as out:
+                print(f"batches={json.dumps(indices)}", file=out)
+    elif args.command == "combine":
+        prompt_batches.combine(directory)
     elif args.command == "review":
         print(review(directory, args.version or None), end="")
     else:

@@ -88,16 +88,27 @@ def test_entry_points():
     assert "$python-release prepare" in skill
     assert "version" in workflow[True]["workflow_dispatch"]["inputs"]
     draft, writer = workflow["jobs"]["draft"], workflow["jobs"]["prepare"]
-    assert writer["needs"] == "draft" and "!cancelled()" in writer["if"]
-    assert all("refs/heads/main" in job["if"] for job in (draft, writer))
-    assert set(draft["permissions"].values()) == {"read"}
+    assert writer["needs"] == ["evidence", "draft"] and "!cancelled()" in writer["if"]
+    assert draft["needs"] == ["evidence", "summarize"] and "!cancelled()" in draft["if"]
+    for name, job in workflow["jobs"].items():
+        assert "refs/heads/main" in job["if"]
+        if name != "prepare":
+            assert set(job["permissions"].values()) == {"read"}
+    summary = workflow["jobs"]["summarize"]
+    assert "needs.evidence.outputs.batches != '[]'" in summary["if"]
+    assert "fromJSON(needs.evidence.outputs.batches" in summary["strategy"]["matrix"]["index"]
+    action = next(s for s in summary["steps"] if "openai/codex-action" in s.get("uses", ""))
+    assert action["with"]["sandbox"] == "read-only"
+    assert "summary-schema.json" in action["with"]["output-schema-file"]
+    assert "DRAFT_FAILURE" in str(writer)
+    assert 'cat "$work/preview.md" >> "$GITHUB_STEP_SUMMARY"' in str(writer["steps"][-1]["run"])
     assert writer["permissions"] == {"contents": "write", "pull-requests": "write"}
     assert "OPENAI_API_KEY" not in str(writer)
     assert "id-token" not in str(workflow) and "environment" not in str(workflow)
     codex = next(s for s in draft["steps"] if "openai/codex-action" in s.get("uses", ""))
     assert codex["with"]["output-schema-file"].endswith("/schema.json")
     assert codex["with"]["sandbox"] == "read-only"
-    for command in ("prompt", "review", "submit"):
+    for command in ("prompt", "combine", "review", "submit"):
         assert f"scripts.python_release.prepare {command}" in skill
         assert f"scripts.python_release.prepare {command}" in str(workflow)
 

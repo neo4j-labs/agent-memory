@@ -9,7 +9,7 @@ import zipfile
 from collections import defaultdict
 from pathlib import Path
 
-from . import candidate, drafts, github_api, publish, pypi
+from . import candidate, drafts, github_api, prompt_batches, publish, pypi
 from .consumers import update_pins
 from .distributions import check_record
 from .docs_plan import NAV as NAV
@@ -255,7 +255,8 @@ def prepare(directory):
             summary("Preserved the previous PR because its verified edits cannot be replayed.")
             return
     (directory / "context.json").write_text(json.dumps(context))
-    (directory / "prompt.txt").write_text(PROMPT + json.dumps(evidence))
+    prompt = prompt_batches.docs_prompt(PROMPT, evidence)
+    (directory / "prompt.txt").write_text(prompt)
     publish.output(base=git("rev-parse", "HEAD").strip())
 
 
@@ -372,9 +373,11 @@ def compose(context, edits, results):
     ]
     pending = []
     if edits is None:
-        pending.append(
-            "Codex unavailable or invalid output. Retry existing docs and examples with reviewed evidence."
+        report.insert(
+            0,
+            "> [!WARNING]\n> Codex unavailable or invalid output. Review the pending docs and examples manually.",
         )
+        pending.append("Retry existing docs and examples with reviewed evidence.")
     proposed = list(edits or [])
     plan, projections = replay(context, proposed, results)
     staged = {group: {} for group in GROUPS}
@@ -462,6 +465,10 @@ def compose(context, edits, results):
 def plan_pr(context, edits, results):
     base = git("rev-parse", "HEAD").strip()
     pr = context["pr"]
+    if pr and edits is None:
+        summary(
+            "> [!WARNING]\n> Codex unavailable or invalid output. Only verified changes can be included."
+        )
     combined = combined_edits(context, edits)
     inherited = len(context["inherited"])
     if pr and (
