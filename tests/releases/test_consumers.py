@@ -191,6 +191,45 @@ neo4j-agent-memory={path="../../../..",editable=true}
     assert not update_pins(root, version, check=True)
 
 
+def test_google_export_follows_unchanged_lock(tmp_path, monkeypatch):
+    manifest = DOCKER.with_name("pyproject.toml")
+    lock = DOCKER.with_name("uv.lock")
+    stale = 'dependencies = ["neo4j-agent-memory>=0.8.0,<0.9"]\n'
+    current = 'dependencies = ["neo4j-agent-memory>=0.9.0,<0.10"]\n'
+    locked = '[[package]]\nname = "neo4j-agent-memory"\nversion = "0.9.0"\n'
+    export = b"neo4j-agent-memory==0.9.0\r\n"
+    write(tmp_path / manifest, stale)
+    write(tmp_path / lock, locked)
+    (tmp_path / DOCKER).write_bytes(export)
+    calls = []
+
+    def regenerate(command, *, cwd, check):
+        assert check
+        assert (tmp_path / manifest).read_text() == current
+        calls.append((command, cwd))
+        if command == ["uv", "lock"]:
+            (tmp_path / lock).write_text(locked)
+        else:
+            (tmp_path / DOCKER).write_bytes(export.replace(b"\r\n", b"\n"))
+
+    monkeypatch.setattr(subprocess, "run", regenerate)
+    assert update_pins(tmp_path, "0.9.0", check=True) == [str(manifest), str(DOCKER), str(lock)]
+    assert calls == []
+    assert (tmp_path / manifest).read_text() == stale
+    assert (tmp_path / lock).read_bytes() == locked.encode()
+    assert (tmp_path / DOCKER).read_bytes() == export
+
+    assert update_pins(tmp_path, "0.9.0") == [str(manifest), str(DOCKER)]
+    assert calls == [
+        (["uv", "lock"], tmp_path / lock.parent),
+        (["make", "docker-requirements"], tmp_path / GOOGLE),
+    ]
+    calls.clear()
+    assert not update_pins(tmp_path, "0.9.0", check=True)
+    assert not update_pins(tmp_path, "0.9.0")
+    assert calls == []
+
+
 def local_wheel(tmp_path):
     wheel = tmp_path / "neo4j_agent_memory-0.9.0-py3-none-any.whl"
     metadata = "neo4j_agent_memory-0.9.0.dist-info"
@@ -427,9 +466,11 @@ def test_final_failure_rechecks_survivors_in_order(package, verify):
 def test_final_recheck_and_stale_pins(package, verify):
     write(package.root / "Makefile", "docs-lint:\n\ttest ! -f checked && touch checked\n")
     page = package.root / "README.md"
-    write(page, "existing neo4j-agent-memory==0.8.0")
+    write(page, "existing\npip install neo4j-agent-memory==0.8.0\n")
     pins = update_pins(package.root, package.version)
+    assert pins == ["README.md"]
     baseline = page.read_bytes()
+    assert baseline == f"existing\npip install neo4j-agent-memory=={package.version}\n".encode()
     result = verify([edit("doc", "README.md", "existing", "hello")], pins=pins)
     assert [row["status"] for row in result] == ["failed", "failed"]
     assert page.read_bytes() == baseline
