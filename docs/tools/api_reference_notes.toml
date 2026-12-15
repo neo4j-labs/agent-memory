@@ -3334,6 +3334,8 @@ UpgradeRequiredError = "The receiving store uses an incompatible schema version 
 ConfigError = "Local mode is off."
 LocalStoreError = "The slice is invalid, expired, for another server or agent, too old, or contains a record too large for a local transaction."
 ValueError = "The clock returned a timestamp without a time zone."
+["Slices.apply".ignore]
+TypeError = "`_choice` calls `keys.mint('choose')` with `by` left at its default of `None`. During contribution repair, `refresh` converts any `TypeError` to `LocalStoreError`."
 
 ["Slices.pull"]
 text = "Refresh the agent's local cache. With `outbox.enabled`, send pending writes before requesting a fresh slice."
