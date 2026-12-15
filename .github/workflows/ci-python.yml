@@ -535,26 +535,28 @@ jobs:
           uv sync
           uv run pytest tests -m "not integration" -q --timeout=120
 
-      # Same shape for the GCP financial-services backend.
+      # Check the committed consumer files before uv sync resolves the editable
+      # SDK to the checkout version. Docker must stay on the published version
+      # until the post-publication docs and examples PR updates the pins.
+      - name: Check the Google advisor lock against the published SDK version
+        run: uv run --no-project --python 3.12 python -m scripts.python_release.check_advisor_lock
+
+      - name: Check requirements-docker.txt matches uv.lock
+        working-directory: examples/financial-services-advisor/google-cloud-financial-advisor
+        run: |
+          make docker-requirements
+          if ! git diff --exit-code -- backend/requirements-docker.txt backend/uv.lock; then
+            echo "::error::Google advisor Docker export is stale. Run 'make docker-requirements' in examples/financial-services-advisor/google-cloud-financial-advisor before syncing the editable SDK."
+            exit 1
+          fi
+
+      # Exercise the actual local SDK, including a pending release candidate.
       - name: Run google-cloud-financial-advisor backend tests
         working-directory: examples/financial-services-advisor/google-cloud-financial-advisor/backend
         run: |
           uv sync
           uv run ruff check src tests
           uv run pytest -q --timeout=120
-
-      # The backend image installs from requirements-docker.txt, which is
-      # exported from uv.lock. Dependabot updates uv.lock, not the export (see
-      # `exclude-paths` in .github/dependabot.yml), so a stale export means the
-      # image ships different versions from the ones the tests just ran.
-      - name: Check requirements-docker.txt matches uv.lock
-        working-directory: examples/financial-services-advisor/google-cloud-financial-advisor
-        run: |
-          make docker-requirements
-          if ! git diff --exit-code -- backend/requirements-docker.txt backend/uv.lock; then
-            echo "::error::uv.lock or requirements-docker.txt is stale. In examples/financial-services-advisor/google-cloud-financial-advisor run 'cd backend && uv lock' then 'make docker-requirements', and commit both files."
-            exit 1
-          fi
 
       # Examples must use the public API: `client.query.cypher` for reads,
       # `client.graph.execute_write` for writes. `client._client` and the
