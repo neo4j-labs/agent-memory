@@ -1,0 +1,95 @@
+= Inspect and export the database ontology
+:description: Read the installed memory graph definition on Neo4j or Relate, use it to choose a Cypher path and export it as JSON.
+
+include::partial$unreleased.adoc[]
+
+Use the database ontology to look up a property or find which labels a relationship connects, even in an empty memory.
+For example, both a reasoning trace and a skill version have steps. Which labels belong at each end of `HAS_STEP`?
+
+If you want to choose which domain entities an agent extracts from messages, xref:how-to/ontologies-per-agent.adoc[assign an extraction schema to the agent].
+
+== Read the installed document
+
+With an existing `Memory`, import `database_ontology` from `neo4j_agent_memory` and call `await database_ontology(memory.store)`.
+On both Neo4j and Relate this returns a dictionary, or `None` if the store has no document.
+
+To try it in an empty directory, install the xref:install.adoc[Relate extra] and run the following as `inspect_ontology.py`.
+It opens `memory.rl` and calls `setup()`, which installs the ontology if it is missing.
+No model or agent registration is needed.
+
+[source,python]
+----
+include::example$setup-and-checks/inspect_ontology.py[]
+----
+
+[source,text]
+----
+include::example$setup-and-checks/inspect_ontology.out[]
+----
+
+The first two lines show that messages store their content as text and that a `Fact` also has the `Statement` label.
+Look under `graph["nodes"]["Statement"]["properties"]` for the properties shared by all statements.
+
+== Choose the endpoints for a query
+
+Each relationship definition names its source in `edge["from"]["node"]` and its target in `edge["to"]["node"]`.
+Filter by `type` to see all the paths for a relationship, as the script does for `HAS_STEP`.
+
+To inspect what an agent did during a run, choose `ReasoningTrace` and `AgentStep`.
+Try this query on the site's xref:playground.adoc[sample graph].
+
+live-cypher::example$cypher/ontology-trace-steps.cypher[]
+
+For the instructions in a particular skill version, follow `HAS_STEP` from `SkillVersion` to `SkillStep`.
+That query can return no rows. The ontology describes optional features even when the store has no data for them.
+
+When giving a query generator the relevant node and relationship definitions, keep access checks in your application.
+Direct Cypher reads through the store bypass the xref:explanation/scope-and-isolation.adoc[scope checks] of the memory API.
+
+== Export the store's ontology as JSON
+
+Use the installed document when a diagramming or query tool needs the settings of a particular store.
+The initial document reflects `embedding.dimensions` and `long_term.allowed_relations` at installation.
+For the library defaults, download xref:attachment$graph-ontology.json[graph-ontology.json].
+Both use the https://neo4j.com/docs/ontology-graph-spec/[Neo4j Ontology Graph Specification].
+
+Save this script as `export_ontology.py`. Its `export_ontology` function works with either store.
+It creates a new JSON file. Choose a different destination if the file already exists.
+
+[source,python]
+----
+include::example$setup-and-checks/export_ontology.py[]
+----
+
+=== Relate
+
+After `inspect_ontology.py` closes the file, run `export_ontology.py` in the same directory.
+It opens `memory.rl` read-only and saves the document from Relate's ontology catalog.
+
+[source,text]
+----
+include::example$setup-and-checks/export_ontology.out[]
+----
+
+=== Neo4j
+
+Set the xref:how-to/connect-neo4j.adoc[Neo4j connection variables] for a database where you have already run `setup()`.
+Save the following as `export_neo4j_ontology.py` beside `export_ontology.py` and run it.
+It imports the export function without opening a Relate file.
+
+[source,python]
+----
+include::example$connect-neo4j/export_neo4j_ontology.py[]
+----
+
+[source,text]
+----
+include::example$connect-neo4j/export_neo4j_ontology.out[]
+----
+
+== Check a missing or unexpected document
+
+* *No document.* On a built-in store, run xref:how-to/setup-and-checks.adoc[`setup()`] with write access and the store's embedding configuration. A read-only check never installs the ontology.
+* *Relate's ontology procedures are unavailable in another client.* `RelateStore` enables the ontology preview for its own connections. Close the writer before opening the same file with the Relate CLI. Pass `--preview ontology` there and run `CALL db.ontology.get('json')`.
+* *Neo4j reports an unknown procedure.* Use `database_ontology(store)` with `Neo4jStore`. It reads the `graphOntology` property on the `PipelineMeta` schema record in the selected database. No ontology plugin is required.
+* *Settings differ from the current configuration.* Writable setup and migration preserve existing documents, including operator edits. Compare your export with the xref:reference/graph-schema.adoc#database-ontology[graph reference] before updating a downstream tool.

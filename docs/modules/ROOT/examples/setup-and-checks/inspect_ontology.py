@@ -1,21 +1,18 @@
-"""Discover typed paths in the database ontology before any messages have been stored."""
+"""Discover paths in the database ontology before storing any messages."""
 
 import asyncio
 
-from neo4j_agent_memory import Memory
+from neo4j_agent_memory import Memory, database_ontology
 from neo4j_agent_memory.stores import RelateStore
 
 
 async def main() -> None:
     memory = Memory(await RelateStore.open("./memory.rl"))
     try:
-        # tag::inspect[]
-        from neo4j_agent_memory import database_ontology
-
         await memory.setup()
         graph = await database_ontology(memory.store)
         if graph is None:
-            return
+            raise RuntimeError("No database ontology is installed")
 
         print("Message.content", graph["nodes"]["Message"]["properties"]["content"]["type"])
         print("Fact also carries", graph["nodes"]["Fact"]["labels"]["implied"])
@@ -26,7 +23,6 @@ async def main() -> None:
         ]
         for source, target in sorted(paths):
             print(source, "->", target)
-        # end::inspect[]
     finally:
         await memory.close()
 

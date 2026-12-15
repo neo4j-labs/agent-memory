@@ -1,4 +1,5 @@
 # How tests/test_docs_examples.py runs this group: the scripts, in the order a reader runs them.
 # It needs a Neo4j server: the tests give it one through NEO4J_URI and the other NEO4J_* variables.
-run = ["connect.py", "own_driver.py", "connection_errors.py", "check_gds.py"]
+run = ["connect.py", "export_neo4j_ontology.py", "own_driver.py", "connection_errors.py", "check_gds.py"]
+uses = ["setup-and-checks/export_ontology.py"]
 backend = "neo4j"

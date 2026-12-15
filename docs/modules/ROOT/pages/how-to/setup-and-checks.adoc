@@ -45,28 +45,17 @@ On Relate, indexes are online as soon as they are created.
 xref:reference/graph-schema.adoc[] lists every index and constraint.
 
 On Neo4j the database user needs privileges to create indexes and constraints for the first `setup()`.
-Adding a type to `long_term.allowed_relations` or activating an ontology with new relationship types also requires permission to create constraints.
+Adding a type to `long_term.allowed_relations` or activating an agent's extraction schema with new relationship types also requires permission to create constraints.
 
 [#inspect-ontology]
 == Inspect the database ontology
 
-Use the xref:reference/graph-schema.adoc#database-ontology[database ontology] to find valid property names and the direction of a relationship before you write a query.
-For example, `HAS_STEP` has several meanings. To find a skill's steps, start from a `SkillVersion` and follow `HAS_STEP` to a `SkillStep`.
+On either built-in store, writable `setup()` installs the database ontology if it is missing.
+It takes the vector dimensions and direct entity relationship types from the configuration at that point.
+Subsequent calls preserve the installed document. A read-only check leaves a missing document absent.
 
-[source,python]
-----
-include::example$setup-and-checks/inspect_ontology.py[tags=inspect]
-----
-
-[source,text]
-----
-include::example$setup-and-checks/inspect_ontology.out[]
-----
-
-The same call works on Neo4j and Relate, even when no application data has been written.
-It returns `None` if the store has no document.
-On an existing store, call `setup()` with write access to initialize a missing document.
-A read-only check leaves it missing.
+Import `database_ontology` from `neo4j_agent_memory` and call `await database_ontology(memory.store)` to read it.
+xref:how-to/database-ontology.adoc[] shows how to find a path for a Cypher query and save the document for another tool.
 
 == Check an existing store
 

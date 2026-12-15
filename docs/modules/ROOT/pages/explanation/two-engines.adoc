@@ -18,8 +18,8 @@ Every method of `Memory` has the same meaning and returns the same kinds of resu
 A program written against Relate runs against Neo4j by changing the line that creates the store (xref:tutorials/relate-to-neo4j.adoc[]).
 
 *The queries the library sends.*
-The library's queries are written once, in a subset of Cypher that both engines run, with no branch per engine: the same writes, the same scoped vector and fulltext searches, the same deletes.
-The exceptions are the calls to Graph Data Science, which only Neo4j has.
+Both engines run the same Cypher for memory writes, scoped vector and fulltext searches, and deletes.
+Each store handles database ontology storage itself. Only Neo4j supports calls to Graph Data Science.
 The project's tests run the library's queries on both engines and compare the results of those whose results are fixed.
 The live Cypher blocks on these pages make the same point in your browser: they run on a build of Relate compiled for the web, over the graph the library wrote.
 
@@ -38,6 +38,12 @@ Each store converts what its engine returns into plain Python values, dates incl
 *Deployment.*
 A Relate store is a file on the machine your program runs on, opened when the program starts; there is no server, no network and no account.
 Neo4j is a server, run by you or as Aura, that many programs on many machines can use at once, with the backup, monitoring, clustering and access control a server provides.
+
+*Database ontology.*
+The xref:how-to/database-ontology.adoc[database ontology] describes the graph even when the store is empty.
+Relate has a native ontology catalog. The library enables the preview on each connection so a read-only client can also inspect the catalog.
+Neo4j stores the same document as JSON on the schema record, which works on Community Edition without a plugin.
+Applications read either document with `database_ontology(store)`.
 
 *Concurrency.*
 A Relate store file opened for writing is locked while it is open: a second process, or a second store object in the same process, cannot open it, not even read-only. Several read-only opens of a file can be held together, as long as nothing has it open for writing.

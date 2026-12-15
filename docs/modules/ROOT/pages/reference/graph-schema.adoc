@@ -126,9 +126,11 @@ live-cypher::example$cypher/graph-schema-record.cypher[]
 [#engines]
 == Neo4j and Relate
 
-`setup()` sends the same statements to both engines, and the library writes the same labels, relationship types and properties on both.
-What differs:
+Both engines use the same labels and relationship types for memory records.
+`setup()` creates the same indexes and constraints on each.
 
+* *Database ontology.*
+Neo4j keeps the <<database-ontology,database ontology>> on the schema record. Relate keeps it in its ontology catalog.
 * *When indexes are ready.*
 Neo4j builds a new index in the background; `setup()` waits until every index is online, for at most 300 seconds, and raises `SchemaError` if one fails or is still building.
 On embedded Relate an index is online as soon as it is created.
@@ -172,7 +174,8 @@ Schema creation and verification use the library's executable schema. Registerin
 * `RelateStore` enables the ontology preview for each connection. The document lives in the database's native catalog and is available through `db.ontology.get('json')`.
 * `Neo4jStore` uses the `graphOntology` JSON string on the `PipelineMeta` node with `id` equal to `schema` and `workspaceId` equal to the empty string. This works on Neo4j Community without an ontology procedure.
 
-Use xref:how-to/setup-and-checks.adoc#inspect-ontology[`database_ontology(store)`] to read the installed document on either engine.
+Use xref:reference/stores.adoc#api-database-ontology[`database_ontology(store)`] to read the installed document on either engine.
+See xref:how-to/database-ontology.adoc[] for a runnable example and a JSON export.
 Tools can use the definitions to draw a graph or choose relationship endpoints for a Cypher query.
 The document describes the entire database. It does not grant access to any records.
 A third-party store that implements only the `GraphStore` protocol has no catalog. `database_ontology()` returns `None` for such stores.

@@ -57,6 +57,10 @@ A bound <<glossary-session,session>> uses its `session_id` as the conversation i
 [#d]
 == D–F
 
+[[glossary-database-ontology]]database ontology (`database_ontology`)::
+The store-wide description of the labels, properties, directed relationships, indexes and constraints in the memory graph.
+See xref:how-to/database-ontology.adoc[] to use it when writing a query.
+
 [[glossary-decision]]decision (`Decision`, `Statement:Decision`)::
 A choice an agent or user made: what was chosen, the alternatives, the reason, and what it was based on.
 Recorded with `reasoning.record_decision()`; the distill stage and `learn()` can also write them.
@@ -80,6 +84,10 @@ Written with `long_term.add_entity()`, or by the extract stage.
 [[glossary-excerpt]]excerpt::
 A message as it appears in a context: whole, or cut to the part that holds the most words of the query.
 The Excerpts section, `excerpts`, is the one section a context has by default.
+
+[[glossary-extraction-schema]]extraction schema (`GraphSchema`)::
+The domain entities, properties and relationships the extractor looks for in messages.
+An xref:how-to/ontologies-per-agent.adoc[agent can use a specific revision] while sharing the same <<glossary-database-ontology,database ontology>> with other agents.
 
 [[glossary-fact]]fact (`Fact`, `Statement:Fact`)::
 A statement made of a subject, a predicate and an object, such as "Alice is vegetarian".
@@ -220,6 +228,7 @@ See xref:explanation/scope-and-isolation.adoc#session-permissions[session permis
 
 [[glossary-setup]]setup (`Memory.setup()`, `setup()`)::
 The call that creates the schema on an empty store, or checks a store already at the library's schema version.
+On a writable Neo4j or Relate store it also initializes a missing <<glossary-database-ontology,database ontology>>.
 It returns a `SchemaStatus`.
 `migrate()` is the call that moves a store from an older schema.
 
