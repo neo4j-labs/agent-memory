@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import tomllib
+from contextlib import ExitStack
 from pathlib import Path
 
 from .evidence import MCP_JSON_PIN, recognize_installs, replace_versions, version_tuple
@@ -171,25 +172,37 @@ def _plan_pins(root: Path, version: str):
 def update_pins(root: Path, version: str, *, check=False) -> list[str]:
     """Report planned paths in check mode, or apply and report only byte changes."""
     rewrites, locks, refresh_export = _plan_pins(root, version)
-    generated = locks + ([DOCKER] if refresh_export else [])
+    targets = [*rewrites, *locks]
+    if refresh_export:
+        targets.append(DOCKER)
     if check:
-        return sorted(str(path) for path in [*rewrites, *generated])
+        return sorted(map(str, targets))
 
     before = {
-        path: (root / path).read_bytes() if (root / path).exists() else None for path in generated
+        path: (root / path).read_bytes() if (root / path).exists() else None for path in targets
     }
-    for path, text in rewrites.items():
-        (root / path).write_text(text, newline="")
-    for path in locks:
-        # Keep dev sources and uv's existing resolutions for unrelated packages.
-        lock = root / path
-        subprocess.run(["uv", "lock"], cwd=lock.parent, check=True)
-        if not _locked(lock, version):
-            raise ValueError(f"{path} did not resolve {SDK} {version}")
-    if refresh_export:
-        subprocess.run(["make", "docker-requirements"], cwd=root / GOOGLE, check=True)
-        if f"{SDK}=={version}" not in (root / DOCKER).read_text().splitlines():
-            raise ValueError(f"stale export: {DOCKER}")
+    with ExitStack() as rollback:
+        for path, original in before.items():
+            if original is None:
+                rollback.callback((root / path).unlink, missing_ok=True)
+            else:
+                rollback.callback((root / path).write_bytes, original)
 
-    changed = [path for path in generated if before[path] != (root / path).read_bytes()]
-    return sorted(str(path) for path in [*rewrites, *changed])
+        for path, text in rewrites.items():
+            (root / path).write_text(text, newline="")
+        for path in locks:
+            # Keep dev sources and uv's existing resolutions for unrelated packages.
+            lock = root / path
+            subprocess.run(["uv", "lock"], cwd=lock.parent, check=True)
+            if not _locked(lock, version):
+                raise ValueError(f"{path} did not resolve {SDK} {version}")
+        if refresh_export:
+            subprocess.run(["make", "docker-requirements"], cwd=root / GOOGLE, check=True)
+            if f"{SDK}=={version}" not in (root / DOCKER).read_text().splitlines():
+                raise ValueError(f"stale export: {DOCKER}")
+
+        changed = sorted(
+            str(path) for path in targets if before[path] != (root / path).read_bytes()
+        )
+        rollback.pop_all()
+    return changed

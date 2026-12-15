@@ -230,6 +230,85 @@ def test_google_export_follows_unchanged_lock(tmp_path, monkeypatch):
     assert calls == []
 
 
+@pytest.mark.parametrize("failure", ["write", "lock", "wrong-version", "export", "stale-export"])
+def test_pin_rollback(tmp_path, monkeypatch, failure):
+    readme = tmp_path / "README.md"
+    readme.write_bytes(b"Local notes\r\npip install neo4j-agent-memory==0.8.0\r\n")
+    write(tmp_path / "scratch.txt", "local edits")
+    first = tmp_path / AWS / "backend/uv.lock"
+    second = tmp_path / DOCKER.with_name("uv.lock")
+    export = tmp_path / DOCKER
+    for lock in (first, second):
+        write(lock.with_name("pyproject.toml"), 'dependencies = ["neo4j-agent-memory==0.8.0"]\n')
+    locked = '[[package]]\nname = "neo4j-agent-memory"\nversion = "0.9.0"\n'
+    second.write_bytes(b"# local resolution\r\n" + locked.encode())
+    if failure != "stale-export":
+        export.write_bytes(b"# local export\r\nneo4j-agent-memory==0.8.0\r\n")
+
+    def snapshot():
+        return {p: p.read_bytes() if p.is_file() else None for p in tmp_path.rglob("*")}
+
+    before = snapshot()
+    calls = []
+
+    def regenerate(command, *, cwd, check):
+        assert check
+        if command == ["uv", "lock"]:
+            target = cwd / "uv.lock"
+            calls.append(target)
+            if target == second and failure == "lock":
+                target.write_bytes(b"partial")
+                raise subprocess.CalledProcessError(1, command)
+            if target == second and failure == "wrong-version":
+                target.write_text(locked.replace("0.9.0", "0.8.0"))
+            else:
+                target.write_text(locked)
+        else:
+            assert command == ["make", "docker-requirements"]
+            calls.append(export)
+            if failure == "export":
+                export.write_bytes(b"partial")
+                raise subprocess.CalledProcessError(1, command)
+            version = "0.8.0" if failure == "stale-export" else "0.9.0"
+            export.write_text(f"neo4j-agent-memory=={version}\n")
+
+    monkeypatch.setattr(subprocess, "run", regenerate)
+    stale = update_pins(tmp_path, "0.9.0", check=True)
+    assert not calls and snapshot() == before
+    if failure == "write":
+
+        def fail_write(path, *args, **kwargs):
+            path.write_bytes(b"partial")
+            raise OSError("write failed")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "write_text", fail_write)
+            with pytest.raises(OSError, match="write failed"):
+                update_pins(tmp_path, "0.9.0")
+        assert not calls
+    else:
+        if failure in {"lock", "export"}:
+            with pytest.raises(subprocess.CalledProcessError):
+                update_pins(tmp_path, "0.9.0")
+        else:
+            message = "did not resolve" if failure == "wrong-version" else "stale export"
+            with pytest.raises(ValueError, match=message):
+                update_pins(tmp_path, "0.9.0")
+        assert calls == (
+            [first, second] if failure in {"lock", "wrong-version"} else [first, second, export]
+        )
+
+    assert snapshot() == before
+    assert update_pins(tmp_path, "0.9.0", check=True) == stale
+    failure = None
+    calls.clear()
+    assert update_pins(tmp_path, "0.9.0") == stale
+    assert readme.read_bytes() == before[readme].replace(b"0.8.0", b"0.9.0")
+    assert not update_pins(tmp_path, "0.9.0", check=True)
+    assert not update_pins(tmp_path, "0.9.0")
+    assert calls == [first, second, export]
+
+
 def local_wheel(tmp_path):
     wheel = tmp_path / "neo4j_agent_memory-0.9.0-py3-none-any.whl"
     metadata = "neo4j_agent_memory-0.9.0.dist-info"
