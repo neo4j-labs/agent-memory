@@ -185,7 +185,7 @@ flowchart LR
 | Reasoning: traces, steps and tool calls | `ReasoningTrace`, `AgentStep`, `ToolCall`, `Tool` | `reasoning.*`, the `traced` decorator, the trace tools | `reasoning.list_traces`, `get_similar_traces`, `recall_traces`; the Traces section |
 | Reasoning: decisions | `Statement:Decision` | `reasoning.record_decision`; the distill stage | `reasoning.get_precedents` |
 | Procedural: skills and policy rules | `Skill`, `SkillVersion`, `SkillStep`, `SkillComponent`, `Statement:Rule` | `learn` | `recall_procedures` |
-| Workbench skills | `DistillationRun`, `Skill`, `SkillVersion` | `skills.distill`, the skills stage and `skills.publish` | `skills.list`, `skills.get`, `skills.recall` |
+| Workbench skills | `DistillationRun`, `Skill`, `SkillVersion` | `skills.distill`, the skills stage and `skills.publish` | `skills.list`, `skills.get`, `skills.recall`, the Skills section of `context` and `memory_context` |
 | Summaries | `Observation`, `Reflection`, `Community` | the summarize and communities stages | the Outline and Communities sections |
 
 The default configuration stores explicit writes. Enable processing, optional context sections and the workbench as needed.
@@ -196,7 +196,7 @@ The default configuration stores explicit writes. Enable processing, optional co
 |---|---|
 | Storing messages, entities, relationships, facts, preferences, traces and decisions as the caller writes them | The write stages: `distill.enabled`, `extract.enabled`, `resolve.enabled`, `reconcile.enabled`, `summarize.enabled`, `outcome.enabled` |
 | Fulltext search, and vector search when an embedder is given (`search.fulltext`, `search.vector`) | `learn.enabled`: skills distilled from traces |
-| `context()` with one section, `excerpts`: the top 20 messages of the search, oldest first | The other context sections: `context.instructions`, `statements`, `entities`, `timeline`, `traces`, `contradictions`, `outline`, `communities`, `paths`, `guidance` |
+| `context()` with one section, `excerpts`: the top 20 messages of the search, oldest first | The other context sections: `context.instructions`, `skills` (on with agents), `statements`, `entities`, `timeline`, `traces`, `contradictions`, `outline`, `communities`, `paths`, `guidance` |
 | `forget`, `delete_message`, read-only mode, schema setup and checks | Graph legs and steps, most of them needing GDS: `context.pagerank_leg`, `context.spread_leg`, `communities.enabled`, `salience.enabled`, `structural.enabled`, `path_embeddings.enabled`, `link_prediction.enabled`, `betweenness.enabled` |
 | | Workbench spaces, runs, review, ontologies and skill jobs require `agents.enabled`. |
 | | Publication review uses `curation.enabled`. Direct workspace writes require `curation.direct_writes`. Both require `agents.enabled`. |
@@ -582,6 +582,10 @@ with SyncMemory(Memory(RelateStore("./memory.rl"))) as memory:
     tools = memory_tools(memory, chat)  # neo4j-graphrag Tool objects
     print([t.get_name() for t in tools], tools[2].execute(question="What does Alice eat?"))
 ```
+
+With `agents.enabled`, `context()` and the default `memory_context` tool include the [Skills section](docs/modules/ROOT/pages/how-to/context-sections.adoc) after instructions and before traces. They use the same ranking and readable spaces as `recall_procedures()`. Only published skills can appear, even for reviewers. The defaults allow three lines (`context.skills_max`) and 20% of the token budget (`context.skills_share`). The tool also limits each Skills line to `TOOL_TEXT_CHARS` characters.
+
+By default `context.skills=None` follows `agents.enabled`. Set `context.skills=False` to skip these reads or `True` to include procedures with agents off. This works independently of `learn.enabled`. The library leaves `procedures.recall` as a hint for application code.
 
 `call_tool` is the same over an async `Memory`. Reads run over the scope's user by default (`read="user"`), or within its conversation (`read="conversation"`).
 

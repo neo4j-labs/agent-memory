@@ -1096,7 +1096,7 @@ What one search leg did for one kind of item.
 
 |[[api-legreport-crowded]]`crowded`
 |`+bool+`
-|`True` for a fulltext leg, or the vector leg over skills in `recall_procedures()`, that may have missed matches: it kept fewer than `k` hits although the index returned every row asked for, so other rows (another user's, or another conversation's) may have filled the page. Its `status` stays `ran`, and `reason` says so. For the application only: with the query and `k` in a caller's hands it tells how many rows of other users match the query, so the memory tools and the retrievers never pass it on, and neither should your code.
+|`True` for a fulltext leg, or the vector leg over skills in `recall_procedures()` or `context()`, that may have missed matches: it kept fewer than `k` hits although the index returned every row asked for, so other rows (another user's, or another conversation's) may have filled the page. Its `status` stays `ran`, and `reason` says so. For the application only: with the query and `k` in a caller's hands it tells how many rows of other users match the query, so the memory tools and the retrievers never pass it on, and neither should your code.
 
 |[[api-legreport-cut]]`cut`
 |`+bool+`
@@ -1203,11 +1203,11 @@ One rendered line of a context section, and the stored items behind it.
 
 |[[api-contextline-kind]]`kind`
 |`+str+`
-|The kind of item it renders.
+|The xref:reference/context-sections.adoc#_line_kinds[line kind]. Skills and procedure recall use `procedure`, `anti_pattern`, `success_criteria`, `rule` or `precedent`.
 
 |[[api-contextline-whole]]`whole`
 |`+bool+`
-|`False` when the line holds only an excerpt of its item.
+|`False` when the line holds only an excerpt or omits part of its item, such as a procedure step.
 
 |[[api-contextline-conflict-id]]`conflict_id`
 |`+str \| None+`

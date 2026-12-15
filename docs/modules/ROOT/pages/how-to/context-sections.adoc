@@ -1,11 +1,11 @@
 = Switch on context sections
-:description: Add sections to the context beyond message excerpts: standing preferences, matching statements, entities, paths and more, each off by default.
+:description: Add sections to the context beyond message excerpts: standing preferences, published skills, matching statements, entities, paths and more.
 
 include::partial$unreleased.adoc[]
 include::partial$generated/search-context-numbers.adoc[]
 
 A context built with the default configuration has one section, the message excerpts.
-Every other section is off by default and is switched on by its own configuration value.
+Enabling agents also enables the Skills section by default.
 Do this when the agent needs more than past messages: the user's standing preferences, the facts that match the question, what the memory holds about the people and places it names.
 
 The example reads the sample store of a trip-planning assistant: create it with `trip_planning.py` as xref:how-to/query-with-cypher.adoc#_get_a_store_to_query[Get a store to query] describes, then save and run the script in the same folder.
@@ -40,10 +40,30 @@ This query, which runs in your browser on a copy of the sample store, reads what
 
 live-cypher::example$cypher/context-sections-entity.cypher[]
 
+== Include published skills
+
+With `agents.enabled`, call `context()` with the task you want to perform.
+The Skills section appears after instructions and before traces.
+It draws on xref:how-to/distill-skills.adoc[published skills] in readable spaces.
+A reviewer can inspect drafts separately, but drafts never appear in context.
+You can also retrieve the section through the xref:how-to/memory-tools.adoc[`memory_context` tool].
+
+The default `context.skills=None` follows `agents.enabled`.
+Set `context.skills=False` to skip the section and its reads or `True` to use it with agents disabled.
+Neither `learn.enabled` nor the application hint `procedures.recall` changes this choice.
+
+The section uses the ranking, source ids and line kinds of `recall_procedures()`.
+Choose which kinds to include with `procedures.slots`.
+The choices are `procedure`, `anti_pattern`, `success_criteria`, `rule` and `precedent`.
+Set `context.skills_max` to limit the number of lines (three by default).
+With a token budget, `context.skills_share` also limits the section to a fraction of the budget (0.2 by default).
+A line that exceeds the share or remaining budget stops the section.
+To shorten individual lines, reduce `procedures.char_budget` and check each line’s `whole` field for omissions.
+
 == What each other section needs
 
 Switch any section on with its value, as `context.entities` above; several can be on at once.
-They appear in the text in this order, each only when it has a line: guidance, instructions, traces, statements, timeline, contradictions, entities, paths, communities, outline, excerpts.
+They appear in the text in this order, each only when it has a line: guidance, instructions, skills, traces, statements, timeline, contradictions, entities, paths, communities, outline, excerpts.
 
 Sections that need only what you write, with no model:
 
@@ -110,7 +130,7 @@ xref:reference/context-sections.adoc[] lists every section, what its lines look 
 * *A section with nothing to show is left out silently.* It is absent from `sections`, and `section(name)` returns `None`. Look at `legs` for the lookups it made, as the example does for the entities.
 * *Each section has a share of the budget.* With a budget, a section stops at its first line that does not fit both the budget and its share (`context.instructions_share`, `context.statements_share` and so on), and a section whose first line is too long is empty. The excerpts come last and take what is left, so with several sections on they can get nothing; `context.excerpts_share` keeps a share for them.
 * *Entities are found by their names.* The question must contain the entity's name or one of its aliases as whole words, in any case: "casa do rio" finds Casa do Rio, "Rio" alone does not. The entities that message hits mention are added only when messages carry `MENTIONS` links, which only the extract write stage writes.
-* *The sections read the user's memory, not the conversation's.* With a scope that has a conversation, the excerpts and the timeline keep to that conversation, while instructions, statements, entities and the others read the whole user's memory.
+* *Check visibility when a section is missing.* Each section uses the caller’s read permissions. A user scope that names a conversation restricts excerpts and timeline turns to that conversation. Skills can come from other conversations in readable spaces.
 
 include::partial$known-limits/stored-text.adoc[]
 

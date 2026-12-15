@@ -592,7 +592,7 @@ A coroutine: call it with `await`.
 
 *Scope.* Each section uses the caller’s readable spaces, including follow-up reads and evidence ids. A workspace session with run access across users reads authorized conversations independently of its own session id. With agents enabled, conflicts appear as `ContextLine.conflict_id` metadata.
 
-*Needs.* Nothing for the default section. Every other section is off by default and switched on in the xref:reference/configuration.adoc#config-context[`context`] section of the configuration; some read what a write stage or after-pass step wrote, and the PageRank leg needs Graph Data Science.
+*Needs.* Nothing for excerpts. The Skills section follows `agents.enabled` unless you set `context.skills`. Switch on other sections in the xref:reference/configuration.adoc#config-context[`context`] configuration. Some read what a write stage or after-pass step wrote. The PageRank leg needs Graph Data Science.
 
 .Parameters of `context()`
 [cols="2,3,2,6",options="header"]

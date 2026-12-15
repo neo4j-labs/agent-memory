@@ -21,7 +21,7 @@ REPLACED_FORM = re.compile(r" \(replaced( on \d{4}-\d{2}-\d{2})?\)")
 
 
 def test_the_sentences_are_general_and_placed_before_the_rules():
-    for sentence in (C.NOTE_REPLACED, C.NOTE_REPLACED_FLAG, C.NOTE_ARCHIVED, C.NOTE_OUTCOMES):
+    for sentence in (C.NOTE_SKILLS, C.NOTE_REPLACED, C.NOTE_REPLACED_FLAG, C.NOTE_ARCHIVED, C.NOTE_OUTCOMES):
         assert not any(word in sentence.lower() for word in FORBIDDEN), sentence
         assert len(sentence) <= 300
     config = CONFIG.with_values(COMPOSE).context
@@ -73,6 +73,22 @@ async def test_only_rendered_guidance_is_charged_while_sections_fill(store, monk
         assert note == C.composed_note({s.name for s in context.sections[1:]}, guided.config.context)
         comparison = await memory.context(ALL_QUERY, scope, token_budget=limit - estimate_tokens(note))
         assert len(lines(context, "statements")) >= len(lines(comparison, "statements")) > 0
+
+
+async def test_skills_sentence_costs_only_what_fits(store, config):
+    from test_w1_context import published_skills
+    from support.skill_scenarios import A
+
+    memory, _ = await published_skills(store, config.with_values({
+        "context.guidance": True, "context.guidance_compose": True,
+        "context.skills_share": 1, "context.skills_max": 1,
+    }))
+    full = await memory.context("booking", A)
+    assert C.NOTE_SKILLS in full.section("guidance").text
+    fits = await memory.context("booking", A, token_budget=full.tokens)
+    assert fits.text == full.text and fits.tokens == estimate_tokens(fits.text)
+    short = await memory.context("booking", A, token_budget=full.tokens - 1)
+    assert not short.sections and short.tokens == 0
 
 
 async def note_of(memory, query):

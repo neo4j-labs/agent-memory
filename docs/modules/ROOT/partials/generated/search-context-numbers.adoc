@@ -2,7 +2,7 @@
 // The numbers the pages state in prose. Include this file where they are used (it holds only attribute
 // entries, so it may be included anywhere in a page), then write {name}.
 :chars-per-token: four
-:context-share-sum: 1.65
+:context-share-sum: 1.85
 :search-default-k: 10
 :fulltext-overfetch: 10
 :fulltext-max-terms: 1,024

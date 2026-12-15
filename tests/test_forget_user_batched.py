@@ -166,6 +166,10 @@ async def test_failed_forget_outside_flush_leaves_only_the_pending_job(store):
             },
         ),
         (
+            {"context.skills": True, "procedures.slots": ("procedure", "precedent")},
+            {(kind, leg) for kind in ("message", "skill", "decision") for leg in ("vector", "fulltext")},
+        ),
+        (
             {"context.outline_leg": True},
             {("message", "vector"), ("message", "fulltext")},
         ),

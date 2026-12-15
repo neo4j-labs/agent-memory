@@ -7,7 +7,7 @@ include::partial$generated/search-context-numbers.adoc[]
 
 `Memory.context()` assembles the memory relevant to a query into *sections*, each a list of lines, and renders them as one text.
 This page lists every section.
-With the default configuration only `excerpts` is on; each other section is switched on by its own value.
+With the default configuration only `excerpts` is on. Enabling agents also enables `skills` unless you set `context.skills=False`.
 
 The tables are generated from the code; the descriptions are checked against it.
 Every configuration value is shown with its default and described in xref:reference/configuration.adoc#config-context[The `context` values].
@@ -25,7 +25,7 @@ Every configuration value is shown with its default and described in xref:refere
 
 Each line is a `ContextLine`:
 
-`text`:: The line as rendered. Stored text in it is quoted, so only the line's own start is at the left margin. A message, a statement, an entity's description or a community summary that holds line breaks (any that Python's `str.splitlines()` splits on) has every line after its first indented by four spaces; a name, a type, an alias, a category, a role or a tool name has its line breaks replaced by spaces; a trace line or an outline line collapses its stored values onto one line. A text with no line break is shown as it was stored.
+`text`:: The line as rendered. Stored text in it is quoted, so only the line's own start is at the left margin. A message, a statement, an entity's description or a community summary that holds line breaks (any that Python's `str.splitlines()` splits on) has every line after its first indented by four spaces; a name, a type, an alias, a category, a role or a tool name has its line breaks replaced by spaces; the Skills, Traces and Outline sections collapse stored values onto one line. A text with no line break is shown as it was stored.
 `kind`:: What the line shows, one of the line kinds below.
 `sources`:: The ids of the stored items behind the line, the item the line is about first.
 `whole`:: `False` when the line holds an excerpt or a shortened rendering of its item.
@@ -55,7 +55,11 @@ With a budget:
 
 A section stops at the first line that does not fit: a shorter line ranked after it is not tried, and a section whose first line does not fit its share has no line.
 What is cut first is therefore the excerpts, which fill last, and within each section its lowest-ranked lines.
-Lines are shortened only where a section's values say so: excerpts to `context.user_excerpt_chars` and `context.assistant_excerpt_chars` characters, timeline turns to `context.timeline_chars`, trace lines to `context.traces_chars`.
+Lines are shortened only where a section's values say so: excerpts to `context.user_excerpt_chars` and `context.assistant_excerpt_chars` characters, timeline turns to `context.timeline_chars`, Skills lines to `procedures.char_budget`, trace lines to `context.traces_chars`.
+
+A shortened procedure keeps the first steps that fit with a note naming any missing steps and completion criteria.
+If there is no room for the opening text and the note, the line ends with an ellipsis.
+See xref:how-to/distill-skills.adoc#_check_for_missing_steps[Check for missing steps].
 
 A past run numbers only steps with an action or a tool call.
 If `context.traces_steps` or the character limit leaves steps out, the remaining steps keep their numbers.
@@ -96,7 +100,9 @@ include::partial$generated/context-sections.adoc[tag=general]
 
 == Line kinds
 
-`ContextLine.kind` is one of: `guidance`, `statement`, `trace`, `message`, `contradiction`, `entity`, `path`, `community`, `summary`.
+The Skills section preserves the `ContextLine.kind` values from `recall_procedures()`.
+They are `procedure`, `anti_pattern`, `success_criteria`, `rule` and `precedent`.
+The other sections use `guidance`, `statement`, `trace`, `message`, `contradiction`, `entity`, `path`, `community` and `summary`.
 `statement` lines come from the Instructions and Statements sections, `message` lines from the Timeline and Excerpts sections; each other kind belongs to one section, as the table above gives.
 
 == Related

@@ -332,8 +332,9 @@ def render_sections(notes: dict) -> str:
         name = by_variable[variable]
         entry = notes["sections"][name]
         switch = entry["values"][0]
-        on = (f"`{switch}` = `{show(known[switch])}`" if isinstance(known[switch], bool)
-              else "always on")
+        on = "always on" if name == "excerpts" else f"`{switch}` = `{show(known[switch])}`"
+        if name == "skills":
+            on += " follows `agents.enabled`"
         listed.append([f"|{position}", f"|<<section-{name},`{name}`>>", f"|{entry['line_kind']}", f"|{on}"])
     lines = [HEADER, "// tag::order[]", *grid(['[cols="1,2,2,3",options="header"]', "|==="], listed),
              "// end::order[]", "", "// tag::sections[]"]

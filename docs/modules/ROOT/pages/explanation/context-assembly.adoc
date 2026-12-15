@@ -35,10 +35,11 @@ xref:explanation/defaults.adoc[] explains why everything else is off until it ha
 
 == The sections and their order
 
-`context` can render up to eleven sections, always in this order:
+`context()` can render up to twelve sections in a fixed order.
 
 . *Guidance*: a note telling the reading model how to interpret the lines shown and that a later statement replaces an earlier one it changes.
 . *Instructions*: accessible standing instructions and preferences, whatever the query.
+. *Skills* draw on published procedures, rules and prior decisions that match the task.
 . *Traces*: past runs of tasks like the query, successful ones first.
 . *Statements*: facts, preferences and decisions that match the query, each with the date it was said.
 . *Timeline*: readable user turns that best match the query, a few from each conversation, labelled with the conversation and turn.
@@ -51,9 +52,9 @@ xref:explanation/defaults.adoc[] explains why everything else is off until it ha
 
 The diagram shows the same order, and how much of a token budget each section may take by default:
 
-image::context-sections.svg["Diagram of the eleven context sections in render order with each one's default ceiling as a share of the token budget, from 10 to 30 percent; the excerpts, the only section on by default, take whatever remains."]
+image::context-sections.svg["The twelve context sections in order and their default shares of the token budget. Skills can use up to 20 percent. Excerpts take what remains."]
 
-Every section but the excerpts is off by default, and each is turned on by its own value in the `context` section of the configuration.
+The default configuration shows excerpts alone. Enabling agents adds Skills unless you turn it off with `context.skills=False`.
 Several read what only a processing step writes (summaries, communities, contradictions), and render nothing until that step has run; others, such as Instructions, Statements and Entities, also show what your code stored explicitly; Traces finds past runs by keyword and adds vector matches when an embedder is configured.
 xref:reference/context-sections.adoc[] lists what each needs.
 
@@ -68,7 +69,7 @@ The structure is in the result rather than in the text: `Context.sections` gives
 Inside a section, two orders are at work.
 Items are *chosen* in order of relevance: the best-ranked hits first, or, for Instructions, by kind and newest first.
 Most sections then *show* what they chose in time order, oldest first: messages by when they were said, statements by when they were said.
-Entity lines, community summaries and traces stay in relevance order, since they have no single time.
+Entity lines, community summaries and traces stay in relevance order, since they have no single time. Skills keep the order of `recall_procedures()`, including the places reserved by `procedures.slots`.
 
 Ranking for selection and time for display serve the reader.
 A model reading a conversation's history follows it as a story, and it can only tell that a later statement replaced an earlier one if it sees them in the order they were said.

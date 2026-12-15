@@ -299,6 +299,10 @@ class ContextConfig:
     entities_superseded: str = "show"
     anchor_names: bool = False
     instructions_complete: bool = False
+    # Reuse procedure recall in context. None follows agents.enabled.
+    skills: bool | None = None
+    skills_share: float = 0.2
+    skills_max: int = 3
 
     def __post_init__(self) -> None:
         for name, modes in (("statements_superseded", STATEMENT_SUPERSEDED_MODES),
@@ -329,9 +333,11 @@ class ContextConfig:
             if not isinstance(getattr(self, name), bool):
                 raise ConfigError(f"context.{name} must be true or false, got {getattr(self, name)!r}")
         _string_tuple("context", self, "instructions_kinds", INSTRUCTION_KINDS)
-        _check_positive("context", self, "instructions_max", "statements_depth", "statements_max", "entities_max",
+        if self.skills is not None and not isinstance(self.skills, bool):
+            raise ConfigError(f"context.skills must be true, false or None, got {self.skills!r}")
+        _check_positive("context", self, "skills_max", "instructions_max", "statements_depth", "statements_max", "entities_max",
                         "entities_from_hits", "entity_relations", "entity_facts")
-        for name in ("instructions_share", "statements_share", "entities_share"):
+        for name in ("instructions_share", "skills_share", "statements_share", "entities_share"):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value <= 1:
                 raise ConfigError(f"context.{name} must be a number above 0 and at most 1, got {value!r}")
