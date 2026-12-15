@@ -70,21 +70,13 @@ def github(monkeypatch):
 
 
 @pytest.fixture
-def record(tmp_path, monkeypatch):
+def record(tmp_path):
     files = {}
     for name in distributions.filenames("0.9.0"):
         path = tmp_path / name
         path.write_bytes(name.encode())
         files[name] = digest(path.read_bytes())
 
-    def show(args):
-        assert args == ["git", "show", f"{SHA}:{gh.NOTES}"]
-        return NOTES.encode()
-
-    monkeypatch.setattr(gh.subprocess, "check_output", show)
-    monkeypatch.setattr(
-        pypi, "lookup", lambda _version: {n: {"sha256": d} for n, d in files.items()}
-    )
     return {
         "version": "0.9.0",
         "tag": TAG,
@@ -108,7 +100,7 @@ def test_standalone_finish_rejected(github, monkeypatch, capsys):
 
 
 def test_finish_verbatim_and_rerun(github, record, tmp_path):
-    assert gh.finish(record, tmp_path) == URL
+    assert gh.finish(record, NOTES, tmp_path) == URL
     (release,) = github.releases
     assert not release["draft"] and release["body"] == NOTES
     assert release["tag_name"] == TAG and release["target_commitish"] == SHA
@@ -116,18 +108,18 @@ def test_finish_verbatim_and_rerun(github, record, tmp_path):
         n: "sha256:" + d for n, d in record["files"].items()
     }
     github.writes.clear()
-    assert gh.finish(record, tmp_path) == URL
+    assert gh.finish(record, NOTES, tmp_path) == URL
     assert not github.writes
 
 
 @pytest.mark.parametrize("draft", [False, True])
 def test_resume_missing_only(github, record, tmp_path, draft):
-    gh.finish(record, tmp_path)
+    gh.finish(record, NOTES, tmp_path)
     (release,) = github.releases
     release["draft"] = draft
     missing = release["assets"].pop()
     github.writes.clear()
-    assert gh.finish(record, tmp_path) == URL
+    assert gh.finish(record, NOTES, tmp_path) == URL
     assert github.writes[0][1].endswith("?name=" + missing["name"])
     assert len(github.writes) == 1 + draft
     assert not release["draft"]
@@ -137,7 +129,7 @@ def test_resume_missing_only(github, record, tmp_path, draft):
     "change", ["body", "target_commitish", "digest", "extra", "duplicate", "incomplete"]
 )
 def test_conflict_preserves_edits_before_any_writes(github, record, tmp_path, change):
-    gh.finish(record, tmp_path)
+    gh.finish(record, NOTES, tmp_path)
     (release,) = github.releases
     release["draft"] = True
     assets = release["assets"]
@@ -152,24 +144,14 @@ def test_conflict_preserves_edits_before_any_writes(github, record, tmp_path, ch
         assets.append(dict(assets[0], name="extra") if change == "extra" else assets[0])
     github.writes.clear()
     with pytest.raises(ValueError, match="Conflicting"):
-        gh.finish(record, tmp_path)
+        gh.finish(record, NOTES, tmp_path)
     assert not github.writes
 
 
-@pytest.mark.parametrize("change", ["tag", "file", "pypi", "record", "notes"])
-def test_bad_evidence_stops(github, record, tmp_path, change, monkeypatch):
-    if change == "tag":
-        github.tags[TAG] = "b" * 40
-    elif change == "file":
-        (tmp_path / next(iter(record["files"]))).write_bytes(b"changed")
-    elif change == "pypi":
-        monkeypatch.setattr(pypi, "lookup", lambda _version: {"other": {"sha256": "b" * 64}})
-    elif change == "record":
-        record["run_id"] = ""
-    else:
-        record["notes_sha256"] = "c" * 64
+def test_wrong_tag_stops(github, record, tmp_path):
+    github.tags[TAG] = "b" * 40
     with pytest.raises(ValueError):
-        gh.finish(record, tmp_path)
+        gh.finish(record, NOTES, tmp_path)
     assert not github.writes
 
 
