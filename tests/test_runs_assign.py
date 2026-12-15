@@ -1,7 +1,7 @@
 """Assignment is atomic and retains shared support."""
 import pytest
 from neo4j_agent_memory import Memory, Scope, NotFoundError, Principal, SessionContext
-from neo4j_agent_memory.spaces import grants_workspace
+from neo4j_agent_memory.spaces import grants_user_agent, grants_workspace
 
 
 async def test_assignment(store, config):
@@ -64,10 +64,19 @@ async def test_assignment_resolves_colliding_keys(store, config, occupied):
     assert await m.runs.assign(w, ["b", "a"], "dest") == 2
     target = "target" if occupied else "a"
     [row] = await store.read(
-        "MATCH (t:Entity {key:'a:dest|city|portland'})-[:RELATED_TO]->(:Entity {id:'state'}) "
-        "RETURN t.id AS id, t.space AS space, t.aliases AS aliases, t.stage AS stage", {})
-    assert row == {"id": target, "space": "agent:dest", "aliases": ["a town", "b town"], "stage": "assign"}
-    assert await store.read("MATCH (e:Entity {id:'b'}) RETURN e.mergedInto AS live", {}) == [{"live": target}]
+        "MATCH (t:Entity {key:'a:dest|city|portland'})-[r:RELATED_TO {predicate:'in'}]->(:Entity {id:'state'}) "
+        "RETURN t.id AS id, t.space AS space, t.aliases AS aliases, t.stage AS stage, r.space AS edge", {})
+    assert row == {"id": target, "space": "agent:dest", "aliases": ["a town", "b town"],
+                   "stage": "assign", "edge": "agent:dest"}
+    assert await store.read(
+        "MATCH (e:Entity {id:'b'})-[:RELATED_TO]->(:Entity {id:'state'}) "
+        "RETURN e.mergedInto AS live, e.space AS space", {}) == [{"live": target, "space": "agent:b"}]
+    # The workspace endpoint must not expose imported agent entities to either reader.
+    for agent in ("b", "dest"):
+        scope = Scope("u", "visit", agent_id=agent)
+        ctx = SessionContext("visit", "u", agent, m.origin, Principal(agent, "agent"), grants_user_agent("u", agent))
+        for reader, args in ((m, (scope,)), (m.session(ctx), ())):
+            assert await reader.long_term.get_related_entities(*args, "state") == []
 
 
 async def test_assignment_moves_a_skills_version_and_steps(store, config):
@@ -111,7 +120,6 @@ async def matching_runs(store, config, runs=(("u1", "a"), ("u2", "a"))):
 
 async def test_assignment_binds_both_sides_until_local_corroboration(store, config, monkeypatch):
     from neo4j_agent_memory import VisibilityError
-    from neo4j_agent_memory.spaces import grants_user_agent
     from test_write_extract import said
 
     memory = await matching_runs(store, config)
