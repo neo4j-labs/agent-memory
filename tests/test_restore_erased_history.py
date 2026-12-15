@@ -8,6 +8,7 @@ from neo4j_agent_memory._slice_format import read
 from neo4j_agent_memory.revisions import revise
 from neo4j_agent_memory.snapshot import restore_graph, snapshot_graph
 from neo4j_agent_memory.spaces import grants_user_agent
+from support.recording import unchanged
 from support.sync_cases import RUN, pair, session
 from test_community_summaries import ON, llm, partitioned, summaries
 from test_forget_levels import references, session as actor
@@ -145,3 +146,32 @@ async def test_clear_community_on_recovery_and_pull(pair, tmp_path, recovery_sto
         assert refreshed[size]["rev"] == current[size]["rev"] and "summary" not in refreshed[size]
     assert {(r["id"], r["rev"], r["space"], r["actor"]) for r in await references(cache.store)} == {
         (*key, None, None) for key in expected}
+
+
+async def test_clear_legacy_community_only_for_its_owner(store, config):
+    memory = Memory(store, config=config)
+    await memory.setup()
+    scope = Scope("u", "run")
+    await memory.short_term.add_message(scope, "user", "source")
+    await store.write(
+        "CREATE (:Community {id:'old', userId:'u', identifier:'legacy', rev:'head', name:'private'})"
+        "-[:EARLIER_REVISION]->(:MemoryRevision {id:'prior', identifier:'legacy', rev:'prior', summary:'secret'}), "
+        "(:Community {id:'other', userId:'v', summary:'other user'}), "
+        "(:Community {id:'team', userId:'u', space:'team:t', summary:'another space'}), "
+        "(:Community {id:'mismatch', userId:'v', space:'user:u', summary:'wrong owner'})", {})
+    others = "MATCH (c:Community) WHERE c.id <> 'old' RETURN properties(c) AS props ORDER BY c.id"
+    kept = await store.read(others, {})
+    async with unchanged(store):
+        await memory.forget(Scope("u", "missing"))
+    await memory.forget(scope, reason="legal", by="operator")
+    [row] = await store.read("MATCH (c:Community {id:'old'}) RETURN properties(c) AS props", {})
+    head = row["props"]
+    assert "name" not in head and head["identifier"] == "legacy"
+    assert head["rev"] != "head" and head["parentRevs"] == ["head"]
+    assert not await history(store, "legacy")
+    assert await store.read(others, {}) == kept
+    assert sorted(await references(store), key=lambda r: r["rev"]) == [
+        dict(id="legacy", space="user:u", rev=rev, reason="legal", actor="operator")
+        for rev in ("head", "prior")]
+    async with unchanged(store):
+        await memory.forget(scope)

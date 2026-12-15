@@ -2338,11 +2338,14 @@ DELETE_SCOPE_COMMUNITIES = _DELETE_SCOPE_COMMUNITIES.statement
 _HAS_SUMMARY = "c.name IS NOT NULL OR c.summary IS NOT NULL"
 # The conversation may have no Conversation node. Its existence check authorizes
 # the user's whole partition, including summaries without a link to the run.
+# Seek pre-space personal communities by owner, keeping the shared space seek
+# and never overriding an explicit space with a legacy userId.
 CLEAR_SCOPE_COMMUNITY_TARGETS = scoped(
-    "MATCH (c:Community {space:coalesce('user:' + $userId, 'org:')}) "
-    f"WHERE $conversationId IS NOT NULL AND $conversationFound AND {_in_user('c')} "
+    "CALL () { MATCH (c:Community {space:coalesce('user:' + $userId, 'org:')}) RETURN c "
+    "UNION ALL MATCH (c:Community {userId:$userId}) WHERE c.space IS NULL RETURN c } "
+    f"WITH c WHERE $conversationId IS NOT NULL AND $conversationFound AND {_in_user('c')} "
     "OPTIONAL MATCH (c)-[:EARLIER_REVISION]->(prior:MemoryRevision) "
-    "RETURN c.id AS id, c.identifier AS identifier, c.space AS space, "
+    "RETURN c.id AS id, c.identifier AS identifier, coalesce(c.space, 'user:' + c.userId) AS space, "
     f"CASE WHEN {_HAS_SUMMARY} THEN c.rev END AS revision, collect(prior.rev) AS history"
 )
 CLEAR_SCOPE_COMMUNITY_SUMMARIES = scoped(
