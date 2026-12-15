@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from scripts.python_release import editorial
-from scripts.python_release.candidate import NOTES, RECORD, RUNTIME, check, prepare, read
+from scripts.python_release.candidate import NOTES, PATHS, RECORD, RUNTIME, check, prepare, read
 from scripts.python_release.distributions import check_metadata
 from scripts.python_release.evidence import CHANGELOG, REPO, collect, git
 
@@ -175,6 +175,43 @@ def test_prepare_and_override(history):
     git("add", ".")
     git("commit", "-qm", "Review candidate")
     assert check(base)["version"] == "1.0.0"
+
+
+def snapshot():
+    files = {p: Path(p).read_bytes() if Path(p).exists() else None for p in PATHS}
+    paths = {p for p in Path(".").rglob("*") if ".git" not in p.parts}
+    return files, paths, git("ls-files", "--stage")
+
+
+@pytest.mark.parametrize("failure", ["stage", "replace"])
+def test_candidate_rollback(history, monkeypatch, failure):
+    before = snapshot()
+    write = Path.write_bytes
+    replace = Path.replace
+
+    def fail_stage(path, data):
+        if path.name == Path(RECORD).name:
+            monkeypatch.setattr(Path, "write_bytes", write)
+            assert read("pyproject.toml") == before[0]["pyproject.toml"].decode()
+            raise OSError("failed staging")
+        return write(path, data)
+
+    def fail_replace(path, target):
+        if target == Path(RECORD):
+            monkeypatch.setattr(Path, "replace", replace)
+            assert "0.9.0" in read("pyproject.toml")
+            assert Path(NOTES).exists()
+            raise OSError("failed replacement")
+        return replace(path, target)
+
+    if failure == "stage":
+        monkeypatch.setattr(Path, "write_bytes", fail_stage)
+    else:
+        monkeypatch.setattr(Path, "replace", fail_replace)
+    with pytest.raises(OSError, match="failed"):
+        prepare(history)
+    assert snapshot() == before
+    assert prepare(history) == check(history["base_sha"])
 
 
 def test_render_preserves_markdown_headings_in_migration_bullets(history):

@@ -9,11 +9,11 @@ import pytest
 import yaml
 
 from scripts.python_release import editorial, prepare
-from scripts.python_release.candidate import NOTES, RECORD, digest, read
+from scripts.python_release.candidate import NOTES, RECORD, check, digest, read
 from scripts.python_release.evidence import CHANGELOG, git
 
 from . import test_candidate
-from .test_candidate import commit, response
+from .test_candidate import commit, response, snapshot
 
 repository = test_candidate.repository
 history = test_candidate.history
@@ -248,3 +248,51 @@ def test_reject_changed_paths_and_concurrent_updates(github, monkeypatch, tmp_pa
     with pytest.raises(ValueError, match="changed"):
         run(monkeypatch, "submit", tmp_path)
     assert not github
+
+
+@pytest.mark.parametrize("failure", ["validation", "state"])
+def test_review_rollback(history, github, monkeypatch, tmp_path, failure):
+    first = tmp_path / "first"
+    run(monkeypatch, "prompt", first)
+    (first / "draft.json").write_text(json.dumps(response(history)))
+    run(monkeypatch, "review", first)
+    run(monkeypatch, "submit", first)
+    head = commit("Review edits", {NOTES: read(NOTES).replace("Parse files.", "Parse CSV.")})
+    git("branch", "-f", prepare.BRANCH, head)
+    git("switch", "--detach", history["base_sha"])
+    before = snapshot()
+    work = tmp_path / "refresh"
+    if failure == "validation":
+        evidence = prepare.evidence
+
+        def invalid_change():
+            data = evidence()
+            data["changes"][0]["sha"] = "0" * 40
+            return data
+
+        monkeypatch.setattr(prepare, "evidence", invalid_change)
+        with pytest.raises(ValueError, match="unsupported change evidence"):
+            run(monkeypatch, "review", work)
+        monkeypatch.setattr(prepare, "evidence", evidence)
+    else:
+        replace = Path.replace
+
+        def fail_state(path, target):
+            if target == work / "state.json":
+                monkeypatch.setattr(Path, "replace", replace)
+                assert "Parse CSV." in (work / "preview.md").read_text()
+                raise OSError("failed saving state")
+            return replace(path, target)
+
+        monkeypatch.setattr(Path, "replace", fail_state)
+        with pytest.raises(OSError, match="failed saving state"):
+            run(monkeypatch, "review", work)
+    assert snapshot() == before
+    assert not list(work.iterdir())
+    assert git("rev-parse", prepare.REF).strip() == head
+    assert len(github) == 1
+    run(monkeypatch, "review", work, "--version", "1.0.0")
+    record = check(history["base_sha"], "1.0.0")
+    assert record["manual_notes"] and not record["manual_changelog"]
+    assert "Parse CSV." in read(NOTES)
+    assert editorial.preview(record, read(NOTES)) == (work / "preview.md").read_text()
