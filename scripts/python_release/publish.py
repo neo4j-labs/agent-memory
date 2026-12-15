@@ -96,13 +96,45 @@ def jobs(run, release):
         or not matches_publisher(attempt, release)
     ):
         raise ValueError(f"Expected original {WORKFLOW} dispatch at {release['tag']}, found {run}")
-    return gate.api(path + "/jobs")["jobs"]
+    result = gate.api(path + "/jobs")
+    items = result.get("jobs")
+    if not isinstance(items, list) or result.get("total_count") != len(items):
+        raise ValueError(f"Publisher run {run}: incomplete jobs list, review manually")
+    if any(not isinstance(job, dict) or not job.get("name") for job in items):
+        raise ValueError(f"Publisher run {run}: missing job name, review manually")
+    return items
 
 
-def step(jobs, name, title):
-    return next(
-        (s for j in jobs if j["name"] == name for s in j.get("steps", []) if s["name"] == title), {}
-    )
+def step(run, jobs, name):
+    """Return whether the release was retained or an upload was attempted."""
+    title = {"Prepare": "Retain release", "Upload": "Publish to PyPI"}[name]
+    context = f"Publisher run {run}: {name} / {title}"
+    matches = [job for job in jobs if job["name"] == name]
+    if len(matches) > 1:
+        raise ValueError(f"{context}: duplicate jobs, review manually")
+    if not matches or matches[0].get("conclusion") == "skipped":
+        return False
+
+    steps = matches[0].get("steps")
+    if not isinstance(steps, list) or any(not isinstance(s, dict) for s in steps):
+        raise ValueError(f"{context}: missing or invalid steps, review manually")
+    expected = [s for s in steps if s.get("name") == title]
+    if len(expected) != 1:
+        raise ValueError(f"{context}: expected one step, found {len(expected)}, review manually")
+    item = expected[0]
+    if "conclusion" not in item:
+        raise ValueError(f"{context}: missing conclusion, review manually")
+    outcome = item["conclusion"]
+    if outcome == "skipped":
+        return False
+    if name == "Prepare" and outcome != "success":
+        raise ValueError(
+            f"{context}: expected successful retention, found {outcome}, review manually"
+        )
+    if name == "Upload" and not item.get("started_at"):
+        raise ValueError(f"{context}: missing upload start, review manually")
+    # An interrupted upload may have started without a final conclusion. Require its receipt.
+    return True
 
 
 def history(release):
@@ -120,17 +152,11 @@ def history(release):
         if number == os.environ["GITHUB_RUN_ID"] and os.environ["GITHUB_RUN_ATTEMPT"] == "1":
             continue
         prior = jobs(number, release)
-        retain = step(prior, "Prepare", "Retain release")
-        if retain.get("started_at") and retain["conclusion"] not in {"success", "skipped"}:
-            raise ValueError(
-                f"Expected retained release in {number}, observed {retain['conclusion']}"
-            )
-        if retain.get("conclusion") == "success":
+        if step(number, prior, "Prepare"):
             if original:
                 raise ValueError(f"Expected one original run, found {original} and {number}")
             original = number
-        upload = step(prior, "Upload", "Publish to PyPI")
-        if upload.get("started_at") and upload["conclusion"] != "skipped":
+        if step(number, prior, "Upload"):
             previous = number
     if previous and not original:
         raise ValueError(f"Missing original build for upload run {previous}")
@@ -270,9 +296,8 @@ def approve(inputs, directory, source):
 
 
 def check_approval(release, run, source):
-    upload = step(jobs(run, release), "Upload", "Publish to PyPI") if run else {}
-    if not upload.get("started_at") or upload["conclusion"] == "skipped":
-        raise ValueError(f"Expected an approved upload step, observed {upload}")
+    if not run or not step(run, jobs(run, release), "Upload"):
+        raise ValueError(f"Expected an approved upload step in run {run}, review manually")
     _, archive = artifact(run, RECEIPT)
     with archive:
         saved = json.loads(archive.read("receipt.json"))
@@ -283,8 +308,8 @@ def check_approval(release, run, source):
 
 
 def reviewed_build(release, directory, original):
-    if step(jobs(original, release), "Prepare", "Retain release").get("conclusion") != "success":
-        raise ValueError(f"Missing successful release retention in run {original}")
+    if not step(original, jobs(original, release), "Prepare"):
+        raise ValueError(f"Missing successful release retention in run {original}, review manually")
     record, notes, proof, source = restore(original, release["tag"], directory)
     expected = evidence(release)
     if proof != expected or notes != Path(candidate.NOTES).read_bytes():

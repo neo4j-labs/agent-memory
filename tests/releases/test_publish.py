@@ -167,7 +167,7 @@ def publisher_harness(checkout, merge, build, tmp_path, monkeypatch, lookup):
                     id=int(number),
                 )
             if tail == "attempts/1/jobs":
-                return {"jobs": state.jobs[number]}
+                return {"jobs": state.jobs[number], "total_count": len(state.jobs[number])}
             if tail == "approvals":
                 return state.reviews.get(number, [])
             if tail.startswith("artifacts?name="):
@@ -377,6 +377,109 @@ def test_protections_rechecked_and_approval_mandatory(simulated_publisher, monke
         p.approve("10")
     with pytest.raises(ValueError, match="fresh approval"):
         p.inspect("10")
+    assert not p.output.read_text()
+
+
+@pytest.mark.parametrize("job", ["Prepare", "Upload"])
+@pytest.mark.parametrize(
+    "change",
+    ["missing-steps", "renamed", "duplicate-step", "duplicate-job", "missing-conclusion"],
+)
+def test_ambiguous_publisher_history(simulated_publisher, job, change):
+    p = simulated_publisher
+    if job == "Prepare":
+        p.prepare("10")
+    else:
+        attempt(p, "10")
+    p.prepare("11")
+    jobs = p.jobs["10"]
+    target = jobs[-1]
+    assert target["name"] == job
+    steps = target["steps"]
+    if change == "missing-steps":
+        del target["steps"]
+    elif change == "renamed":
+        steps[0]["name"] = "Renamed"
+    elif change == "duplicate-step":
+        steps.append(steps[0])
+    elif change == "duplicate-job":
+        jobs.append(target)
+    else:
+        del steps[0]["conclusion"]
+
+    # Both a new dispatch and an inspection prepared before the change must stop.
+    for operation, run in ((p.prepare, "12"), (p.inspect, "11")):
+        with pytest.raises(ValueError, match=f"run 10.*{job}.*manual"):
+            operation(run)
+        assert not p.output.read_text()
+        assert len(p.builds) == 1
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        pytest.param({"jobs": [], "total_count": 1}, id="truncated"),
+        pytest.param({"total_count": 1}, id="missing-list"),
+        pytest.param({"jobs": [{}], "total_count": 1}, id="missing-name"),
+    ],
+)
+def test_incomplete_publisher_jobs(simulated_publisher, monkeypatch, response):
+    p = simulated_publisher
+    p.prepare("10")
+    p.prepare("11")
+    api = pub.gate.api
+
+    def incomplete_jobs(path):
+        if path == "actions/runs/10/attempts/1/jobs":
+            return response
+        return api(path)
+
+    monkeypatch.setattr(pub.gate, "api", incomplete_jobs)
+    for operation, run in ((p.prepare, "12"), (p.inspect, "11")):
+        with pytest.raises(ValueError, match="run 10.*job.*manual"):
+            operation(run)
+        assert not p.output.read_text()
+        assert len(p.builds) == 1
+
+
+def test_skipped_work_and_duplicate_originals(simulated_publisher):
+    p = simulated_publisher
+    p.jobs["8"] = [{"name": name, "conclusion": "skipped"} for name in ("Prepare", "Upload")]
+    p.jobs["9"] = [
+        {"name": "Prepare", "steps": [{"name": "Retain release", "conclusion": "skipped"}]},
+        {"name": "Upload", "steps": [{"name": "Publish to PyPI", "conclusion": "skipped"}]},
+    ]
+    assert p.prepare("10") == {"original": "10", "previous": "", "retain": "true"}
+    assert p.prepare("11") == {"original": "10", "previous": ""}
+    p.jobs["11"] = p.jobs["10"]
+    with pytest.raises(ValueError, match="one original run.*10 and 11"):
+        p.prepare("12")
+    assert len(p.builds) == 1
+    assert not p.output.read_text()
+
+
+@pytest.mark.parametrize("conclusion", [None, "failure"])
+def test_unconfirmed_retention_blocks_rebuild(simulated_publisher, conclusion):
+    p = simulated_publisher
+    p.prepare("10")
+    p.jobs["10"][0]["steps"][0]["conclusion"] = conclusion
+    with pytest.raises(ValueError, match="run 10.*Retain release.*manual"):
+        p.prepare("11")
+    assert not p.output.read_text()
+    assert len(p.builds) == 1
+
+
+def test_started_upload_requires_receipt_even_without_final_outcome(simulated_publisher):
+    p = simulated_publisher
+    attempt(p, "10", conclusion=None)
+    assert p.prepare("11") == {"original": "10", "previous": "10"}
+    del p.artifacts["10", pub.RECEIPT]
+    with pytest.raises(ValueError, match="Expected one python-approval"):
+        p.inspect("11")
+    assert not p.output.read_text()
+    del p.jobs["10"][-1]["steps"][0]["started_at"]
+    with pytest.raises(ValueError, match="run 10.*Publish to PyPI.*manual"):
+        p.prepare("12")
     assert not p.output.read_text()
 
 
