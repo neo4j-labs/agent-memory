@@ -18,7 +18,7 @@
 |Label |What it is |Written
 
 |<<schema-label-conversation,`Conversation`>>
-|A conversation: the messages and agent runs of one `conversation_id`, owned by one user.
+|The messages and reasoning traces for one `conversation_id`. With agents enabled, the conversation represents a run.
 |On first use of a scope's conversation, by `remember()`, `short_term.add_messages()` or `reasoning.start_trace()`.
 
 |<<schema-label-message,`Message`>>
@@ -26,7 +26,7 @@
 |By `remember()` and `short_term.add_messages()`.
 
 |<<schema-label-entity,`Entity`>>
-|A person, place, organisation or other thing a user's memory is about. One node per user, type and normalised name.
+|A person, place, organisation or other subject of memory. With agents enabled, new extracted entities belong to the workspace. The domain type is stored in `Entity.type`.
 |By `long_term.add_entity()`, and by the extract stage while `extract.enabled` is on.
 
 |<<schema-label-alias,`Alias`>>
@@ -62,31 +62,31 @@
 |By the summarize stage while `summarize.enabled` is on; user-level reflections only with `period` in `summarize.levels`.
 
 |<<schema-label-skill,`Skill`>>
-|A procedure an agent can follow, learned from the agent's past runs.
-|By `learn()` while `learn.enabled` is on.
+|A procedure learned from past runs. Only published skills enter recall.
+|By `learn()` with learning enabled or by the `skills` stage for a requested draft.
 
 |<<schema-label-skillversion,`SkillVersion`>>
-|One version of a skill.
-|By `learn()` while `learn.enabled` is on.
+|One version of a procedure, with its Markdown text, steps, components and links to the traces it was distilled from.
+|By `learn()` with learning enabled or by the `skills` stage for a requested draft.
 
 |<<schema-label-skillstep,`SkillStep`>>
 |One step of a skill version.
-|By `learn()` while `learn.enabled` is on.
+|By `learn()` with learning enabled or by the `skills` stage for a requested draft.
 
 |<<schema-label-skillcomponent,`SkillComponent`>>
 |A part of a skill version other than a step: a success criterion, an anti-pattern or a piece of domain model.
-|By `learn()` while `learn.enabled` is on.
+|By `learn()` with learning enabled or by the `skills` stage for a requested draft.
 
 |<<schema-label-distillationrun,`DistillationRun`>>
 |One requested skill distillation job.
 |By `skills.distill()` and the `skills` stage with agents enabled.
 
 |<<schema-label-statement,`Statement`>>
-|A statement about the user: a fact, a preference, a decision or a policy rule. Every statement also has one of the labels `Fact`, `Preference`, `Decision` or `Rule`.
+|A claim or instruction with a source and a scope. Each statement also carries one of the labels `Fact`, `Preference`, `Decision` or `Rule`.
 |With one of its other labels; see each.
 
 |<<schema-label-fact,`Fact`>>
-|A fact: subject, predicate and object.
+|A claim expressed as subject, predicate and object. With `extract.properties` enabled, a fact with `kind` set to `property` records an extracted entity property.
 |By `long_term.add_fact()`; by the distill stage while `distill.enabled` is on; and, from entity properties, by the extract stage while `extract.properties` is on.
 
 |<<schema-label-preference,`Preference`>>
@@ -118,7 +118,7 @@
 |When a workspace member creates the ontology.
 
 |<<schema-label-ontologyrevision,`OntologyRevision`>>
-|One immutable GraphSchema.
+|An immutable revision of an extraction schema. An agent can pin this revision while the workspace default advances.
 |When the ontology is created or revised.
 
 |<<schema-label-agent,`Agent`>>
@@ -172,7 +172,7 @@
 [#schema-label-conversation]
 === `Conversation`
 
-A conversation: the messages and agent runs of one `conversation_id`, owned by one user.
+The messages and reasoning traces for one `conversation_id`. With agents enabled, the conversation represents a run.
 
 Written: On first use of a scope's conversation, by `remember()`, `short_term.add_messages()` or `reasoning.start_trace()`.
 
@@ -558,7 +558,7 @@ Written: By `remember()` and `short_term.add_messages()`.
 [#schema-label-entity]
 === `Entity`
 
-A person, place, organisation or other thing a user's memory is about. One node per user, type and normalised name.
+A person, place, organisation or other subject of memory. With agents enabled, new extracted entities belong to the workspace. The domain type is stored in `Entity.type`.
 
 Written: By `long_term.add_entity()`, and by the extract stage while `extract.enabled` is on.
 
@@ -639,7 +639,7 @@ Written: By `long_term.add_entity()`, and by the extract stage while `extract.en
 |`key`
 |STRING
 |always
-|`<user>\|<type>\|<normalised name>`, unique. The extract stage can add a part for a conversation (`extract.key_scope`) or for a conflicting identifying property.
+|Unique key combining ownership, type and normalised name. Extraction can qualify the key by conversation or an identifying property.
 
 |`name`
 |STRING
@@ -1910,9 +1910,9 @@ Written: By the summarize stage while `summarize.enabled` is on; user-level refl
 [#schema-label-skill]
 === `Skill`
 
-A procedure an agent can follow, learned from the agent's past runs.
+A procedure learned from past runs. Only published skills enter recall.
 
-Written: By `learn()` while `learn.enabled` is on.
+Written: By `learn()` with learning enabled or by the `skills` stage for a requested draft.
 
 [cols="3,2,3,6",options="header"]
 |===
@@ -2016,7 +2016,7 @@ Written: By `learn()` while `learn.enabled` is on.
 |`origin`
 |STRING
 |always
-|`learn`.
+|`learn` for automatic learning or `skills` for requested distillation.
 
 |`userId`
 |STRING
@@ -2065,8 +2065,8 @@ Written: By `learn()` while `learn.enabled` is on.
 
 |`publishedVersionId`
 |STRING
-|always
-|The version that is served.
+|on learned skills and published workbench skills
+|The version selected for recall when the skill is published.
 
 |`leaderTraceId`
 |STRING
@@ -2118,9 +2118,9 @@ Written: By `learn()` while `learn.enabled` is on.
 [#schema-label-skillversion]
 === `SkillVersion`
 
-One version of a skill.
+One version of a procedure, with its Markdown text, steps, components and links to the traces it was distilled from.
 
-Written: By `learn()` while `learn.enabled` is on.
+Written: By `learn()` with learning enabled or by the `skills` stage for a requested draft.
 
 [cols="3,2,3,6",options="header"]
 |===
@@ -2288,7 +2288,7 @@ Written: By `learn()` while `learn.enabled` is on.
 
 One step of a skill version.
 
-Written: By `learn()` while `learn.enabled` is on.
+Written: By `learn()` with learning enabled or by the `skills` stage for a requested draft.
 
 [cols="3,2,3,6",options="header"]
 |===
@@ -2386,7 +2386,7 @@ Written: By `learn()` while `learn.enabled` is on.
 
 A part of a skill version other than a step: a success criterion, an anti-pattern or a piece of domain model.
 
-Written: By `learn()` while `learn.enabled` is on.
+Written: By `learn()` with learning enabled or by the `skills` stage for a requested draft.
 
 [cols="3,2,3,6",options="header"]
 |===
@@ -2515,7 +2515,7 @@ Written: By `skills.distill()` and the `skills` stage with agents enabled.
 [#schema-label-statement]
 === `Statement`
 
-A statement about the user: a fact, a preference, a decision or a policy rule. Every statement also has one of the labels `Fact`, `Preference`, `Decision` or `Rule`.
+A claim or instruction with a source and a scope. Each statement also carries one of the labels `Fact`, `Preference`, `Decision` or `Rule`.
 
 Written: With one of its other labels; see each.
 
@@ -2748,7 +2748,7 @@ Written: With one of its other labels; see each.
 [#schema-label-fact]
 === `Fact`
 
-A fact: subject, predicate and object.
+A claim expressed as subject, predicate and object. With `extract.properties` enabled, a fact with `kind` set to `property` records an extracted entity property.
 
 A node with this label is also a `Statement`, and has the properties of `Statement` as well as these.
 
@@ -3485,7 +3485,7 @@ Written: When a workspace member creates the ontology.
 [#schema-label-ontologyrevision]
 === `OntologyRevision`
 
-One immutable GraphSchema.
+An immutable revision of an extraction schema. An agent can pin this revision while the workspace default advances.
 
 Written: When the ontology is created or revised.
 
@@ -3511,7 +3511,7 @@ Written: When the ontology is created or revised.
 |`schema`
 |STRING
 |always
-|GraphSchema JSON.
+|The neo4j-graphrag `GraphSchema` as JSON text for entity and relationship extraction.
 
 |`createdAt`
 |ZONED DATETIME
@@ -4408,8 +4408,8 @@ Written: A refused guarded write attempts duplicate keys. The transaction rolls 
 |<<schema-rel-has-step,`HAS_STEP`>>
 |`Conversation`, `ReasoningTrace` → `AgentStep` +
 `SkillVersion` → `SkillStep`
-|A trace has a step; the conversation is linked to the step too. A skill version has its steps.
-|By `reasoning.add_step()`; by `learn()` for skill steps.
+|A trace and its conversation both link to each agent step. A skill version links to the steps of its procedure.
+|By `reasoning.add_step()` for agent steps and by `learn()` or the `skills` stage for skill steps.
 
 |`HAS_TRACE`
 |`Conversation` → `ReasoningTrace`
@@ -4482,16 +4482,16 @@ Written: A refused guarded write attempts duplicate keys. The transaction rolls 
 |By the summarize stage.
 
 |<<schema-rel-grounded-in,`GROUNDED_IN`>>
-|`Reflection` → `Observation`, `Reflection`, any node +
+|`Reflection` → `Observation`, `Reflection` +
 `SkillComponent`, `SkillStep` → `AgentStep`, `ToolCall` +
 `Statement` → `AgentStep`, `Message`, `Statement`, `ToolCall`
-|What a node rests on: a reflection on the observations and reflections it was drawn from; a decision on the messages, statements, steps and tool calls it was based on; a rule on the system message it was copied from; a skill's steps and components on the steps and calls that show them.
-|By the summarize stage, `reasoning.record_decision()` (with `based_on`) and `learn()`.
+|Links a memory to its evidence. Reflections cite observations or reflections. Decisions cite messages, statements, steps or tool calls. Rules cite system messages. Skill steps and components cite agent steps or tool calls.
+|By the summarize stage, `reasoning.record_decision()` (with `based_on`), `learn()` and the `skills` stage.
 
 |`HAS_VERSION`
 |`Skill` → `SkillVersion`
 |A skill has a version.
-|By `learn()`.
+|By `learn()` or the `skills` stage.
 
 |`DERIVED_BY`
 |
@@ -4501,12 +4501,12 @@ Written: A refused guarded write attempts duplicate keys. The transaction rolls 
 |`HAS_COMPONENT`
 |`SkillVersion` → `SkillComponent`
 |A skill version has a component.
-|By `learn()`.
+|By `learn()` or the `skills` stage.
 
 |`DISTILLED_FROM`
 |`SkillVersion` → `ReasoningTrace`
 |A skill version was learned from a trace.
-|By `learn()`.
+|By `learn()` or the `skills` stage.
 
 |`SUPERSEDES`
 |`SkillVersion` → `SkillVersion`
@@ -4624,7 +4624,7 @@ Written: A refused guarded write attempts duplicate keys. The transaction rolls 
 |Once per run at set creation.
 
 |`PROPOSES`
-|`Proposal` → any node
+|`Proposal` → `Observation`, `Reflection`, `Statement`
 |The memory considered for publication.
 |From the proposal to its candidate.
 
@@ -4645,7 +4645,7 @@ Written: A refused guarded write attempts duplicate keys. The transaction rolls 
 [#schema-rel-has-step]
 === `HAS_STEP`
 
-A trace has a step; the conversation is linked to the step too. A skill version has its steps.
+A trace and its conversation both link to each agent step. A skill version links to the steps of its procedure.
 
 [cols="3,2,3,6",options="header"]
 |===
@@ -4743,7 +4743,7 @@ Entity resolution's decision on two entities: confirmed the same, rejected, or p
 [#schema-rel-grounded-in]
 === `GROUNDED_IN`
 
-What a node rests on: a reflection on the observations and reflections it was drawn from; a decision on the messages, statements, steps and tool calls it was based on; a rule on the system message it was copied from; a skill's steps and components on the steps and calls that show them.
+Links a memory to its evidence. Reflections cite observations or reflections. Decisions cite messages, statements, steps or tool calls. Rules cite system messages. Skill steps and components cite agent steps or tool calls.
 
 [cols="3,2,3,6",options="header"]
 |===
@@ -5287,7 +5287,7 @@ A run selected when the set was created.
 
 |`idx_distillationrun_status`
 |`DistillationRun`
-|`status`
+|`status` (not written by this library)
 
 |`idx_sameas_status`
 |`SAME_AS` relationships
@@ -5449,7 +5449,7 @@ A run selected when the set was created.
 
 |`idx_agentstep_embedding`
 |`AgentStep`
-|`embedding`
+|`embedding` (not written by this library)
 |`space`, `conversationId`, `traceId`
 |1536
 |cosine

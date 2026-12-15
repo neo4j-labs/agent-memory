@@ -87,6 +87,8 @@ The same program on Neo4j 2026.x changes only the store: `Memory(Neo4jStore.conn
 
 Both run the same Cypher (a portable subset with no APOC) against the same schema, version 2 (see `reference/schema-changelog.adoc`), which starts from the schema of the Neo4j Agent Memory Service (NAMS) and adds to it. Running the core inside NAMS as an engine service is planned. The operations on `Memory` are `async`, except for the `session()` factory. `neo4j_agent_memory.sync.SyncMemory` wraps a `Memory` for synchronous code.
 
+The [database ontology](docs/modules/ROOT/attachments/graph-ontology.json) describes the graph both stores use, from conversations and messages to statements, reasoning traces and versioned skills. It follows the [Neo4j Ontology Graph Specification](https://neo4j.com/docs/ontology-graph-spec/). The [graph schema reference](docs/modules/ROOT/pages/reference/graph-schema.adoc#database-ontology) explains its coverage. Use [per-agent extraction schemas](docs/modules/ROOT/pages/how-to/ontologies-per-agent.adoc) to choose the domain entities and relationships the extractor looks for.
+
 ### Scope
 
 Pass a `Scope(user_id, conversation_id=None, workspace_id=None, agent_id=None, team_id=None)` to each operation, or bind the caller and conversation with `memory.session(SessionContext(...))`.

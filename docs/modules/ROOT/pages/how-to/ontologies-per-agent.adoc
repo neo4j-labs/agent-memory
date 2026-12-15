@@ -8,6 +8,9 @@ Set `agents.enabled` to `True`.
 Manage ontologies with a trusted workspace scope or a session with share permission on `org:`.
 To use the chosen schema during extraction, also enable `extract.enabled` and supply an LLM.
 
+For the graph that stores messages, statements, skills and the extraction schemas themselves, see the xref:reference/graph-schema.adoc#database-ontology[database ontology].
+The methods below accept neo4j-graphrag `GraphSchema` JSON for extraction.
+
 == Pin and upgrade a planner
 
 Save the following as `assign_ontology.py` and run it with Python.

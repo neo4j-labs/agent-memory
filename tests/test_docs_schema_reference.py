@@ -1,6 +1,6 @@
 """The graph schema reference (docs/modules/ROOT/pages/reference/graph-schema.adoc) is true.
 
-- The committed partial and JSON are what docs/tools/generate_schema_reference.py writes now
+- The committed partial, schema JSON and ontology are what docs/tools/generate_schema_reference.py writes now
   from the code and its notes file; notes that miss or name something the code does not have
   stop the generator.
 - What the reference says matches a real store. On embedded Relate, `setup()` and workloads
@@ -80,6 +80,78 @@ def test_schema_reference_is_what_the_code_generates(generator, model):
         "the graph schema partial is stale: run `uv run python docs/tools/generate_schema_reference.py`")
     assert generator.JSON_OUT.read_text(encoding="utf-8") == generator.render_json(model), (
         "graph-schema.json is stale: run `uv run python docs/tools/generate_schema_reference.py`")
+    assert generator.ONTOLOGY_OUT.read_text(encoding="utf-8") == generator.render_json(generator.ontology(model)), (
+        "graph-ontology.json is stale: run `uv run python docs/tools/generate_schema_reference.py`")
+
+
+def test_database_ontology_covers_the_shared_graph(generator, model):
+    doc = generator.ontology(model)
+    assert doc["version"] == str(model["schemaVersion"])
+    nodes = doc["nodes"]
+    assert set(nodes) == {label["name"] for label in model["labels"]}
+    for label in model["labels"]:
+        node = nodes[label["name"]]
+        assert node["labels"]["identifier"] == label["name"]
+        if label["extends"]:
+            assert node["labels"]["implied"] == [label["extends"]]
+        for prop in label["properties"]:
+            assert node["properties"][prop["name"]]["type"] == prop["type"]
+
+    edges = doc["relationships"].values()
+    patterns = {(r["from"]["node"], r["type"], r["to"]["node"]) for r in edges}
+    assert len(patterns) == len(edges)
+    assert patterns == {
+        (source, rel["name"], target)
+        for rel in model["relationshipTypes"] if rel["writtenByLibrary"]
+        for end in rel["ends"] for source in end["from"] for target in end["to"]
+    }
+    assert all(source in nodes and target in nodes for source, _, target in patterns)
+    by_type = {rel["name"]: rel for rel in model["relationshipTypes"]}
+    for edge in edges:
+        for prop in by_type[edge["type"]]["properties"]:
+            assert edge["properties"][prop["name"]]["type"] == prop["type"]
+    assert {t for s, k, t in patterns if s == "Proposal" and k == "PROPOSES"} == {
+        "Statement", "Observation", "Reflection"}
+    assert {t for s, k, t in patterns if s == "Reflection" and k == "GROUNDED_IN"} == {
+        "Reflection", "Observation"}
+
+    # A database constraint applies to the entire relationship type, even when
+    # it appears under several different endpoint pairs.
+    indexes, constraints = set(), set()
+    for item in [*nodes.values(), *edges]:
+        owner = item["labels"]["identifier"] if "labels" in item else item["type"]
+        props = item.get("properties", {})
+        for key, constraint in item.get("constraints", {}).items():
+            assert constraint["type"] == "UNIQUE" and constraint["name"] == key
+            assert set(constraint["properties"]) <= props.keys()
+            constraints.add((owner, key, tuple(constraint["properties"])))
+        for key, index in item.get("extensions", {}).get("indexes", {}).items():
+            filters = index.get("custom", {}).get("filterableProperties", [])
+            assert set(index["properties"] + filters) <= props.keys()
+            if "labels" in item:
+                assert index["labels"] == [owner]
+            indexes.add((owner, key, index["type"], tuple(index["properties"]), tuple(filters)))
+    assert constraints == {(c["on"], c["name"], tuple(c["properties"])) for c in model["constraints"]}
+    assert indexes == {(i["on"], i["name"], i["type"].upper(), tuple(i["properties"]), tuple(i["filters"]))
+                       for i in model["indexes"]}
+
+
+def test_relate_accepts_the_database_ontology(generator, monkeypatch):
+    """Validate the published document in isolation. Never apply it as a graph type."""
+    monkeypatch.setenv("RELATE_PREVIEW", "ontology")
+    relate = pytest.importorskip("relate")
+    text = generator.ONTOLOGY_OUT.read_text(encoding="utf-8")
+    doc = json.loads(text)
+    db = relate.connect(":memory:")
+    try:
+        db.execute("CALL db.ontology.set($doc)", {"doc": text})
+        stored = json.loads(db.execute("CALL db.ontology.get('json')").single()["ontology"])
+    finally:
+        db.close()
+    # Newer engines may upgrade the document to a later specification on readback.
+    assert stored["id"] == doc["id"] and stored["version"] == doc["version"]
+    assert stored["nodes"].keys() == doc["nodes"].keys()
+    assert stored["relationships"].keys() == doc["relationships"].keys()
 
 
 _BREAKS = {
@@ -395,6 +467,28 @@ def _schema_problems(model: dict, engine: str, indexes: list[dict], constraints:
 def test_relate_creates_the_indexes_and_constraints_the_reference_lists(model, stores):
     # The trip store is set up with 8 dimensions; the reference lists the default.
     assert _schema_problems(model, "relate", stores["schema"]["indexes"], stores["schema"]["constraints"], None) == []
+
+
+async def test_workbench_extraction_schema_and_skill_versions_match_the_reference(model, store, config):
+    from test_skills_namespace import A, W, finish, run, setup
+
+    memory = await setup(store, config)
+    await memory.agents.create(W, "a", name="Planner")
+    schema = json.dumps({"node_types": [{"label": "Station"}]})
+    rail = await memory.ontologies.create(W, "rail", name="Rail", schema=schema, source="test")
+    await memory.ontologies.assign(W, "a", rail.latest_revision.id)
+    for conversation in ("first", "second"):
+        await run(memory, conversation)
+    job = await memory.skills.distill(A, conversation_ids=["first", "second"])
+    skill_id = await finish(memory, A, job)
+    for published in (False, True):
+        if published:
+            await memory.skills.publish(W, skill_id, audience="agent")
+        nodes, rels = await _contents(store)
+        assert _check_graph(model, nodes, rels, extra_relationship_props=set()) == []
+        assert {"HAS_REVISION", "USES_ONTOLOGY", "HAS_VERSION", "DISTILLED_FROM"} <= {r["type"] for r in rels}
+        skill, = [n["props"] for n in nodes if "Skill" in n["labels"]]
+        assert ("publishedVersionId" in skill) == published
 
 
 async def test_neo4j_creates_the_indexes_and_constraints_the_reference_lists(model, neo4j_store):
