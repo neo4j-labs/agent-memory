@@ -4872,6 +4872,20 @@
           "about": "Id of the workspace entity or the supported relationship."
         },
         {
+          "name": "copiedSource",
+          "type": "STRING",
+          "present": "when a merge copies an outgoing relationship",
+          "always": false,
+          "about": "Id of the original contribution before the source entity was merged."
+        },
+        {
+          "name": "copiedTarget",
+          "type": "STRING",
+          "present": "when a merge copies an incoming relationship",
+          "always": false,
+          "about": "Id of the original contribution before the target entity was merged."
+        },
+        {
           "name": "forUserId",
           "type": "STRING",
           "present": "when written for a known user",
@@ -6452,6 +6466,13 @@
           "present": "on relationships a stage derived",
           "always": false,
           "about": "The messages it was derived from."
+        },
+        {
+          "name": "mergedMessages",
+          "type": "LIST<STRING>",
+          "present": "after a resolver merge with agents enabled",
+          "always": false,
+          "about": "Source message ids added by the merge. Undo keeps evidence the survivor already had."
         }
       ]
     },
@@ -6528,6 +6549,13 @@
           "present": "on relationships a stage derived",
           "always": false,
           "about": "The messages it was derived from."
+        },
+        {
+          "name": "mergedMessages",
+          "type": "LIST<STRING>",
+          "present": "after a resolver merge with agents enabled",
+          "always": false,
+          "about": "Source message ids added by the merge. Undo keeps evidence the survivor already had."
         }
       ]
     },
@@ -6604,6 +6632,13 @@
           "present": "on relationships a stage derived",
           "always": false,
           "about": "The messages it was derived from."
+        },
+        {
+          "name": "mergedMessages",
+          "type": "LIST<STRING>",
+          "present": "after a resolver merge with agents enabled",
+          "always": false,
+          "about": "Source message ids added by the merge. Undo keeps evidence the survivor already had."
         }
       ]
     },
@@ -6680,6 +6715,13 @@
           "present": "on relationships a stage derived",
           "always": false,
           "about": "The messages it was derived from."
+        },
+        {
+          "name": "mergedMessages",
+          "type": "LIST<STRING>",
+          "present": "after a resolver merge with agents enabled",
+          "always": false,
+          "about": "Source message ids added by the merge. Undo keeps evidence the survivor already had."
         }
       ]
     },
@@ -6756,6 +6798,13 @@
           "present": "on relationships a stage derived",
           "always": false,
           "about": "The messages it was derived from."
+        },
+        {
+          "name": "mergedMessages",
+          "type": "LIST<STRING>",
+          "present": "after a resolver merge with agents enabled",
+          "always": false,
+          "about": "Source message ids added by the merge. Undo keeps evidence the survivor already had."
         }
       ]
     },
@@ -6832,6 +6881,13 @@
           "present": "on relationships a stage derived",
           "always": false,
           "about": "The messages it was derived from."
+        },
+        {
+          "name": "mergedMessages",
+          "type": "LIST<STRING>",
+          "present": "after a resolver merge with agents enabled",
+          "always": false,
+          "about": "Source message ids added by the merge. Undo keeps evidence the survivor already had."
         }
       ]
     },
@@ -6908,6 +6964,13 @@
           "present": "on relationships a stage derived",
           "always": false,
           "about": "The messages it was derived from."
+        },
+        {
+          "name": "mergedMessages",
+          "type": "LIST<STRING>",
+          "present": "after a resolver merge with agents enabled",
+          "always": false,
+          "about": "Source message ids added by the merge. Undo keeps evidence the survivor already had."
         }
       ]
     },
@@ -6984,6 +7047,13 @@
           "present": "on relationships a stage derived",
           "always": false,
           "about": "The messages it was derived from."
+        },
+        {
+          "name": "mergedMessages",
+          "type": "LIST<STRING>",
+          "present": "after a resolver merge with agents enabled",
+          "always": false,
+          "about": "Source message ids added by the merge. Undo keeps evidence the survivor already had."
         }
       ]
     },
@@ -7060,6 +7130,13 @@
           "present": "on relationships a stage derived",
           "always": false,
           "about": "The messages it was derived from."
+        },
+        {
+          "name": "mergedMessages",
+          "type": "LIST<STRING>",
+          "present": "after a resolver merge with agents enabled",
+          "always": false,
+          "about": "Source message ids added by the merge. Undo keeps evidence the survivor already had."
         }
       ]
     },
@@ -7071,6 +7148,15 @@
       "writtenByDefault": true,
       "configurable": false,
       "ends": [
+        {
+          "from": [
+            "Fact",
+            "Statement"
+          ],
+          "to": [
+            "Entity"
+          ]
+        },
         {
           "from": [
             "Statement"

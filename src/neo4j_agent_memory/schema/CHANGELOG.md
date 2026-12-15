@@ -498,8 +498,13 @@ contributors by conversation. Its `SUPPORTED_BY` link to the source entity
 holds the write order for each caller property. Its `TARGETS` link to the
 destination holds the values. A merge keys each copy by destination edge id
 and original contribution id so undo can distinguish it from an independent
-assignment by the same writer. Earlier copies cannot be distinguished from
-those assignments by writer alone. No user id or copy identity is backfilled.
+assignment by the same writer. The optional `copiedSource` or `copiedTarget`
+holds the original contribution id across successive merges at that endpoint.
+On the survivor's relationship, `mergedMessages` lists only the source message
+ids added by a resolver merge. Undo preserves earlier observations of the same
+message. The library reserves this field and omits it from slices.
+Earlier copies cannot be distinguished from independent assignments by writer
+alone. No user id, copy identity or message provenance is backfilled.
 These private records and links cost additional storage. NAMS writers must
 retain this support when editing or copying an edge. Readers and slice
 exporters omit the attribution. See

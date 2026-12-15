@@ -184,12 +184,13 @@ async def test_entity_counts_distinct_messages_and_trims_incident_sources(store,
         "(:EntityContribution {id:'c',agentId:'a',source:'extract',runIds:['run'],rev:'r',updatedAt:$now})-[:CONTRIBUTES_TO]->(e), "
         "(d:Entity {key:'d',id:'d',identifier:'d',space:'org:'})-[:KNOWS {id:'k',sourceMessages:['one','two']}]->(e), "
         "(m)-[:MENTIONS]->(:Entity {key:'old',id:'old',identifier:'old',space:'org:',mergedInto:'live'}), "
-        "(d)-[:KNOWS {id:'copy',sourceMessages:['one']}]->(:Entity {key:'live',id:'live',identifier:'live',space:'org:'})",
+        "(d)-[:KNOWS {id:'copy',sourceMessages:['one'],mergedMessages:['one']}]->(:Entity {key:'live',id:'live',identifier:'live',space:'org:'})",
         {"now": memory._now()})
     assert await memory.short_term.delete_message(scope, "one")
     assert await store.read(
         "MATCH ()-[r:KNOWS]->(e:Entity)<-[:CONTRIBUTES_TO]-(c:EntityContribution) "
         "RETURN r.sourceMessages AS messages, e.mentionCount AS n, c.runIds AS runs", {}
     ) == [{"messages": ["two"], "n": 1, "runs": ["run"]}]
-    assert await store.read("MATCH ()-[r:KNOWS {id:'copy'}]->() RETURN r.sourceMessages AS sources", {}) == [
-        {"sources": []}]
+    assert await store.read(
+        "MATCH ()-[r:KNOWS {id:'copy'}]->() RETURN r.sourceMessages AS sources, r.mergedMessages AS copied", {}
+    ) == [{"sources": [], "copied": []}]

@@ -3830,6 +3830,16 @@ Written: With agents enabled, on explicit writes or when extraction records a co
 |always
 |Id of the workspace entity or the supported relationship.
 
+|`copiedSource`
+|STRING
+|when a merge copies an outgoing relationship
+|Id of the original contribution before the source entity was merged.
+
+|`copiedTarget`
+|STRING
+|when a merge copies an incoming relationship
+|Id of the original contribution before the target entity was merged.
+
 |`forUserId`
 |STRING
 |when written for a known user
@@ -4639,7 +4649,7 @@ Written: A refused guarded write attempts duplicate keys. The transaction rolls 
 |By `long_term.add_relationship()`, by `merge_duplicate_entities()` and by the extract stage.
 
 |`ABOUT`
-|`Statement` → `Entity`
+|`Fact` or `Statement`, `Statement` → `Entity`
 |A statement is about an entity.
 |By `record_decision()` (with `entities`), the distill stage and `learn()`.
 
@@ -4947,6 +4957,11 @@ A relationship between two entities whose type is not on `long_term.allowed_rela
 |on relationships a stage derived
 |The messages it was derived from.
 
+|`mergedMessages`
+|LIST<STRING>
+|after a resolver merge with agents enabled
+|Source message ids added by the merge. Undo keeps evidence the survivor already had.
+
 |===
 
 [#schema-rel-entity-relations]
@@ -4997,6 +5012,11 @@ A relationship between two entities, with one of the types on `long_term.allowed
 |LIST<STRING>
 |on relationships a stage derived
 |The messages it was derived from.
+
+|`mergedMessages`
+|LIST<STRING>
+|after a resolver merge with agents enabled
+|Source message ids added by the merge. Undo keeps evidence the survivor already had.
 
 |===
 

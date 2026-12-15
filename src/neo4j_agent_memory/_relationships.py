@@ -64,32 +64,61 @@ def _copy_id(edge, contribution):
 
 
 async def support_ops(memory, rows, now, *, writer=None, merged=None):
-    """Record explicit support or copy it together with the materialized relationship."""
-    writes = []
+    """Record explicit support or copy it, marking new message ids on the merge rows."""
+    from neo4j_agent_memory.forgetting import deletion_context
+
+    ops, writes = [], []
     for row in rows:
         old = await memory._read(Q.RELATION_CONTRIBUTIONS, row)
         current = old[0]["contributions"] if old else []
+        previous = old[0]["edge"] if old else {}
         patches = []
-        if old and not current and old[0]["edge"].get("method") != "llm":
+        if old and not current and previous.get("method") != "llm" and not previous.get("mergedMessages"):
             # The first attributed update of a pre-existing edge must not
             # make its previous, unattributed properties the new user's.
-            prior = copied_properties(old[0]["edge"])
+            prior = copied_properties(previous)
             patches.append(_support(row, "", None, None, prior, 0))
         position = _position(current) + 1
         if writer is not None:
             patches.append(_support(row, writer.agent_id or "", writer.user_id, writer.conversation_id,
                                     row["props"], position))
         else:
-            for entry in await memory._read(Q.RELATION_CONTRIBUTIONS, _original(row, *merged)):
+            original = _original(row, merged["sourceId"], merged["targetId"])
+            end = "copiedSource" if row["sourceId"] == merged["targetId"] else "copiedTarget"
+            for entry in await memory._read(Q.RELATION_CONTRIBUTIONS, original):
+                # A member already merged into this endpoint is repointed to the
+                # new survivor. Move its copy, retaining the original assignment
+                # id so undo can still address that member independently.
+                moved = {}
                 for c in entry["contributions"]:
                     item = c["item"]
                     patch = _support(row, item["agentId"], item.get("forUserId"),
                                      next(iter(item["runIds"]), None), c["values"], position)
-                    patch["item"]["id"] = _copy_id(row["id"], item["id"])
+                    origin = item.get(end, item["id"])
+                    patch["item"][end] = origin
+                    patch["item"]["id"] = _copy_id(row["id"], origin)
+                    if end in item:
+                        moved[item["id"]] = item["rev"]
                     patch["positions"] = {k: v + position for k, v in c["positions"].items()}
                     patches.append(patch)
+
+                if row.get("sourceMessages"):
+                    # Only the resolver unions messages. Mark the ids that
+                    # were absent before the union, even on a pre-existing edge.
+                    added = [i for i in row["sourceMessages"] if i not in previous.get("sourceMessages", ())]
+                    if added:
+                        row["props"]["mergedMessages"] = [*previous.get("mergedMessages", ()), *added]
+                transferred = entry["edge"].get("mergedMessages", ())
+                if moved or transferred:
+                    stamp = merged["stamp"]
+                    context = await deletion_context(memory, Scope.workspace(), "error", stamp.get("principalId"))
+                    context["by_kind"] = stamp.get("principalKind")
+                    ops.extend(_retire_support(original, entry["contributions"], moved, context,
+                                               current=entry["edge"], removed=transferred))
         writes.extend(dict(patch, sourceId=row["sourceId"], targetId=row["targetId"]) for patch in patches)
-    return [(Q.RELATION_CONTRIBUTIONS_WRITE, {"rows": writes, "now": now})] if writes else []
+    if writes:
+        ops.append((Q.RELATION_CONTRIBUTIONS_WRITE, {"rows": writes, "now": now}))
+    return ops
 
 
 def surviving_properties(contributions, lost):
@@ -102,13 +131,14 @@ def surviving_properties(contributions, lost):
     return values
 
 
-def _retire_support(edge, held, lost, context, *, messages=None, keep=False):
+def _retire_support(edge, held, lost, context, *, current=None, removed=(), keep=False):
     """Remove private links, rechoose public properties and record the cut in one transaction."""
     from neo4j_agent_memory.forgetting import record_op
 
     props = surviving_properties(held, lost)
-    if messages is not None:
-        props["sourceMessages"] = messages
+    if removed:
+        props["sourceMessages"] = [i for i in current["sourceMessages"] if i not in removed]
+        props["mergedMessages"] = [i for i in current["mergedMessages"] if i not in removed] or None
     unsupported = not keep and all(c["item"]["id"] in lost for c in held)
     ops = [(Q.ERASE_RELATION_CHOICE, dict(edge, props=props, unsupported=unsupported))]
     if lost:
@@ -138,13 +168,12 @@ async def undo_support(memory, copies, source, target, context):
             copied = {_copy_id(edge["id"], c["item"]["id"]) for r in original for c in r["contributions"]}
             lost = {c["item"]["id"]: c["item"]["rev"] for c in held if c["item"]["id"] in copied}
             current = row["edge"]
-            messages = current.get("sourceMessages")
-            if messages:
-                messages = [i for i in messages if i not in copy["removed"]]
+            removed_messages = copy["removed"].intersection(current.get("mergedMessages", ()))
             keep = not lost and (current.get("method") != "merge" or copy["shared"])
-            if lost or not keep or messages != current.get("sourceMessages"):
-                ops.extend(_retire_support(edge, held, lost, context, messages=messages, keep=keep))
-                if lost and len(held) == len(lost) and not messages:
+            if lost or not keep or removed_messages:
+                ops.extend(_retire_support(edge, held, lost, context, current=current,
+                                           removed=removed_messages, keep=keep))
+                if not keep and len(held) == len(lost) and removed_messages.issuperset(current.get("sourceMessages", ())):
                     removed.append(edge["id"])
 
     # The other endpoint still has the original relationship. The target

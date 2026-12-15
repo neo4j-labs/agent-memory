@@ -202,7 +202,8 @@ class LongTermMemory:
             if not rows:
                 raise NotFoundError(f"entity {source_id} or {target_id} is not a live entity in this scope")
             row = rows[0]
-            extra = {k: v for k, v in row["properties"].items() if k not in ("id", "predicate", "space", "createdByAgent")}
+            extra = {k: v for k, v in row["properties"].items()
+                     if k not in ("id", "predicate", "space", "createdByAgent", "mergedMessages")}
             if self._m.config.local.enabled:
                 extra.pop("journalId", None)
                 extra.pop("syncState", None)
@@ -276,7 +277,7 @@ class LongTermMemory:
                     "now": self._m._now(),
                 },
             )
-            await self._write_relationships(scope, commit, copies, merged=(source_id, target_id),
+            await self._write_relationships(scope, commit, copies, merged=merge[1],
                                             extra=[merge, (Q.ENTITY_MERGE_REPOINT, merge[1])])
             return await self._get_entity(scope, target_id)
 
@@ -287,7 +288,7 @@ class LongTermMemory:
         edges: Sequence[tuple[str, str, str, str | None, str, dict[str, Any]]],
         *,
         writer: Scope | None = None,
-        merged: tuple[str, str] | None = None,
+        merged: Mapping[str, Any] | None = None,
         extra: Sequence[tuple[str, Mapping[str, Any]]] = (),
     ) -> None:
         rows = []
@@ -302,7 +303,8 @@ class LongTermMemory:
         if self._m.config.agents.enabled:
             support = await support_ops(self._m, rows, now, writer=writer, merged=merged)
             ops.extend(support)
-            marks["EntityContribution"] = [r["item"]["id"] for _, data in support for r in data["rows"]]
+            marks["EntityContribution"] = [r["item"]["id"] for query, data in support
+                                           if query == Q.RELATION_CONTRIBUTIONS_WRITE for r in data["rows"]]
         await commit([*ops, *extra], effects=WriteEffects(marks=marks))
 
     @local_write(target=ArgumentTarget("Statement", "statement_id"), defaults=GeneratedFields(id="statement_id"))

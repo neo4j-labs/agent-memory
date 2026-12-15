@@ -718,6 +718,8 @@ async def merge_ops(memory: Memory, scope: Scope, source: Mapping[str, Any], tar
         (fallback if row["type"] == NAMS_FALLBACK_RELATION else typed).append(copy)
         messages = row["properties"].get("sourceMessages")
         if messages:
+            if memory.config.agents.enabled:
+                copy["sourceMessages"] = list(messages)
             sources.append({**copy, "sourceMessages": list(messages)})
     ops: list[tuple[str, dict[str, Any]]] = [
         (statement, {**params, "now": now, "relationships": copies})
@@ -725,9 +727,9 @@ async def merge_ops(memory: Memory, scope: Scope, source: Mapping[str, Any], tar
     ]
     if sources:
         ops.append((Q.MERGED_RELATION_SOURCES_WRITE, {**params, "relationships": sources}))
-    if memory.config.agents.enabled:
-        ops.extend(await support_ops(memory, [*typed, *fallback], now, merged=(source["id"], target["id"])))
     merge = {**params, **identity, "sourceId": source["id"], "targetId": target["id"], "canonicalName": None, "now": now}
+    if memory.config.agents.enabled:
+        ops.extend(await support_ops(memory, [*typed, *fallback], now, merged=merge))
     ops += [(Q.ENTITY_MERGE, merge), (Q.ENTITY_MERGE_REPOINT, merge)]
     target_norm = _norm_name(target)
     norms = _norms([source["name"], *(source["aliases"] or ())], exclude=target_norm)

@@ -990,3 +990,70 @@ async def test_unmerge_retires_target_after_creator_erasure(store, config):
     assert {r["id"] for r in await references(store) if r["rev"] is None} == {target.identifier}
     await memory.forget(writer)
     assert not await store.read("MATCH (e:Entity) RETURN e.id", {})
+
+
+@pytest.mark.parametrize("method", ["direct", "confirm"])
+@pytest.mark.parametrize("middle_support", [False, True])
+async def test_unmerge_relationship_keeps_repointed_member(store, config, method, middle_support):
+    from test_forget_levels import _merge_pair, references
+
+    memory = Memory(store, config=config.with_values({"agents.enabled": True}))
+    await memory.setup()
+    owner, writer = Scope("owner"), Scope("writer")
+    member, middle, target, other = [await memory.long_term.add_entity(owner, name, "person")
+                                    for name in ("Member", "Middle", "Target", "Other")]
+    link = memory.long_term.add_relationship
+    if middle_support:
+        await link(writer, other.id, member.id, "KNOWS", properties={"note": "member"})
+        await link(writer, other.id, middle.id, "KNOWS", properties={"note": "middle"})
+    else:
+        await link(writer, member.id, other.id, "KNOWS", properties={"note": "member"})
+    await _merge_pair(memory, member, middle, method)
+    support = ("MATCH (s:Entity)<-[:SUPPORTED_BY]-(c:EntityContribution)-[p:TARGETS]->(t:Entity) "
+               "RETURN CASE WHEN s.name='Other' THEN t.name ELSE s.name END AS name, "
+               "p.note AS note, c.entityId AS id, c.rev AS rev")
+    copies = [r for r in await store.read(support, {}) if r["name"] == "Middle" and r["note"] == "member"]
+    assert len(copies) == 1
+    await _merge_pair(memory, middle, target, method)
+    copies.extend(r for r in await store.read(support, {}) if r["name"] == "Target")
+    await memory.review.unmerge(Scope.workspace(), middle.id)
+    assert (await memory.long_term.get_entity(owner, member.id)).merged_into == target.id
+    assert [e.id for e in await memory.long_term.get_related_entities(owner, target.id)] == [other.id]
+    edges = "MATCH (s:Entity)-[r:KNOWS]-(:Entity {name:'Other'}) RETURN s.name AS name, r.note AS note"
+    expected = {"Member": "member", "Target": "member"}
+    if middle_support:
+        expected["Middle"] = "middle"
+    for query in (edges, support):
+        rows = await store.read(query, {})
+        assert len(rows) == len(expected) and {r["name"]: r["note"] for r in rows} == expected
+    await memory.review.unmerge(Scope.workspace(), member.id)
+    del expected["Target"]
+    for query in (edges, support):
+        rows = await store.read(query, {})
+        assert len(rows) == len(expected) and {r["name"]: r["note"] for r in rows} == expected
+    assert {(r["id"], r["rev"]) for r in await references(store)} == {(r["id"], r["rev"]) for r in copies}
+
+
+@pytest.mark.parametrize("method", ["direct", "confirm"])
+async def test_unmerge_relationship_preserves_overlapping_messages(store, config, method):
+    from test_forget_levels import _merge_pair
+
+    memory = Memory(store, config=config.with_values({"agents.enabled": True}))
+    await memory.setup()
+    owner = Scope("owner")
+    source, target, other = [await memory.long_term.add_entity(owner, name, "person")
+                             for name in ("Source", "Target", "Other")]
+    for entity in (source, target):
+        edge = await memory.long_term.add_relationship(owner, entity.id, other.id, "KNOWS")
+        messages = ["shared", "copied"] if entity == source else ["shared"]
+        await store.write("MATCH ()-[r:KNOWS {id:$id}]->() SET r.sourceMessages=$messages",
+                          {"id": edge.id, "messages": messages})
+    query = "MATCH (:Entity {id:$id})-[r:KNOWS]->() RETURN r.sourceMessages AS sources"
+    await _merge_pair(memory, source, target, method)
+    expected = ["shared", "copied"] if method == "confirm" else ["shared"]
+    assert await store.read(query, {"id": target.id}) == [{"sources": expected}]
+    updated = await memory.long_term.add_relationship(owner, target.id, other.id, "KNOWS")
+    assert "mergedMessages" not in updated.properties
+    await memory.review.unmerge(Scope.workspace(), source.id)
+    assert await store.read(query, {"id": target.id}) == [{"sources": ["shared"]}]
+    assert await store.read(query, {"id": source.id}) == [{"sources": ["shared", "copied"]}]

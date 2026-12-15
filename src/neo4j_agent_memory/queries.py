@@ -4309,7 +4309,8 @@ ERASE_RELATION_SOURCES = {
                   "WITH m,e UNWIND [e.id,e.mergedInto] AS id "
                   "MATCH (x:Entity {id:id})-[r]-(:Entity) WHERE x.space='org:' AND m.id IN r.sourceMessages "
                   "WITH r, collect(DISTINCT m.id) AS gone "
-                  "SET r.sourceMessages=[id IN r.sourceMessages WHERE NOT id IN gone] "
+                  "SET r.sourceMessages=[id IN r.sourceMessages WHERE NOT id IN gone], "
+                  "r.mergedMessages=[id IN r.mergedMessages WHERE NOT id IN gone] "
                   "WITH r, startNode(r) AS s WHERE r.method='llm' AND size(r.sourceMessages)=0 AND NOT EXISTS { "
                   "MATCH (s)<-[:SUPPORTED_BY]-(c:EntityContribution) WHERE c.entityId=r.id } DELETE r", exact=True)
     for shape, anchor in _ERASE_MESSAGE.items()
