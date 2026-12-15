@@ -14,6 +14,7 @@ import pytest
 from conftest import DIM, axis
 from neo4j_agent_memory import ConfigError, EmbeddingConfig, FlushResult, Memory, MemoryConfig, ProcessingError, ReadOnlyError, Scope
 from neo4j_agent_memory.model_calls import MemoryCache, ModelCaller
+from neo4j_agent_memory.recall import render
 from neo4j_agent_memory.write import learn as learn_module
 from neo4j_agent_memory.write import runner
 from neo4j_agent_memory.write.families import Family, LearnTrace, by_signature, families
@@ -172,6 +173,108 @@ def test_rendering_has_refs_cuts_and_no_ids_or_times():
     assert set(rendered.refs) == {"1.1", "1.1.1"}  # the hidden step's ref is not valid
     for hidden in ("trace-id-1", "step-id-1", "call-id-1", "2026"):
         assert hidden not in text
+
+
+def assert_every_budget(pieces, omissions, *, steps=None):
+    full = "".join(pieces)
+    assert len(omissions) == len(pieces) - 1
+    marked = ["".join(pieces[:i]) + f" [{missing} left out]" for i, missing in enumerate(omissions, 1)]
+    for budget in range(1, len(full) + 1):
+        text, whole = render(pieces, budget, steps=steps)
+        assert len(text) <= budget
+        assert whole == (budget == len(full))
+        if whole:
+            assert text == full
+        elif fits := [candidate for candidate in marked if len(candidate) <= budget]:
+            assert text == fits[-1]
+        else:
+            assert text.endswith("…") and pieces[0].startswith(text[:-1])
+
+
+def test_render_marks_missing_pieces():
+    assert render([], 1) == ("", True)
+    assert_every_budget(["Procedure", " Steps: 1. look up the existing booking", "; 2. change the dates"],
+                        ["steps 1 to 2", "step 2"], steps=2)
+    assert_every_budget(["Procedure", " Procedure: follow the published policy", " Done when: confirmation arrives"],
+                        ['procedure and "Done when"', '"Done when"'], steps=0)
+    assert_every_budget(["Done well, in 'booking': The dates match.", " The guest received a receipt."], ["more"])
+
+
+async def test_four_step_procedure_marks_omissions(store):
+    steps = [
+        ("Locate the booking", "find_booking",
+         "Look up the booking by its reference number and double-check the guest name and travel dates. "
+         "If the reference matches several reservations, ask the traveller which one they meant before making any other changes."),
+        ("Check the policy", "read_policy",
+         "Read the policy for the selected booking and compare the requested dates with the latest free change deadline. "
+         "Explain any fees to the traveller and wait for their approval before going ahead."),
+        ("Change dates", "change_booking",
+         "Use the reference ID and the approved dates to update the booking. If the tool times out, check the booking "
+         "again before retrying so the traveller does not pay the change fee twice."),
+        ("Verify", "verify",
+         "Read the saved booking back from the hotel and compare the guest name, dates and fees with the request. "
+         "Send the traveller a summary of the changes and the updated confirmation number."),
+    ]
+    done = "The new dates match the request and the traveller has confirmation."
+    reply = learned(skill_("change-booking", [
+        step_(name, [f"1.{i}.1"], tool, description) for i, (name, tool, description) in enumerate(steps, 1)
+    ], [{"kind": "success_criteria", "content": done, "sources": ["1.4.1"]}]))
+    memory = await make(store, llm=LearnLLM(lambda system, records: reply))
+    task, scope = "Change booking", Scope("dana")
+    for i in range(3):
+        await record(memory, "dana", f"c{i}", task, [(tool, "ok", "success") for _, tool, _ in steps])
+    await memory.learn(scope)
+    full = (await memory.recall_procedures(task, scope, char_budget=3000)).sections[0].lines[0]
+    pieces = ['Procedure "change-booking": How to change booking.']
+    for i, (name, tool, description) in enumerate(steps, 1):
+        pieces.append((" Steps: " if i == 1 else "; ") + f"{i}. {name}: {description} (tool {tool})")
+    pieces.append(" Done when: " + done)
+    assert full.whole and full.text == "".join(pieces) and len(full.text) == 1059
+    assert_every_budget(pieces, ['steps 1 to 4 and "Done when"', 'steps 2 to 4 and "Done when"',
+                                 'steps 3 to 4 and "Done when"', 'step 4 and "Done when"', '"Done when"'], steps=4)
+
+    default = (await memory.recall_procedures(task, scope)).sections[0].lines[0]
+    larger = (await memory.recall_procedures(task, scope, char_budget=850)).sections[0].lines[0]
+    assert default.text == "".join(pieces[:3]) + ' [steps 3 to 4 and "Done when" left out]'
+    assert larger.text == "".join(pieces[:4]) + ' [step 4 and "Done when" left out]'
+    assert not default.whole and not larger.whole
+    assert len(default.text) == 587 and len(larger.text) == 803
+    assert default.sources == larger.sources == full.sources
+
+
+async def test_anti_patterns_precedents_and_rules_mark_omissions(store):
+    avoid = ["Do not skip the lookup.", "Do not charge for a free change."]
+
+    def answer(system, records):
+        reply = json.loads(learn_reply(records))
+        reply["skill"]["components"] = [{"kind": "anti_pattern", "content": text, "sources": ["1.1"]} for text in avoid]
+        reply["decisions"] = [dict(reply["decisions"][0], reason="The dates matter.", outcome="The booking was found.")]
+        return json.dumps(reply)
+
+    cfg = ALL.with_values({"procedures.slots": ["anti_pattern", "precedent", "rule"]})
+    memory = await make(store, cfg, LearnLLM(answer))
+    task, scope = "Change booking", Scope("dana")
+    for i in range(2):
+        await record(memory, "dana", f"c{i}", task, BOOKING, policy=POLICY)
+    await memory.learn(scope)
+    full = (await memory.recall_procedures(task, scope)).sections[0].lines
+    assert [line.kind for line in full] == ["anti_pattern", "precedent", "rule"]
+    assert all(line.whole for line in full)
+    policy = POLICY[:60].rsplit(" ", 1)[0]
+    expected = [
+        ['Avoid, in "use-find-booking": ' + avoid[0], " " + avoid[1]],
+        ["Past decision: Chose to call find_booking.", " Chose: find_booking; not: not calling it.",
+         " Because: The dates matter.", f' Under the rule: "{policy}".', " Outcome: The booking was found."],
+        ["Policy (general): " + policy],
+    ]
+    for line, pieces in zip(full, expected):
+        assert line.text == "".join(pieces)
+        assert_every_budget(pieces, ["more"] * (len(pieces) - 1))
+    short = (await memory.recall_procedures(task, scope, char_budget=70)).sections[0].lines
+    assert all(not line.whole and len(line.text) <= 70 for line in short)
+    assert short[0].text == 'Avoid, in "use-find-booking": Do not skip the lookup. [more left out]'
+    assert short[1].text == "Past decision: Chose to call find_booking. [more left out]"
+    assert short[2].text.endswith("…")
 
 
 def _valid(reply: str, family: Family, trusted: Any = None, **values: Any):

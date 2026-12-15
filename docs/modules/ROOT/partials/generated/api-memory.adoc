@@ -745,7 +745,7 @@ A coroutine: call it with `await`.
 |`+char_budget+`
 |`+int \| None+`
 |`+None+`
-|Characters of each item at most. `None`: `procedures.char_budget`.
+|Maximum characters per item. `None` uses `procedures.char_budget` (800 by default). A shortened item ends with a note about what was left out. If the first piece and the note cannot fit together, the item ends with an ellipsis (`…`).
 
 |===
 

@@ -265,7 +265,7 @@ returns = "A context with one section, `procedures`, or no section when nothing 
 task = "The task to find procedures for."
 scope = "Whose skills and rules to read."
 k = "Items returned at most."
-char_budget = "Characters of each item at most. `None`: `procedures.char_budget`."
+char_budget = "Maximum characters per item. `None` uses `procedures.char_budget` (800 by default). A shortened item ends with a note about what was left out. If the first piece and the note cannot fit together, the item ends with an ellipsis (`…`)."
 ["Memory.recall_procedures".raises]
 StoreError = "The store's own `fulltext_limits()` raised or did not return a pair of positive integers (a store of your own; the two shipped stores always do)."
 TypeError = "`task` is not a string."
