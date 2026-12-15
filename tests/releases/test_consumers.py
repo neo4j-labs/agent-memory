@@ -344,6 +344,52 @@ def test_staging_restores_original_bytes_and_removes_new_file(package, monkeypat
     assert not program.exists()
 
 
+def test_final_failure_rechecks_survivors_in_order(package):
+    root = package.root
+    page = root / "README.md"
+    write(page, "neo4j-agent-memory==0.8.0")
+    pins = update_pins(root, package.version)
+    # A fails only once C is present. B would pass a combined recheck with C,
+    # but must also work at its own position after A has been removed.
+    setup = 'from pathlib import Path\na = Path(__file__).with_name("a.py").exists()\n'
+    programs = {
+        "a": setup + 'assert not Path(__file__).with_name("c.py").exists(), "C present"',
+        "b": setup + 'assert a or Path(__file__).with_name("c.py").exists(), "need A or C"',
+        "c": setup + 'print("A present", a)',
+    }
+    changes = [
+        {"id": key, "group": "new", "files": {f"examples/{key}.py": program}}
+        for key, program in programs.items()
+    ]
+    changes.append(
+        {"id": "d", "group": "new", "depends_on": ["b"], "files": {"examples/d.py": "print(4)"}}
+    )
+    rows = verify_changes(package, changes, render=lambda change: change["files"], pins=pins)
+    assert [(row["id"], row["status"]) for row in rows] == [
+        ("pins", "passed"),
+        ("a", "failed"),
+        ("b", "failed"),
+        ("c", "passed"),
+        ("d", "unavailable"),
+    ]
+    _, a, b, c, d = rows
+    assert "AssertionError: C present" in a["checks"][-1]["detail"]
+    assert "AssertionError: need A or C" in b["checks"][-1]["detail"]
+    assert [check["check"].split()[0] for check in b["checks"]] == ["probe", "run"]
+    assert d["paths"] == []
+    assert d["checks"][1:] == [{"check": "prerequisites", "status": "unavailable", "detail": "b"}]
+    assert c["paths"] == ["examples/c.py"]
+    assert [check["check"].split()[0] for check in c["checks"]] == [
+        "probe",
+        *(["run", "pins", "pytest", "docs"] * 2),
+    ]
+    assert all("A present False" in c["checks"][i]["detail"] for i in (1, 5))
+    assert (root / "checks").read_text().splitlines() == ["checked"] * 6
+    assert page.read_bytes() == b"neo4j-agent-memory==0.9.0"
+    assert list((root / "examples").iterdir()) == [root / "examples/c.py"]
+    assert (root / "examples/c.py").read_text() == programs["c"]
+
+
 def test_final_recheck_and_stale_pins(package, verify):
     write(package.root / "Makefile", "docs-lint:\n\ttest ! -f checked && touch checked\n")
     page = package.root / "README.md"
