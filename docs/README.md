@@ -46,7 +46,7 @@ The playbook turns off what the UI bundle's page attributes can turn off: its ta
 | Step-through files and the tool that records them | `examples/<group>/*.cypher`, `tools/record_steps.py` |
 | Where 1.0 is installed from (the repository address and branch, the package source, the placeholder for a checkout) | the attributes `repository-url`, `repository-branch`, `package-source` and `checkout-dir` in `antora.yml`, and nowhere else |
 
-The Jupyter notebooks in the repository's root `examples/` folder are not part of the site: they follow their own rules, in `examples/README.md`.
+The Jupyter notebooks in the repository's root `examples/` folder are not part of the site: they follow their own rules, in `examples/README.md`. A page may point to one by its path in a checkout, saying what it needs and whether it empties the database it connects to.
 
 ## The rules that keep the pages true
 

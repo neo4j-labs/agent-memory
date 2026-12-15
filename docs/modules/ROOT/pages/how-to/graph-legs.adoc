@@ -254,3 +254,4 @@ Aura Graph Analytics sessions, which run outside the database, are not supported
 * xref:reference/configuration.adoc#config-context[]: the `context` values, and the `communities`, `salience`, `structural`, `path_embeddings`, `link_prediction`, `betweenness` and `analytics` sections.
 * xref:how-to/context-sections.adoc[]: the Paths and Communities sections.
 * xref:explanation/search-ranking.adoc[]: how legs are fused.
+* The notebook `examples/02-one-agent-neo4j-gds.ipynb` in your checkout switches on the Graph Data Science steps and legs of this page one after another, with `pagerank` salience and `random_walk` path embeddings, against a Neo4j database with GDS that it empties first, and draws the graph by community and salience; without a model key it runs on stand-in models.

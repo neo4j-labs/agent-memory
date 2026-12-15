@@ -9,9 +9,9 @@ so a notebook that stops working fails the build.
 | Notebook | What it shows | Engines |
 |---|---|---|
 | [`00-smoke.ipynb`](00-smoke.ipynb) | The template: the models cell, a memory, `remember`, `flush`, `context` and the closing cell | Relate, Neo4j |
-| `01-one-agent-relate.ipynb` | One agent's memory on embedded Relate | Relate |
-| `02-one-agent-neo4j-gds.ipynb` | The same agent on Neo4j with Graph Data Science | Neo4j |
-| `03-organisational-memory.ipynb` | Neo4j as the organisation's memory for several agents that keep their own on Relate | Neo4j |
+| [`01-one-agent-relate.ipynb`](01-one-agent-relate.ipynb) | One agent's memory on embedded Relate | Relate |
+| [`02-one-agent-neo4j-gds.ipynb`](02-one-agent-neo4j-gds.ipynb) | The same agent on Neo4j with Graph Data Science | Neo4j |
+| [`03-organisational-memory.ipynb`](03-organisational-memory.ipynb) | Neo4j (or an embedded Relate file) as the organisation's memory for three agents that each keep their own on Relate | Relate, Neo4j |
 
 The committed notebooks show the output of a run with a real model, so what you read on GitHub is what a
 model wrote. Your own run will differ wherever a model's wording appears.

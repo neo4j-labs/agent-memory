@@ -7,8 +7,8 @@ imports from here.
 
 - `models`: the model-call cache the models cell uses (`model_caller`).
 - `usage`: the last cell's `USAGE` line, read from the call ledger (`print_usage`).
-- `show`: printing helpers every notebook uses (`show_flush`, and `show_rows` for the rows a
-  `graph-view` cell reads). A helper only one notebook uses
+- `show`: printing helpers every notebook uses (`show_flush`; `show_hits` for search results;
+  `show_context` for an assembled context; `show_rows` for the rows a `graph-view` cell reads). A helper only one notebook uses
   goes in a module of its own beside its story, not here.
 - `stories`: one module per notebook with its conversations, runs and seed data.
 
@@ -16,7 +16,8 @@ It imports nothing from neo4j-graphrag or a model provider: the models cell buil
 """
 
 from support.models import cache_directory, model_caller
-from support.show import show_flush, show_rows
+from support.show import show_context, show_flush, show_hits, show_rows
 from support.usage import USAGE_KEYS, print_usage, usage
 
-__all__ = ["USAGE_KEYS", "cache_directory", "model_caller", "print_usage", "show_flush", "show_rows", "usage"]
+__all__ = ["USAGE_KEYS", "cache_directory", "model_caller", "print_usage", "show_context", "show_flush", "show_hits",
+           "show_rows", "usage"]
