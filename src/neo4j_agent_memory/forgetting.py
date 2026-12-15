@@ -331,11 +331,12 @@ def transaction_target_queries(ops: list):
     from neo4j_agent_memory._scope_filter import holds_fragment, scoped
 
     targets = {s.statement: (s.match, s.target) for s in Q.user_forget_steps() if s.revisions}
-    for query, var in ((Q.FORGET_DRAWN_USER_REFLECTIONS, "r"), (Q.DELETE_MESSAGE_USER_REFLECTIONS_DRAWN, "r"),
-                       (Q.DELETE_MESSAGE_CONVERSATION_REFLECTIONS_DRAWN, "r"), (Q.DELETE_MESSAGE_OBSERVATIONS_DRAWN, "o")):
-        targets[query] = (query.split("OPTIONAL MATCH")[0], var)
-    for query in (Q.FORGET_CONVERSATION_RULES, Q.DELETE_MESSAGE_RULES, Q.DELETE_MESSAGE_STATEMENTS):
-        targets[query] = (query.replace(Q._CUT_HISTORY, "WITH DISTINCT s ").removesuffix("DETACH DELETE s"), "s")
+    for query in (Q.FORGET_DRAWN_USER_REFLECTIONS, Q.DELETE_MESSAGE_USER_REFLECTIONS_DRAWN,
+                  Q.DELETE_MESSAGE_CONVERSATION_REFLECTIONS_DRAWN, Q.DELETE_MESSAGE_OBSERVATIONS_DRAWN,
+                  Q.FORGET_CONVERSATION_RULES, Q.DELETE_MESSAGE_RULES, Q.DELETE_MESSAGE_STATEMENTS):
+        if query not in Q.TRANSACTION_TARGETS:
+            raise RuntimeError(f"Cypher rewrite missing erasure target for {query:.80}")
+        targets[query] = Q.TRANSACTION_TARGETS[query]
     history = {Q.FORGET_CONVERSATION_RULES: Q.FORGET_CONVERSATION_HISTORY,
                Q.DELETE_MESSAGE_RULES: Q.DELETE_MESSAGE_HISTORY,
                Q.CLEAR_SCOPE_COMMUNITY_SUMMARIES: Q.CLEAR_SCOPE_COMMUNITY_TARGETS}

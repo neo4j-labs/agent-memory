@@ -5,9 +5,61 @@ from datetime import datetime, timezone
 import pytest
 
 from neo4j_agent_memory import Memory, NotFoundError, Principal, Scope, ScopeError, SessionContext, VisibilityError
-from neo4j_agent_memory import forgetting, revisions, spaces
+from neo4j_agent_memory import forgetting, queries as Q, revisions, spaces
 from neo4j_agent_memory.snapshot import snapshot_graph, restore_graph
 from neo4j_agent_memory.stores import RelateStore
+from support.query_catalog import Execution, execution
+
+
+@pytest.mark.parametrize(("operation", "deleted", "retained"), [
+    ("c1-1", {"st-only"}, {"st-both"}),
+    ("c1-3", {"rule-only", "obs-only", "refl-only", "period-only", "recurring-only"}, {"rule-two"}),
+    ("conversation", {"st-only", "st-both", "rule-only", "obs-only", "refl-only", "period-only",
+                      "recurring-only", "period-both"}, {"rule-two"}),
+    ("user", {"st-only", "st-both", "rule-only", "rule-two", "obs-only", "refl-only", "period-only",
+              "recurring-only", "period-both"}, set()),
+], ids=["message-statements", "message-summaries", "conversation", "user"])
+async def test_transaction_targets_match_deleted_owners_and_revisions(store, config, monkeypatch,
+                                                                    operation, deleted, retained):
+    from test_delete_message import seeded
+
+    await seeded(store)
+    memory = Memory(store, config=config.with_values({"forget.batch_nodes": None}))
+    tracked = {"st-only", "st-both", "rule-only", "rule-two", "obs-only", "refl-only",
+               "period-only", "recurring-only", "period-both", "st-u2"}
+    params = {"ids": sorted(tracked)}
+    await store.write(
+        "MATCH (n) WHERE n.id IN $ids SET n.identifier=n.id, n.rev='head', "
+        "n.space=CASE WHEN n.id='st-u2' THEN 'user:u2' ELSE 'user:u1' END "
+        "CREATE (n)-[:EARLIER_REVISION]->(:MemoryRevision {id:n.id+'-old', identifier:n.id, rev:'old'})", params)
+    scope = Scope("u1", None if operation == "user" else "c1")
+    message = operation.startswith("c1-")
+    statements = Q.delete_message_statements(scope) if message else Q.forget_statements(scope)
+    reads = {q for q, _ in forgetting.transaction_target_queries([(s, {}) for s in statements])}
+    assert all(execution(q) is Execution.READ for q in reads)
+    selected = set()
+    read = memory._read
+
+    async def capture(query, params):
+        rows = await read(query, params)
+        if query in reads:
+            selected.update((r["identifier"], r["space"]) for r in rows
+                            if r["identifier"] in tracked and "revision" not in r)
+        return rows
+
+    monkeypatch.setattr(memory, "_read", capture)
+    if message:
+        assert await memory.short_term.delete_message(scope, operation)
+    else:
+        await memory.forget(scope)
+
+    assert selected == {(i, "user:u1") for i in deleted}
+    remaining = await store.read("MATCH (n) WHERE n.id IN $ids RETURN n.id AS id", params)
+    assert tracked - {r["id"] for r in remaining} == deleted
+    history = await store.read("MATCH (n:MemoryRevision) WHERE n.identifier IN $ids RETURN n.identifier AS id", params)
+    assert tracked - {r["id"] for r in history} == deleted | retained
+    marks = [t async for t in forgetting.tombstones(memory, spaces=["user:u1", "user:u2"]) if t.identifier in tracked]
+    assert {(t.identifier, t.rev) for t in marks} == {(i, None) for i in deleted} | {(i, "old") for i in retained}
 
 
 async def test_revision_forget_and_receive(store, config):

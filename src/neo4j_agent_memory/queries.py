@@ -3278,6 +3278,24 @@ _CUT_HISTORY = (
     "DETACH DELETE prior REMOVE s.conflictId WITH DISTINCT s "
 )
 
+# Transactional deletes and their owner reads share the selection. Never
+# recover a read by removing the write clauses from a finished statement.
+TRANSACTION_TARGETS: dict[str, tuple[str, str]] = {}
+
+
+def _delete_statements(sources: str, condition: str) -> str:
+    # Every affected statement loses its history, even if its head survives.
+    statement = scoped(sources + _CUT_HISTORY + condition + "DETACH DELETE s")
+    TRANSACTION_TARGETS[statement] = (sources + "WITH DISTINCT s " + condition, "s")
+    return statement
+
+
+def _delete_drawn(match: str, target: str) -> str:
+    statement = match + delete_with_revisions(target)
+    TRANSACTION_TARGETS[statement] = (match, target)
+    return statement
+
+
 # Start from indexed source keys. A whole-memory deletion takes precedence
 # over any revision reached through the same or another provenance link.
 _CUT_TARGETS = (
@@ -3297,23 +3315,22 @@ DELETE_MESSAGE_HISTORY = scoped(
 # Before the conversation's messages, steps and calls go (all carry its conversationId): a
 # verbatim rule grounded in one of them and in nothing outside the conversation was copied
 # only from what is forgotten. All statements losing a source lose earlier revisions too.
-FORGET_CONVERSATION_RULES = scoped(
+FORGET_CONVERSATION_RULES = _delete_statements(
     f"MATCH (s:Statement)-[:GROUNDED_IN|EXTRACTED_FROM]->(x) WHERE $conversationId IS NOT NULL AND {_in_user('s')} "
-    "AND x.conversationId = $conversationId "
-    + _CUT_HISTORY + f"WHERE s:{v1.RULE_LABEL} AND NOT EXISTS {{ MATCH (s)-[:GROUNDED_IN]->(y) "
-    "WHERE y.conversationId IS NULL OR y.conversationId <> $conversationId } "
-    "DETACH DELETE s"
+    "AND x.conversationId = $conversationId ",
+    f"WHERE s:{v1.RULE_LABEL} AND NOT EXISTS {{ MATCH (s)-[:GROUNDED_IN]->(y) "
+    "WHERE y.conversationId IS NULL OR y.conversationId <> $conversationId } ",
 )
 
 # Before the conversation's summaries go: the user-level reflections drawn from them, a
 # period directly, a recurring reflection through a period (ADR 0101).
-FORGET_DRAWN_USER_REFLECTIONS = scoped(
+FORGET_DRAWN_USER_REFLECTIONS = scoped(_delete_drawn(
     f"MATCH (c:Conversation) WHERE $conversationId IS NOT NULL AND {_in_user('c')} AND c.id = $conversationId "
     "MATCH (c)-[:HAS_OBSERVATION|HAS_REFLECTION]->(x)<-[:GROUNDED_IN*1..2]-(r:Reflection) "
     "WHERE r.conversationId IS NULL AND r.userId IS NOT NULL AND r.userId = c.userId "
     "AND (r.space IS NULL OR NOT r.space STARTS WITH 'agent:') "
-    "WITH DISTINCT r " + delete_with_revisions("r")
-)
+    "WITH DISTINCT r ", "r",
+))
 
 
 # Resolve the session identity and all exact grants in one seek per distinct id.
@@ -4032,36 +4049,33 @@ DELETE_MESSAGE_MENTION_COUNTS_USER = scoped(_delete_message_mention_counts("t.us
 DELETE_MESSAGE_MENTION_COUNTS_SHARED = scoped(_delete_message_mention_counts("t.userId IS NULL"))
 
 # 3. A verbatim rule grounded in the message and in nothing else (ADR 0103).
-DELETE_MESSAGE_RULES = scoped(
-    f"MATCH (s:Statement)-[:GROUNDED_IN]->(m:Message {{id: $messageId}}) WHERE {_in_user('s')} AND {_in_user('m')} "
-    + _CUT_HISTORY + f"WHERE s:{v1.RULE_LABEL} AND NOT EXISTS {{ MATCH (s)-[:GROUNDED_IN]->(y) "
-    "WHERE y.id IS NULL OR y.id <> $messageId } "
-    "DETACH DELETE s"
+DELETE_MESSAGE_RULES = _delete_statements(
+    f"MATCH (s:Statement)-[:GROUNDED_IN]->(m:Message {{id: $messageId}}) WHERE {_in_user('s')} AND {_in_user('m')} ",
+    f"WHERE s:{v1.RULE_LABEL} AND NOT EXISTS {{ MATCH (s)-[:GROUNDED_IN]->(y) "
+    "WHERE y.id IS NULL OR y.id <> $messageId } ",
 )
 # 4. A statement a write stage drew from the message and from no other (distilled statements and
 # property facts; a statement stored explicitly, recorded or learned has no EXTRACTED_FROM edge).
-DELETE_MESSAGE_STATEMENTS = scoped(
-    f"MATCH (s:Statement)-[:EXTRACTED_FROM]->(m:Message {{id: $messageId}}) WHERE {_in_user('s')} AND {_in_user('m')} "
-    + _CUT_HISTORY + "WHERE NOT EXISTS { MATCH (s)-[:EXTRACTED_FROM]->(y:Message) WHERE y.id <> $messageId } "
-    "DETACH DELETE s"
+DELETE_MESSAGE_STATEMENTS = _delete_statements(
+    f"MATCH (s:Statement)-[:EXTRACTED_FROM]->(m:Message {{id: $messageId}}) WHERE {_in_user('s')} AND {_in_user('m')} ",
+    "WHERE NOT EXISTS { MATCH (s)-[:EXTRACTED_FROM]->(y:Message) WHERE y.id <> $messageId } ",
 )
 # 5. The summaries drawn only from the message, by the lists worked out from the reads above.
 DELETE_MESSAGE_TOUCH_SUMMARY_INPUTS = scoped(
     f"MATCH (c:Conversation {{id: $conversationId}}) WHERE {_in_user('c')} "
     + _TOUCH_SUMMARY_INPUTS.rstrip()
 )
-DELETE_MESSAGE_USER_REFLECTIONS_DRAWN = (
-    "MATCH (r:Reflection) WHERE r.id IN $drawnUserReflections AND r.conversationId IS NULL AND r.userId = $userId "
-    + delete_with_revisions("r")
+DELETE_MESSAGE_USER_REFLECTIONS_DRAWN = _delete_drawn(
+    "MATCH (r:Reflection) WHERE r.id IN $drawnUserReflections AND r.conversationId IS NULL AND r.userId = $userId ", "r",
 )
-DELETE_MESSAGE_CONVERSATION_REFLECTIONS_DRAWN = scoped(
+DELETE_MESSAGE_CONVERSATION_REFLECTIONS_DRAWN = scoped(_delete_drawn(
     f"MATCH (c:Conversation {{id: $conversationId}})-[:HAS_REFLECTION]->(r:Reflection) WHERE {_in_user('c')} "
-    "AND r.id IN $drawnReflections " + delete_with_revisions("r")
-)
-DELETE_MESSAGE_OBSERVATIONS_DRAWN = scoped(
+    "AND r.id IN $drawnReflections ", "r",
+))
+DELETE_MESSAGE_OBSERVATIONS_DRAWN = scoped(_delete_drawn(
     f"MATCH (c:Conversation {{id: $conversationId}})-[:HAS_OBSERVATION]->(o:Observation) WHERE {_in_user('c')} "
-    "AND o.id IN $drawnObservations " + delete_with_revisions("o")
-)
+    "AND o.id IN $drawnObservations ", "o",
+))
 # 6. The ids leave the source lists of the summaries that stay.
 DELETE_MESSAGE_SUMMARY_SOURCES = scoped(
     f"MATCH (c:Conversation {{id: $conversationId}})-[:HAS_OBSERVATION]->(o:Observation) WHERE {_in_user('c')} "

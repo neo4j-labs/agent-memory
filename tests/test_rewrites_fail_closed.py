@@ -11,10 +11,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from neo4j_agent_memory import Scope, _levels, _scope_filter as binding, queries as Q
+from neo4j_agent_memory import Scope, _levels, _scope_filter as binding, forgetting, queries as Q
 from neo4j_agent_memory._scope_filter import _rewrite, stage_space
 from neo4j_agent_memory.spaces import readable
-from support.query_catalog import statements
+from support.query_catalog import Execution, execution, parameters, statements
 
 
 def test_exact_and_minimum_counts():
@@ -29,14 +29,70 @@ def test_exact_and_minimum_counts():
 
 
 def test_only_the_checked_helper_replaces_statement_text():
-    for module in (_levels, binding, Q):
+    for module in (_levels, binding, Q, forgetting):
         tree = ast.parse(Path(module.__file__).read_text())
+        unchecked = {"replace", "sub", "subn"}
+        if module is forgetting:
+            unchecked.update({"split", "rsplit", "partition", "rpartition", "removesuffix"})
         for node in tree.body:
             if module is binding and isinstance(node, ast.FunctionDef) and node.name == "_rewrite":
                 continue
+            if module is forgetting and getattr(node, "name", None) != "transaction_target_queries":
+                continue
             for child in ast.walk(node):
+                if module is forgetting:
+                    assert not isinstance(child, ast.Slice), child.lineno
                 if isinstance(child, ast.Attribute):
-                    assert child.attr not in {"replace", "sub", "subn"}, (module.__name__, child.lineno)
+                    assert child.attr not in unchecked, (module.__name__, child.lineno)
+
+
+_TRANSACTION_DELETES = {
+    "FORGET_DRAWN_USER_REFLECTIONS": ("r", None),
+    "DELETE_MESSAGE_USER_REFLECTIONS_DRAWN": ("r", None),
+    "DELETE_MESSAGE_CONVERSATION_REFLECTIONS_DRAWN": ("r", None),
+    "DELETE_MESSAGE_OBSERVATIONS_DRAWN": ("o", None),
+    "FORGET_CONVERSATION_RULES": ("s", Q.FORGET_CONVERSATION_HISTORY),
+    "DELETE_MESSAGE_RULES": ("s", Q.DELETE_MESSAGE_HISTORY),
+    "DELETE_MESSAGE_STATEMENTS": ("s", None),
+}
+
+
+@pytest.mark.parametrize("name", _TRANSACTION_DELETES)
+def test_transaction_targets_are_reads(name):
+    var, history = _TRANSACTION_DELETES[name]
+    delete = getattr(Q, name)
+    params = {"userId": "u", "conversationId": "c"}
+    reads = list(forgetting.transaction_target_queries([(Q.MESSAGE_DELETE, {}), (delete, params)]))
+    assert [q for q, _ in reads[:-1]] == ([history] if history else [])
+    for query, values in reads:
+        assert execution(query) is Execution.READ
+        assert values is params
+        assert isinstance(query, binding.ScopedStatement) == binding.holds_fragment(query)
+    owner, _ = reads[-1]
+    assert owner.endswith(f"RETURN DISTINCT {var}.identifier AS identifier, {var}.space AS space")
+    assert parameters(owner) == parameters(delete)
+
+
+@pytest.mark.parametrize("name", _TRANSACTION_DELETES)
+async def test_changed_delete_fails_before_any_target_read(monkeypatch, name):
+    delete = getattr(Q, name)
+    broken = delete.replace("OPTIONAL MATCH", "OPTIONAL  MATCH")
+    assert broken != delete
+    monkeypatch.setattr(Q, name, broken)
+    memory = SimpleNamespace(_read=AsyncMock(return_value=[]))
+    with pytest.raises(RuntimeError, match="Cypher rewrite"):
+        await forgetting.transaction_records(memory, [(Q.DELETE_SCOPE_STATEMENTS, {}), (broken, {})], {})
+    memory._read.assert_not_awaited()
+
+
+def test_changed_message_rules_fail_even_with_optimizations():
+    code = """
+from neo4j_agent_memory import forgetting, queries as Q
+Q.DELETE_MESSAGE_RULES = Q.DELETE_MESSAGE_RULES.replace("OPTIONAL MATCH", "OPTIONAL  MATCH")
+next(forgetting.transaction_target_queries([(Q.DELETE_MESSAGE_RULES, {})]))
+"""
+    proc = subprocess.run([sys.executable, "-O", "-c", code], capture_output=True, text=True)
+    assert proc.returncode != 0 and "RuntimeError: Cypher rewrite" in proc.stderr, proc.stderr
 
 
 def test_broken_import_target_fails_even_with_optimizations(tmp_path):
