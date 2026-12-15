@@ -4384,10 +4384,16 @@ PROPOSAL_SUPPORT = scoped(
     "MERGE (p)-[:SUPPORTED_BY]->(s)", exact=True
 )
 ERASE_RECOUNT = scoped("MATCH (p:Proposal {id:$id}) SET p += $changes" + _PRUNE_SUPPORT, exact=True)
+ERASE_WORDING = scoped(
+    "UNWIND $ids AS id MATCH (s:Statement {id:id})<-[:SUPPORTED_BY]-(p:Proposal)-[:PROPOSES]->(n:Statement) "
+    "WHERE p.textFrom=id AND p.itemId<>id AND p.status IN ['promoted','demoted'] "
+    "RETURN DISTINCT n.id AS id, n.identifier AS identifier, n.space AS space", exact=True
+)
 ERASE_SUPPORT_ITEMS = {
     label: scoped(f"UNWIND $ids AS id MATCH (n:{label} {{id:id}}) RETURN n.id AS id, "
-                  "n.agentId AS agentId, n.promotedFrom AS promotedFrom, n.conversationId AS conversationId",
-                  exact=True)
+                  "n.agentId AS agentId, n.promotedFrom AS promotedFrom, n.conversationId AS conversationId"
+                  + (", n.subject AS subject, n.predicate AS predicate, n.object AS object, n.text AS text"
+                     if label == "Statement" else ""), exact=True)
     for label in ERASE_PROPOSALS
 }
 ERASE_SUPPORT_MESSAGES = {

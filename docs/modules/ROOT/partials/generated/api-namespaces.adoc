@@ -3199,10 +3199,12 @@ async def memory.review.decide(
     reason: str | None = None,
     by: str | None = None,
     level: str = 'workspace',
+    wording: str | None = None,
+    text: str | None = None,
 ) -> ReviewItem
 ----
 
-Confirms an entity pair, promotes a proposed memory or records a rejection.
+Confirms an entity pair, promotes a proposed memory or records a rejection. Approval requires read access to every supporting record. If `wordings_differ` is true, supply exactly one of `wording` and `text`.
 
 A coroutine: call it with `await`.
 
@@ -3243,6 +3245,16 @@ A coroutine: call it with `await`.
 |`+'workspace'+`
 |Destination level for a promotion. The default is `workspace`.
 
+|`+wording+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|For a fact promotion, the id of a member of `support` whose wording to publish. Omit both options for matching wordings to keep the representative's version.
+
+|`+text+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|For a fact promotion, an edited sentence. The structured fields stay fixed. A session identifies the editor. A trusted program supplies `by`.
+
 |===
 
 *Returns* `+ReviewItem+`. The newly decided item.
@@ -3280,7 +3292,7 @@ A coroutine: call it with `await`.
 |The store has an incompatible schema version or draft.
 
 |`ValueError`
-|The item was already decided or the decision value is invalid.
+|The item or evidence changed, the decision is invalid, or the wording choice or edit is missing or invalid.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
 |The caller lacks the required read or share permission.

@@ -201,7 +201,7 @@ def retire_proposal(context: dict, *, removal: bool = False) -> dict:
     """Forget review material while preserving who took each action and when."""
     fields = dict(inputs="{}", supportIds=[], supportRevs=[], comparisonRevs=[], score=None,
                   reviewText=None, previousBinding=None, priorPromotion=None, previousConversation=None,
-                  previousMessageIndex=None, reason=None, demotionReason=None)
+                  previousMessageIndex=None, textFrom=None, reason=None, demotionReason=None)
     if removal:
         return dict(fields, status="removed", removedAt=context["at"], removedBy=context["by"],
                     removedByKind=context["by_kind"], removalReason=context["reason"])

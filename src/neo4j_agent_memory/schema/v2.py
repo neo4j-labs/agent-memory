@@ -121,7 +121,7 @@ ADDED_PROPERTIES["Proposal"] = (
     "id", "kind", "itemId", "agentId", "score", "inputs", "band", "status", "rule", "stage",
     "targetSpace", "createdAt", "decidedAt", "decidedBy", "reason", "supportIds", "targetId",
     "supportRevs", "comparisonRevs", "closeEarlier", "decidedByKind", "autoAgents", "autoAt", "supersedesId", "reviewText", "sourceSpace", "promotedRev", "previousBinding", "priorPromotion",
-    "previousConversation", "previousMessageIndex",
+    "previousConversation", "previousMessageIndex", "textFrom", "textEditedBy",
     "demotedAt", "demotedBy", "demotedByKind", "demotionReason",
     "removedAt", "removedBy", "removedByKind", "removalReason",
     "erasedAt", "erasedBy", "erasedByKind",

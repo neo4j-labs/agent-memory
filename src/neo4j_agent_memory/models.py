@@ -683,6 +683,7 @@ class ReviewItem:
     target_space: str | None = None
     stage: str | None = None
     rule: str | None = None
+    wordings_differ: bool = False
 
 
 @dataclass(frozen=True, slots=True)

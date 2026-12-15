@@ -265,6 +265,16 @@ async def across_levels(memory: Memory, scope: Scope, context: dict, message: st
                 binding_only.append(ops)
             elif ops:
                 batches.append(ops)
+    if sources := touched.intersection(candidates["Statement"]):
+        # A different member supplied this head's words. Retire the head in
+        # the same batch that scrubs the private link to its wording source.
+        for row in await memory._read(Q.ERASE_WORDING, {"ids": sorted(sources)}):
+            key = row["id"]
+            if key not in gone:
+                gone.add(key)
+                touched.add(key)
+                drops[key] = _drop("Statement", row, context)
+                binding_only.append(drops[key])
     if drops:
         # Avoid sending every deleted id again with every owner's batch.
         for row in await memory._read(Q.ERASE_MEMBERS, {"ids": sorted(drops)}):

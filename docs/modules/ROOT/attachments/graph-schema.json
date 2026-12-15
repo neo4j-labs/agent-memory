@@ -3227,7 +3227,7 @@
           "type": "STRING",
           "present": "when the writer is known",
           "always": false,
-          "about": "The writer of this revision. Promotions and demotions record `curation`."
+          "about": "The writer of this revision. A reviewer edit records `review`. Other promotions and demotions record `curation`."
         },
         {
           "name": "prompt",
@@ -4130,7 +4130,7 @@
           "type": "STRING",
           "present": "when the writer is known",
           "always": false,
-          "about": "The writer of this revision. Promotions and demotions record `curation`."
+          "about": "The writer of this revision. A reviewer edit records `review`. Other promotions and demotions record `curation`."
         },
         {
           "name": "prompt",
@@ -5574,6 +5574,20 @@
           "present": "when applicable",
           "always": false,
           "about": "Redacted text of a summary offered for review."
+        },
+        {
+          "name": "textFrom",
+          "type": "STRING",
+          "present": "when a supporting fact supplies the wording, until removal or erasure",
+          "always": false,
+          "about": "Member id that supplied the wording before redaction."
+        },
+        {
+          "name": "textEditedBy",
+          "type": "STRING",
+          "present": "when a reviewer edits a fact for publication",
+          "always": false,
+          "about": "Id of the reviewer who supplied the text."
         },
         {
           "name": "sourceSpace",

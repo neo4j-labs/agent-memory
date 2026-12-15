@@ -735,7 +735,7 @@ outside = [{ "local.enabled" = true }]
 _about = "Review and share memories across agents. See xref:explanation/curated-memory.adoc[]."
 enabled = "Score eligible agent memories during a flush and enable promotion review. Requires `agents.enabled`."
 promote_at = "Minimum score for automatic promotion after all safeguards pass. A value above one keeps automatic promotion off."
-review_at = "Minimum score to send a comparable claim to review. Items without an automatic rule require a reviewer."
+review_at = "Minimum score to send a comparable claim to review. Differing wordings and items without an automatic rule always require review."
 reopen_delta = "A rejected claim can return to review once its score changes by more than this amount."
 direct_writes = "Allow trusted programs and sessions with workspace write permission to bypass curation and redaction for workspace writes. Requires `agents.enabled`."
 max_auto_per_agent_per_day = "Maximum automatic promotions per agent per UTC day. Zero requires human approval. Human decisions consume no allowance."

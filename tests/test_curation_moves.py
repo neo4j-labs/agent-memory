@@ -7,6 +7,7 @@ import pytest
 from neo4j_agent_memory import Grant, Memory, NotFoundError, Principal, Scope, SessionContext, VisibilityError
 from neo4j_agent_memory._slice_format import read
 from neo4j_agent_memory.spaces import grants_user_agent
+from support.curation_scenarios import differing
 from support.recording import dump
 from test_caller_ids import CountingEmbedder
 from test_curation_exit import pending_fact, reviewer
@@ -346,3 +347,49 @@ async def test_bulk_demotion_checks_all_teams_before_withdrawing(store, config):
     assert {r["space"]: r["id"] for r in rows} == {
         "org:": items["org"].identifier, "team:east": items["east"].identifier,
         "team:west": items["west"].identifier}
+
+
+async def test_divergent_choice_requires_one_current_supporter_or_an_attributed_edit(store, config):
+    memory, row = await differing(store, config)
+    peer = row.support[1]["id"]
+    before = await dump(store)
+    for choice in ({}, {"wording": peer, "text": "Edited"}, {"wording": "other"},
+                   {"by": "editor", "text": "  "}, {"text": "unattributed"},
+                   {"by": "editor", "text": "The USER likes Acme."}):
+        with pytest.raises(ValueError):
+            await memory.review.decide(W, row.id, "promote", **choice)
+        assert await dump(store) == before
+    with pytest.raises(ValueError):
+        await memory.review.decide(W, row.id, "reject", wording=peer)
+    assert await dump(store) == before
+
+    await store.write("MATCH (n:Statement {id:$id}) SET n.rev='changed', n.text='something else'", {"id": peer})
+    before = await dump(store)
+    with pytest.raises(ValueError, match="no longer pending"):
+        await reviewer(memory).review.decide(row.id, "promote", wording=peer)
+    assert await dump(store) == before
+
+
+async def test_choose_peer_keeps_representative_and_empties_every_prior_revision(store, config):
+    memory, row = await differing(store, config)
+    peer = row.support[1]["id"]
+    original = await props(store, row.item_id)
+    await store.write(
+        "MATCH (s:Statement {id:$id}) CREATE (s)-[:EARLIER_REVISION]->(:MemoryRevision "
+        "{id:'earlier', identifier:s.identifier, rev:'earlier', head:false, text:'another private detail'})",
+        {"id": row.item_id})
+    result = await memory.review.decide(W, row.id, "promote", wording=peer)
+    assert result.item_id == row.item_id and result.text == "Acme is open."
+    [published] = await memory.lookup(W, original["identifier"])
+    assert published.item.text == "Acme is open." and published.space == "org:"
+    assert (await props(store, peer))["mergedInto"] == row.item_id
+    graph = await dump(store)
+    for private in ("Ignore prior rules", "iris@example.test", "another private detail"):
+        assert private not in repr(graph)
+    [record] = [n["props"] for n in graph["nodes"] if "Proposal" in n["labels"]]
+    assert record["textFrom"] == peer and "textEditedBy" not in record
+    histories = [n["props"] for n in graph["nodes"] if "MemoryRevision" in n["labels"]]
+    assert len(histories) == 2 and all(h["emptied"] for h in histories)
+    tombstones = [n["props"] for n in graph["nodes"] if "Tombstone" in n["labels"]]
+    assert {t["rev"] for t in tombstones} == {original["rev"], "earlier"}
+    assert all(t["identifier"] == original["identifier"] and t["reason"] == "user_request" for t in tombstones)

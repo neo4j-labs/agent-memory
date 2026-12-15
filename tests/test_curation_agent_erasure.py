@@ -9,7 +9,7 @@ from neo4j_agent_memory import Memory, NotFoundError, Scope, VisibilityError, en
 from neo4j_agent_memory.snapshot import restore_graph, snapshot_graph
 from neo4j_agent_memory.spaces import grants_user_agent
 from neo4j_agent_memory.write import curation
-from support.curation_scenarios import reviewer, scripted
+from support.curation_scenarios import differing, reviewer, scripted
 from support.recording import dump
 from test_curation_erasure_barrier import _candidates
 from test_curation_exit import reader, visibility
@@ -159,7 +159,7 @@ async def test_erasure_removes_private_wording_from_every_space(store, config, l
     memory = await run_case(store, config.with_values({"context.statements": True}), case)
     [proposal] = await memory.review.pending(W, kind="promotion")
     actor = reviewer(memory, team="blue")
-    await actor.review.decide(proposal.id, "promote", reason=email,
+    await actor.review.decide(proposal.id, "promote", reason=email, wording=proposal.item_id,
                               level="team" if level.startswith("team") else "workspace")
     if level == "team-then-workspace":
         await actor.curation.promote([proposal.item_id])
@@ -395,3 +395,51 @@ async def test_statement_and_private_run_can_share_an_id_during_backfill_and_rec
     await memory.curation.demote(W, [fact.id], reason="Updated")
     [restored] = await memory.lookup(Scope("lee", agent_id="a"), fact.identifier)
     assert restored.item.conversation_id is None
+
+
+@pytest.mark.parametrize("level", ["workspace", "team", "team-then-workspace"])
+async def test_erasing_chosen_wording_tombstones_the_representative(store, config, level):
+    memory, proposal = await differing(store, config)
+    actor = reviewer(memory, team="blue")
+    chosen = proposal.support[1]["id"]
+    await actor.review.decide(proposal.id, "promote", wording=chosen,
+                              level="workspace" if level == "workspace" else "team")
+    if level == "team-then-workspace":
+        await actor.curation.promote([proposal.item_id])
+    [published] = await store.read(
+        "MATCH (s:Statement {id:$id}) RETURN s.identifier AS identifier, s.text AS text, s.space AS space",
+        {"id": proposal.item_id})
+    assert published["text"] == "Acme is open."
+    eraser = Memory(store, config=config.with_values({"forget.batch_nodes": 1}))
+    await eraser.setup()
+    await eraser.forget(Scope("lee"))
+    graph = await dump(store)
+    assert "Acme is open." not in repr(graph)
+    assert not [n for n in graph["nodes"] if "Statement" in n["labels"]]
+    decisions = [n["props"] for n in graph["nodes"] if "Proposal" in n["labels"]]
+    assert len(decisions) == (2 if level == "team-then-workspace" else 1)
+    assert all(p["status"] == "erased" and not p["supportIds"] and "textFrom" not in p for p in decisions)
+    assert await store.read(
+        "MATCH (t:Tombstone {identifier:$id}) WHERE t.rev IS NULL RETURN t.space AS space",
+        {"id": published["identifier"]}) == [{"space": published["space"]}]
+    with pytest.raises(NotFoundError):
+        await memory.lookup(W, published["identifier"])
+
+
+async def test_surviving_member_needs_fresh_proposal_after_wording_erasure(store, config):
+    memory, old = await differing(store, config)
+    await evidence(memory, "jo", "c", verdict="success")
+    await memory.flush()
+    [proposal] = await memory.review.pending(W, kind="promotion")
+    assert proposal.id != old.id and len(proposal.support) == 3
+    chosen = next(m for m in proposal.support if m["agent_id"] == "b")
+    peer = next(m for m in proposal.support if m["agent_id"] == "c")
+    await memory.review.decide(W, proposal.id, "promote", wording=chosen["id"])
+    await memory.forget(Scope("lee"))
+    assert "Acme is open." not in repr(await dump(store))
+    assert await store.read(
+        "MATCH (s:Statement) RETURN s.id AS id, s.mergedInto AS merged", {}) == [{"id": peer["id"], "merged": None}]
+    assert not await memory.review.pending(W, kind="promotion")
+    await memory.flush()
+    [fresh] = await memory.review.pending(W, kind="promotion")
+    assert fresh.id != proposal.id and fresh.item_id == peer["id"] and not fresh.wordings_differ

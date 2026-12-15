@@ -9,10 +9,11 @@ from neo4j_agent_memory import (
 )
 from neo4j_agent_memory.spaces import grants_workspace
 from support.recording import dump
-from support.curation_scenarios import W, evidence, scripted
+from support.curation_scenarios import W, differing, evidence, scripted
 
 ORG = (Grant("org:", "share"), Grant("org:", "read"))
 SOURCE = (Grant("agent:a", "read"), Grant("user:sam", "read", "runs"))
+BOTH = (*SOURCE, Grant("agent:b", "read"), Grant("user:lee", "read", "runs"))
 
 
 def reviewer(memory, grants, *, team=None):
@@ -30,7 +31,8 @@ async def pair(store, config, **settings):
 
 
 async def test_off_and_scoped_stage(store, config):
-    memory = await scripted(store, config, extra={"curation.enabled": False})
+    memory = await scripted(store, config, extra={"curation.enabled": False},
+                            wordings={"a": "Acme a\nstatus", "b": "Acme b\nstatus"})
     await evidence(memory, "sam", "a")
     await evidence(memory, "lee", "b")
     await memory.flush()
@@ -45,9 +47,10 @@ async def test_off_and_scoped_stage(store, config):
     [row] = await memory.review.pending(W, kind="promotion")
     assert row.score == pytest.approx(.48)
     assert row.inputs == {"agent_ids": ["a", "b"], "agents": 2, "users": 2, "runs": 2, "trusted": 1,
-                          "verdict_balance": 0, "contradicts_curated": 0, "blocked": []}
+                          "verdict_balance": 0, "contradicts_curated": 0, "blocked": ["wording"]}
     assert row.text == "Acme a\n    status" and row.item_kind == "fact"
     assert (row.status, row.kind, row.stage, row.target_space) == ("proposed", "promotion", "curation", "org:")
+    assert row.wordings_differ
     assert [s["text"] for s in row.support] == ["Acme a\n    status", "Acme b\n    status"]
     assert "confidential" not in repr(row) and "run-a" not in repr(row)
     assert not await memory.review.pending(W)
@@ -137,7 +140,7 @@ async def test_session_review_filters_each_quoted_item_separately(store, config)
 
 async def test_session_promotion_and_curated_target(store, config):
     memory, row = await pair(store, config)
-    promoted = await reviewer(memory, (ORG[0], *SOURCE)).decide(row.id, "promote", reason="Verified")
+    promoted = await reviewer(memory, (ORG[0], *BOTH)).decide(row.id, "promote", reason="Verified")
     assert (promoted.target_space, promoted.status, promoted.decided_by) == ("org:", "promoted", "member")
     assert promoted.decided_by_kind == "human" and promoted.reason == "Verified"
     await evidence(memory, "new", "c", verdict="success")
@@ -162,7 +165,7 @@ async def test_session_retargets_to_its_team_only(store, config):
         with pytest.raises(VisibilityError):
             await reviewer(memory, grants, team="red").decide(row.id, "promote", level="team")
     assert await dump(store) == before
-    decided = await reviewer(memory, (*ORG, *SOURCE, team), team="red").decide(row.id, "promote", level="team")
+    decided = await reviewer(memory, (*ORG, *BOTH, team), team="red").decide(row.id, "promote", level="team")
     assert decided.target_space == "team:red" and decided.decided_by == "member"
 
 
@@ -242,3 +245,26 @@ async def test_rejection_checks_the_current_decision_and_support(store, config, 
     with pytest.raises(ValueError, match="no longer pending"):
         await memory.review.decide(W, proposed.id, "reject", by="late reviewer")
     assert not await store.read("MATCH (p:Proposal {decidedBy:'late reviewer'}) RETURN p.id", {})
+
+
+async def test_unreadable_wording_is_hidden_and_blocks_any_approval(store, config):
+    memory, row = await differing(store, config)
+    assert row.wordings_differ and row == (await reviewer(memory, grants_workspace()).pending(kind="promotion"))[0]
+    partial = reviewer(memory, (*ORG, *SOURCE))
+    [view] = await partial.pending(kind="promotion")
+    assert view.wordings_differ and view.support[0] == row.support[0]
+    assert view.support[1]["agent_id"] == "b" and "Acme is open." not in repr(view)
+    assert all(view.support[1][k] is None for k in ("text", "subject", "predicate", "object"))
+    before = await dump(store)
+    for choice in ({}, {"wording": row.item_id}, {"wording": row.support[1]["id"]}, {"text": "Acme opens."}):
+        with pytest.raises(VisibilityError):
+            await partial.decide(row.id, "promote", **choice)
+        assert await dump(store) == before
+
+
+async def test_equal_wording_still_requires_every_source_grant(store, config):
+    memory, row = await pair(store, config)
+    before = await dump(store)
+    with pytest.raises(VisibilityError):
+        await reviewer(memory, (*ORG, *SOURCE)).decide(row.id, "promote")
+    assert await dump(store) == before
