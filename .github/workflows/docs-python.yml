@@ -61,6 +61,8 @@ jobs:
             ${{ runner.temp }}/followup/dist/*.whl
 
   draft:
+    env:
+      HAS_KEY: ${{ secrets.OPENAI_API_KEY != '' }}
     needs: prepare
     if: needs.prepare.outputs.base != '' && needs.prepare.outputs.resume != 'true'
     runs-on: ubuntu-latest
@@ -80,6 +82,7 @@ jobs:
           path: ${{ runner.temp }}/followup
       - run: python3 -m scripts.python_release.docs_followup pins
       - id: codex
+        if: env.HAS_KEY == 'true'
         uses: openai/codex-action@v1
         continue-on-error: true
         with:
@@ -88,7 +91,9 @@ jobs:
           prompt-file: ${{ runner.temp }}/followup/prompt.txt
           output-file: ${{ runner.temp }}/followup/draft.json
       - if: steps.codex.outcome != 'success'
-        run: echo null > "$RUNNER_TEMP/followup/draft.json"
+        run: |
+          echo "::warning::Codex docs drafting failed or the API key was unavailable. Continuing with verified updates."
+          echo null > "$RUNNER_TEMP/followup/draft.json"
       - uses: actions/upload-artifact@v7
         with:
           name: docs-proposals-${{ github.run_attempt }}

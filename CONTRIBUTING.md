@@ -359,6 +359,24 @@ full docs build.
    review. If CI is missing, investigate the PR event and Actions policies
    before merging. A release PR CI result cannot authorize publication.
 
+#### Checking Codex drafting
+
+For a small release, **Prepare Python release** skips **summarize** and makes one
+drafting call. Above 256,000 serialized characters the workflow splits the diff
+into up to eight read-only Codex calls, at most two at once. A final call combines
+the checked summaries with the original PR descriptions, source URLs and Unreleased
+entries. This can increase API costs. The local skill uses the same inputs.
+
+Check the run summary and PR for a fallback warning even on a green run. A missing
+key, oversized history, incomplete summary or invalid draft still permits manual
+review. Inspect the indicated step, correct the problem and start a **new** run
+on `main` to refresh the same PR. Review any preserved manual edits.
+
+The docs job passes reviewed features and source URLs without the release diff.
+When that input exceeds the same limit, Codex reads the tagged release record in
+pages. Verification still uses all the reviewed evidence. If drafting fails,
+inspect **Pending** in the docs PR or the workflow summary.
+
 #### First real release checklist
 
 Keep links to the following evidence with the run summary.

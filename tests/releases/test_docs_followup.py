@@ -597,9 +597,31 @@ def test_asciidoc_listing_execution_evidence(release, monkeypatch, listing, prog
         assert "Run demo.py" in git("show", f"HEAD:{docs.NAV}")
 
 
+def test_large_docs_prompt_uses_tag_without_trimming_verification(release, monkeypatch):
+    directory, _ = release
+    real_git = docs.git
+    urls = [URL + str(n) for n in range(7000)]
+
+    def large_record(*args):
+        value = real_git(*args)
+        if args[0] == "show" and args[1].endswith(docs.candidate.RECORD):
+            return json.dumps(dict(json.loads(value), changes=[{"url": url} for url in urls]))
+        return value
+
+    monkeypatch.setattr(docs, "git", large_record)
+    docs.prepare(directory)
+    evidence = json.loads((directory / "context.json").read_text())["evidence"]
+    assert evidence["changes"] == urls and evidence["features"][0]["text"] == FEATURE
+    prompt = (directory / "prompt.txt").read_text()
+    assert len(prompt) <= docs.prompt_batches.MAX_PROMPT
+    assert docs.candidate.RECORD in prompt and TAG in prompt
+
+
 def test_no_model_keeps_pins(release, monkeypatch):
     prs, _ = run(release, monkeypatch, None)
     assert "Codex unavailable" in prs[0]["body"]
+    assert "[!WARNING]" in prs[0]["body"]
+    assert "[!WARNING]" in (release[0].parent / "summary").read_text()
     assert git("log", "-1", "--format=%s").strip() == f"{TAG}: Version updates"
 
 

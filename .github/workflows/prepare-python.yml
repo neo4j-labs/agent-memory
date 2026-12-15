@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  draft:
+  evidence:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -24,6 +24,8 @@ jobs:
       HAS_KEY: ${{ secrets.OPENAI_API_KEY != '' }}
     outputs:
       artifact: ${{ steps.save.outputs.artifact-id }}
+      batches: ${{ steps.collect.outputs.batches }}
+      failure: ${{ env.HAS_KEY != 'true' && 'key' || steps.collect.outputs.failure }}
     continue-on-error: true
     steps:
       - uses: actions/checkout@v7
@@ -31,12 +33,80 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Collect Python evidence and schema
+        id: collect
         if: env.HAS_KEY == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python -m scripts.python_release.prepare prompt "$RUNNER_TEMP/python-release"
+      - uses: actions/upload-artifact@v7
+        id: save
+        if: steps.collect.outputs.batches != ''
+        with:
+          name: python-inputs-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/python-release/
+          if-no-files-found: error
+          retention-days: 1
+
+  summarize:
+    needs: evidence
+    if: github.ref == 'refs/heads/main' && needs.evidence.outputs.artifact != '' && needs.evidence.outputs.batches != '[]'
+    strategy:
+      max-parallel: 2
+      matrix:
+        index: ${{ fromJSON(needs.evidence.outputs.batches || '[]') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    continue-on-error: true
+    steps:
+      - &checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - &inputs
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.evidence.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/python-release
       - uses: openai/codex-action@v1
-        if: env.HAS_KEY == 'true'
+        with:
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          sandbox: read-only
+          prompt-file: ${{ runner.temp }}/python-release/batch-${{ matrix.index }}.txt
+          output-schema-file: ${{ runner.temp }}/python-release/summary-schema.json
+          output-file: ${{ runner.temp }}/python-release/summary-${{ matrix.index }}.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: python-summary-${{ github.run_attempt }}-${{ matrix.index }}
+          path: ${{ runner.temp }}/python-release/summary-${{ matrix.index }}.json
+          if-no-files-found: error
+          retention-days: 1
+
+  draft:
+    needs: [evidence, summarize]
+    if: "!cancelled() && github.ref == 'refs/heads/main' && needs.evidence.outputs.artifact != ''"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      artifact: ${{ steps.save.outputs.artifact-id }}
+      failure: ${{ needs.evidence.outputs.batches != '[]' && steps.combine.outcome != 'success' && 'batch' || 'codex' }}
+    continue-on-error: true
+    steps:
+      - *checkout
+      - *inputs
+      - uses: actions/download-artifact@v8
+        if: needs.evidence.outputs.batches != '[]'
+        with:
+          pattern: python-summary-${{ github.run_attempt }}-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/python-release
+      - name: Validate every summary and assemble the final prompt
+        id: combine
+        if: needs.evidence.outputs.batches != '[]'
+        run: python -m scripts.python_release.prepare combine "$RUNNER_TEMP/python-release"
+      - uses: openai/codex-action@v1
         with:
           openai-api-key: ${{ secrets.OPENAI_API_KEY }}
           sandbox: read-only
@@ -44,7 +114,6 @@ jobs:
           output-schema-file: ${{ runner.temp }}/python-release/schema.json
           output-file: ${{ runner.temp }}/python-release/draft.json
       - uses: actions/upload-artifact@v7
-        if: env.HAS_KEY == 'true'
         id: save
         with:
           name: python-draft-${{ github.run_attempt }}
@@ -52,7 +121,7 @@ jobs:
           if-no-files-found: error
 
   prepare:
-    needs: draft
+    needs: [evidence, draft]
     if: "!cancelled() && github.ref == 'refs/heads/main'"
     runs-on: ubuntu-latest
     permissions:
@@ -74,6 +143,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
+          DRAFT_FAILURE: >-
+            ${{ needs.evidence.outputs.failure ||
+                needs.evidence.outputs.artifact == '' && 'evidence' ||
+                needs.draft.outputs.artifact == '' && (needs.draft.outputs.failure || 'codex') ||
+                'download' }}
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'

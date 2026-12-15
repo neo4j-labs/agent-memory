@@ -98,7 +98,12 @@ def prepare(evidence: dict, draft: dict | None = None, version: str | None = Non
 
 
 def proposal(
-    evidence: dict, draft: dict | None, version: str | None, overlay: dict[str, str] | None = None
+    evidence: dict,
+    draft: dict | None,
+    version: str | None,
+    overlay: dict[str, str] | None = None,
+    *,
+    fallback: str = "absent",
 ) -> tuple[dict, dict[Path, str]]:
     """Render and validate the entire candidate without changing the checkout."""
     ensure_paths()
@@ -116,6 +121,8 @@ def proposal(
     try:
         editorial.validate(draft, urls)
     except ValueError:
+        if draft is not None:
+            fallback = "invalid"
         draft = None
     manual_changelog = manual_notes = False
     body, highlights = editorial.render(evidence["unreleased"], draft)
@@ -151,6 +158,8 @@ def proposal(
         "notes_path": NOTES,
         "sha256": {p: digest(text) for p, text in files.items()},
     }
+    if draft is None:
+        record["fallback"] = fallback
     record["preview_sha256"] = digest(editorial.preview(record, files[NOTES]))
     files[RECORD] = json.dumps(record, indent=2, sort_keys=True) + "\n"
     checked = check(base, version, proposed=files)
