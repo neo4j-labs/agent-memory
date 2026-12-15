@@ -7,7 +7,7 @@ from typing import Any, Callable
 
 from neo4j_agent_memory import queries as Q
 from support.recording_flush import _BATCH, _recorded_call, _share_flush_discovery
-from support.recording_forget import outcome_admission, write_guard
+from support.recording_forget import erasure_calls, outcome_admission, write_guard
 from support.recording_statements import (
     _OVERFETCH_STATEMENTS,
     _UNRECORDED,
@@ -72,7 +72,7 @@ def _changed(recording: str, expected: Any, variant: str) -> Any:
 
 
 def _replacements(recording: str) -> dict[str, Replacement]:
-    assert recording in LEGACY_RECORDING_FILES or recording == "default", recording
+    assert recording in LEGACY_RECORDING_FILES or recording in ("default", "key_scope", "reasoning"), recording
     return {r.old: r for r in RECORDING_STATEMENTS if recording in r.recordings}
 
 
@@ -158,6 +158,8 @@ def translate(recording: str, expected: Any, at: tuple[str, ...] = ()) -> Any:
         translated = _share_flush_discovery(out)
         return outcome_admission(translated) if recording == "outcome_v1" else translated
 
+    if recording in ("default", "key_scope", "reasoning"):
+        expected = _map_lists(expected, erasure_calls)
     added = _added(recording, expected, at)
     if isinstance(added, dict) and not at:
         translated = {}

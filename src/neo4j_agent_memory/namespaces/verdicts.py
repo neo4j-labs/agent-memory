@@ -15,7 +15,7 @@ from neo4j_agent_memory.namespaces._args import _text_arg
 from neo4j_agent_memory.namespaces._ids import caller_id, required_id
 from neo4j_agent_memory.namespaces.runs import run_id
 from neo4j_agent_memory.namespaces._run_read import user_reads
-from neo4j_agent_memory.queries import Workbench
+from neo4j_agent_memory.queries import VERDICT_HISTORY, Workbench
 from neo4j_agent_memory.scope import Scope, _SessionScope
 from neo4j_agent_memory.spaces import check
 
@@ -24,10 +24,6 @@ if TYPE_CHECKING:
 
 
 _VALUES = ("success", "partial", "failure", "cannot_tell")
-_HISTORY = (
-    "UNWIND $ids AS cid MATCH (c:Conversation {id: cid})-[:HAS_VERDICT]->(v:Verdict) "
-    "RETURN c.id AS id, properties(v) AS verdict ORDER BY v.createdAt DESC, v.id DESC"
-)
 
 
 def choose(verdicts: Sequence[Verdict]) -> Verdict | None:
@@ -40,7 +36,7 @@ async def history(memory: Memory, ids: Sequence[str]) -> dict[str, list[Verdict]
     """Bulk read for conversation ids already selected through the caller's grants."""
     result: dict[str, list[Verdict]] = {cid: [] for cid in ids}
     if ids:
-        for row in await memory._read(_HISTORY, {"ids": list(ids)}):
+        for row in await memory._read(VERDICT_HISTORY, {"ids": list(ids)}):
             result[row["id"]].append(Verdict.from_row(row["verdict"]))
     return result
 

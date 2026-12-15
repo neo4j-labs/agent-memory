@@ -221,16 +221,8 @@ def _inputs(items: Sequence[dict], verdicts: dict[str, str | None]) -> dict:
 async def _evidence(memory: Memory, items: dict[str, dict], *, excluding_runs: Sequence[str] = (),
                     excluding_message: str | None = None, hidden: set[str] | None = None) -> dict:
     """Promotions never store a transcript, individual user ids, or verdict rationale."""
-    source = "-[:EXTRACTED_FROM]->(m:Message)<-[:HAS_MESSAGE]-(c:Conversation) "
-    if excluding_runs or excluding_message:
-        # During erasure a statement can survive on the evidence of a
-        # same-space restatement alone. Count that evidence under its owner.
-        source = ("-[:RESTATES*0..1]-(peer:Statement)-[:EXTRACTED_FROM|GROUNDED_IN]->(m:Message)"
-                  "<-[:HAS_MESSAGE]-(c:Conversation) WHERE peer.space=s.space ")
-    rows = await memory._read(
-        "UNWIND $ids AS id MATCH (s:Statement {id:id})" + source +
-        "RETURN s.id AS id, m.role AS role, c.id AS run, "
-        "c.userId AS user, c.agentId AS agent, m.id AS message", {"ids": list(items)})
+    peers = bool(excluding_runs or excluding_message)
+    rows = await memory._read(Q.ERASE_SUPPORT_MESSAGES[peers], {"ids": list(items)})
     affected = set()
     runs = set()
     for row in rows:
@@ -255,11 +247,8 @@ async def recount(memory: Memory, support_ids: Sequence[str], *, excluding_runs:
                   excluding_message: str | None = None, proposal: dict | None = None) -> tuple[list[str], dict]:
     """Rebuild the support totals after erasure, including surviving merged members."""
     items = {}
-    for label in ("Statement", "Observation", "Reflection"):
-        rows = await memory._read(
-            f"UNWIND $ids AS id MATCH (n:{label} {{id:id}}) RETURN n.id AS id, "
-            "n.agentId AS agentId, n.promotedFrom AS promotedFrom, n.conversationId AS conversationId",
-            {"ids": list(support_ids)})
+    for label, query in Q.ERASE_SUPPORT_ITEMS.items():
+        rows = await memory._read(query, {"ids": list(support_ids)})
         items.update((row["id"], row) for row in rows
                      if label == "Statement" or row["conversationId"] not in excluding_runs)
     verdicts = await _evidence(memory, items, excluding_runs=excluding_runs, excluding_message=excluding_message)
@@ -568,6 +557,8 @@ async def _write(memory: Memory, proposal: dict, items: Sequence[dict]) -> bool:
                   redacted=memory.config.curation.redact is not None and "reviewText" in proposal,
                   item=proposal["itemId"], id=proposal["id"], fields=proposal)
     ops = [(query, params)]
+    if label == "Statement":
+        ops.append((Q.PROPOSAL_SUPPORT, {"ids": [proposal["id"]]}))
     if proposal["targetId"]:
         ops.append((Q.PROPOSAL_TARGET, dict(id=proposal["id"], target=proposal["targetId"])))
     group = dict(_support(items), targetId=proposal["targetId"], supersedesId=proposal["supersedesId"],

@@ -167,7 +167,7 @@ async def removal(memory: Memory, items: Sequence[dict], context: dict) -> Async
         "MATCH (p:Proposal) WHERE p.itemId IN $ids OR p.targetId IN $owners "
         "SET p.status=$status, p.decidedAt=$at, p.decidedBy=$by, p.decidedByKind=$kind, "
         "p.inputs='{}', p.supportIds=[], p.supportRevs=[], p.reason=$reason "
-        "REMOVE p.reviewText, p.previousBinding, p.priorPromotion, p.score",
+        "REMOVE p.reviewText, p.previousBinding, p.priorPromotion, p.score" + Q._PRUNE_SUPPORT,
         dict(ids=ids, owners=owners, status="removed", by=context["by"], kind=context["by_kind"],
              reason=context["reason"], at=context["at"]),
     )]
@@ -282,6 +282,8 @@ async def _promotion(memory: Memory, scope: Scope, proposal: dict, item: dict, *
         if target == "org:" and proposal.get("closeEarlier"):
             ops.extend(_supersede(proposal["supersedesId"], item["id"], decision, undo=False))
     ops.append(("MATCH (p:Proposal {id:$id}) SET p += $decision", {"id": proposal["id"], "decision": decision}))
+    if item["label"] == "Statement" and (team_source or "supportIds" in decision):
+        ops.append((Q.PROPOSAL_SUPPORT, {"ids": [proposal["id"]]}))
     return ops
 
 

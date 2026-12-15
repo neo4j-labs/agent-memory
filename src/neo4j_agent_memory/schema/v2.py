@@ -115,7 +115,7 @@ ADDED_PROPERTIES["Verdict"] = (
     "id", "source", "value", "score", "rationale", "criteria", "criteriaRevisionId",
     "model", "prompt", "by", "byKind", "createdAt",
 )
-WORKBENCH_RELATIONSHIPS += ("PROPOSES", "TARGETS", "PROMOTED_FROM")
+WORKBENCH_RELATIONSHIPS += ("PROPOSES", "SUPPORTED_BY", "TARGETS", "PROMOTED_FROM")
 ADDED_PROPERTIES["Proposal"] = (
     "id", "kind", "itemId", "agentId", "score", "inputs", "band", "status", "rule", "stage",
     "targetSpace", "createdAt", "decidedAt", "decidedBy", "reason", "supportIds", "targetId",
@@ -135,6 +135,8 @@ ADDED_PROPERTIES["Conversation"] += (
     "task", "outcome", "success", "kind", "subject", "startedAt", "completedAt", "durationMs",
     "tokenCount", "summarizeRequestedAt", "formerAgentId",
 )
+for _label in ("Message", "ReasoningTrace", "AgentStep", "ToolCall"):
+    ADDED_PROPERTIES[_label] += ("formerAgentId",)
 ADDED_PROPERTIES["Message"] += ("afterStepId", "tokenCount")
 ADDED_PROPERTIES["INFLUENCED"] = ("source", "createdAt")
 ADDED_PROPERTIES["Agent"] = (
@@ -260,7 +262,23 @@ REPLACED_INDEXES: dict[str, tuple[SchemaObject, ...]] = {
 # Draft 2 adds the trace task's fulltext index.
 # Draft 7: the labels whose space equality removes a scan on both engines.
 SPACE_INDEX_LABELS = ("Conversation", "ReasoningTrace", "Message", "Statement", "Entity", "Reflection", "Community")
+# Independent equality seeks serve different erasure routes. A composite
+# key would omit records missing any one field, e.g. released statements.
+ERASURE_INDEXES = tuple(
+    SchemaObject(f"idx_{label.lower()}_{prop.lower()}", SchemaKind.RANGE, label, (prop,), "n")
+    for prop, labels in (
+        ("agentId", ("EntityContribution", "RunSet", "Marker", "DistillationRun", "Conversation",
+                     "Message", "ReasoningTrace", "AgentStep", "ToolCall")),
+        ("space", ("Observation", "Skill", "MemoryRevision")),
+        ("conversationId", ("MemoryRevision",)),
+        ("boundUserId", ("Statement", "MemoryRevision")),
+        ("userId", ("MemoryRevision",)),
+        ("previousBinding", ("Proposal",)),
+    )
+    for label in labels
+)
 ADDED_INDEX_OBJECTS: tuple[SchemaObject, ...] = (
+    *ERASURE_INDEXES,
     *(SchemaObject(f"idx_{label.lower()}_space", SchemaKind.RANGE, label, ("space",), "n")
       for label in SPACE_INDEX_LABELS),
     SchemaObject("idx_tombstone_identifier", SchemaKind.RANGE, "Tombstone", ("identifier",), "t"),
@@ -306,6 +324,21 @@ def is_library_index(row: dict) -> bool:
         return row["name"] == _relationship_key(row["labelsOrTypes"][0]).name
     except SchemaError:  # Other applications can use types outside the library's vocabulary.
         return False
+
+
+async def backfill_support(store: GraphStore) -> None:
+    """Rebuild proposal links in restartable pages. Missing members have no endpoint."""
+    from neo4j_agent_memory import queries as Q
+
+    after = None
+    while True:
+        rows = await store.read(
+            "MATCH (p:Proposal) WHERE $after IS NULL OR p.id > $after RETURN p.id AS id ORDER BY id LIMIT $limit",
+            {"after": after, "limit": BACKFILL_BATCH})
+        if not rows:
+            return
+        await store.write(Q.PROPOSAL_SUPPORT, {"ids": [r["id"] for r in rows]})
+        after = rows[-1]["id"]
 
 
 def fresh_store_statements(dimensions: int) -> tuple[str, ...]:

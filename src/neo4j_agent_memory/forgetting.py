@@ -126,28 +126,7 @@ def record_op(records: Iterable[Mapping[str, Any]], *, origin: str, reason: str,
 
 def remove_ops(label: str, identifier: str, *, history: bool = True) -> list[Op]:
     """Remove owned children before removing the node they are reached through."""
-    from neo4j_agent_memory.schema.v2 import MEMORY_LABELS
-
-    if label == "MemoryRevision":
-        return [("MATCH (r:MemoryRevision {identifier:$identifier}) DETACH DELETE r", {"identifier": identifier})]
-    if label not in MEMORY_LABELS:
-        raise ValueError("unknown memory label")
-    base = f"MATCH (n:{label} {{identifier:$identifier}})"
-    statements = []
-    summary_touch = {"Observation": Q.SUMMARY_TOUCH_OBSERVATION, "Reflection": Q.SUMMARY_TOUCH_REFLECTION}
-    if label in summary_touch:
-        statements.append(summary_touch[label])
-    if label == "Entity":
-        statements.append(base + "<-[:ALIAS_OF|CONTRIBUTES_TO]-(x) DETACH DELETE x")
-    if label == "Skill":
-        statements.extend([
-            base + "-[:HAS_VERSION]->(:SkillVersion)-[:HAS_STEP|HAS_COMPONENT]->(x) DETACH DELETE x",
-            base + "-[:HAS_VERSION]->(x:SkillVersion) DETACH DELETE x",
-        ])
-    if history:
-        statements.append(base + "-[:EARLIER_REVISION]->(x:MemoryRevision) DETACH DELETE x")
-    statements.append(base + " DETACH DELETE n")
-    return [(s, {"identifier": identifier}) for s in statements]
+    return [(s, {"identifier": identifier}) for s in Q.erase_owned(label, history=history)]
 
 
 def emptied(props: Mapping[str, Any]) -> dict[str, Any]:
@@ -188,10 +167,10 @@ async def _revision_ops(memory: Memory, label: str, props: dict, rev: str) -> li
         if "SkillVersion" in row["labels"]:
             ops = [
                 ("MATCH (v:SkillVersion {id:$id})-[:HAS_STEP|HAS_COMPONENT]->(x) DETACH DELETE x", {"id": item["id"]}),
-                ("MATCH (v:SkillVersion {id:$id}) SET v = $props", {"id": item["id"], "props": emptied(item)}),
+                (Q.ERASE_VERSION, {"id": item["id"], "props": emptied(item)}),
             ]
             if current_version:
-                ops.append(("MATCH (s:Skill {identifier:$identifier}) SET s = $props",
+                ops.append((Q.ERASE_ARCHIVE,
                             {**params, "props": archived_skill(props)}))
             return ops
         return [("MATCH (r:MemoryRevision {identifier:$identifier, rev:$rev}) SET r = $props",
@@ -231,7 +210,7 @@ async def _forget_published_head(memory: Memory, label: str, props: dict, contex
         (owner + "MATCH (p:Proposal)-[:PROPOSES|TARGETS]->(n) "
          "SET p.status='erased', p.inputs='{}', p.supportIds=[], p.supportRevs=[], "
          "p.decidedAt=$at, p.decidedBy=$by, p.decidedByKind=$kind "
-         "REMOVE p.reviewText, p.previousBinding, p.priorPromotion, p.score, p.reason",
+         "REMOVE p.reviewText, p.previousBinding, p.priorPromotion, p.score, p.reason" + Q._PRUNE_SUPPORT,
          {**params, "at": context["at"], "by": context["by"], "kind": context["by_kind"]}),
     ]
     if label == "Statement":
@@ -314,7 +293,7 @@ async def forget_memory(memory: Memory, scope: Scope, identifier: str, *, reason
         if (label in ("Statement", "Observation", "Reflection")
                 and props.get("space", "").startswith("agent:") and rev in (None, props["rev"])):
             # A review row can hold a redacted summary or name an unmerged
-            # supporter with no graph link. Forget those copies in this batch.
+            # supporter. Forget those copies in this batch.
             from neo4j_agent_memory._erase_levels import _proposals
 
             gone = {props["id"]}

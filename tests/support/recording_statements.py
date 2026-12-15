@@ -86,7 +86,7 @@ from neo4j_agent_memory import queries as Q
 
 RECORDINGS = frozenset({"default", "reasoning", "key_scope", "learn_judged", "outcome_off", "outcome_v1", "traces",
                         "write_stages"})
-EXACT_RECORDINGS = frozenset({"reasoning", "key_scope", "outcome_off"})
+EXACT_RECORDINGS = frozenset({"outcome_off"})
 LEGACY_RECORDING_FILES = {
     "learn_judged": "learn_judged_off_unchanged.json",
     "outcome_v1": "outcome_v1_unchanged.json",

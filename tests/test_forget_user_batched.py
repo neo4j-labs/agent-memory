@@ -10,7 +10,6 @@ import pytest
 from neo4j_agent_memory import FlushResult, Memory, MemoryConfig, Scope, ScopeError
 from neo4j_agent_memory import engine
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory._erase_levels import _SETS, _TRIM_RELATION_SOURCES, _VERDICTS
 from neo4j_agent_memory._write_batch import WRITE_GUARD_REASONS
 from support.recording import RecordingStore
 from neo4j_agent_memory.stores.base import abort_on_refusal
@@ -239,7 +238,8 @@ async def test_a_custom_store_uses_the_explicit_transaction_strategy(store):
     assert start[1]["reason"] == "user_request" and start[1]["at"] is not None
     assert len(writes) == 2 and writes[1][0] == "write_batch"
     assert [query for query, _ in writes[1][1]] == [
-        abort_on_refusal(Q.FORGET_JOB_GUARD, WRITE_GUARD_REASONS), _TRIM_RELATION_SOURCES, _SETS, _VERDICTS,
+        abort_on_refusal(Q.FORGET_JOB_GUARD, WRITE_GUARD_REASONS),
+        Q.ERASE_RELATION_SOURCES["run"], Q.ERASE_SETS, Q.ERASE_VERDICTS,
         *Q.forget_statements(Scope(user)), Q.FORGET_JOB_DELETE, Q.FORGET_JOB_ADVANCE]
     assert not await store.read(Q.FORGET_JOBS, {})
 
@@ -368,7 +368,8 @@ async def test_conversation_forget_checks_admission_before_committing_one_batch(
     assert [call[1] for call in reads if call[1] in admission] == list(admission)
     assert batch[0] == "write_batch"
     assert [query for query, _ in batch[1]] == [
-        abort_on_refusal(Q.FORGET_WRITE_GUARD, WRITE_GUARD_REASONS), _TRIM_RELATION_SOURCES, _SETS, _VERDICTS,
+        abort_on_refusal(Q.FORGET_WRITE_GUARD, WRITE_GUARD_REASONS),
+        Q.ERASE_RELATION_SOURCES["run"], Q.ERASE_SETS, Q.ERASE_VERDICTS,
         *Q.forget_statements(scope)]
 
 
