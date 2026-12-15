@@ -18,13 +18,22 @@ HISTORY = re.compile(
     r"verified against|in (?:python )?v?\d+\.\d+)\b",
     re.I,
 )
+# Don't pair a prose apostrophe across inline code.
+QUOTED = r"""
+    (?<!\w)'[^']*' | (?<=\w)'[^'`]*' | "(?:\\\r?\n|\\.|[^"\\])*"
+"""
+# Outside inline code, skip quoted arguments, escapes and shell comments.
+# Inside it, the closing backtick takes precedence over any shell syntax.
+INLINE = re.compile(
+    rf"`(?P<code>[^`]*)` | {QUOTED} | \\[^\r\n] | (?<![^\s;&|])[#](?s:.*)",
+    re.VERBOSE,
+)
 # Keep source offsets. A hash begins a comment only at the start of a word.
 TOKEN = re.compile(
-    r"""
+    rf"""
     (?P<boundary> [#](?s:.*) | [;&|`] )
     | (?!\\\r?\n)  # A continuation can join word fragments, never start a word.
-      (?: (?<!\w)'[^']*' | (?<=\w)'[^'`]*'  # Don't pair a prose apostrophe across inline code.
-        | "(?:\\\r?\n|\\.|[^"\\])*" | \\\r?\n(?=[^\s;&|`]) | \\[^\r\n] | [^\s"'\\`;&|] )+
+      (?: {QUOTED} | \\\r?\n(?=[^\s;&|`]) | \\[^\r\n] | [^\s"'\\`;&|] )+
     | ['"]
     """,
     re.VERBOSE,
@@ -75,21 +84,20 @@ def _inline_spans(line: str) -> Iterator[tuple[str, str]]:
 
     prose = "release" if RELEASE_LINE.match(line) else "prose"
     start = 0
-    inline = False
-    tokens = TOKEN.finditer(line, offset) if "`" in line else ()
-    for token in tokens:
-        if token[0] != "`":
+    for match in INLINE.finditer(line, offset) if "`" in line else ():
+        source = match["code"]
+        if source is None:
             continue
-        source = line[start : token.start()]
-        if inline and line[:start] == "Expected: `":
-            yield "expected", source
-        elif inline and not RELEASE_PIN.fullmatch(source):
-            yield "inline", source
-        else:
-            yield prose, source
+        yield prose, line[start : match.start()]
         yield "literal", "`"
-        inline = not inline
-        start = token.end()
+        if line[: match.start()] == "Expected: ":
+            yield "expected", source
+        elif RELEASE_PIN.fullmatch(source):
+            yield prose, source
+        else:
+            yield "inline", source
+        yield "literal", "`"
+        start = match.end()
     if not start and prose != "release" and not SETUP_PROSE.match(line):
         # Unfenced instructions can be direct commands or standalone pins.
         yield "unfenced", line

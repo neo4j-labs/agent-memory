@@ -496,10 +496,11 @@ def test_protected_tutorial_lookalikes(tmp_path):
     [
         f"sudo pip install {OPERAND}",
         f"pip install --unsupported {OPERAND}",
+        f"pip install --unsupported {OPERAND} # test",
         'pip install neo4j-agent-memory=="0.8".0',
         f'pip install "{OPERAND}',
     ],
-    ids=["wrapper", "option", "nonliteral", "unclosed-quote"],
+    ids=["wrapper", "option", "commented-option", "nonliteral", "unclosed-quote"],
 )
 def test_unsupported_install_policies(tmp_path, command):
     source = CURRENT + f"Use `{command}`.\n"
@@ -512,3 +513,22 @@ def test_unsupported_install_policies(tmp_path, command):
     assert not update_pins(tmp_path, "0.9.1", check=True)
     assert not update_pins(tmp_path, "0.9.1")
     assert page.read_text() == source
+
+
+def test_inline_comment_boundaries(tmp_path):
+    template = (
+        f"Use `pip install other # pip install {OPERAND}` "
+        f"or `uvx tool --from {OPERAND} # test`.\r\n"
+        f"Use `pip install neo4j-agent-memory=={{version}} # {OPERAND}` "
+        f"and `uvx --from neo4j-agent-memory=={{version}} tool --with {OPERAND}`.\r\n"
+    )
+    stale = template.format(version="0.8.0")
+    expected = template.format(version="0.9.1")
+    assert pin_readme(stale, "0.9.1") == expected
+    check_metadata(HEADERS + expected, "0.9.1", expected)
+
+    page = tmp_path / "README.md"
+    page.write_bytes(stale.encode())
+    assert update_pins(tmp_path, "0.9.1") == ["README.md"]
+    assert page.read_bytes() == expected.encode()
+    assert not update_pins(tmp_path, "0.9.1", check=True)
