@@ -88,7 +88,7 @@ def service():
 
 
 @pytest.fixture
-def release(package, tmp_path, monkeypatch, service):
+def release(package, tmp_path, monkeypatch, service, request):
     directory = tmp_path / "followup"
     monkeypatch.chdir(package.root)
     git("init", "-q", "-b", "main")
@@ -113,6 +113,7 @@ def release(package, tmp_path, monkeypatch, service):
             INDEX: "Guides\n",
             GUIDE: "= Heading\nObsolete advice\nRetained text\n",
             STEPS: "= Steps\n\nCall API\nRun setup\n",
+            **getattr(request, "param", {}),
         },
     )
     git("tag", TAG)

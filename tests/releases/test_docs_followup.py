@@ -1,5 +1,6 @@
 """Verify first-run docs drafting and listing checks with simulated services."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -102,6 +103,148 @@ def test_unverified_listing_omits_lesson(release, monkeypatch, target, diagnosti
     assert diagnostic in prs[0]["body"]
     assert not Path(PAGE).exists() and not Path(SAMPLE).exists()
     assert git("diff", "--name-only", TAG).strip() == "README.md"
+
+
+def included_example(selector, *, call=True, registered=False):
+    target = "recipes/demo.py" if registered else "version.py"
+    path = "examples/demo.py" if registered else SAMPLE
+    source = """# tag::ready[]
+print('ready')
+# end::ready[]
+print('gap')
+# tag::show[]
+def show():
+    print('old')
+# end::show[]
+"""
+    # An identical statement outside the selected region cannot verify the listing.
+    if not call:
+        source += "def show():\n    print('new')\n"
+    source += "show()\n"
+    block = f"[source,python]\n----\ninclude::example${target}[{selector}]\n----\n"
+    files = {PAGE: "= Heading\n" + block * 2, path: source}
+    if registered:
+        files["docs/extensions/example-files.json"] = json.dumps({target: path})
+    return files
+
+
+@pytest.mark.parametrize(
+    ("release", "path", "before", "after", "reason"),
+    [
+        (
+            included_example("tags=ready;show"),
+            SAMPLE,
+            "print('old')",
+            "print('new')",
+            None,
+        ),
+        (
+            included_example("tag=show", call=False),
+            SAMPLE,
+            "print('old')",
+            "print('new')",
+            "execution evidence",
+        ),
+        (
+            included_example("tag=show", call=False, registered=True),
+            "examples/demo.py",
+            "print('old')",
+            "print('new')",
+            "execution evidence",
+        ),
+        (
+            included_example("tag=show", call=False),
+            SAMPLE,
+            "print('gap')",
+            "print('outside')\nprint('gap')",
+            None,
+        ),
+        (
+            included_example("tag=show"),
+            SAMPLE,
+            "# tag::show[]",
+            "# tag::gone[]",
+            "Missing example tags",
+        ),
+        (
+            included_example("tag=show"),
+            SAMPLE,
+            "# end::show[]",
+            "# end::gone[]",
+            "Unclosed example tags",
+        ),
+        (
+            included_example("", call=False),
+            SAMPLE,
+            "print('old')",
+            "print('new')",
+            None,
+        ),
+    ],
+    ids=["executed", "uncalled", "registered", "outside", "missing", "unclosed", "whole"],
+    indirect=["release"],
+)
+def test_included_source_edit(release, monkeypatch, path, before, after, reason):
+    verified = Path.cwd()
+    original = Path(path).read_bytes()
+    page = Path(PAGE).read_bytes()
+    prs, results = run(
+        release,
+        monkeypatch,
+        [
+            edit("source", path, before, after),
+            edit("usage", docs.NAV, "Start", "Run it", depends_on=["source"]),
+            edit("independent", INDEX, "Guides", "Guides and examples"),
+        ],
+    )
+    assert results["independent"]["status"] == "passed"
+    assert "run " + path in results["source"]["checks"]
+    assert (verified / PAGE).read_bytes() == Path(PAGE).read_bytes() == page
+    assert git("show", f"HEAD:{PAGE}").encode() == page
+    expected = original if reason else original.replace(before.encode(), after.encode())
+    assert Path(path).read_bytes() == (verified / path).read_bytes() == expected
+    assert git("show", f"HEAD:{path}").encode() == expected
+    assert git("show", f"HEAD:{INDEX}") == "Guides and examples\n"
+    if reason:
+        assert results["source"]["status"] == results["usage"]["status"] == "unavailable"
+        assert PAGE in results["source"]["checks"] and "docs" not in results["source"]["checks"]
+        assert f"{PAGE}:2:" in results["source"]["reason"]
+        assert reason in results["source"]["reason"] and reason in prs[0]["body"]
+        assert "Explain usage" in prs[0]["body"] and "show" in prs[0]["body"]
+        assert git("show", f"HEAD:{docs.NAV}") == "Start\n"
+    else:
+        assert results["source"]["status"] == results["usage"]["status"] == "passed"
+        assert git("show", f"HEAD:{docs.NAV}") == "Run it\n"
+
+
+@pytest.mark.parametrize(
+    "release", [included_example("tag=show")], indirect=True, ids=["selective-rollback"]
+)
+def test_included_source_loses_evidence(release, monkeypatch):
+    verified = Path.cwd()
+    original = Path(SAMPLE).read_text()
+    page = Path(PAGE).read_text()
+    prs, results = run(
+        release,
+        monkeypatch,
+        [
+            edit("source", SAMPLE, "print('old')", "print('new')"),
+            edit("usage", docs.NAV, "Start", "Run it", depends_on=["source"]),
+            edit("heading", PAGE, "Heading", "Instructions"),
+            edit("caller", SAMPLE, "\nshow()\n", "\nprint('new')\n"),
+        ],
+    )
+    assert results["source"]["status"] == results["usage"]["status"] == "unavailable"
+    assert results["heading"]["status"] == results["caller"]["status"] == "passed"
+    assert "docs" in results["source"]["checks"]  # Passed staging before the caller changed.
+    assert "execution evidence" in results["source"]["reason"]
+    assert "Explain usage" in prs[0]["body"] and "execution evidence" in prs[0]["body"]
+    for path, expected in {
+        SAMPLE: original.replace("\nshow()\n", "\nprint('new')\n"),
+        PAGE: page.replace("Heading", "Instructions"),
+        docs.NAV: "Start\n",
+    }.items():
+        assert git("show", f"HEAD:{path}") == (verified / path).read_text() == expected
 
 
 def test_final_lesson_failure_keeps_independent_edits(release, monkeypatch):

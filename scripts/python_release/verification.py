@@ -14,15 +14,16 @@ import sys
 import tempfile
 import tomllib
 import xml.etree.ElementTree as ET
-from collections import Counter, defaultdict
+from collections import Counter
 from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass, field
 from enum import Enum, auto
 from pathlib import Path
 
-from tests.docs.utils.extract_code import code_blocks, expand_example_includes
+from tests.docs.utils.extract_code import ExampleRegion, code_blocks, expand_example_includes
 
 from .consumers import update_pins
-from .docs_plan import EditPlan, MissingPrerequisite
+from .docs_plan import ROOT, EditPlan, MissingPrerequisite
 
 RUNNER = Path(__file__).with_name("_released.py").resolve()
 DOC_TESTS = [
@@ -179,28 +180,80 @@ def _runtime(package, edit, programs):
     return checks
 
 
-def _blocks(text, path):
-    return Counter(
-        code for _, _, language, code in code_blocks(text or "", Path(path)) if language == "python"
+@dataclass(frozen=True)
+class _Listing:
+    """Moving a listing or shifting its source lines does not change what it displays."""
+
+    raw: str
+    code: str
+    error: str
+    line: int = field(compare=False)
+    sources: frozenset[Path] = field(compare=False)
+    regions: tuple[ExampleRegion, ...] = field(compare=False)
+
+
+def _blocks(page, snapshot):
+    def read(path):
+        if path not in snapshot:
+            return path.read_text(encoding="utf-8")
+        text = snapshot[path]
+        if text is None:
+            raise FileNotFoundError(path)
+        return text.replace("\r\n", "\n").replace("\r", "\n")
+
+    if page in snapshot and snapshot[page] is None:
+        return
+    content = read(page)
+    if page not in snapshot and "include::example$" not in content:
+        return
+    for line, _, language, raw in code_blocks(content, page):
+        if language != "python":
+            continue
+        sources, regions = set(), []
+        try:
+            code = expand_example_includes(
+                raw, page, sources=sources, regions=regions, read_source=read
+            )
+            error = ""
+        except (OSError, ValueError) as exc:
+            code, error = "", str(exc)
+        yield _Listing(raw, code, error, line, frozenset(sources), tuple(regions))
+
+
+def _changed_blocks(root, edits):
+    """Walk back only edits to the page or its sources, counting duplicate listings."""
+    files = {root / f.path: f.content for edit in edits for f in edit.files}
+    pages = {p for p in files if p.suffix in {".md", ".adoc"}}
+    if any(p.suffix == ".py" for p in files):
+        pages.update((root / ROOT / "pages").rglob("*.adoc"))
+
+    for page in sorted(pages):
+        final = list(_blocks(page, files))
+        inputs = {page}.union(*(block.sources for block in final))
+        if not final or inputs.isdisjoint(files):
+            continue
+        snapshot = files.copy()
+        history = []
+        for edit in reversed(edits):
+            before = {root / f.path: f.original for f in edit.files if root / f.path in inputs}
+            if before:
+                snapshot.update(before)
+                history.append((edit.change["id"], Counter(_blocks(page, snapshot))))
+
+        baseline = history[-1][1]
+        seen = Counter()
+        for block in final:
+            seen[block] += 1
+            if seen[block] > baseline[block]:
+                owner = next(key for key, previous in history if previous[block] < seen[block])
+                yield owner, str(page.relative_to(root)), block
+
+
+def _executed(stmt, executed):
+    return any(
+        (stmt.lineno, stmt.col_offset) <= pos < (stmt.end_lineno, stmt.end_col_offset)
+        for pos in executed
     )
-
-
-def _changed_blocks(edits):
-    """Compare each final page to its pinned baseline, retaining the introducing edit."""
-    pages = defaultdict(list)
-    for edit in edits:
-        for file in edit.files:
-            if file.path.endswith((".md", ".adoc")):
-                pages[file.path].append(file)
-    for path, files in pages.items():
-        history = [(file.key, _blocks(file.original, path)) for file in files]
-        final = _blocks(files[-1].content, path)
-        baseline = history[0][1]
-        for block, count in (final - baseline).items():
-            # Walk back to the edit that introduced each extra occurrence.
-            for index in range(baseline[block], baseline[block] + count):
-                owner = next(key for key, before in reversed(history) if before[block] <= index)
-                yield owner, path, block
 
 
 def _matches(statements, program, executed):
@@ -214,12 +267,7 @@ def _matches(statements, program, executed):
                 if body[i : i + len(statements)] != statements:
                     continue
                 if all(
-                    any(
-                        (stmt.lineno, stmt.col_offset)
-                        <= pos
-                        < (stmt.end_lineno, stmt.end_col_offset)
-                        for pos in executed
-                    )
+                    _executed(stmt, executed)
                     for match in suite[i : i + len(statements)]
                     for stmt in ast.walk(match)
                     if isinstance(stmt, ast.stmt)
@@ -230,23 +278,44 @@ def _matches(statements, program, executed):
 
 def _listing_failures(root, edits, programs):
     """Only programs which ran successfully may support a changed listing."""
-    for owner, path, block in _changed_blocks(edits):
+    for owner, path, block in _changed_blocks(root, edits):
         try:
-            sources = set()
-            code = expand_example_includes(block, root / path, sources=sources)
-            if missing := sources - programs.keys():
+            if block.error:
+                raise ValueError(block.error)
+            if missing := block.sources - programs.keys():
                 raise ValueError(f"example was not verified: {min(missing)}")
-            # A full Antora program is verified as a whole, including its optional paths.
-            if len(sources) == 1 and code.rstrip() == next(iter(sources)).read_text().rstrip():
+            for region in block.regions:
+                # Identical statements elsewhere in this program are not evidence.
+                selected = [
+                    stmt
+                    for stmt in ast.walk(ast.parse(region.source.read_text()))
+                    if isinstance(stmt, ast.stmt) and stmt.lineno in region.lines
+                ]
+                if not selected or not all(
+                    _executed(stmt, programs[region.source]) for stmt in selected
+                ):
+                    raise ValueError(
+                        f"No execution evidence for {region.directive} in {region.source}"
+                    )
+            if block.regions and block.raw == "\n".join(r.directive for r in block.regions):
                 continue
-            statements = [ast.dump(stmt) for stmt in ast.parse(code).body]
+            # A full Antora program is verified as a whole, including its optional paths.
+            if (
+                len(block.sources) == 1
+                and block.code.rstrip() == next(iter(block.sources)).read_text().rstrip()
+            ):
+                continue
+            statements = [ast.dump(stmt) for stmt in ast.parse(block.code).body]
             if not statements or not any(
                 _matches(statements, ast.parse(program.read_text()), programs[program])
-                for program in sources or programs
+                for program in block.sources or programs
             ):
                 raise ValueError("supply a runnable program for the changed Python block")
         except (OSError, SyntaxError, ValueError) as exc:
-            yield owner, {"check": path, "status": "unavailable", "detail": str(exc)}
+            yield (
+                owner,
+                {"check": path, "status": "unavailable", "detail": f"{path}:{block.line}: {exc}"},
+            )
 
 
 def _stage(package, change, row, plan, batch, programs):
