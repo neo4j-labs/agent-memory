@@ -2,7 +2,7 @@
 
 Use a disposable candidate checkout in a job without write permissions or
 credentials. Install docs and rendering dependencies per docs/MAINTAINING.md
-before calling verify_changes. The caller supplies paths returned by update_pins.
+before calling verify_changes. Pin updates are already installed.
 """
 
 import ast
@@ -21,7 +21,8 @@ from pathlib import Path
 
 from tests.docs.utils.extract_code import code_blocks, expand_example_includes
 
-from .consumers import allowed_content, update_pins
+from .consumers import update_pins
+from .docs_plan import EditPlan, MissingPrerequisite
 
 RUNNER = Path(__file__).with_name("_released.py").resolve()
 DOC_TESTS = [
@@ -156,9 +157,9 @@ def _status(checks):
     return next((c["status"] for c in checks if c["status"] != "passed"), "passed")
 
 
-def _runtime(package, change, original, programs):
+def _runtime(package, edit, programs):
     checks = []
-    for path in original:
+    for path in edit.paths:
         if path.endswith(".py"):
             program = package.root / path
             report = package.tmp / "executed.json"
@@ -171,7 +172,7 @@ def _runtime(package, change, original, programs):
                 else:
                     check.update(status="unavailable", detail=f"No execution evidence for {path}")
             checks.append(check)
-    for test in change.get("tests", []):
+    for test in edit.change.get("tests", []):
         if not re.fullmatch(r"tests/(docs|examples)/test_\w+\.py(?:::\w+)*", test):
             raise ValueError(f"invalid test selector: {test}")
         checks.append(package.check("pytest", str(package.root / test)))
@@ -184,15 +185,16 @@ def _blocks(text, path):
     )
 
 
-def _changed_blocks(root, edits):
+def _changed_blocks(edits):
     """Compare each final page to its pinned baseline, retaining the introducing edit."""
     pages = defaultdict(list)
-    for key, (_, original) in edits.items():
-        for path, before in original.items():
-            if path.endswith((".md", ".adoc")):
-                pages[path].append((key, _blocks(before.decode() if before else "", path)))
-    for path, history in pages.items():
-        final = _blocks((root / path).read_text(), path)
+    for edit in edits:
+        for file in edit.files:
+            if file.path.endswith((".md", ".adoc")):
+                pages[file.path].append(file)
+    for path, files in pages.items():
+        history = [(file.key, _blocks(file.original, path)) for file in files]
+        final = _blocks(files[-1].content, path)
         baseline = history[0][1]
         for block, count in (final - baseline).items():
             # Walk back to the edit that introduced each extra occurrence.
@@ -228,7 +230,7 @@ def _matches(statements, program, executed):
 
 def _listing_failures(root, edits, programs):
     """Only programs which ran successfully may support a changed listing."""
-    for owner, path, block in _changed_blocks(root, edits):
+    for owner, path, block in _changed_blocks(edits):
         try:
             sources = set()
             code = expand_example_includes(block, root / path, sources=sources)
@@ -247,65 +249,38 @@ def _listing_failures(root, edits, programs):
             yield owner, {"check": path, "status": "unavailable", "detail": str(exc)}
 
 
-def _resolve(package, change, row, accepted, render):
-    """Render against the current candidate, including after omissions."""
-    root = package.root
+def _stage(package, change, row, plan, batch, programs):
     checks = row["checks"]
-    missing = [d for d in change.get("depends_on", []) if d not in accepted]
-    missing += [name for name in change.get("requires", []) if not package.env.get(name)]
-    if missing:
-        checks.append(
-            {"check": "prerequisites", "status": "unavailable", "detail": ", ".join(missing)}
-        )
-        return
     try:
-        files = render(change)
-    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        edit = plan.resolve(change, env=package.env)
+    except MissingPrerequisite as exc:
+        checks.append({"check": "prerequisites", "status": "unavailable", "detail": str(exc)})
+        return
+    except (KeyError, TypeError, ValueError, AttributeError, OSError) as exc:
         checks.append({"check": "render", "status": "invalid", "detail": str(exc)})
         return
-    original = {}
-    for path, text in files.items():
-        file = root / path
-        if not allowed_content(path) or file.resolve() != file or not isinstance(text, str):
-            raise ValueError(f"invalid content: {path}")
-        before = file.read_bytes() if file.exists() else None
-        if text.encode() != before:
-            original[path] = before
-    row["paths"] = list(original)
-    if not original:
+    row["paths"] = edit.paths
+    if not edit.files:
         checks.append({"check": "diff", "status": "skipped", "detail": "no changes"})
-    elif change["group"] == "new" and not any(
-        path.endswith(".py") and old is None for path, old in original.items()
-    ):
-        checks.append({"check": "program", "status": "unavailable", "detail": "no new program"})
-    elif _status(checks) == "passed":
-        return files, original
-
-
-def _stage(package, change, row, accepted, render, batch, programs):
-    resolved = _resolve(package, change, row, accepted, render)
-    if not resolved:
+    if _status(checks) != "passed":
         return
-    files, original = resolved
-    key = change["id"]
-    checks = row["checks"]
+
     with ExitStack() as rollback:
-        for path, before in original.items():
-            file = package.root / path
-            if before is None:
-                file.parent.mkdir(parents=True, exist_ok=True)
-                rollback.callback(file.unlink, missing_ok=True)
+        for file in edit.files:
+            path = package.root / file.path
+            if file.original is None:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                rollback.callback(path.unlink, missing_ok=True)
             else:
-                rollback.callback(file.write_bytes, before)
-            file.write_text(files[path])
+                rollback.callback(path.write_bytes, file.original.encode())
+            path.write_bytes(file.content.encode())
 
         runs = {}
-        checks.extend(_runtime(package, change, original, runs))
+        checks.extend(_runtime(package, edit, runs))
         if _status(checks) != "passed":
             return
-        staged = {key: (change, original)}
         checks.extend(
-            check for _, check in _listing_failures(package.root, staged, programs | runs)
+            check for _, check in _listing_failures(package.root, [edit], programs | runs)
         )
         if _status(checks) != "passed":
             return
@@ -316,7 +291,7 @@ def _stage(package, change, row, accepted, render, batch, programs):
 
         # Accept this edit provisionally. The batch can still unwind it in reverse order.
         batch.callback(rollback.pop_all().close)
-        accepted[key] = (change, original)
+        plan.accept(edit)
 
 
 class _Batch(Enum):
@@ -324,16 +299,16 @@ class _Batch(Enum):
     REJECT = auto()
 
 
-def _final_pass(package, accepted, results) -> _Batch | set[str]:
+def _final_pass(package, plan, results) -> _Batch | set[str]:
     """Return a batch decision or the nonempty set of edits to omit."""
     programs = {}
-    for key, (change, original) in accepted.items():
-        results[key]["checks"].extend(_runtime(package, change, original, programs))
-    rejected = {key for key in accepted if _status(results[key]["checks"]) != "passed"}
+    for key, edit in plan.edits.items():
+        results[key]["checks"].extend(_runtime(package, edit, programs))
+    rejected = {key for key in plan.edits if _status(results[key]["checks"]) != "passed"}
     if rejected:
         return rejected
 
-    for key, check in _listing_failures(package.root, accepted, programs):
+    for key, check in _listing_failures(package.root, plan.edits.values(), programs):
         results[key]["checks"].append(check)
         rejected.add(key)
     if rejected:
@@ -346,15 +321,9 @@ def _final_pass(package, accepted, results) -> _Batch | set[str]:
     return _Batch.ACCEPT if _status(gates) == "passed" else _Batch.REJECT
 
 
-def verify_changes(package: ReleasedPackage, changes: list[dict], *, render, pins=()) -> list[dict]:
-    """Apply ordered atomic edits to a candidate. A failed final gate excludes the diff.
-
-    Each change contains id, group (existing/new), files (source excerpts),
-    and optional depends_on (prior ids), requires (environment names), tests
-    (relevant pytest node ids, including integration tests).
-    render(change) resolves files against the current candidate as the writer does.
-    Pin edits are already staged by update_pins. Commit only passed results.
-    """
+def verify_changes(package: ReleasedPackage, changes: list[dict], context: dict) -> list[dict]:
+    """Apply ordered atomic edits to a pinned candidate. A failed final gate excludes the diff."""
+    pins = context["pins"]
     if not pins and not changes:
         return []
     probe = package.check("probe")
@@ -366,26 +335,21 @@ def verify_changes(package: ReleasedPackage, changes: list[dict], *, render, pin
             "paths": list(pins),
             "checks": [probe],
         }
-    ids = {"pins"}
-    for change in changes:
-        key = change["id"]
-        if key in ids or change["group"] not in {"existing", "new"}:
-            raise ValueError(f"invalid or duplicate change: {key}")
-        ids.add(key)
-
-    while pins or changes:
-        accepted = {}
+    survivors = changes
+    while pins or survivors:
+        # Keep the original inherited boundary even when an earlier edit drops out.
+        plan = EditPlan(package.root, context, changes)
         programs = {}
         with ExitStack() as batch:
-            for change in changes:
+            for change in survivors:
                 # Replace only retried rows, preserving proposal order and omission reasons.
                 key = change["id"]
                 row = {"id": key, "group": change["group"], "paths": [], "checks": [probe]}
                 results[key] = row
-                _stage(package, change, row, accepted, render, batch, programs)
-            if probe["status"] != "passed" or not (pins or accepted):
+                _stage(package, change, row, plan, batch, programs)
+            if probe["status"] != "passed" or not (pins or plan.edits):
                 break
-            outcome = _final_pass(package, accepted, results)
+            outcome = _final_pass(package, plan, results)
             if outcome is _Batch.ACCEPT:
                 batch.pop_all()
                 break
@@ -393,6 +357,6 @@ def verify_changes(package: ReleasedPackage, changes: list[dict], *, render, pin
                 break
 
         # Back at the pinned baseline. Re-render only survivors in proposal order.
-        changes = [change for key, (change, _) in accepted.items() if key not in outcome]
+        survivors = [edit.change for key, edit in plan.edits.items() if key not in outcome]
 
     return [dict(row, status=_status(row["checks"])) for row in results.values()]
