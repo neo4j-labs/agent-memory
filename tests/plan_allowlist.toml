@@ -46,12 +46,6 @@ shapes = ["shared"]
 reason = "the shared scope's `userId IS NULL` uses no index"
 
 [[scan]]
-statement = "CLEAR_SCOPE_COMMUNITY_SUMMARIES"
-engines = ["neo4j", "relate"]
-shapes = ["shared"]
-reason = "Community has no userId index"
-
-[[scan]]
 statement = "CLOSED_STATEMENTS"
 engines = ["relate"]
 shapes = ["shared"]

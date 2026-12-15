@@ -526,3 +526,12 @@ When curation admits a new unscored review, each supporting agent's
 `YYYY-MM-DD`. This reuses the version 2 quota fields and compound key.
 No new label, property, index, constraint or migration is required.
 See [ADR 0466](../../../docs/adr/ADR/0466.md).
+
+### Erased history (2026-12-14, ADR 0468, proposed)
+
+Deleting a message or conversation records each revision cut from a retained
+statement. Clearing a community's name or summary replaces its `rev`, sets
+`revAt` and lists the old revision in `parentRevs`. That old revision and
+any discarded history each leave a revision tombstone in the same transaction.
+Version 2 already has these fields. No DDL, migration or NAMS change is required.
+Earlier deletions cannot be backfilled. See [ADR 0468](../../../docs/adr/ADR/0468.md).

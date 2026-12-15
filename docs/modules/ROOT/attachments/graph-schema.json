@@ -3788,7 +3788,7 @@
           "type": "STRING",
           "present": "always",
           "always": true,
-          "about": "The current opaque revision id."
+          "about": "The current opaque revision id. Clearing the summary when a conversation is forgotten creates a new revision."
         },
         {
           "name": "parentRevs",
@@ -4967,7 +4967,7 @@
     {
       "name": "Tombstone",
       "about": "A record that the identifier or revision is retired.",
-      "written": "When a memory is forgotten.",
+      "written": "When a memory or revision is forgotten, including revisions removed from a retained memory.",
       "writtenByLibrary": true,
       "writtenByDefault": true,
       "extends": null,
@@ -5003,9 +5003,9 @@
         {
           "name": "space",
           "type": "STRING",
-          "present": "always",
-          "always": true,
-          "about": "Space affected."
+          "present": "on the original store",
+          "always": false,
+          "about": "Space affected. A slice omits the space and requester."
         },
         {
           "name": "rev",

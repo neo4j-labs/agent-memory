@@ -200,6 +200,12 @@ The completed erasure record also retains the user id, the time, the reason and 
 These records survive a workspace wipe.
 A new write for that user with a supplied time earlier than the erasure is refused with `ScopeError`.
 
+When deleting a message or conversation removes earlier revisions from a statement that survives, each removed revision leaves its own tombstone.
+Forgetting a conversation also clears the user's community summaries.
+Each affected community keeps its identifier and gets a new revision whose parent is the cleared revision.
+The store records tombstones for that parent and any earlier revisions it removes.
+See xref:how-to/snapshot-restore.adoc#recovery[recovery from an older backup] for the limits of these records.
+
 When agents are enabled, deletion follows the sources of memories into other spaces.
 The caller only needs the appropriate permissions on the user's space for a conversation or message deletion.
 Forgetting a user removes a fact supported only by that user's messages even if a reviewer released it to the agent's other users.

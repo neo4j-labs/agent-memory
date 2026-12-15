@@ -456,8 +456,9 @@ class _Grounding:
                 field = "userId" if label == "Reflection" else "boundUserId"
                 ledger.updates[key][field] = sole_supporting_user({self.users.get(run) for run in remaining})
             if label == "Statement":
-                # Live erasure prunes historical text with no independent provenance.
-                ledger.skip.update(self.history.intersection(children.get(key, ())))
+                # Keep content-free revision shells when explicitly tombstoned.
+                # Older erasures left no such record, so still prune their history.
+                ledger.skip.update(self.history.intersection(children.get(key, ())) - ledger.empty)
 
 
 class _Ledger:

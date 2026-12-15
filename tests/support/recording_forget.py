@@ -78,6 +78,13 @@ def erasure_calls(items: list[Any]) -> list[Any]:
     runs = Q.ERASE_LEVEL_RUNS_USER.replace("WHERE $message IS NULL OR s.id IN $drawnSummaries ", "")
     calls = iter(items)
     for call in calls:
+        if isinstance(call, list) and call[:1] == ["read"]:
+            # These runs have neither earlier revisions nor community summaries.
+            if call[1].startswith("MATCH (s:Statement)-[:GROUNDED_IN|EXTRACTED_FROM]->(x)"):
+                out.append(["read", Q.FORGET_CONVERSATION_HISTORY, call[2]])
+            if call[1].endswith("RETURN DISTINCT x.identifier AS identifier, x.space AS space"):
+                out.extend([call, ["read", Q.CLEAR_SCOPE_COMMUNITY_TARGETS, {**call[2], "rows": []}]])
+                continue
         if not isinstance(call, list) or call[:2] != ["read", runs]:
             out.append(call)
             continue

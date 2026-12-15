@@ -139,7 +139,7 @@
 
 |<<schema-label-tombstone,`Tombstone`>>
 |A record that the identifier or revision is retired.
-|When a memory is forgotten.
+|When a memory or revision is forgotten, including revisions removed from a retained memory.
 
 |<<schema-label-withdrawal,`Withdrawal`>>
 |The revision left this space without being erased.
@@ -3009,7 +3009,7 @@ Written: While `communities.enabled` or `communities.summaries` is on.
 |`rev`
 |STRING
 |always
-|The current opaque revision id.
+|The current opaque revision id. Clearing the summary when a conversation is forgotten creates a new revision.
 
 |`parentRevs`
 |LIST<STRING>
@@ -3902,7 +3902,7 @@ Written: With agents enabled, on explicit writes or when extraction records a co
 
 A record that the identifier or revision is retired.
 
-Written: When a memory is forgotten.
+Written: When a memory or revision is forgotten, including revisions removed from a retained memory.
 
 [cols="3,2,3,6",options="header"]
 |===
@@ -3930,8 +3930,8 @@ Written: When a memory is forgotten.
 
 |`space`
 |STRING
-|always
-|Space affected.
+|on the original store
+|Space affected. A slice omits the space and requester.
 
 |`rev`
 |STRING

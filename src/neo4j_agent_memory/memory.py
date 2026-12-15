@@ -490,7 +490,8 @@ class Memory:
         params["conversationFound"] = found
         from neo4j_agent_memory import forgetting
         from neo4j_agent_memory._erase_levels import across_levels
-        ops = [(statement, params) for statement in Q.forget_statements(scope)]
+        ops = [(statement, {**params, "rows": []} if statement == Q.CLEAR_SCOPE_COMMUNITY_SUMMARIES else params)
+               for statement in Q.forget_statements(scope)]
         if context is None:
             context = await forgetting.deletion_context(self, scope, "user_request", None)
         # An explicit entity contribution can name a conversation without

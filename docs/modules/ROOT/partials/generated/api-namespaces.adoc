@@ -402,7 +402,7 @@ async def memory.short_term.delete_message(
 ) -> bool
 ----
 
-Deletes one message and what was derived only from it: statements, rules and summaries a stage drew from it and from no other message. Items that also rest on another message stay and lose their link to it.
+Deletes one message and the statements, rules and summaries derived solely from it. Items supported by another message stay and lose their link to the deleted message. Each earlier revision removed from a retained statement leaves a tombstone.
 
 A coroutine: call it with `await`.
 

@@ -1080,7 +1080,7 @@ A coroutine: call it with `await`.
 
 |===
 
-*Returns* nothing. Completes after deletion. Shared tool names and memories with surviving support can remain. Deleting a conversation leaves no tombstone for that conversation.
+*Returns* nothing. Completes after deletion. Shared tool names and memories with surviving support can remain. Deleting a conversation records removed revisions and cleared community summaries. The conversation itself has no tombstone.
 
 .Errors `forget()` raises
 [cols="2,7",options="header"]

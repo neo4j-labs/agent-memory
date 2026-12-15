@@ -185,6 +185,8 @@ async def test_forget_conversation_with_every_switch_off_after_they_wrote(store)
     assert await count(store, "MATCH (:Statement {id: 'rule-both-u1'})-[:GROUNDED_IN]->(m) RETURN count(m) AS n") == 1
     # Every community summary of the user cleared, the Community nodes kept; entities kept.
     assert await count(store, summaries) == 0
+    assert await count(store, "MATCH (c:Community {userId:'u1'}), (t:Tombstone) "
+                              "WHERE t.identifier=c.identifier AND t.rev IN c.parentRevs RETURN count(t) AS n") == 2
     assert await count(store, "MATCH (c:Community {userId: 'u1'}) RETURN count(c) AS n") == 2
     assert await count(store, "MATCH (e:Entity {userId: 'u1'}) RETURN count(e) AS n") == 7
     # Stage cursors of c1 gone, c2's kept.

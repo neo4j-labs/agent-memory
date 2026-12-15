@@ -2313,9 +2313,21 @@ _DELETE_SCOPE_COMMUNITIES = ForgetStep(
     owners=(RevisionOwner("Community", f"$conversationId IS NULL AND {_in_user('owner')}"),),
 )
 DELETE_SCOPE_COMMUNITIES = _DELETE_SCOPE_COMMUNITIES.statement
+_HAS_SUMMARY = "c.name IS NOT NULL OR c.summary IS NOT NULL"
+# The conversation may have no Conversation node. Its existence check authorizes
+# the user's whole partition, including summaries without a link to the run.
+CLEAR_SCOPE_COMMUNITY_TARGETS = scoped(
+    "MATCH (c:Community {space:coalesce('user:' + $userId, 'org:')}) "
+    f"WHERE $conversationId IS NOT NULL AND $conversationFound AND {_in_user('c')} "
+    "OPTIONAL MATCH (c)-[:EARLIER_REVISION]->(prior:MemoryRevision) "
+    "RETURN c.id AS id, c.identifier AS identifier, c.space AS space, "
+    f"CASE WHEN {_HAS_SUMMARY} THEN c.rev END AS revision, collect(prior.rev) AS history"
+)
 CLEAR_SCOPE_COMMUNITY_SUMMARIES = scoped(
-    f"MATCH (c:Community) WHERE $conversationId IS NOT NULL AND $conversationFound AND {_in_user('c')} "
-    "OPTIONAL MATCH (c)-[:EARLIER_REVISION]->(prior:MemoryRevision) DETACH DELETE prior "
+    "UNWIND $rows AS row MATCH (c:Community {id:row.id}) "
+    f"WHERE $conversationId IS NOT NULL AND $conversationFound AND {_in_user('c')} "
+    + identity.update("c", "Community", row=True, changed=_HAS_SUMMARY, at="row.at")
+    + "OPTIONAL MATCH (c)-[:EARLIER_REVISION]->(prior:MemoryRevision) DETACH DELETE prior "
     "REMOVE c.conflictId, c.name, c.summary, c.summaryInputHash, c.summaryPrompt, c.summaryModel, c.summarizedAt, "
     "c.summaryFailures, c.summaryError"
 )
@@ -2361,7 +2373,7 @@ COMMUNITY_SUMMARY_FAILURE = (
 # Given up on for this input: the hash is set, so the same input is not tried again; no summary.
 COMMUNITY_SUMMARY_GIVE_UP = (
     _COMMUNITY_OF_USER
-    + identity.update("c", "Community", changed="c.name IS NOT NULL OR c.summary IS NOT NULL", at="c.updatedAt")
+    + identity.update("c", "Community", changed=_HAS_SUMMARY, at="c.updatedAt")
     + "SET c.summaryInputHash = $inputHash, c.summaryError = $error "
     "REMOVE c.name, c.summary, c.summaryFailures"
 )
@@ -3239,6 +3251,22 @@ FORGET_MENTION_COUNTS_SHARED = scoped(_forget_mention_counts("t.userId IS NULL")
 _CUT_HISTORY = (
     "WITH DISTINCT s OPTIONAL MATCH (s)-[:EARLIER_REVISION]->(prior:MemoryRevision) "
     "DETACH DELETE prior REMOVE s.conflictId WITH DISTINCT s "
+)
+
+# Start from indexed source keys. A whole-memory deletion takes precedence
+# over any revision reached through the same or another provenance link.
+_CUT_TARGETS = (
+    "WITH DISTINCT s MATCH (s)-[:EARLIER_REVISION]->(prior:MemoryRevision) "
+    "RETURN s.identifier AS identifier, s.space AS space, prior.rev AS revision"
+)
+_STATEMENT_SOURCES = ("Message", "AgentStep", "ToolCall", "ReasoningTrace", "Statement")
+FORGET_CONVERSATION_HISTORY = scoped(" UNION ALL ".join(
+    f"MATCH (x:{label} {{conversationId:$conversationId}})<-[:GROUNDED_IN|EXTRACTED_FROM]-(s:Statement) "
+    f"WHERE {_in_user('s')} " + _CUT_TARGETS for label in _STATEMENT_SOURCES
+))
+DELETE_MESSAGE_HISTORY = scoped(
+    "MATCH (m:Message {id:$messageId})<-[:GROUNDED_IN|EXTRACTED_FROM]-(s:Statement) "
+    f"WHERE {_in_user('s')} AND {_in_user('m')} " + _CUT_TARGETS
 )
 
 # Before the conversation's messages, steps and calls go (all carry its conversationId): a
@@ -4259,7 +4287,7 @@ ERASE_MENTIONS = scoped("MATCH (e:Entity {key:$key}) SET e.mentionCount=$count",
 ERASE_STATEMENTS = {
     label: scoped(f"MATCH (s:{label} {{conversationId:$run}})<-[:EXTRACTED_FROM|GROUNDED_IN]-(n:Statement)"
                   + _ERASE_ITEM, exact=True)
-    for label in ("Message", "AgentStep", "ToolCall", "ReasoningTrace", "Statement")
+    for label in _STATEMENT_SOURCES
 }
 ERASE_MESSAGE_STATEMENTS = scoped(
     _ERASE_MESSAGE["message"] + "<-[:EXTRACTED_FROM|GROUNDED_IN]-(n:Statement)" + _ERASE_ITEM, exact=True
