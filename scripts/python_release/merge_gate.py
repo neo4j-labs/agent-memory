@@ -115,22 +115,35 @@ def creation_attempt(repo_id: int, run_id: int, tag: str, pr: int, sha: str) -> 
 
 
 def ci_run(repo_id: int, tag: str, sha: str) -> dict | None:
-    runs = []
+    total = None
+    results = {}
     for page in range(1, 11):
         result = api(f"actions/workflows/{CI}/runs?head_sha={sha}&per_page=100&page={page}")
-        if result["total_count"] > 1000:
+        count = result.get("total_count")
+        if type(count) is not int or count < 0 or (total is not None and count != total):
+            raise ValueError("inconsistent Python CI result count")
+        if count > 1000:
             raise ValueError("too many Python CI results")
-        for run in result["workflow_runs"]:
-            if (
-                run["path"] == ".github/workflows/" + CI
-                and run["head_sha"] == sha
-                and same_repository(run, repo_id)
-                and (run["event"], run["head_branch"])
-                in {("push", "main"), ("workflow_dispatch", tag)}
-            ):
-                runs.append(run)
-        if page * 100 >= result["total_count"]:
+        total = count
+        batch = result.get("workflow_runs")
+        if not isinstance(batch, list) or len(batch) != min(100, total - len(results)):
+            raise ValueError("incomplete Python CI results")
+        for run in batch:
+            run_id = run.get("id")
+            if type(run_id) is not int or run_id in results:
+                raise ValueError("invalid or duplicate Python CI run ID")
+            results[run_id] = run
+        if len(results) == total:
             break
+
+    runs = [
+        run
+        for run in results.values()
+        if run["path"] == ".github/workflows/" + CI
+        and run["head_sha"] == sha
+        and same_repository(run, repo_id)
+        and (run["event"], run["head_branch"]) in {("push", "main"), ("workflow_dispatch", tag)}
+    ]
     if len(runs) > 1:
         raise ValueError("ambiguous Python CI runs; retry the original CI run")
     return runs[0] if runs else None
