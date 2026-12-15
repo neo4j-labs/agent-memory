@@ -221,7 +221,7 @@ EmbeddingLengthError = "The embedder returned a vector whose length is not `embe
 ["Memory.context"]
 text = "Assembles the memory relevant to a query into named sections of text, ready to put in a prompt. With the default configuration it is one section, `excerpts`: the messages `search()` finds, whole, oldest first. Calls no model beyond the embedder."
 scope = "Each section uses the caller’s readable spaces, including follow-up reads and evidence ids. A workspace session with run access across users reads authorized conversations independently of its own session id. With agents enabled, conflicts appear as `ContextLine.conflict_id` metadata."
-needs = "Nothing for the default section. Every other section is off by default and switched on in the xref:reference/configuration.adoc#config-context[`context`] section of the configuration; some read what a write stage or after-pass step wrote, and the PageRank leg needs Graph Data Science."
+needs = "Nothing for excerpts. The Skills section follows `agents.enabled` unless you set `context.skills`. Switch on other sections in the xref:reference/configuration.adoc#config-context[`context`] configuration. Some read what a write stage or after-pass step wrote. The PageRank leg needs Graph Data Science."
 returns = "The rendered text, its sections with the ids of the items behind each line, a report for every search leg it ran, and the estimated tokens."
 ["Memory.context".params]
 query = "The question or task the context is for."
@@ -1303,7 +1303,7 @@ status = "`ran`; `skipped`, when it could not run (see `reason`); or `off`, when
 hits = "Hits it returned."
 reason = "Why it did not run; for a leg that ran, that its query was cut or that it may have been crowded; or `None`."
 thresholded = "Vector hits that the `threshold` removed."
-crowded = "`True` for a fulltext leg, or the vector leg over skills in `recall_procedures()`, that may have missed matches: it kept fewer than `k` hits although the index returned every row asked for, so other rows (another user's, or another conversation's) may have filled the page. Its `status` stays `ran`, and `reason` says so. For the application only: with the query and `k` in a caller's hands it tells how many rows of other users match the query, so the memory tools and the retrievers never pass it on, and neither should your code."
+crowded = "`True` for a fulltext leg, or the vector leg over skills in `recall_procedures()` or `context()`, that may have missed matches: it kept fewer than `k` hits although the index returned every row asked for, so other rows (another user's, or another conversation's) may have filled the page. Its `status` stays `ran`, and `reason` says so. For the application only: with the query and `k` in a caller's hands it tells how many rows of other users match the query, so the memory tools and the retrievers never pass it on, and neither should your code."
 cut = "`True` for a fulltext leg whose query was cut to the most terms its index accepts on the store's engine: repeated terms dropped, then the rest cut to that many. Its `status` stays `ran`, and `reason` says to how many terms. For the application only, like `crowded`: the memory tools and the retrievers never pass it on."
 
 [SearchResult]
@@ -1330,8 +1330,8 @@ text = "One rendered line of a context section, and the stored items behind it."
 conflict_id = "With agents enabled, the conflict id of the memory rendered on this line, or `None`. It does not change the rendered text."
 text = "The line's text."
 sources = "The ids of the stored items behind it."
-kind = "The kind of item it renders."
-whole = "`False` when the line holds only an excerpt of its item."
+kind = "The xref:reference/context-sections.adoc#_line_kinds[line kind]. Skills and procedure recall use `procedure`, `anti_pattern`, `success_criteria`, `rule` or `precedent`."
+whole = "`False` when the line holds only an excerpt or omits part of its item, such as a procedure step."
 
 [ContextSection]
 text = "A named section of a context."
@@ -1760,7 +1760,7 @@ text = "The names of the tools that record a trace of what the agent did. Opt in
 text = "Every tool's specification, framework-neutral: its `name`, its `description` for the model, and its `parameters` as a JSON Schema object. Read-only. Use it to register the tools with a framework that takes JSON Schema."
 
 ["tools.TOOL_TEXT_CHARS"]
-text = "Characters of each hit's text that `memory_search` returns at most, and of each past run's line that `memory_recall_traces` returns, so that one long item cannot fill a tool result."
+text = "Maximum characters per search hit in `memory_search`, past run in `memory_recall_traces` and Skills line in `memory_context`."
 
 ["tools.call_tool"]
 text = "Runs one memory tool for a model's call, over an asynchronous memory such as `Memory`, in the scope your program binds. No tool argument names a user, a conversation or a workspace, so a model cannot choose whose memory it reads or writes."
@@ -1834,7 +1834,7 @@ result = "`results`, a list of `kind`, `id` and `text` (rendered by `render_hit(
 result_keys = ["results", "unavailable"]
 
 ["tool:memory_context"]
-text = "Runs `context()` with the model's question."
+text = "Runs `context()` with the model’s question. When the Skills section is enabled, this includes readable published skills and related items that fit the budget. Each Skills line is limited to `TOOL_TEXT_CHARS` characters."
 result = "`context`, the context's text, and `tokens`, its estimated tokens."
 result_keys = ["context", "tokens"]
 

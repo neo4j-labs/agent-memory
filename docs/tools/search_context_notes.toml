@@ -180,6 +180,14 @@ holds = "Accessible standing instructions and preferences, whatever the query: p
 needs = "Preferences with the time they were said: written with `long_term.add_preference`, or by the distill write stage, which also writes the kind `instruction`."
 values = ["context.instructions", "context.instructions_kinds", "context.instructions_max", "context.instructions_share", "context.instructions_superseded", "context.instructions_complete"]
 
+[sections.skills]
+variable = "skills"
+constant = "neo4j_agent_memory.context:SKILLS"
+line_kind = "`procedure`, `anti_pattern`, `success_criteria`, `rule`, `precedent`"
+holds = "The same ranked lines as `recall_procedures()` for this query. Each kind in `procedures.slots` gets one place first, then the best remaining matches fill the section. Each line fits `procedures.char_budget` characters. The first line over the remaining budget or share stops the section."
+needs = "Published skills, rules or decisions in readable spaces. Drafts stay out even for reviewers. The default follows `agents.enabled` independently of `learn.enabled`."
+values = ["context.skills", "context.skills_share", "context.skills_max"]
+
 [sections.traces]
 variable = "traces"
 constant = "neo4j_agent_memory.context:TRACES"

@@ -2,10 +2,13 @@
 
 import json
 
-from neo4j_agent_memory import Grant, Memory, Scope
-from neo4j_agent_memory.spaces import grants_agent_wide
+import pytest
+
+from neo4j_agent_memory import Grant, Memory, Scope, VisibilityError
+from neo4j_agent_memory.spaces import grants_agent_wide, grants_user, grants_user_agent, grants_workspace
 from neo4j_agent_memory.write.communities import write_partition
 from protocol_doubles import UnitEmbedder
+from support.skill_scenarios import finish, run, setup
 from test_w1_isolation import A, ALL, ORG, TEAM, W, bind, matrix, seed
 from write_fakes import ScriptedLLM
 
@@ -112,3 +115,67 @@ async def test_every_context_section_respects_scope_and_grants(store, config):
     result = await restricted.context(query)
     check(scope, A, result)
     assert "tokFreeA" in result.text
+
+
+async def published_skills(store, config):
+    """A private skill for each agent, a workspace publication and a draft, all matching booking."""
+    memory = await setup(store, config)
+    ids = {}
+    for agent in ("a", "b"):
+        await memory.agents.create(W, agent, name=agent.upper())
+        await run(memory, f"trip-{agent}", agent)
+    for agent, name, audience in (("a", "private-a", "agent"), ("b", "private-b", "agent"),
+                                  ("a", "everyone", "workspace"), ("a", "draft", None)):
+        owner = Scope.agent(agent)
+        ids[name] = await finish(memory, owner, await memory.skills.distill(owner, name=name))
+        if audience:
+            await memory.skills.publish(W, ids[name], audience=audience)
+    return memory, ids
+
+
+async def test_context_skills_follow_publication_and_grants(store, config):
+    memory, ids = await published_skills(store, config)
+    user = Scope("reader", "chat", agent_id="a")
+    grants = grants_user_agent("reader", "a")
+    assert (await memory.skills.get(W, ids["draft"])).name == "draft"
+
+    async def check(scope, grants, names):
+        direct = await memory.context("booking", scope, token_budget=500)
+        session = memory.session(bind(memory, scope, grants))
+        delegated = await session.context("booking", token_budget=500)
+        assert direct.sections == delegated.sections
+        assert direct.tokens == delegated.tokens <= 500
+        lines = direct.section("skills").lines if names else ()
+        assert {line.sources[0] for line in lines} == {ids[name] for name in names}
+        assert {name for name in ids if name in direct.text} == set(names)
+        if scope != W:
+            assert all(len(line.sources) == 2 for line in lines)  # skill and version only
+        if not names:
+            assert not direct.sections
+
+    await check(user, grants, ["private-a", "everyone"])
+    await check(Scope.agent("a"), grants_agent_wide("a"), ["private-a", "everyone"])
+    await check(Scope("reader"), grants_user("reader"), ["everyone"])
+    await check(W, grants_workspace(), ["private-a", "private-b", "everyone"])
+    restricted = memory.session(bind(memory, user, (Grant("user:reader", "read"),)))
+    assert not (await restricted.context("booking")).sections
+    with pytest.raises(VisibilityError):
+        await memory.session(bind(memory, user, ())).context("booking")
+
+    # Explicit opt-out leaves just the message legs, even with the application hint on.
+    from test_context_sections import Recording, reader
+
+    recording = Recording(store)
+    off = reader(memory, {"context.skills": False, "procedures.recall": True}, recording)
+    result = await off.context("booking", user)
+    assert not result.sections and {leg.kind for leg in result.legs} == {"message"}
+    assert not any("Skill" in q or ":Rule" in q or ":Decision" in q for q in recording.reads)
+
+    await memory.skills.unpublish(W, ids["private-a"])
+    await check(user, grants, ["everyone"])
+    [version] = await store.read(
+        "MATCH (s:Skill {id:$sid})-[:HAS_VERSION]->(v:SkillVersion) "
+        "RETURN s.identifier AS identifier, v.rev AS rev", {"sid": ids["everyone"]})
+    await memory.forget_memory(W, version["identifier"], rev=version["rev"], reason="user_request")
+    await check(user, grants, [])
+    await check(W, grants_workspace(), ["private-b"])

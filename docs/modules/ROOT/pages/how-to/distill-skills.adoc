@@ -92,9 +92,20 @@ For this call a session needs read and share permission on the current space.
 Withdrawing a workspace publication moves the same skill back to the agent's space.
 If you forget the current version, the skill disappears from reads and cannot be published again.
 
+== Use the published skill
+
+Ask `context()` or the default xref:how-to/memory-tools.adoc[`memory_context` tool] about a matching task.
+With agents enabled, both can return a skill published for the agent or for its workspace.
+The caller needs read access to the publication space.
+Drafts stay out of the results even for a reviewer.
+Withdrawing the publication or forgetting its current version removes it from future results.
+
+The xref:how-to/context-sections.adoc#_include_published_skills[Skills section] takes the highest-ranked lines that fit.
+Set `context.skills=False` to omit it while keeping direct recall available.
+
 == Check for missing steps
 
-Before using a procedure from `recall_procedures()`, check the line’s `whole` field.
+Before using a procedure from `context()` or `recall_procedures()`, check the line’s `whole` field.
 Each item has a limit of 800 characters by default.
 If the last two steps of a four-step procedure and its completion criteria do not fit, the line can end with `[steps 3 to 4 and "Done when" left out]`.
 If even the opening text and the note cannot fit together, the line ends with `…`.

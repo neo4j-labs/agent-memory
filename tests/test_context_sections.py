@@ -445,3 +445,36 @@ async def test_each_section_stops_at_the_first_line_over_its_share(store, monkey
     assert tried == list(PRIORITY_SECTIONS)
     assert all(context.section(name) is None for name in PRIORITY_SECTIONS)
     assert context.tokens <= 1000
+
+
+async def test_skills_share_recall_lines_budget_and_omission_marks(store):
+    from neo4j_agent_memory.model_calls import estimate_tokens
+    from test_learn import ALL
+    from test_recall_procedures import learned
+
+    kinds = ("procedure", "anti_pattern", "success_criteria", "rule", "precedent")
+    memory = await learned(store, ALL.with_values({"procedures.slots": kinds, "procedures.char_budget": 157}),
+                           failed=True)
+    scope, query = Scope("u1"), "Change booking find_booking"
+    await memory.long_term.add_preference(scope, "travel", "Prefer trains.")
+    rec = await memory.recall_procedures(query, scope, k=5)
+    expected = rec.section("procedures").lines
+    assert tuple(line.kind for line in expected) == kinds
+    assert not expected[0].whole and expected[0].text.endswith(' [step 2 and "Done when" left out]')
+
+    enabled = reader(memory, {"context.skills": True, "context.skills_max": 5})
+    full = await reader(enabled, {"context.instructions": True, "context.traces": True}).context(query, scope)
+    assert [s.name for s in full.sections][:3] == ["instructions", "skills", "traces"]
+    assert full.section("skills").lines == expected
+    assert (await reader(enabled, {"context.skills_max": 1}).context(query, scope)).section("skills").lines == expected[:1]
+    first = estimate_tokens(expected[0].text)
+    half = reader(enabled, {"context.skills_share": 0.5})
+    for limit, count in ((2 * first - 1, 0), (2 * first, 1)):
+        result = await half.context(query, scope, token_budget=limit)
+        assert result.tokens == estimate_tokens(result.text) <= limit
+        assert lines(result, "skills") == [line.text for line in expected[:count]]
+    # The application hint cannot switch on library reads.
+    recording = Recording(store)
+    off = await reader(memory, {"procedures.recall": True}, recording).context(query, scope)
+    assert not off.section("skills") and {leg.kind for leg in off.legs} == {"message"}
+    assert not any("Skill" in q or ":Rule" in q or ":Decision" in q for q in recording.reads)

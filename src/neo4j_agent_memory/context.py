@@ -75,7 +75,7 @@ filled in the order it is rendered, before the excerpts take the rest:
 A statement line's sources are the statement's id and then its source
 messages'; an entity line's, the entity's id and then the statements it shows
 (ADR 0085). Rendered in DESIGN.md 8.2's order: Guidance,
-Instructions, Traces, Statements, Timeline, Contradictions, Entities,
+Instructions, Skills, Traces, Statements, Timeline, Contradictions, Entities,
 Paths, Communities, Outline, Excerpts. With nothing distilled
 or extracted these sections render nothing and call no model.
 
@@ -84,6 +84,8 @@ second round of fusion adds the `community`, `spread` and `pagerank` legs built
 from the first round's hits, and a Communities section of community summaries,
 for a query the router judges broad, renders after Entities and before Excerpts.
 
+- **Skills** (`context.skills`): readable published procedures and related items,
+  selected and rendered by the same reader as `Memory.recall_procedures`.
 - **Traces** (`context.traces`):
   the scope user's completed reasoning traces most similar to the query (vector and
   fulltext legs over the task), successful
@@ -124,12 +126,14 @@ from neo4j_agent_memory.search import (
 )
 
 if TYPE_CHECKING:
+    from neo4j_agent_memory.config import MemoryConfig
     from neo4j_agent_memory.memory import Memory
 
 EXCERPTS = "excerpts"
 TIMELINE = "timeline"
 GUIDANCE_SECTION = "guidance"
 INSTRUCTIONS = "instructions"
+SKILLS = "skills"
 STATEMENTS = "statements"
 ENTITIES = "entities"
 ENTITY = "entity"  # the entity-anchored leg, and the kind of an entity's line
@@ -173,6 +177,10 @@ def guidance_note(config: ContextConfig) -> str:
 NOTE_INSTRUCTIONS = (
     'The first lines below, each with a kind such as "instruction" or "preference" and most with a date, '
     "are the user's standing instructions and preferences, included whatever is asked."
+)
+NOTE_SKILLS = (
+    'Lines with "Procedure", "Avoid", "Done well", "Policy" or "Past decision" describe published skills, '
+    'rules or earlier decisions relevant to the task.'
 )
 NOTE_TRACES = (
     'A line beginning "Past run" describes an earlier run of a similar task: the steps taken, the tools called '
@@ -240,9 +248,9 @@ NOTE_OUTCOMES = (
 )
 REPLACED_MARK, ARCHIVED_MARK, OUTCOME_MARK = "replaced", "archived", "outcome"
 # In this order in the note (not the order the sections render in).
-_NOTE_ORDER = (("instructions", NOTE_INSTRUCTIONS), ("traces", NOTE_TRACES), ("statements", NOTE_STATEMENTS),
-               ("contradictions", NOTE_CONTRADICTIONS), ("entities", NOTE_ENTITIES), ("paths", NOTE_PATHS),
-               ("communities", NOTE_COMMUNITIES), ("outline", NOTE_OUTLINE))
+_NOTE_ORDER = (("instructions", NOTE_INSTRUCTIONS), (SKILLS, NOTE_SKILLS), ("traces", NOTE_TRACES),
+               ("statements", NOTE_STATEMENTS), ("contradictions", NOTE_CONTRADICTIONS), ("entities", NOTE_ENTITIES),
+               ("paths", NOTE_PATHS), ("communities", NOTE_COMMUNITIES), ("outline", NOTE_OUTLINE))
 
 
 def composed_note(kinds: Iterable[str], config: ContextConfig, marks: Iterable[str] = ()) -> str:
@@ -1412,11 +1420,13 @@ class _LegPlan:
 
     graph_on: bool
     anchors_on: bool
+    procedures: tuple[str, ...]
     forgotten: tuple[LegReport, ...]
 
 
-def _leg_plan(config: ContextConfig) -> _LegPlan:
+def _leg_plan(settings: MemoryConfig) -> _LegPlan:
     """Plan assembly and its pending-forget result from the same enabled-leg gates."""
+    config = settings.context
     graph_on = _leg_gates.any_on(config) or _leg_gates.features_on(config) or config.paths
     # Salience and betweenness reorder hits without needing anchors; the other graph readers do.
     anchors_on = (config.entities or config.entity_leg or _leg_gates.any_on(config) or config.paths
@@ -1437,6 +1447,13 @@ def _leg_plan(config: ContextConfig) -> _LegPlan:
             add(kind, ENTITY)
         for leg in (*_leg_gates.graph_legs(config), *_leg_gates.feature_legs(config)):
             add(kind, leg)
+    procedures: tuple[str, ...] = ()
+    skills_enabled = settings.agents.enabled if config.skills is None else config.skills
+    if skills_enabled:
+        from neo4j_agent_memory.recall import procedure_searches
+
+        procedures = procedure_searches(settings.procedures.slots)
+        reports.extend(forgetting_reports(procedures))
     if config.traces:
         reports.extend(forgetting_reports(("trace",)))
     if config.paths:
@@ -1445,7 +1462,7 @@ def _leg_plan(config: ContextConfig) -> _LegPlan:
         add("community", "route")
     if config.outline and config.outline_leg:
         add("message", OUTLINE_LEG)
-    return _LegPlan(graph_on, anchors_on, tuple(reports))
+    return _LegPlan(graph_on, anchors_on, procedures, tuple(reports))
 
 
 async def assemble(
@@ -1457,7 +1474,7 @@ async def assemble(
     check_count(token_budget, "token_budget", optional=True)
     config = memory.config.context
     tokens = token_budget if token_budget is not None else config.token_budget
-    plan = _leg_plan(config)
+    plan = _leg_plan(memory.config)
     hidden = Context("", (), plan.forgotten, 0, tokens)
 
     async def read() -> Context:
@@ -1535,6 +1552,19 @@ async def _assemble(memory: Memory, query: str, scope: Scope, config: ContextCon
         standing = await _instructions_reconciled(memory, scope, config, budget, marks, reports, view)
     else:
         standing = await _instructions(memory, scope, config, budget, reports, view) if config.instructions else []
+    skills = None
+    if plan.procedures:
+        from neo4j_agent_memory.recall import procedure_lines
+
+        candidates = await procedure_lines(memory, query, scope, config.skills_max, memory.config.procedures.char_budget,
+                                           plan.procedures, embedding, reports)
+        share = _share(budget, config.skills_share)
+        selected = []
+        for line in candidates:
+            if not budget.admit(SKILLS, line.text, share):
+                break
+            selected.append(line)
+        skills = ContextSection(SKILLS, tuple(selected))
     traces = await _traces(memory, query, scope, config, budget, embedding, reports) if config.traces else None
     matching: list[Statement] = []
     fused_statements: list[Hit] = []
@@ -1596,7 +1626,7 @@ async def _assemble(memory: Memory, query: str, scope: Scope, config: ContextCon
     budget.reserved = 0
     excerpts = _excerpts(ranked, config, query_terms(query), budget, skip=shown,
                          sessions=sessions if config.session_labels else None, mark=mark)
-    memories = tuple(section for section in (instructions, traces, statements, timeline, contradictions, entities,
+    memories = tuple(section for section in (instructions, skills, traces, statements, timeline, contradictions, entities,
                                              paths, communities, outline, excerpts)
                      if section is not None and section.lines)
     guidance = ContextSection(GUIDANCE_SECTION, (ContextLine(budget.note, (), kind="guidance"),))

@@ -262,3 +262,35 @@ async def test_async_tools_over_a_session(store):
     assert "train" in (await T.call_tool(memory, ctx, "memory_context", {"question": "train"}))["context"]
     with pytest.raises(TypeError, match="session"):
         await T.call_tool(SimpleNamespace(search=memory.search), ctx, "memory_search", {"query": "train"})
+
+
+async def test_memory_context_returns_published_skills_with_the_same_grants(store, config):
+    from neo4j_agent_memory.model_calls import estimate_tokens
+    from neo4j_agent_memory.spaces import grants_user_agent
+    from support.skill_scenarios import A, W, finish
+    from test_w1_context import published_skills
+    from test_w1_isolation import bind
+
+    memory, _ = await published_skills(store, config.with_values({"procedures.char_budget": 2000}))
+    scope = Scope("reader", "chat", agent_id="a")
+    session = bind(memory, scope, grants_user_agent("reader", "a"))
+    assert T.default_tools(memory) == ["memory_remember", "memory_search", "memory_context"]
+    ctx = await memory.context("booking", scope)
+    assert "private-a" in ctx.text and "everyone" in ctx.text
+    assert "draft" not in ctx.text and "private-b" not in ctx.text
+    for caller in (scope, session):
+        result = await T.call_tool(memory, caller, "memory_context", {"question": "booking"})
+        assert result == {"context": ctx.text, "tokens": ctx.tokens}
+        tiny = await T.call_tool(memory, caller, "memory_context", {"question": "booking"}, token_budget=1)
+        assert tiny == {"context": "", "tokens": 0}
+
+    # A higher application limit cannot bypass the tool's per-line bound.
+    name = "extended\nbooking " + "detail " * 170
+    sid = await finish(memory, A, await memory.skills.distill(A, name=name))
+    await memory.skills.publish(W, sid, audience="agent")
+    assert len((await memory.context("extended", scope)).text) > T.TOOL_TEXT_CHARS
+    for caller in (scope, session):
+        result = await T.call_tool(memory, caller, "memory_context", {"question": "extended"})
+        assert result["context"].startswith('Procedure "extended booking')
+        assert result["context"].endswith("…") and len(result["context"]) <= T.TOOL_TEXT_CHARS
+        assert result["tokens"] == estimate_tokens(result["context"])

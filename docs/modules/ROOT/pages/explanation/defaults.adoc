@@ -4,7 +4,7 @@
 include::partial$unreleased.adoc[]
 
 {product} can do much more than it does by default.
-It can have a language model read conversations and write down the facts and preferences in them, find the people, places and things mentioned and merge duplicates, write summaries, rank memories with graph algorithms, set old memories aside, and assemble the text it hands to a model from eleven kinds of section.
+It can have a language model read conversations and write down the facts and preferences in them, find the people, places and things mentioned and merge duplicates, write summaries, rank memories with graph algorithms, set old memories aside, and assemble the text it hands to a model from twelve kinds of section.
 With the default configuration none of that runs.
 This page explains why.
 
@@ -22,6 +22,7 @@ The only model it calls is the embedding model, and only if you give it one.
 
 Every processing step that calls a language model is off, and so is every optional part of the text it assembles and every graph algorithm.
 Each has its own value in the configuration, listed in xref:reference/configuration.adoc[].
+When you enable agents, the Skills section turns on too unless you set `context.skills=False`.
 A few of those values are on by default, but they are settings of a step that is itself off, or of a search that runs anyway.
 One class in the neo4j-graphrag integration, `MemoryEntityResolver`, merges duplicate entities whenever you use it, whatever the configuration says: using it is the choice.
 

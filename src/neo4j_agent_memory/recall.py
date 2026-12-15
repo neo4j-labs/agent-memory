@@ -283,27 +283,38 @@ _SEARCH_KINDS = ("skill", "rule", "decision")
 _ITEM_BUILDERS = {"skill": _skill_items, "rule": _rule_items, "decision": _precedent_items}
 
 
+def procedure_searches(slots: Sequence[str]) -> tuple[str, ...]:
+    wanted = {_SLOT_KINDS[slot] for slot in slots}
+    return tuple(kind for kind in _SEARCH_KINDS if kind in wanted)
+
+
 async def recall_procedures(
     memory: Memory, task: str, scope: Scope, k: int = 3, char_budget: int | None = None
 ) -> Context:
     _check_arguments(task, k, char_budget)
     config = memory.config.procedures
     budget = char_budget if char_budget is not None else config.char_budget
-    slots = config.slots
-    wanted = {_SLOT_KINDS[slot] for slot in slots}
-    searches = [kind for kind in _SEARCH_KINDS if kind in wanted]
+    searches = procedure_searches(config.slots)
+
+    async def read() -> Context:
+        embedding = await query_embedding(memory.embedder, memory.config, task, memory.calls)
+        reports: list[LegReport] = []
+        lines = await procedure_lines(memory, task, scope, k, budget, searches, embedding, reports)
+        if not lines:
+            return Context("", (), tuple(reports), 0, None)
+        section = ContextSection(SECTION, lines)
+        return Context(section.text, (section,), tuple(reports), estimate_tokens(section.text), None)
+
     return await memory._read_scope(
-        scope, lambda: _recall_procedures(memory, task, scope, k, budget, searches),
-        hidden=Context("", (), tuple(forgetting_reports(searches)), 0, None),
+        scope, read, hidden=Context("", (), tuple(forgetting_reports(searches)), 0, None),
     )
 
 
-async def _recall_procedures(memory: Memory, task: str, scope: Scope, k: int, budget: int,
-                             searches: list[str]) -> Context:
+async def procedure_lines(memory: Memory, task: str, scope: Scope, k: int, budget: int,
+                          searches: Sequence[str], embedding: list[float] | None,
+                          reports: list[LegReport]) -> tuple[ContextLine, ...]:
+    """Read and render the same ranked lines inside the caller's scope and embedding pass."""
     config = memory.config.procedures
-    slots = config.slots
-    embedding = await query_embedding(memory.embedder, memory.config, task, memory.calls)
-    reports: list[LegReport] = []
     items: list[Item] = []
 
     async def one_kind(kind: str) -> tuple[list[LegReport], list[Item]]:
@@ -315,13 +326,10 @@ async def _recall_procedures(memory: Memory, task: str, scope: Scope, k: int, bu
         reports.extend(kind_reports)
         items += kind_items
     lines = []
-    for item in choose(items, slots, k):
+    for item in choose(items, config.slots, k):
         text, whole = render(item.pieces, budget, steps=item.steps)
         lines.append(ContextLine(text, item.sources, kind=item.kind, whole=whole))
-    if not lines:
-        return Context("", (), tuple(reports), 0, None)
-    section = ContextSection(SECTION, tuple(lines))
-    return Context(section.text, (section,), tuple(reports), estimate_tokens(section.text), None)
+    return tuple(lines)
 
 
 async def recall_traces(

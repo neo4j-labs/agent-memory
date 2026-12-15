@@ -59,6 +59,9 @@ instructions = "Turns on the Instructions section: the user's standing instructi
 instructions_kinds = "The kinds of statement the Instructions section shows, in priority order."
 instructions_max = "Lines the Instructions section shows at most."
 instructions_share = "Share of the token budget the Instructions section may use."
+skills = "Include published skills and related procedure recall items. `None` follows `agents.enabled`. Set `False` to skip the section and its queries, or `True` to include it even with agents disabled."
+skills_share = "Share of the token budget the Skills section may use."
+skills_max = "Maximum lines in the Skills section, including when there is no token budget."
 statements = "Turns on the Statements section: stored facts, preferences and decisions that match the query, found by statement legs and combined as the excerpts are."
 statements_depth = "Hits asked of each statement leg."
 statements_max = "Lines the Statements section shows at most."
@@ -376,10 +379,10 @@ gds_seed = "With `grouping` set to `gds`, the random seed of the clustering, so 
 
 [procedures]
 _about = "`Memory.recall_procedures()`, which recalls the learned skills and policy rules that fit a task."
-recall = "Not read by the library. It tells a caller to answer with `recall_procedures()`, so that the choice is a configuration value."
+recall = "A hint for application code to call `recall_procedures()`. The library ignores it. Only `context.skills` controls the Skills section."
 recall_traces = "Not read by the library. It tells a caller to answer with `recall_traces()`."
 slots = "Kinds of item that are each given one place first, in order."
-char_budget = "Characters of each item when the call passes no `char_budget`."
+char_budget = "Maximum characters per line in the Skills section and per item in `recall_procedures()` when the call passes no `char_budget`."
 pool = "Hits asked of each leg, for each kind of item searched."
 rrf_k = "The constant of reciprocal rank fusion."
 evidence = "Recalled skill items say what they rest on."

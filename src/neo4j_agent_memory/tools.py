@@ -15,8 +15,8 @@ user, a conversation or a workspace. Reads (`memory_search`, `memory_context`,
 scope as given (`read="conversation"`; `recall_traces` reads the user's traces across
 conversations either way); writes run on the scope and need its `conversation_id`.
 
-Stored text returns to the model bounded: each search hit and each past run's line is
-cut to `TOOL_TEXT_CHARS` characters, and a context to the `token_budget` given.
+The context fits the given `token_budget`. Each search hit, recalled trace and line of
+the Skills section is also cut to `TOOL_TEXT_CHARS` characters.
 
 A model's mistake (an unknown or missing argument, an id outside the scope, a
 read-only memory) comes back as `{"error": "..."}`, which the model can read. A
@@ -35,8 +35,9 @@ from types import MappingProxyType
 from typing import Any, Callable, Mapping, Sequence
 
 from neo4j_agent_memory.api import MemoryAPI, SyncMemoryAPI, _bind, _require_async, _require_sync
-from neo4j_agent_memory.context import clip
+from neo4j_agent_memory.context import SKILLS, clip
 from neo4j_agent_memory.errors import AgentMemoryError
+from neo4j_agent_memory.model_calls import estimate_tokens
 from neo4j_agent_memory.models import Context, LegReport, SearchResult
 from neo4j_agent_memory.scope import Scope, SessionContext
 
@@ -59,9 +60,7 @@ REASONING_TOOLS: tuple[str, ...] = (
     "memory_record_tool_call",
     "memory_complete_trace",
 )
-# Characters of each hit's text, and of each past run's line, a tool returns at most: a size
-# guard chosen without measurement, so that one long item cannot fill a tool result. Not a
-# configuration value.
+# Per search hit, recalled trace or line of the Skills section.
 TOOL_TEXT_CHARS = 1000
 _SEARCH_DEFAULT_LIMIT = 5
 _RECALL_DEFAULT_LIMIT = 3
@@ -137,8 +136,7 @@ _TOOLS: Mapping[str, _Tool] = MappingProxyType({tool.spec["name"]: tool for tool
         {"question": {"type": "string", "description": "The question to gather memory for."}},
         ["question"],
         call=("context",),
-        plan=lambda a, scope, budget: (
-            (a["question"], *scope, budget), {}, lambda ctx: {"context": ctx.text, "tokens": ctx.tokens}),
+        plan=lambda a, scope, budget: ((a["question"], *scope, budget), {}, _render_context),
     ),
     # The name and its place in the default set are fixed by ADR 0243. The parameters, the
     # description and the result's keys live here, in _RECALL_DEFAULT_LIMIT and in
@@ -281,6 +279,16 @@ def _render_search(result: SearchResult) -> dict[str, Any]:
         "results": [{"kind": hit.kind, "id": hit.id, "text": render_hit(hit)} for hit in result.hits],
         "unavailable": _unavailable(result.legs, lambda leg: leg.status == "skipped"),
     }
+
+
+def _render_context(ctx: Context) -> dict[str, Any]:
+    """Keep the selected lines. Only the Skills section has an extra per-line tool limit."""
+    if not any(len(line.text) > TOOL_TEXT_CHARS for section in ctx.sections if section.name == SKILLS
+               for line in section.lines):
+        return {"context": ctx.text, "tokens": ctx.tokens}
+    text = "\n\n".join(clip(line.text, TOOL_TEXT_CHARS) if section.name == SKILLS else line.text
+                       for section in ctx.sections for line in section.lines)
+    return {"context": text, "tokens": estimate_tokens(text)}
 
 
 def _render_runs(ctx: Context) -> dict[str, Any]:
