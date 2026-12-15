@@ -377,6 +377,19 @@ When that input exceeds the same limit, Codex reads the tagged release record in
 pages. Verification still uses all the reviewed evidence. If drafting fails,
 inspect **Pending** in the docs PR or the workflow summary.
 
+#### Google Cloud advisor lock during a release
+
+The advisor tests use the editable SDK checkout. The Docker build uses the
+published SDK version recorded in `scripts/python_release/consumer-version.txt`.
+On a clean checkout, run `python -m scripts.python_release.check_advisor_lock`
+from the repository root and `make docker-requirements` in the Google Cloud
+advisor directory before syncing the backend. The lock check uses a temporary
+copy of the current dependency metadata with the published SDK version.
+
+During release preparation, `uv sync` in the backend can rewrite its local
+`uv.lock` to the candidate version. Leave the committed advisor pins, lock and
+Docker export together until the post-publication docs and examples PR.
+
 #### First real release checklist
 
 Keep links to the following evidence with the run summary.
