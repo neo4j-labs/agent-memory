@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, Callable
 
 from neo4j_agent_memory.errors import ConfigError, ScopeError, VisibilityError
 from neo4j_agent_memory.scope import Scope, SessionContext, _SessionScope
-from neo4j_agent_memory.spaces import _allows, check, readable
+from neo4j_agent_memory.spaces import _allows, _check_agents, check, readable
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.config import MemoryConfig
@@ -195,7 +195,7 @@ def _authorize(scope: _SessionScope, config: MemoryConfig, name: str, supplied: 
         raise AssertionError(f"missing session permission rule for {name}")
 
 
-def _bind(fn: Callable[..., Any], scope: _SessionScope, config: MemoryConfig, *,
+def _bind(fn: Callable[..., Any], scope: _SessionScope, memory: Memory, *,
           workbench: bool = False) -> Callable[..., Any]:
     target = workbench and "agent_id" in inspect.signature(fn).parameters
     signature = _signature(fn.__func__, target)
@@ -203,21 +203,24 @@ def _bind(fn: Callable[..., Any], scope: _SessionScope, config: MemoryConfig, *,
     async def call(*args: Any, **kwargs: Any) -> Any:
         _check_arguments(args, kwargs, target=target)
         supplied = signature.bind(*args, **kwargs).arguments
+        target_scope = scope
+        if scope._agents_enabled:
+            retired = await _check_agents(memory.store, scope.agent_id, readable(scope))
+            target_scope = replace(scope, _retired=retired)
         if workbench:
             # These calls check against the actual target run or agent inside
             # their namespace, using the same code for program scopes.
             if "changes" in supplied:
                 supplied.update(supplied.pop("changes"))
         else:
-            _authorize(scope, config, fn.__name__, supplied)
+            _authorize(scope, memory.config, fn.__name__, supplied)
         if fn.__name__ == "start_trace":
             supplied["session_id"] = scope._session.session_id
         # A team writer may have no access to the end user's run. Store
         # the shared statement without creating or attaching that run.
-        target_scope = scope
         if (scope._agents_enabled and fn.__name__ in ("add_fact", "add_preference", "record_decision")
                 and not _allows(scope._session, "write", "user:" + scope.user_id)):
-            target_scope = replace(scope, conversation_id=None)
+            target_scope = replace(target_scope, conversation_id=None)
         return await fn(scope=target_scope, **supplied)
 
     call.__name__ = fn.__name__
@@ -254,10 +257,10 @@ class MemorySession:
         user = replace(scope, conversation_id=None)
         for name in _VERBS:
             bound = user if name == "learn" else scope
-            setattr(self, name, _bind(getattr(memory, name), bound, config))
+            setattr(self, name, _bind(getattr(memory, name), bound, memory))
         for namespace, names in _NAMESPACES.items():
             target = getattr(memory, namespace)
-            setattr(self, namespace, SimpleNamespace(**{n: _bind(getattr(target, n), scope, config) for n in names}))
+            setattr(self, namespace, SimpleNamespace(**{n: _bind(getattr(target, n), scope, memory) for n in names}))
 
         if config.agents.enabled:
             for namespace, names in _WORKBENCH.items():
@@ -265,11 +268,11 @@ class MemorySession:
                     continue
                 target = getattr(memory, namespace)
                 setattr(self, namespace, SimpleNamespace(**{
-                    n: _bind(getattr(target, n), scope, config, workbench=True) for n in names
+                    n: _bind(getattr(target, n), scope, memory, workbench=True) for n in names
                 }))
 
         # Tools and adapters may also read across conversations. Forget and flush stay bound.
-        self._user_reads = SimpleNamespace(**{n: _bind(getattr(memory, n), user, config) for n in _USER_READS})
+        self._user_reads = SimpleNamespace(**{n: _bind(getattr(memory, n), user, memory) for n in _USER_READS})
 
     @property
     def slices(self):

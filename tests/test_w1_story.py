@@ -11,7 +11,7 @@ import pytest
 from fixtures.workbench_story import (
     A, CATALOG, COMPLETED, CRITERIA, DRILLS, MARKERS, NOW, OPEN, RUNS, SUPPORT, TOOLS, UNASSIGNED, W, WORKED, seed,
 )
-from neo4j_agent_memory import Principal, Scope, ScopeError, SessionContext
+from neo4j_agent_memory import Memory, Principal, Scope, ScopeError, SessionContext
 from neo4j_agent_memory.attribution import attributed
 from neo4j_agent_memory.spaces import grants_user_agent
 from support.recording import dump
@@ -192,7 +192,9 @@ async def _reassign_and_retire(m):
     assert await facts(old) == set()
     assert await facts(catalog) == set()
     assert await facts(W) == {moved.id, kept.id}
-    assert (await m.agents.delete(W, SUPPORT)).status == "deleted"
+    owner = Memory(m.store, config=m.config)
+    await owner.setup()
+    assert (await owner.agents.delete(W, SUPPORT)).status == "deleted"
     former = {r["id"] for r in await m.store.read(
         "MATCH (c:Conversation {formerAgentId:$agent}) WHERE c.agentId IS NULL RETURN c.id AS id", {"agent": SUPPORT})}
     assert former == {r.id for r in (*COMPLETED, OPEN)} - {"case-01", "case-07"}
@@ -204,8 +206,8 @@ async def _reassign_and_retire(m):
         assert kept.id not in await facts(scope)
     before = await dump(m.store)
     with pytest.raises(ScopeError):
-        m.session(SessionContext("case-02", "cust-02", SUPPORT, m.origin, Principal(SUPPORT, "agent"),
-                                 grants_user_agent("cust-02", SUPPORT)))
+        await m.session(SessionContext("case-02", "cust-02", SUPPORT, m.origin, Principal(SUPPORT, "agent"),
+                                       grants_user_agent("cust-02", SUPPORT))).runs.get()
     with pytest.raises(ScopeError):
         await m.runs.start(other, task="retry")
     assert before == await dump(m.store)

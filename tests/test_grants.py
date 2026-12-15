@@ -9,6 +9,7 @@ import pytest
 
 from neo4j_agent_memory import (
     AgentsConfig, ConfigError, Grant, Memory, Principal, Scope, ScopeError, SessionContext, VisibilityError,
+    queries as Q,
 )
 from neo4j_agent_memory.spaces import (
     ReadableSpace, check, grant_admin, grants_agent_wide, grants_org_read, grants_team_writer,
@@ -165,7 +166,12 @@ def test_operation_permissions(permission, space, allowed, refused):
 
 
 def _reject_access(memory, monkeypatch):
-    for name in ("read", "write", "write_batch"):
+    async def status_only(query, params):
+        assert query == Q.RETIRED_AGENTS and params == {"agentIds": ["a"]}
+        return []
+
+    monkeypatch.setattr(memory.store, "read", status_only)
+    for name in ("write", "write_batch"):
         monkeypatch.setattr(memory.store, name, AsyncMock(side_effect=AssertionError(f"unexpected {name}")))
 
 

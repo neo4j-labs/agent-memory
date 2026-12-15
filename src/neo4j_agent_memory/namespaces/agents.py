@@ -109,6 +109,9 @@ class AgentsMemory:
                 if create:
                     raise IdConflictError("a deleted agent id cannot be reused")
                 raise ValueError("cannot update a deleted agent")
+            # A peer may have wiped and recreated an id we retired. Even an
+            # identical create retry has now verified the old deletion is gone.
+            self._m._retired_agents.discard(agent_id)
             if not old and not create:
                 raise NotFoundError(f"unknown agent {agent_id}")
             previous = old["criteriaRevision"] if old else 0

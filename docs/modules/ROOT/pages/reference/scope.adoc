@@ -35,6 +35,8 @@ Passing a `Scope` or a keyword named `scope`, `user_id`, `space`, `team_id`, `se
 The same rule applies to `agent_id` except on workbench methods that declare it as a target.
 For example, `session.runs.assign(ids, agent_id="planner")` selects the agent receiving the runs.
 It leaves the session's identity and grants unchanged.
+With agents enabled, each call checks the acting agent in the store before accessing user data.
+If that agent has been xref:how-to/manage-agents.adoc[retired], the call raises `ScopeError` with the message `the agent is retired`.
 
 The session narrows message processing in `flush()` and deletion in `forget()` to its conversation.
 With agents enabled, a session flush can also run pending skill jobs for its named agent when it can read that agent.

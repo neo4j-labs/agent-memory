@@ -130,6 +130,7 @@ SAMPLES = {
     "space": "user:alice",
     "boundUserId": "alice",
     "agentId": "a",
+    "agentIds": ["a", "b"],
     "conversationId": "c-alice",
     "embedding": axis(0),
     "k": 3,

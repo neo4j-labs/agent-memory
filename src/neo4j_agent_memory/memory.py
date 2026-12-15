@@ -34,7 +34,7 @@ from neo4j_agent_memory.model_calls import ModelCaller
 from neo4j_agent_memory.models import Counts, Context, FlushResult, Message, SearchResult
 from neo4j_agent_memory.schema import SchemaStatus
 from neo4j_agent_memory.schema import manager as _schema
-from neo4j_agent_memory.scope import Scope, SessionContext
+from neo4j_agent_memory.scope import Scope, SessionContext, _SessionScope
 from neo4j_agent_memory.session import MemorySession, _session_scope
 from neo4j_agent_memory.stores.base import GraphStore, is_read_only
 
@@ -93,6 +93,8 @@ class Memory:
             llm = _check_llm(llm)
         self.store = store
         self.origin: str | None = None
+        # Only local deletes are known to synchronous session(). A snapshot at
+        # setup would reject ids that a peer subsequently wipes and recreates.
         self._retired_agents: set[str] = set()
         self.embedder = embedder
         self.config = config if config is not None else MemoryConfig()
@@ -236,8 +238,8 @@ class Memory:
             from neo4j_agent_memory._expiry import check
 
             await check(self, maintenance=True)
-        if self.config.agents.enabled:
-            retired = await self._read("MATCH (a:Agent {status: 'deleted'}) RETURN a.id AS id", {})
+        if self._retired_agents:
+            retired = await self._read(Q.RETIRED_AGENTS, {"agentIds": sorted(self._retired_agents)})
             self._retired_agents = {row["id"] for row in retired}
         return status
 
@@ -321,12 +323,13 @@ class Memory:
         (default: `context.token_budget`). How it is assembled is the `context`
         section of the configuration (`neo4j_agent_memory.context`). No model is
         called beyond the query embedding."""
-        context = await _context.assemble(self._reader(scope), query, scope, token_budget)
+        reader = self._reader(scope)
+        context = await _context.assemble(reader, query, scope, token_budget)
         if not self.config.agents.enabled:
             return context
         from neo4j_agent_memory._lookup import annotate
 
-        return await annotate(self, scope, context)
+        return await annotate(self, reader.store, context)
 
     @local_maintenance
     async def learn(self, scope: Scope) -> FlushResult:
@@ -524,8 +527,7 @@ class Memory:
         from neo4j_agent_memory._levels import SpaceReader
 
         reader = copy(self)
-        reader.store = SpaceReader(self.store, self._forget, scope, kinds, retired=self._retired_agents,
-                                   curated=self.config.curation.enabled)
+        reader.store = SpaceReader(self.store, self._forget, scope, kinds, curated=self.config.curation.enabled)
         return reader
 
     async def _read_scope(self, scope: Scope, read: Callable[[], Awaitable[_T]], *, hidden: _T) -> _T:
@@ -608,12 +610,10 @@ class Memory:
         """Admit a direct operation before preparation and bind its commit to that admission."""
         self._writable()
         scope._check_write(self.config)
-        if scope.agent_id:
-            from neo4j_agent_memory.namespaces.agents import agent_record
-            agent = await agent_record(self, scope.agent_id)
-            if agent and agent["status"] == "deleted":
-                self._retired_agents.add(scope.agent_id)
-                raise ScopeError("the agent is retired")
+        if scope.agent_id and not (isinstance(scope, _SessionScope) and scope._retired is not None):
+            from neo4j_agent_memory.spaces import _check_agents
+
+            await _check_agents(self.store, scope.agent_id)
         if scope.agent_id and scope.conversation_id:
             from neo4j_agent_memory.namespaces._conversations import check_agent
 

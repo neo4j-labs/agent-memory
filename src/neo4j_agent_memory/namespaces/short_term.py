@@ -208,10 +208,11 @@ class ShortTermMemory:
         else:
             check_count(limit, "limit", minimum=0)
             query, messages_params = Q.CONVERSATION_RECENT_MESSAGES, {**params, "limit": limit}
-        rows = await self._m._read_scoped(scope, Q.CONVERSATION_GET, params)
+        reader = self._m._reader(scope, ("message",))
+        rows = await self._m._read_scope(scope, lambda: reader._read(Q.CONVERSATION_GET, params), hidden=[])
         if not rows:
             return None
-        messages = await self._m._reader(scope, ("message",))._read(query, messages_params)
+        messages = await reader._read(query, messages_params)
         judged = await self._judgements([rows[0]["id"]])
         return Conversation.from_row(rows[0], tuple(Message.from_row(row) for row in messages), judged.get(rows[0]["id"]))
 

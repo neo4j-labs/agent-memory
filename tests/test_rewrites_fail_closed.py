@@ -60,7 +60,7 @@ def test_broken_import_target_fails_even_with_optimizations(tmp_path):
     ("STATEMENT_SUPERSESSION", "[x:SUPERSEDED_BY]->(:Statement) WHERE x.closed"),
     ("SUMMARY_NODES_USER", " RETURN "),
 ])
-async def test_broken_first_read_never_reaches_store(monkeypatch, name, target):
+async def test_broken_first_read_only_checks_agent_status(monkeypatch, name, target):
     query = getattr(Q, name)
     broken = query.replace(target, target.rstrip() + "\n" if target.endswith(" ") else target.replace(" ", "  "))
     monkeypatch.setattr(Q, name, broken)
@@ -69,7 +69,7 @@ async def test_broken_first_read_never_reaches_store(monkeypatch, name, target):
     reader = _levels.SpaceReader(store, forget, Scope("u", "c", agent_id="a"), ())
     with pytest.raises(RuntimeError, match="Cypher rewrite"):
         await reader.read(broken, {})
-    store.read.assert_not_called()
+    store.read.assert_awaited_once_with(Q.RETIRED_AGENTS, {"agentIds": ["a"]})
 
 
 def test_drift_in_predicates_and_variable_names_is_refused():

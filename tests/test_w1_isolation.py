@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from neo4j_agent_memory import (
-    Memory, NotFoundError, Principal, Scope, SessionContext, VisibilityError,
+    Grant, Memory, NotFoundError, Principal, Scope, SessionContext, VisibilityError, queries as Q,
 )
 from neo4j_agent_memory.spaces import (
     grants_agent_wide, grants_org_read, grants_team_writer, grants_user, grants_user_agent, grants_workspace,
@@ -225,4 +225,142 @@ async def test_isolation(store, config, tmp_path):
     before = await dump(store)
     with pytest.raises(VisibilityError):
         await m.session(bind(m, Scope("U", "ua", team_id="T"), grants_user("U"))).long_term.add_fact("a", "is", "b", level="team")
+    assert await dump(store) == before
+
+
+def agent_checks(store, monkeypatch):
+    read = store.read
+    checked = []
+
+    async def track(statement, params):
+        if statement == Q.RETIRED_AGENTS:
+            checked.append(params["agentIds"])
+        return await read(statement, params)
+
+    monkeypatch.setattr(store, "read", track)
+    return checked
+
+
+async def test_exact_agent_spaces_follow_peer_retirement(store, config, monkeypatch):
+    cfg = config.with_values({"agents.enabled": True, "context.statements": True})
+    owner, peer = Memory(store, config=cfg), Memory(store, config=cfg)
+    await owner.setup()
+    await peer.setup()
+    facts = {}
+    for agent in ("A", "B"):
+        await owner.agents.create(W, agent, name=agent)
+        facts[agent] = await owner.long_term.add_fact(Scope("U", agent_id=agent), "Place", "has",
+                                                      "tokPrivate" + agent, level="agent")
+    scope = Scope("U", agent_id="A")
+    mixed = peer.session(bind(peer, Scope("U"), (*grants_user("U"), Grant("agent:A", "read"),
+                                               Grant("agent:B", "read"))))
+    reviewer = peer.session(bind(peer, W, grants_workspace()))
+    query = "tokPrivateA tokPrivateB"
+
+    checked = agent_checks(store, monkeypatch)
+
+    async def check(target, args, expected, exact=()):
+        checked.clear()
+        ids = {facts[a].id for a in expected}
+        assert {h.id for h in (await target.search(query, *args, kinds=("fact",))).hits} == ids
+        context = await target.context(query, *args)
+        assert set(context.sources) == ids
+        for agent, fact in facts.items():
+            assert ("tokPrivate" + agent in context.text) == (agent in expected)
+            if agent in expected:
+                assert (await target.lookup(*args, fact.identifier))[0].item.id == fact.id
+            else:
+                with pytest.raises(NotFoundError):
+                    await target.lookup(*args, fact.identifier)
+
+        # Search, context (including annotations), then two lookups.
+        assert checked == ([list(exact)] * 4 if exact else [])
+
+    await check(peer, (scope,), "A", "A")
+    await check(mixed, (), "AB", "AB")
+    await owner.agents.delete(W, "A")
+    await check(peer, (scope,), "", "A")
+    await check(mixed, (), "B", "AB")
+    only_a = peer.session(bind(peer, Scope("U"), (Grant("agent:A", "read"),)))
+    with pytest.raises(VisibilityError):
+        await only_a.search(query, kinds=("fact",))
+    await check(peer.session(bind(peer, Scope("U"), grants_user("U"))), (), "")
+    await check(peer, (W,), "AB")
+    await check(reviewer, (), "AB")
+
+
+async def test_run_sets_and_markers_follow_peer_retirement(store, config, monkeypatch):
+    cfg = config.with_values({"agents.enabled": True})
+    owner, peer = Memory(store, config=cfg), Memory(store, config=cfg)
+    await owner.setup()
+    await peer.setup()
+    sets, markers = {}, {}
+    for agent in ("A", "B"):
+        record = await owner.agents.create(W, agent, name=agent)
+        markers[agent] = await owner.runs.add_marker(W, "skill_published", "private" + agent, record.created_at,
+                                                    agent_id=agent)
+        await owner.runs.start(Scope("U", agent, agent_id=agent))
+        sets[agent] = await owner.run_sets.create(W, name=agent, agent_id=agent, conversation_ids=[agent])
+    a, b = sets["A"].id, sets["B"].id
+    scope = Scope("U", agent_id="A")
+    grants = (*grants_user("U"), Grant("agent:A", "read"))
+    exact = peer.session(bind(peer, Scope("U"), grants))
+    mixed = peer.session(bind(peer, Scope("U"), (*grants, Grant("agent:B", "read"))))
+    reviewer = peer.session(bind(peer, W, grants_workspace()))
+    checked = agent_checks(store, monkeypatch)
+    for target, args in ((peer, (scope,)), (exact, ())):
+        checked.clear()
+        assert (await target.run_sets.compare(*args, a, a)).left.runs == 1
+        assert await target.runs.markers(*args) == [markers["A"]]
+        assert checked == [["A"]] * 2
+
+    await owner.agents.delete(W, "A")
+    for target, args in ((peer, (scope,)), (peer, (Scope.agent("A"),)), (exact, ())):
+        checked.clear()
+        for method, ids in (("list", ()), ("get", (a,)), ("compare", (a, a))):
+            with pytest.raises(VisibilityError):
+                await getattr(target.run_sets, method)(*args, *ids)
+        with pytest.raises(VisibilityError):
+            await target.runs.markers(*args)
+        assert checked == [["A"]] * 4
+
+    checked.clear()
+    with pytest.raises(VisibilityError):
+        await mixed.runs.markers(agent_id="A")
+    assert await mixed.runs.markers(agent_id="B") == [markers["B"]]
+    assert await mixed.run_sets.list() == [sets["B"]]
+    with pytest.raises(NotFoundError):
+        await mixed.run_sets.get(a)
+    with pytest.raises(NotFoundError):
+        await mixed.run_sets.compare(b, a)
+    assert checked == [["A", "B"]] * 5
+    with pytest.raises(VisibilityError):
+        await mixed.run_sets.create(name="forbidden", agent_id="A", conversation_ids=[])
+
+    checked.clear()
+    for target, args in ((peer, (W,)), (reviewer, ())):
+        assert await target.runs.markers(*args, agent_id="A") == [markers["A"]]
+        assert {item.id for item in await target.run_sets.list(*args)} == {a, b}
+        assert (await target.run_sets.get(*args, a)).held_elsewhere == 1
+        assert (await target.run_sets.compare(*args, a, b)).left.runs == 1
+    assert not checked
+
+
+async def test_distill_refuses_retired_holder_on_peer(store, config):
+    from support.skill_scenarios import setup
+
+    owner = await setup(store, config)
+    peer = Memory(store, config=owner.config, llm=owner.llm)
+    await peer.setup()
+    exact = peer.session(bind(peer, Scope("U"), grants_user_agent("U", "a")))
+    denied = peer.session(bind(peer, Scope("U"), grants_user("U")))
+    assert (await exact.skills.distill(agent_id="a")).stage == "selecting"
+    await owner.agents.delete(W, "a")
+    before = await dump(store)
+    with pytest.raises(NotFoundError, match="no such agent"):
+        await peer.skills.distill(Scope.agent("a"))
+    with pytest.raises(NotFoundError, match="no such agent"):
+        await exact.skills.distill(agent_id="a")
+    with pytest.raises(VisibilityError):
+        await denied.skills.distill(agent_id="a")
     assert await dump(store) == before

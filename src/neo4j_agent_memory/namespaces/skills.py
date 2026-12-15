@@ -13,14 +13,14 @@ from neo4j_agent_memory.models import DistillJob, SkillInfo
 from neo4j_agent_memory.namespaces._args import _text_arg
 from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.scope import Scope, _SessionScope
-from neo4j_agent_memory.spaces import check, readable
+from neo4j_agent_memory.spaces import ReadableSpace, check, readable
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
 
 
-def _access(memory: Memory, scope: Scope, space: str):
-    return next((s for s in memory._reader(scope).store.spaces if s.part is None and
+def _access(spaces: tuple[ReadableSpace, ...], space: str):
+    return next((s for s in spaces if s.part is None and
                  s.space in (space, space.partition(":")[0] + ":*")), None)
 
 
@@ -45,8 +45,9 @@ def _holder(scope: Scope, agent_id: str | None) -> str:
 
 
 async def _load_job(memory: Memory, scope: Scope, job_id: str) -> dict[str, Any]:
+    spaces = await memory._reader(scope).store.spaces()
     rows = await memory._read(Q.WorkbenchSkills.JOB, {"id": required_id(job_id, "job_id")})
-    if not rows or _access(memory, scope, "agent:" + rows[0]["job"]["agentId"]) is None:
+    if not rows or _access(spaces, "agent:" + rows[0]["job"]["agentId"]) is None:
         raise NotFoundError("no such distillation job")
     return rows[0]["job"]
 
@@ -97,15 +98,15 @@ class SkillsMemory:
         row = await _load_job(self._m, scope, job_id)
         return DistillJob(row["id"], row["stage"], row.get("skillId"), row.get("error"))
 
-    async def _row(self, scope: Scope, skill_id: str) -> dict:
+    async def _row(self, spaces: tuple[ReadableSpace, ...], skill_id: str) -> dict:
         rows = await self._m._read(Q.WorkbenchSkills.SKILL, {"id": required_id(skill_id, "skill_id")})
-        if not rows or rows[0]["version"].get("emptied") or not _access(self._m, scope, rows[0]["skill"]["space"]):
+        if not rows or rows[0]["version"].get("emptied") or not _access(spaces, rows[0]["skill"]["space"]):
             raise NotFoundError("no such skill")
         return rows[0]
 
-    def _info(self, scope: Scope, row: dict, *, review: bool = True) -> SkillInfo:
+    def _info(self, spaces: tuple[ReadableSpace, ...], row: dict, *, review: bool = True) -> SkillInfo:
         skill, version, steps = row["skill"], row["version"], row["steps"]
-        owner = _access(self._m, scope, "agent:" + skill["agentId"])
+        owner = _access(spaces, "agent:" + skill["agentId"])
         member = bool(owner and owner.bound_to == ("*",))
         published = skill.get("status") == "published"
         text = published or (review and member)
@@ -127,26 +128,29 @@ class SkillsMemory:
         from neo4j_agent_memory._levels import filters
 
         check_count(limit, "limit")
-        f = filters(self._m._reader(scope).store.spaces, await self._m._forget.excluded_users(), None)
+        spaces = await self._m._reader(scope).store.spaces()
+        f = filters(spaces, await self._m._forget.excluded_users(), None)
         query = ("MATCH (s:Skill) WHERE s.agentId IS NOT NULL AND coalesce(s.retiredReason, '') <> 'forgotten' AND "
                  + f.visible("s", "Skill") +
                  " RETURN s.id AS id, s.createdAt AS at ORDER BY at DESC, id LIMIT $limit")
         rows = await self._m._read(query, {**f.params, "limit": limit})
-        return [await self.get(scope, row["id"]) for row in rows]
+        return [self._info(spaces, await self._row(spaces, row["id"])) for row in rows]
 
     @local_read
     async def get(self, scope: Scope, skill_id: str) -> SkillInfo:
         """Return one skill. Only a workbench reviewer receives draft text."""
-        return self._info(scope, await self._row(scope, skill_id))
+        spaces = await self._m._reader(scope).store.spaces()
+        return self._info(spaces, await self._row(spaces, skill_id))
 
     @local_unsupported
     async def check_drift(self, scope: Scope, skill_id: str) -> SkillInfo:
         """Check the latest version's tools against later runs."""
         self._m._writable()
-        row = await self._row(scope, skill_id)
+        spaces = await self._m._reader(scope).store.spaces()
+        row = await self._row(spaces, skill_id)
         skill = row["skill"]
         agent = skill["agentId"]
-        if not _access(self._m, scope, "agent:" + agent):
+        if not _access(spaces, "agent:" + agent):
             raise VisibilityError("read permission required on the skill's agent space")
         tools = [s["tool"] for s in row["steps"] if s.get("tool")]
         calls = await self._m._read(Q.WorkbenchSkills.LATER_CALLS, {
@@ -162,7 +166,7 @@ class SkillsMemory:
                 status, reason = "stale", "no_success"
                 break
         await self._m._write_metadata([(Q.WorkbenchSkills.DRIFT, {"id": skill_id, "status": status, "reason": reason})])
-        return self._info(scope, await self._row(scope, skill_id), review=False)
+        return self._info(spaces, await self._row(spaces, skill_id), review=False)
 
     @local_read
     async def recall(self, scope: Scope, task: str, *, k: int = 3) -> list[SkillInfo]:
@@ -174,17 +178,18 @@ class SkillsMemory:
         if not _text_arg(task, "task"):
             raise ValueError("task must not be empty")
         reader = self._m._reader(scope)
+        spaces = await reader.store.spaces()
         embedding = await query_embedding(reader.embedder, reader.config, task, reader.calls)
         legs, _ = await run_legs(reader.store, reader.config, task, scope, "skill",
                                  max(k, reader.config.procedures.pool), embedding)
         result = []
         for item, _ in _fused(legs, reader.config.procedures.rrf_k):
             try:
-                row = await self._row(scope, item["id"])
+                row = await self._row(spaces, item["id"])
             except NotFoundError:
                 continue
             if row["skill"].get("status") == "published":
-                result.append(self._info(scope, row, review=False))
+                result.append(self._info(spaces, row, review=False))
                 if len(result) == k:
                     break
         return result
@@ -216,13 +221,14 @@ class SkillsMemory:
         elif scope._wide != "workspace":
             raise VisibilityError("publication needs the workspace scope")
         async with self._m._serial("publication:" + skill_id):
-            row = await self._row(scope, skill_id)
+            spaces = await self._m._reader(scope).store.spaces()
+            row = await self._row(spaces, skill_id)
             skill = row["skill"]
             space = "org:" if audience == "workspace" else "agent:" + skill["agentId"]
             if isinstance(scope, _SessionScope):
                 check(scope, "share", space if audience else skill["space"])
             if audience is None and skill.get("status") != "published":
-                return self._info(scope, row)
+                return self._info(spaces, row)
             identity = keys.mint("publish", scope=scope, by=by)
             actor = identity["stamp"]
             principal, kind = actor["principalId"], actor["principalKind"]
@@ -237,4 +243,4 @@ class SkillsMemory:
             # read grant on the agent to which it returns.
             skill.update(space=space, status=params["status"], publishedAt=params["now"],
                          publishedBy=principal, publishedByKind=kind)
-            return self._info(scope, row)
+            return self._info(spaces, row)

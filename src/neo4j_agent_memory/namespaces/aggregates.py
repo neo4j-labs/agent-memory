@@ -22,15 +22,18 @@ from neo4j_agent_memory.namespaces._run_read import RunPage, select_runs, user_r
 from neo4j_agent_memory.namespaces.agents import workspace
 from neo4j_agent_memory.queries import Workbench
 from neo4j_agent_memory.scope import Scope
-from neo4j_agent_memory.spaces import readable
+from neo4j_agent_memory.spaces import ReadableSpace, readable
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
 
 
-def target(scope: Scope, agent_id: str | None, *, required: bool = False) -> str | None:
+def target(scope: Scope, agent_id: str | None, *, required: bool = False,
+           spaces: tuple[ReadableSpace, ...] | None = None) -> str | None:
     """Check an explicit target, or infer one when only a single agent is readable."""
-    agents = {s.space[6:] for s in readable(scope) if s.space.startswith("agent:")}
+    if spaces is None:
+        spaces = readable(scope)
+    agents = {s.space[6:] for s in spaces if s.space.startswith("agent:")}
     if not agents:
         raise VisibilityError("read permission required on agent space")
     if agent_id is None and "*" not in agents:
@@ -223,7 +226,8 @@ class RunAggregates:
     async def markers(self, scope: Scope, *, agent_id: str | None = None) -> list[Marker]:
         """The publication, ontology and criteria milestones on an agent's timeline."""
         user_reads(scope, numbers=True)
-        agent = target(scope, agent_id)
+        spaces = await self._m._reader(scope).store.spaces()
+        agent = target(scope, agent_id, spaces=spaces)
         rows = await self._m._read(
             "MATCH (m:Marker) WHERE $agentId IS NULL OR m.agentId = $agentId "
             "RETURN properties(m) AS marker ORDER BY m.at, m.id", {"agentId": agent})
@@ -395,10 +399,11 @@ class RunAggregates:
         from neo4j_agent_memory._levels import filters
 
         agent = target(scope, agent_id)
+        spaces = await self._m._reader(scope).store.spaces()
         runs = {r.id: r for r in await self._runs(scope, agent, text=True)}
         # A free-standing observation has no run through which to check access.
         # Apply the same user bindings and retired-agent policy as search.
-        visibility = filters(self._m._reader(scope).store.spaces, await self._m._forget.excluded_users(), None)
+        visibility = filters(spaces, await self._m._forget.excluded_users(), None)
         query = (
             "MATCH (o:Observation) WHERE " + visibility.visible("o", "Observation") +
             " AND ($agentId IS NULL OR o.agentId = $agentId) "

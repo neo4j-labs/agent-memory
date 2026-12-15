@@ -58,7 +58,7 @@ def test_the_scope_pairs_are_every_pair_that_holds_the_user_half():
 # record from a free key (they return the owner, which the caller compares): not scoped, by design,
 # and planned here all the same, in their one shape `as written`.
 OWNER_READS = ("STATEMENT_HELD", "TRACE_HELD", "STEP_HELD", "TOOL_CALL_HELD", "CONVERSATION_OWNER",
-               "MESSAGE_IDS_ELSEWHERE", "FORGET_JOB")
+               "MESSAGE_IDS_ELSEWHERE", "FORGET_JOB", "RETIRED_AGENTS")
 
 
 def scoped() -> dict[str, str]:

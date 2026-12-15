@@ -1,6 +1,6 @@
 """One read's visibility, shared by search, context, recall and all namespace reads.
 
-The public entry point checks *kinds* before any store access. An implicit leg of
+The public entry point checks *kinds* before reading content. An implicit leg of
 a composite read (context, procedure recall) with no readable spaces contributes
 nothing. Every leg, including a follow-up fetch by id, uses this same view.
 
@@ -10,6 +10,7 @@ changes under a guard, fail before executing an under-filtered read.
 
 from __future__ import annotations
 
+import asyncio
 import re
 from typing import Any, Mapping, Sequence
 
@@ -19,9 +20,9 @@ from neo4j_agent_memory._scope_filter import (
     PERSONAL_ENTITY, SUMMARY_VECTORS, SpaceFilter, _rewrite, distinct_spaces, seek_ids, vector_label,
 )
 from neo4j_agent_memory.errors import VisibilityError
-from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.scope import Scope, _SessionScope
 from neo4j_agent_memory.search import _used
-from neo4j_agent_memory.spaces import ReadableSpace, readable
+from neo4j_agent_memory.spaces import ReadableSpace, _check_agents, readable
 from neo4j_agent_memory.stores.base import GraphStore
 
 
@@ -52,18 +53,16 @@ class SpaceReader:
     """Call-local GraphStore view. Discard it after the read, including its wildcard cache."""
 
     def __init__(self, store: GraphStore, forget: ForgetJobs, scope: Scope, kinds: Sequence[str], *,
-                 retired: set[str] | None = None, curated: bool = False):
+                 curated: bool = False):
         self.curated = curated
         self.store = store
         self._forget = forget
-        # The workspace wildcard keeps access to retired agents for review. A
-        # user's exact agent grant must stop reading that agent immediately.
-        self.spaces = tuple(s for s in readable(scope)
-                            if not (retired and s.space.startswith("agent:") and s.space[6:] in retired))
-        keys = _keys(self.spaces, set(), curated=curated)
-        for kind in kinds:
-            if not keys[_LABEL[kind]]:
-                raise VisibilityError(f"no read permission for {kind} content")
+        self._spaces = readable(scope)
+        self._kinds = kinds
+        self._lock = asyncio.Lock()
+        retired = scope._retired if isinstance(scope, _SessionScope) else None
+        self._checked = retired is not None
+        keys = self._check_spaces(retired)
         self._excluded: set[str] | None = None
         self._vectors: dict[str, tuple[str, ...]] = {}
         # A workspace session's own session id isn't one of the runs it reviews.
@@ -71,6 +70,33 @@ class SpaceReader:
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.store, name)
+
+    def _check_spaces(self, retired: frozenset[str] | None) -> dict[str, tuple[str, ...]]:
+        if retired:
+            self._spaces = tuple(s for s in self._spaces if not (
+                s.space.startswith("agent:") and s.space[6:] in retired))
+        keys = _keys(self._spaces, set(), curated=self.curated)
+        for kind in self._kinds:
+            if not keys[_LABEL[kind]]:
+                raise VisibilityError(f"no read permission for {kind} content")
+        return keys
+
+    async def spaces(self) -> tuple[ReadableSpace, ...]:
+        """Concurrent recall legs share the first status read. Sessions checked at dispatch."""
+        if not self._checked:
+            async with self._lock:
+                if not self._checked:
+                    retired = await _check_agents(self.store, None, self._spaces)
+                    if retired:
+                        self._check_spaces(retired)
+                    self._checked = True
+        return self._spaces
+
+    async def visibility(self) -> SpaceFilter:
+        spaces = await self.spaces()
+        if self._excluded is None:
+            self._excluded = await self._forget.excluded_users()
+        return filters(spaces, self._excluded, self.conversation, curated=self.curated)
 
     async def _expand(self, label: str, visibility: SpaceFilter) -> tuple[str, ...]:
         """One vector equality per distinct readable space; always exclude pending users."""
@@ -95,9 +121,7 @@ class SpaceReader:
 
     async def _read_bounded(self, cypher: str, params: Mapping[str, Any], timeout: float | None) -> list[dict[str, Any]]:
         """GDS projections use the same spaces, including when the query has a timeout."""
-        if self._excluded is None:
-            self._excluded = await self._forget.excluded_users()
-        visibility = filters(self.spaces, self._excluded, self.conversation, curated=self.curated)
+        visibility = await self.visibility()
         vector_keys: tuple[str, ...] = ()
         if label := vector_label(cypher):
             vector_keys = await self._expand(label, visibility)

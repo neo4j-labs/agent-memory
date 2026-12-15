@@ -65,12 +65,12 @@ ConfigError = "`embedder` has neither `embed_query` nor `async_embed_query`; `ll
 ValueError = "The constructor passes the clock to the erase and lease coordinator. Only a later operation reads and checks its value."
 
 ["Memory.session"]
-text = "Binds a user's conversation and a principal to a view of this memory. Call directly, without `await`, after setup. An origin different from `memory.origin` raises `ScopeError`. See xref:reference/scope.adoc[Scope and sessions]."
+text = "Binds a user's conversation and a principal to a view of this memory. Call directly, without `await`, after setup. When agents are enabled, each session call checks the acting agent before accessing memory. See xref:reference/scope.adoc[Scope and sessions]."
 returns = "A `MemorySession` with the scoped calls of this memory and its namespaces. Omit `scope`, `session_id` and `by`. An explicit `agent_id` on a workbench method selects the target agent and leaves the acting principal unchanged."
 ["Memory.session".params]
 context = "The `SessionContext` supplied by your application."
 ["Memory.session".raises]
-ScopeError = "The session names a retired agent or another store."
+ScopeError = "The session names another store or an agent retired by this memory."
 TypeError = "`context` is not a `SessionContext`."
 
 ["Memory.setup"]
@@ -2054,7 +2054,7 @@ ValueError = "An id, time or argument value is invalid."
 VisibilityError = "The caller lacks permission for this operation."
 
 ["AgentsMemory.delete"]
-text = "Retires the agent id. Its runs become Unassigned and its memories remain stored."
+text = "Retires the agent id across all processes using the store. Its runs become Unassigned and its memories remain stored. The next call through a session naming this agent raises `ScopeError`."
 scope = "Requires a workspace scope or a session with share permission on the workspace."
 returns = "The retired agent."
 ["AgentsMemory.delete".params]
@@ -2767,9 +2767,6 @@ returns = "Sets ordered by creation time."
 ["RunSetsMemory.list".params]
 scope = "The caller\u2019s scope."
 ["RunSetsMemory.list".raises]
-ConfigError = "The requested feature is disabled."
-TypeError = "An argument has the wrong type."
-ValueError = "An id, time or argument value is invalid."
 VisibilityError = "The caller lacks permission for this operation."
 
 ["RunSetsMemory.get"]
@@ -2780,7 +2777,6 @@ returns = "The named set."
 scope = "The caller\u2019s scope."
 run_set_id = "Id of the set."
 ["RunSetsMemory.get".raises]
-ConfigError = "The requested feature is disabled."
 NotFoundError = "The referenced agent or run is missing or inaccessible."
 TypeError = "An argument has the wrong type."
 ValueError = "An id, time or argument value is invalid."

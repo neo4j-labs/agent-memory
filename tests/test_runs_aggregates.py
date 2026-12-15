@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from neo4j_agent_memory import Memory, Principal, Scope, SessionContext, ToolGap, VisibilityError
+from neo4j_agent_memory import Memory, Principal, Scope, ScopeError, SessionContext, ToolGap, VisibilityError
 from neo4j_agent_memory.spaces import grants_agent_wide, grants_user, grants_user_agent, grants_workspace
 from write_fakes import ScriptedLLM
 
@@ -126,7 +126,8 @@ async def test_observations(memory):
     existing_session = session(m, grants_user_agent("u", "a"))
     assert [o.id for o in await existing_session.runs.observations()] == ["o1", "o3"]
     await m.agents.delete(W, "a")
-    assert not await existing_session.runs.observations()
+    with pytest.raises(ScopeError, match="the agent is retired"):
+        await existing_session.runs.observations()
     assert not await m.runs.observations(S)
     assert [o.id for o in await m.runs.observations(W)] == ["o1", "o2", "o3"]
 

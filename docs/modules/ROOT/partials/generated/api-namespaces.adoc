@@ -5095,15 +5095,6 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
-|xref:reference/errors.adoc#api-configerror[`ConfigError`]
-|The requested feature is disabled.
-
-|`TypeError`
-|An argument has the wrong type.
-
-|`ValueError`
-|An id, time or argument value is invalid.
-
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
 |The caller lacks permission for this operation.
 
@@ -5149,9 +5140,6 @@ A coroutine: call it with `await`.
 [cols="2,7",options="header"]
 |===
 |Error |When
-
-|xref:reference/errors.adoc#api-configerror[`ConfigError`]
-|The requested feature is disabled.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The referenced agent or run is missing or inaccessible.
@@ -6776,7 +6764,7 @@ A coroutine: call it with `await`.
 async def memory.agents.delete(scope: Scope, agent_id: str) -> Agent
 ----
 
-Retires the agent id. Its runs become Unassigned and its memories remain stored.
+Retires the agent id across all processes using the store. Its runs become Unassigned and its memories remain stored. The next call through a session naming this agent raises `ScopeError`.
 
 A coroutine: call it with `await`.
 

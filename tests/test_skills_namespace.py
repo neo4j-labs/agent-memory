@@ -2,7 +2,7 @@
 
 import pytest
 
-from neo4j_agent_memory import ConfigError, Grant, Memory, NotFoundError, Scope, VisibilityError, engine
+from neo4j_agent_memory import ConfigError, Grant, Memory, NotFoundError, Scope, ScopeError, VisibilityError, engine
 from neo4j_agent_memory.spaces import grants_agent_wide, grants_user_agent, grants_workspace
 from support.recording import dump
 from support.skill_scenarios import A, W, finish, run, session, setup
@@ -160,11 +160,14 @@ async def test_retirement_hides_private_skill_from_existing_users(store, config)
     await memory.skills.publish(W, sid, audience="agent")
     assert (await user.skills.get(sid)).name == "booking"
     await memory.agents.delete(W, "a")
-    for target, args in ((memory, (Scope("u", agent_id="a"),)), (user, ())):
-        assert not await target.skills.list(*args)
-        with pytest.raises(NotFoundError):
-            await target.skills.get(*args, sid)
-        assert not await target.skills.recall(*args, "booking")
+    for call in (user.skills.list, lambda: user.skills.get(sid), lambda: user.skills.recall("booking")):
+        with pytest.raises(ScopeError, match="the agent is retired"):
+            await call()
+    scope = Scope("u", agent_id="a")
+    assert not await memory.skills.list(scope)
+    with pytest.raises(NotFoundError):
+        await memory.skills.get(scope, sid)
+    assert not await memory.skills.recall(scope, "booking")
     assert (await memory.skills.get(W, sid)).name == "booking"
 
 

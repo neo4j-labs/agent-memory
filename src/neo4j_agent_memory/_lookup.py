@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from neo4j_agent_memory._levels import SpaceReader, filters
+from neo4j_agent_memory._levels import SpaceReader
 from neo4j_agent_memory._scope_filter import SpaceFilter
 from neo4j_agent_memory.errors import NotFoundError
 from neo4j_agent_memory.forgetting import forgotten
@@ -82,9 +82,7 @@ def match(label: str, f: SpaceFilter) -> str:
 
 async def visibility(memory: Memory, scope: Scope) -> SpaceFilter:
     if memory.config.agents.enabled:
-        reader = SpaceReader(memory.store, memory._forget, scope, (), retired=memory._retired_agents)
-        return filters(reader.spaces, await memory._forget.excluded_users(), reader.conversation,
-                       curated=memory.config.curation.enabled)
+        return await memory._reader(scope).store.visibility()
     # Without agents the single partition also owns summaries and skills.
     spaces = readable(scope, enabled=False)
     keys = tuple(s.space for s in spaces if s.part is None)
@@ -253,7 +251,7 @@ def publication(agent: str | None) -> str:
     return quote_line(f"(curated, promoted from agent {agent})" if agent else "(curated)")
 
 
-async def annotate(memory: Memory, scope: Scope, context: Context) -> Context:
+async def annotate(memory: Memory, reader: SpaceReader, context: Context) -> Context:
     from dataclasses import replace
 
     from neo4j_agent_memory.model_calls import estimate_tokens
@@ -279,7 +277,7 @@ async def annotate(memory: Memory, scope: Scope, context: Context) -> Context:
                     shown.setdefault(label, set()).update(ids)
     if not shown:
         return context
-    f = await visibility(memory, scope)
+    f = await reader.visibility()
     found = {}
     for label, ids in shown.items():
         if not f.keys[label]:
