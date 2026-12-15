@@ -29,14 +29,19 @@ class SlowStore:
 
 store = SlowStore(RelateStore("./slow.rl"))
 # tag::timeout[]
-with SyncMemory(Memory(store), timeout=2.0) as memory:
-    memory.setup()
-    store.delay = 6.0  # the read takes longer than the timeout
-    try:
-        memory.search("budget", Scope("alice"))
-    except TimeoutError as error:
-        print(f"TimeoutError: {error}")
+memory = Memory(store)
+try:
+    # Relate can use a different loop for setup before the timed wrapper starts.
+    asyncio.run(memory.setup())
+    with SyncMemory(memory, timeout=2.0, owns_memory=False) as timed:
+        store.delay = 6.0  # the read takes longer than the timeout
+        try:
+            timed.search("budget", Scope("alice"))
+        except TimeoutError as error:
+            print(f"TimeoutError: {error}")
 
-    store.delay = 0.0
-    print("next call:", len(memory.search("budget", Scope("alice")).hits), "hits")
+        store.delay = 0.0
+        print("next call:", len(timed.search("budget", Scope("alice")).hits), "hits")
+finally:
+    asyncio.run(memory.close())
 # end::timeout[]
