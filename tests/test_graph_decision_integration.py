@@ -126,12 +126,14 @@ async def test_the_composed_note_has_a_true_sentence_for_the_paths_and_the_harde
     assert context.tokens <= 6000
 
 
-def test_the_note_is_reserved_for_the_paths_section():
-    """The bound reserved before the sections are filled covers the paths' sentence."""
+def test_the_paths_sentence_is_charged_only_when_a_path_fits():
     cfg = MemoryConfig().with_values({"context.assemble": True, "context.guidance": True,
                                       "context.guidance_compose": True, "context.paths": True}).context
-    assert CX.NOTE_PATHS in CX.composed_note(CX._possible_kinds(cfg), cfg)
-    assert CX.NOTE_PATHS not in CX.composed_note({"excerpts", "entities"}, cfg)
+    budget = CX._Budget(300, cfg)
+    assert not budget.admit("paths", "a path", CX._Budget(1))
+    assert budget.note == ""
+    assert budget.admit("paths", "a path", CX._Budget(10))
+    assert CX.NOTE_PATHS in budget.note
 
 
 # --- The reference configurations are valid -------------------------------------------------------

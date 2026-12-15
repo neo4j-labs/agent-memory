@@ -74,7 +74,7 @@ The markers lower the risk but do not remove it: a model may still follow instru
 
 * *Store the role `system` only for your application's own text.* `remember()` accepts any of the four roles from any caller, and the classes that load a conversation's history give a stored `system` message back to the model as a system message: `MemoryMessageHistory` for neo4j-graphrag, and the LangChain and Pydantic AI adapters' histories. Never take a message's role from a request.
 * *Keep the context in the user's turn.* The Pydantic AI adapter gives the context to the model in the user's turn by default (`authority="user"`), framed as data attached on the user's behalf; `authority="operator"` gives it in the application's voice, as instructions, which promotes everything stored to the same standing. Keep the default unless every stored text is your own (xref:how-to/pydantic-ai.adoc[]).
-* *Turn the guidance note on knowingly.* `context.guidance`, off by default, puts a note at the head of the context telling the model that each line is a past message with its date and speaker, and that a later statement by the user replaces an earlier one. A stored text that addresses the model is read under the same note, inside the line it was stored in; turn it on only when you trust what is stored.
+* *Turn the guidance note on knowingly.* `context.guidance`, off by default, puts a note at the head of the context explaining the kinds of lines shown and telling the model that a later statement by the user replaces an earlier one it changes. A stored text that addresses the model is read under the same note, inside the line it was stored in; turn it on only when you trust what is stored.
 
 == Give an agent only the tools it needs
 

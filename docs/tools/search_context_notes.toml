@@ -168,8 +168,8 @@ values = ["context.assemble", "context.fusion", "context.rrf_k", "context.leg_de
 variable = "guidance"
 constant = "neo4j_agent_memory.context:GUIDANCE_SECTION"
 line_kind = "`guidance`"
-holds = "A fixed note on how to read the context: each memory is a past message or an excerpt of one, a later statement replaces an earlier one it changes, and memories that disagree should be pointed out. With `context.guidance_compose` on, one fixed sentence for each kind of section present instead. It names nothing of the query."
-needs = "Nothing. It is left out when no other section has a line, and when it does not fit the budget."
+holds = "A note explaining the lines and marks shown. Unmarked messages alone get a fixed note unless `context.guidance_compose` is on and the Timeline appears. Every note says a later statement replaces an earlier one it changes. With `context.guidance_disagreement` on, it also asks the reader to point out disagreements."
+needs = "No additional data. The note appears only when a memory fits with it."
 values = ["context.guidance", "context.guidance_disagreement", "context.guidance_compose"]
 
 [sections.instructions]
@@ -184,7 +184,7 @@ values = ["context.instructions", "context.instructions_kinds", "context.instruc
 variable = "traces"
 constant = "neo4j_agent_memory.context:TRACES"
 line_kind = "`trace`"
-holds = "The readable completed reasoning traces whose task matches the query by keywords or embedding: successful ones first, then those with no recorded outcome, each on one line beginning `Past run`, with the steps that mattered, their tool calls, the tools used and the outcome; then a failed one as a line beginning `Warning`."
+holds = "The readable completed reasoning traces whose task matches the query by keywords or embedding: successful ones first, then those with no recorded outcome, each on one line beginning `Past run`, with the steps that mattered, their tool calls, the tools used and the outcome. When enabled, warnings for failed runs follow, each beginning `Warning`. A line that exceeds the remaining budget or share stops the whole section, including warnings. Warnings can still appear if only failed runs match or `context.traces_max` is reached."
 needs = "Traces. An embedder adds vector matches; the fulltext leg runs without one."
 values = ["context.traces", "context.traces_max", "context.traces_pool", "context.traces_share", "context.traces_steps", "context.traces_chars", "context.traces_failed", "context.traces_warnings", "context.traces_dedupe"]
 

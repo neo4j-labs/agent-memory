@@ -395,10 +395,8 @@ class GraphRead:
             named = sorted(names.get(row["id"], ()), key=lambda m: (-int(m.get("mentionCount") or 0),
                                                                      str(m.get("name") or ""), m["id"]))[:NAMED_MEMBERS]
             line = render_community(row, [str(m.get("name") or "") for m in named])
-            if not (budget.fits(line) and share.fits(line)):
+            if not budget.admit(COMMUNITIES, line, share):
                 break
-            budget.take(line)
-            share.take(line)
             lines.append(ContextLine(line, (row["id"], *(m["id"] for m in named)), kind=COMMUNITY))
         reports.append(LegReport(COMMUNITY, ROUTE, "ran", len(lines), reason=f"broad: {why}"))
         return ContextSection(COMMUNITIES, tuple(lines))
@@ -554,10 +552,8 @@ async def connecting_paths(memory: Memory, scope: Scope, config: ContextConfig, 
     lines: list[ContextLine] = []
     for row in chosen[:config.paths_max]:
         text = render_path(row["nodes"], row["rels"])
-        if not (budget.fits(text) and share.fits(text)):
+        if not budget.admit(PATHS, text, share):
             break
-        budget.take(text)
-        share.take(text)
         sources = (*(n["id"] for n in row["nodes"]), *(r["id"] for r in row["rels"] if r.get("id")))
         lines.append(ContextLine(text, tuple(dict.fromkeys(sources)), kind=PATH))
     if lines:

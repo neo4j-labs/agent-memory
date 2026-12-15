@@ -395,3 +395,53 @@ async def test_a_shared_scope_sees_no_users_statements_or_entities(store):
         theirs = {r["id"] for r in await store.read(
             "MATCH (n) WHERE (n:Statement OR n:Entity OR n:Message) AND n.userId = $u RETURN n.id AS id", {"u": other})}
         assert not set(seen.sources) & theirs
+
+
+PRIORITY_SECTIONS = ("instructions", "traces", "statements", "timeline", "contradictions",
+                     "entities", "paths", "communities", "outline")
+ALL_SECTIONS = {**{f"context.{name}": True for name in PRIORITY_SECTIONS},
+                "context.communities_route": "always", "context.outline_when": "always",
+                "context.traces_dedupe": False}
+ALL_QUERY = "Dmitri met Eva and Femi again"
+
+
+async def every_section(store):
+    """At least two candidates in each section from Instructions through Outline."""
+    from test_write_read_integration import U, everything
+
+    memory, _, ids = await everything(store)
+    for name in ("Eva", "Femi"):
+        await memory.long_term.add_relationship(U, ids["Dmitri"], ids[name], "KNOWS")
+        await memory.long_term.add_preference(U, "travel", f"Ask {name} about travel.")
+    facts = await store.read(
+        "MATCH (s:Statement:Fact {userId: 'u1'}) RETURN s.id AS id ORDER BY s.saidAt, id LIMIT 3", {})
+    await store.write(Q.CONTRADICTS_WRITE, {"userId": "u1", "decisions": [
+        {"earlierId": facts[0]["id"], "laterId": other["id"], "props": {
+            "id": f"rc-{i}", "stage": "reconcile", "method": "judge", "prompt": "reconcile-v1",
+            "probability": 0.9}} for i, other in enumerate(facts[1:])]})
+    return reader(memory, ALL_SECTIONS), U
+
+
+async def test_each_section_stops_at_the_first_line_over_its_share(store, monkeypatch):
+    from neo4j_agent_memory.context import _Budget
+
+    memory, scope = await every_section(store)
+    full = await memory.context(ALL_QUERY, scope)
+    for name in PRIORITY_SECTIONS:
+        assert len(lines(full, name)) >= 2, name
+
+    # Give each section one token. Even trying a second candidate after the cut is a bug.
+    tried = []
+    admit = _Budget.admit
+
+    def record(self, section, line, share=None, **marks):
+        if section in PRIORITY_SECTIONS:
+            tried.append(section)
+        return admit(self, section, line, share, **marks)
+
+    monkeypatch.setattr(_Budget, "admit", record)
+    tight = reader(memory, {f"context.{name}_share": 0.001 for name in PRIORITY_SECTIONS})
+    context = await tight.context(ALL_QUERY, scope, token_budget=1000)
+    assert tried == list(PRIORITY_SECTIONS)
+    assert all(context.section(name) is None for name in PRIORITY_SECTIONS)
+    assert context.tokens <= 1000

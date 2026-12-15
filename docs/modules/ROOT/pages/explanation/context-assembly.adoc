@@ -37,7 +37,7 @@ xref:explanation/defaults.adoc[] explains why everything else is off until it ha
 
 `context` can render up to eleven sections, always in this order:
 
-. *Guidance*: a fixed note telling the reading model how the lines are arranged and that a later statement replaces an earlier one it changes.
+. *Guidance*: a note telling the reading model how to interpret the lines shown and that a later statement replaces an earlier one it changes.
 . *Instructions*: accessible standing instructions and preferences, whatever the query.
 . *Traces*: past runs of tasks like the query, successful ones first.
 . *Statements*: facts, preferences and decisions that match the query, each with the date it was said.
@@ -82,7 +82,7 @@ The count is of the text as rendered, so the indentation of a stored text's late
 
 All sections draw on one budget, in the order they are rendered:
 
-* The guidance note, when on, is taken first, and dropped at the end if nothing else is in the context.
+* The guidance note appears first when enabled. Each line must fit together with any explanation it adds to the note.
 * Each section with a share fills next, in order, line by line, as long as each line fits both what is left of the budget and the section's own share of it, such as 30% for Statements.
 * The excerpts are filled last, with whatever remains.
 
