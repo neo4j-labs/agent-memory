@@ -371,32 +371,40 @@ def main():
     ):
         raise ValueError("Unsupported publisher dispatch")
     directory = Path(os.environ["RUNNER_TEMP"]) / "release"
-    if command == "approve":
-        approve(inputs, directory, json.loads(os.environ["SOURCE"]))
-        return
-    if command == "before-upload":
-        record = json.loads((directory / "record.json").read_text())
-        distributions.verify_files(directory / "dist", record)
-        require_state(pypi.reconcile(record), {"absent"})
-        return
-    release = gate.validate(inputs, repo)
-    if command == "prepare":
-        prepare(release, directory, mode)
-        return
-    if command not in {"inspect", "verify", "github"}:
-        raise ValueError(f"Unsupported publisher command: {command}")
-    record, notes, source = reviewed_build(release, directory, os.environ["ORIGINAL"])
-    run = os.environ["UPLOAD_RUN"]
-    if command == "inspect":
-        inspect(release, record, source, mode, run)
-        return
-    verify(release, record, source, run)
-    if command == "github":
-        from .github_release import finish
 
-        if not notes.strip():
-            raise ValueError("Empty reviewed notes")
-        report(f"Published or already complete — {finish(record, notes, directory / 'dist')}")
+    def reviewed():
+        release = gate.validate(inputs, repo)
+        record, notes, source = reviewed_build(release, directory, os.environ["ORIGINAL"])
+        return release, record, notes, source, os.environ["UPLOAD_RUN"]
+
+    def verified():
+        release, record, notes, source, run = reviewed()
+        verify(release, record, source, run)
+        return record, notes
+
+    match command:
+        case "approve":
+            approve(inputs, directory, json.loads(os.environ["SOURCE"]))
+        case "before-upload":
+            record = json.loads((directory / "record.json").read_text())
+            distributions.verify_files(directory / "dist", record)
+            require_state(pypi.reconcile(record), {"absent"})
+        case "prepare":
+            prepare(gate.validate(inputs, repo), directory, mode)
+        case "inspect":
+            release, record, _, source, run = reviewed()
+            inspect(release, record, source, mode, run)
+        case "verify":
+            verified()
+        case "github":
+            record, notes = verified()
+            if not notes.strip():
+                raise ValueError("Empty reviewed notes")
+            from .github_release import finish
+
+            report(f"Published or already complete — {finish(record, notes, directory / 'dist')}")
+        case _:
+            raise ValueError(f"Unsupported publisher command: {command}")
 
 
 if __name__ == "__main__":

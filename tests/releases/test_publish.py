@@ -292,6 +292,7 @@ def publisher_harness(checkout, merge, build, tmp_path, monkeypatch, lookup):
             UPLOAD_RUN=state.inspected[run]["upload_run"],
         )
 
+    state.invoke = invoke
     state.save = save
     state.prepare = prepare
     state.inspect = inspect
@@ -355,6 +356,64 @@ def test_before_upload_checks_original_bytes_in_approved_workspace(
     with pytest.raises(ValueError, match="Expected .*found"):
         p.before_upload("10", approved)
     assert [job["name"] for job in p.jobs["10"]] == ["Prepare"]
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("approve", ["approve"]),
+        ("before-upload", ["verify_files", "reconcile", "require_state"]),
+        ("prepare", ["validate", "prepare"]),
+        ("inspect", ["validate", "reviewed_build", "inspect"]),
+        ("verify", ["validate", "reviewed_build", "verify"]),
+        ("github", ["validate", "reviewed_build", "verify", "finish"]),
+    ],
+)
+def test_publisher_routing(simulated_publisher, monkeypatch, tmp_path, command, expected):
+    p = simulated_publisher
+    directory = tmp_path / "release"
+    directory.mkdir()
+    (directory / "record.json").write_text("{}")
+    for name in ("SOURCE", "ORIGINAL", "UPLOAD_RUN"):
+        monkeypatch.delenv(name, raising=False)
+    env = {}
+    if command == "approve":
+        env = {"SOURCE": "{}"}
+    elif "reviewed_build" in expected:
+        env = {"ORIGINAL": "10", "UPLOAD_RUN": "11"}
+
+    calls = Mock()
+    for name in ("approve", "require_state", "prepare", "reviewed_build", "inspect", "verify"):
+        monkeypatch.setattr(pub, name, getattr(calls, name))
+    monkeypatch.setattr(pub.gate, "validate", calls.validate)
+    monkeypatch.setattr(pub.distributions, "verify_files", calls.verify_files)
+    monkeypatch.setattr(pub.pypi, "reconcile", calls.reconcile)
+    monkeypatch.setattr(github_release, "finish", calls.finish)
+    calls.reviewed_build.return_value = ({}, NOTES, {})
+    calls.finish.return_value = URL
+
+    with monkeypatch.context() as patch:
+        patch.setenv("GITHUB_SHA", "0" * 40)
+        with pytest.raises(ValueError, match="Unsupported publisher dispatch"):
+            p.invoke(command, "11", directory, **env)
+        assert not calls.mock_calls and not p.output.read_text() and not p.summary.exists()
+
+    p.invoke(command, "11", directory, **env)
+    assert [name for name, _, _ in calls.mock_calls] == expected
+
+
+def test_unknown_command_has_no_side_effects(simulated_publisher, monkeypatch, tmp_path):
+    p = simulated_publisher
+    calls = Mock()
+    monkeypatch.setattr(pub.gate, "validate", calls.validate)
+    monkeypatch.setattr(pub.gate, "api", calls.api)
+    monkeypatch.setattr(pub, "reviewed_build", calls.reviewed_build)
+    monkeypatch.setattr(github_release, "finish", calls.finish)
+    directory = tmp_path / "release"
+    with pytest.raises(ValueError, match="Unsupported publisher command"):
+        p.invoke("unknown", "10", directory)
+    assert not calls.mock_calls and not p.get.called
+    assert not directory.exists() and not p.output.read_text() and not p.summary.exists()
 
 
 def test_unsupported_dispatch_and_wrong_tag(simulated_publisher, monkeypatch):
