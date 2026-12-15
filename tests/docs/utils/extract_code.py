@@ -135,9 +135,9 @@ CODE_BLOCK_PATTERN = re.compile(
     (?:\.([^\n]+)\n)?                    # Optional title (e.g., .Example title)
     \[source,[ \t]*(\w+)(?:,[^\n]*)?\]                      # [source,language]
     \n                                    # Newline
-    ----\n                                # Opening delimiter
+    (?P<fence>-{4,})(?!-)\n              # Opening delimiter
     (.*?)                                 # Code content (non-greedy)
-    \n----                                # Closing delimiter
+    \n(?P=fence)-*[ \t]*(?=\n|$)          # Matching or longer closing delimiter
     """,
     re.DOTALL | re.VERBOSE,
 )
@@ -160,7 +160,8 @@ def code_blocks(content: str, file_path: Path):
             language = match["language"].lower()
             code = textwrap.dedent(match["code"].removesuffix("\n"))
         else:
-            title, language, code = match.groups()
+            title, language, code = match.group(1), match.group(2), match.group(4)
+            language = language.lower()
         yield content.count("\n", 0, match.start()) + 1, title, language, code
 
 

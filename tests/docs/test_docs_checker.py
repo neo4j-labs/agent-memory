@@ -149,6 +149,22 @@ def test_include_extractor_respects_markdown_fences(tmp_path):
     ]
 
 
+@pytest.mark.parametrize("fence", ["----", "-----", "--------"])
+def test_code_blocks_recognizes_matching_asciidoc_fences(fence, tmp_path):
+    from tests.docs.utils.extract_code import code_blocks
+
+    page = tmp_path / "lesson.adoc"
+    content = (
+        f".A title\n[source,Python]\n{fence}\nprint(1)\n----\nprint(2)\n"
+        f"{fence}\n[source,python]\n----\nprint(3)\n----\n"
+    )
+    blocks = list(code_blocks(content, page))
+    assert blocks == [
+        (1, "A title", "python", "print(1)\n----\nprint(2)"),
+        (8, None, "python", "print(3)"),
+    ]
+
+
 def test_syntax_checker_reads_the_actual_example_include(tmp_path):
     from tests.docs.utils.extract_code import extract_snippets_from_file
 
