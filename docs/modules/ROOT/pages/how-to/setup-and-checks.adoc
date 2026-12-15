@@ -163,6 +163,7 @@ After checking keys, the second step also normalizes shared owners and copies mi
 On success, each memory has an identifier and a first revision.
 Personal records enter `user:<userId>` and children without their own user follow the parent.
 Shared records enter `org:`. Shared statements become workspace memory without curation, so review their contents before granting workspace access.
+Authorized agents can read them online and receive them in xref:explanation/local-stores-and-sync.adoc[slices] within the workspace budget.
 Entity keys gain a level prefix. The migration keeps internal ids, conversation suffixes and identifying qualifiers.
 It fills in alias and relationship ids and rebuilds all nine vector indexes over the existing embeddings.
 Search can miss results until the indexes come online.
