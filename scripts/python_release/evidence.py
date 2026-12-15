@@ -57,14 +57,22 @@ def _command_arguments(
 ) -> list[tuple[str, re.Match]] | None:
     """Parse one supported command. An empty result protects its text from prose edits."""
     tool = basename(words[0][0])
-    prefix = [word for word, _ in words[1:3]]
-    if tool in {"pip", "uvx"}:
-        i = 1
-    elif tool == "uv" and prefix[:1] == ["pip"]:
+    i = 1
+    python_options = False
+    if tool == "uv" and len(words) > 1 and words[1][0] == "pip":
         tool, i = "pip", 2
-    elif re.fullmatch(r"python(?:3(?:\.\d+)?)?", tool) and prefix == ["-m", "pip"]:
-        tool, i = "pip", 3
-    else:
+    elif re.fullmatch(r"python(?:3(?:\.\d+)?)?", tool):
+        # Recognize interpreter options only to diagnose unsupported pip invocations.
+        while i < len(words):
+            flag = words[i][0]
+            if not flag.startswith("-") or flag in {"-m", "-c", "-", "--"}:
+                break
+            i += 2 if flag in {"-W", "-X", "--check-hash-based-pycs"} else 1
+        if [word for word, _ in words[i : i + 2]] != ["-m", "pip"]:
+            return []
+        python_options = i > 1
+        tool, i = "pip", i + 2
+    elif tool not in {"pip", "uvx"}:
         return [] if tool in {"echo", "printf"} else None
 
     arguments = []
@@ -120,6 +128,10 @@ def _command_arguments(
             _sdk_requirement(w.partition("=")[2] if w.startswith("-") else w) for w, _ in words
         ):
             raise ValueError(f"Unsupported SDK install option {word!r} in README-pypi.md")
+        return []
+    if python_options:
+        if strict and any(_sdk_requirement(word) for word, _ in arguments):
+            raise ValueError("Unsupported Python options before -m pip in README-pypi.md")
         return []
     return arguments
 
