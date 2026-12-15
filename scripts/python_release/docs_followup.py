@@ -61,6 +61,17 @@ def marker(head, body):
     return f"<!-- python-docs {head} {candidate.digest(body)} -->"
 
 
+def pr_description(head, body):
+    description = marker(head, body) + "\n" + body
+    if len(description) > 65536:
+        summary(
+            "Preserved the PR and branch. The docs PR description exceeds 65536 characters "
+            "including the marker. Shorten the report or split the changes before retrying."
+        )
+        return None
+    return description
+
+
 def pending_draft(pr, head, marker_head):
     first, _, body = (pr.get("body") or "").partition("\n")
     return (
@@ -156,7 +167,7 @@ def classify_docs(record, head, pr):
         if (
             pr
             and pending_draft(pr, head, head)
-            and pr["body"] == marker(head, body) + "\n" + body
+            and pr["body"] == pr_description(head, body)
             and pr.get("title") == title
             and (not previous or pr["number"] == previous["number"])
         ):
@@ -209,6 +220,8 @@ def prepare(directory):
         )
         return
     if action == "resume":
+        if pr_description(payload["head"], payload["body"]) is None:
+            return
         (directory / "intent.json").write_text(json.dumps(payload))
         publish.output(base=git("rev-parse", "HEAD").strip(), resume="true")
         return
@@ -739,6 +752,8 @@ def plan_pr(context, edits, results):
         if not any(committed[path] != context["prior"].get(path) for path in changed):
             summary("Preserved the previous PR because the refresh adds no verified material.")
             return
+    if pr_description(head, body) is None:
+        return
     summary(body)
     return {
         "base": base,
@@ -753,6 +768,9 @@ def plan_pr(context, edits, results):
 def write_pr(intent, *, resume=False):
     tag = intent["release"]["tag"]
     head, previous, body = intent["head"], intent["previous"], intent["body"]
+    description = pr_description(head, body)
+    if description is None:
+        return
     if not resume:
         expected = previous["head"] if previous else ""
         if git("rev-parse", "HEAD").strip() != head or not unchanged(
@@ -768,7 +786,6 @@ def write_pr(intent, *, resume=False):
     if remote_head(tag) != head or not unchanged(pr, previous, head):
         summary("PR or branch changed. Preserving reviewer work.")
         return
-    description = marker(head, body) + "\n" + body
     if pr:
         subprocess.run(
             [

@@ -55,6 +55,81 @@ def test_refresh_unedited_pending_pr(release, service, monkeypatch):
     assert "New material" in pr["body"] and "## Pending" not in pr["body"]
 
 
+def description_body(size):
+    # The marker has a fixed-width commit SHA and body digest.
+    prefix = docs.marker("a" * 40, "") + "\n"
+    return "## Pending\n".ljust(size - len(prefix), "é")
+
+
+@pytest.mark.parametrize("refresh", [False, True], ids=["fresh", "refresh"])
+@pytest.mark.parametrize("size", [65536, 65537])
+def test_plan_description(release, service, monkeypatch, refresh, size):
+    directory, _ = release
+    if refresh:
+        published_draft(release, service, monkeypatch, [])
+    before = docs.snapshot(docs.current_pr(TAG))
+    head = service.head
+    output = directory.parent / "out"
+    output.write_text("")
+    body = description_body(size)
+    compose = docs.compose
+
+    def sized_report(*args):
+        _, plan = compose(*args)
+        return body, plan
+
+    monkeypatch.setattr(docs, "compose", sized_report)
+    run(release, monkeypatch, [new_lesson()])
+    intent = directory / "intent.json"
+    if size > 65536:
+        assert not intent.exists()
+        assert "head=" not in output.read_text()
+        assert not service.pushes and not service.writes
+        assert service.head == head and docs.snapshot(docs.current_pr(TAG)) == before
+        summary = (directory.parent / "summary").read_text()
+        assert "65536" in summary and "shorten" in summary.lower()
+        return
+
+    assert json.loads(intent.read_text())["body"] == body
+    description = docs.marker(service.head, body) + "\n" + body
+    assert len(description) == size
+    assert service.pushes == [service.head]
+    assert service.writes == [("PATCH" if refresh else "POST", description)]
+
+
+@pytest.mark.parametrize("resume", [False, True], ids=["write", "resume"])
+def test_oversized_description_before_write(release, service, resume):
+    head = git("rev-parse", "HEAD").strip()
+    if resume:
+        service.head = head
+    intent = {
+        "head": head,
+        "release": {"tag": TAG},
+        "previous": None,
+        "body": description_body(65537),
+    }
+    docs.write_pr(intent, resume=resume)
+    assert not service.pushes and not service.writes
+    assert "65536" in (release[0].parent / "summary").read_text()
+
+
+def test_oversized_description_in_saved_intent(release, service, monkeypatch):
+    interrupt(release, service, monkeypatch, True)
+    directory, (pr,) = release
+    before = docs.snapshot(pr)
+    service.pushes.clear()
+    service.writes.clear()
+    intent = json.loads((directory / "intent.json").read_text())
+    intent["body"] = description_body(65537)
+    with zipfile.ZipFile(directory.parent / "intent.zip", "w") as archive:
+        archive.writestr("intent.json", json.dumps(intent))
+    retry(release, monkeypatch)
+    assert "resume=true" not in (directory.parent / "out").read_text()
+    assert "65536" in (directory.parent / "summary").read_text()
+    assert not service.pushes and not service.writes
+    assert service.head == before["head"] and docs.snapshot(pr) == before
+
+
 @pytest.mark.parametrize("update", [False, True], ids=["create", "update"])
 def test_resume_interrupted_pr(release, service, monkeypatch, update):
     interrupt(release, service, monkeypatch, update)
