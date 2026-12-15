@@ -72,6 +72,10 @@ def test_the_owner_reads_are_unscoped_reads_of_the_query_module():
     assert all(name in found and "$userId" not in found[name] for name in OWNER_READS)
 
 
+def test_explicit_fact_lookup_is_in_the_plan_gate():
+    assert scoped()["CURATION_ENTITIES"] is Q.CURATION_ENTITIES
+
+
 # --- The store the plans are made on -----------------------------------------------------------
 
 USERS = 60

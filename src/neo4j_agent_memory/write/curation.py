@@ -303,6 +303,31 @@ def proposable(item: dict) -> bool:
     return not any(speaker_reference(item.get(key)) for key in ("subject", "object"))
 
 
+def _names(row: dict) -> set[str]:
+    return {keys.normalise_name(name) for name in [row["name"], row["norm"], *(row["aliases"] or ())] if name}
+
+
+async def _resolve_explicit(memory: Memory, items: Sequence[dict]) -> None:
+    """Attach unique live workspace matches to the comparison only, never to the stored fact."""
+    wanted = defaultdict(list)
+    for item in items:
+        if item["kind"] == "fact" and not item["sourced"] and not item["entities"]:
+            for field in ("subject", "object"):
+                if name := keys.normalise_name(item[field] or ""):
+                    wanted[name].append(item)
+    if not wanted:
+        return
+    matches = defaultdict(set)
+    for row in await memory._read(Q.CURATION_ENTITIES, {"space": "org:", "norms": sorted(wanted)}):
+        for name in _names(row) & wanted.keys():
+            matches[name].add(row["entity"])
+    for name, entities in matches.items():
+        if len(entities) == 1:
+            (entity,) = entities
+            for item in wanted[name]:
+                item["entities"].setdefault(entity, set()).add(name)
+
+
 async def _catalogue(memory: Memory, *, team: Sequence[str] | None = None) -> tuple[dict[str, dict], list[dict]]:
     """Read eligible statements and live workspace comparisons."""
     source = _PRIVATE if team is None else "n.id IN $team AND n.space STARTS WITH 'team:' AND " + _LIVE
@@ -310,6 +335,7 @@ async def _catalogue(memory: Memory, *, team: Sequence[str] | None = None) -> tu
         "MATCH (n:Statement) WHERE (" + source + "AND " + _STATEMENT + ") OR "
         "(" + _CURATED + ") "
         "RETURN n.id AS id, n.rev AS rev, n.space AS space, n.agentId AS agentId, n.boundUserId AS bound, "
+        "EXISTS { MATCH (n)-[:EXTRACTED_FROM]->(:Message) } AS sourced, "
         "n.conversationId AS conversationId, n.subject AS subject, n.predicate AS predicate, n.object AS object, "
         "n.denial AS denial, n.conflictId AS conflictId, labels(n) AS labels, n.saidAt AS saidAt, n.text AS text", {"team": list(team or ())})
     items = {}
@@ -321,10 +347,10 @@ async def _catalogue(memory: Memory, *, team: Sequence[str] | None = None) -> tu
         "UNWIND $ids AS id MATCH (n:Statement {id:id})-[:ABOUT]->(e:Entity {space:'org:'}) "
         "RETURN id, e.id AS entity, e.name AS name, e.normName AS norm, e.aliases AS aliases", {"ids": list(items)}
     ):
-        names = {keys.normalise_name(name) for name in [row["name"], row["norm"], *(row["aliases"] or ())] if name}
-        items[row["id"]]["entities"][row["entity"]] = names
+        items[row["id"]]["entities"][row["entity"]] = _names(row)
     curated = [row for row in items.values() if row["space"] == "org:"]
     candidates = {i: row for i, row in items.items() if row["space"] != "org:" and proposable(row)}
+    await _resolve_explicit(memory, [*candidates.values(), *curated] if team is None else curated)
     return candidates, curated
 
 
@@ -409,17 +435,18 @@ def _selected(scope: Scope | None, item: dict) -> bool:
 
 def _group_key(item: dict) -> tuple:
     key = equivalence(item)
-    if not key or not item["entities"] or not item.get("sources"):
+    if not key or not item["entities"]:
         return ("single", item["id"])
-    return key
+    return key if item.get("sources") else ("explicit", key)
 
 
 def _charged(items: Sequence[dict], inputs: dict) -> list[str]:
     return inputs["agent_ids"]
 
 
-def _quota_id(now: datetime, agent: str) -> str:
-    return f"curation:{now.astimezone(timezone.utc).date().isoformat()}:{agent}"
+def _quota_id(now: datetime, agent: str, *, review: bool = False) -> str:
+    prefix = "curation-review" if review else "curation"
+    return f"{prefix}:{now.astimezone(timezone.utc).date().isoformat()}:{agent}"
 
 
 def charges(memory: Memory, proposal: dict, now: datetime) -> list[tuple[str, dict]]:
@@ -428,13 +455,13 @@ def charges(memory: Memory, proposal: dict, now: datetime) -> list[tuple[str, di
                                   amount=1)) for agent in sorted(proposal["autoAgents"])]
 
 
-async def _today(memory: Memory, agents: Sequence[str]) -> Counter:
-    """Only a committed automatic move spends the allowance, even if later demoted."""
-    now = memory._now()
+async def _today(memory: Memory, agents: Sequence[str], *, review_time: datetime | None = None) -> Counter:
+    """Only committed admissions or automatic moves spend their respective allowances."""
+    now = review_time or memory._now()
     rows = await memory._read(
         "UNWIND $ids AS id MATCH (q:PipelineMeta {id:id.key, workspaceId:''}) "
         "RETURN id.agent AS agent, q.used AS used",
-        {"ids": [dict(key=_quota_id(now, a), agent=a) for a in agents]})
+        {"ids": [dict(key=_quota_id(now, a, review=review_time is not None), agent=a) for a in agents]})
     return Counter({row["agent"]: row["used"] for row in rows})
 
 
@@ -456,9 +483,9 @@ def _band(items: Sequence[dict], inputs: dict, config: CurationConfig, spent: Co
         blocked.append("structured_fact")
     elif not item["entities"] or not item.get("sources"):
         blocked.append("about" if not item["entities"] else "sources")
-    elif wordings_differ(items):
+    if wordings_differ(items):
         blocked.append("wording")
-    elif score(inputs) < config.review_at:
+    elif not blocked and score(inputs) < config.review_at:
         return None
     _support_blocks(inputs)
     if score(inputs) >= config.promote_at and not blocked:
@@ -560,7 +587,7 @@ async def team_proposals(memory: Memory, items: Sequence[dict]) -> list[dict]:
     return proposals
 
 
-async def _write(memory: Memory, proposal: dict, items: Sequence[dict]) -> bool:
+async def _write(memory: Memory, proposal: dict, items: Sequence[dict], *, review_agents: Sequence[str] = ()) -> bool:
     """Recheck every member and its revision before letting the queue reference it."""
     label = LABELS[proposal["kind"]]
     guard = _STATEMENT if label == "Statement" else "$redacted"
@@ -574,6 +601,11 @@ async def _write(memory: Memory, proposal: dict, items: Sequence[dict]) -> bool:
                   redacted=memory.config.curation.redact is not None and "reviewText" in proposal,
                   item=proposal["itemId"], id=proposal["id"], fields=proposal)
     ops = [(query, params)]
+    # The guarded write can match no members. Only charge if it created the proposal.
+    for agent in review_agents:
+        ops.append(("MATCH (:Proposal {id:$proposal, status:'proposed'}) " + Q.QUOTA_CHARGE, dict(
+            proposal=proposal["id"], id=_quota_id(proposal["createdAt"], agent, review=True),
+            limit=memory.config.curation.max_review_per_agent_per_day, amount=1)))
     if label == "Statement":
         ops.append((Q.PROPOSAL_SUPPORT, {"ids": [proposal["id"]]}))
     if proposal["targetId"]:
@@ -634,8 +666,10 @@ async def execute(memory: Memory, scope: Scope | None, budget: FlushBudget | Non
         "MATCH (p:Proposal) WHERE p.status IN ['proposed','rejected'] RETURN properties(p) AS proposal "
         "ORDER BY p.createdAt, p.status DESC, p.id", {})
     pending = {row["proposal"]["itemId"]: row["proposal"] for row in rows}
-    agents = sorted({item["agentId"] for item in candidates.values()})
+    agents = sorted({item["agentId"] for items in groups.values() for item in items})
     spent = await _today(memory, agents)
+    review_day = None
+    review_spent = Counter()
     for items in groups.values():
         if not any(_selected(scope, item) for item in items):
             continue
@@ -668,6 +702,9 @@ async def execute(memory: Memory, scope: Scope | None, budget: FlushBudget | Non
             continue
         if previous and previous["status"] == "rejected":
             previous = None  # preserve the previous reviewer's decision
+        # A refresh can require a fresh id to invalidate the old decision.
+        unscored = not previous and value < config.review_at and any(
+            code in inputs["blocked"] for code in ("structured_fact", "about", "sources"))
         comparison = _comparison_fields(curated, target, contrary, close)
         revs = [item["rev"] for item in items]
         if previous and (previous.get("supportRevs") != revs or any(previous.get(k) != v for k, v in comparison.items()) or previous.get("reviewText") != head.get("reviewText")):
@@ -682,7 +719,30 @@ async def execute(memory: Memory, scope: Scope | None, budget: FlushBudget | Non
         )
         if "reviewText" in head:
             proposal["reviewText"] = head["reviewText"]
-        if not previous or any(previous.get(k) != v for k, v in proposal.items()):
+        if unscored:
+            charged = _charged(items, inputs)
+            limit = config.max_review_per_agent_per_day
+            created = proposal["createdAt"]
+            day = created.astimezone(timezone.utc).date()
+            if day != review_day:
+                review_spent = await _today(memory, agents, review_time=created)
+                review_day = day
+            if any(review_spent[a] >= limit for a in charged):
+                run.drop("review_cap")
+                continue
+            try:
+                if not await _write(memory, proposal, items, review_agents=charged):
+                    continue
+            except Exception:
+                # A competing transaction can spend the last slot after preflight.
+                review_spent = await _today(memory, agents, review_time=created)
+                if all(review_spent[a] < limit for a in charged):
+                    raise
+                run.drop("review_cap")
+                continue
+            review_spent.update(charged)
+            run.count("proposals")
+        elif not previous or any(previous.get(k) != v for k, v in proposal.items()):
             if not await _write(memory, proposal, items):
                 continue
             run.count("proposals")

@@ -655,7 +655,7 @@ erasureReason = { type = "STRING", present = "after a whole-user erasure", about
 erasedBy = { type = "STRING", present = "if known", about = "The requester id." }
 erasedByKind = { type = "STRING", present = "if known", about = "The requester kind." }
 ontologyRevision = { type = "STRING", present = "on a typed extraction cursor with agents enabled", about = "The ontology revision used for the last window." }
-used = { type = "INTEGER", present = "on a quota record", about = "Items written by the agent on that UTC date, for `quota:<date>:<agent>`." }
+used = { type = "INTEGER", present = "on a quota record", about = "Per-agent count on a UTC date. The id prefix distinguishes items written (`quota:<date>:<agent>`), automatic promotions (`curation:<date>:<agent>`) and new unscored reviews (`curation-review:<date>:<agent>`)." }
 origin = { type = "STRING", present = "on the store and local slice records", about = "The store record holds its own origin. The slice record separately holds the issuing server’s origin." }
 id = { type = "STRING", present = "always", about = "Which record: `schema`, `store`, `stage:...`, `analysis:...`, `forget:...` or `evidence:...`. The shared scope's forget job is `forget:`." }
 workspaceId = { type = "STRING", present = "always", about = "Always the empty string." }

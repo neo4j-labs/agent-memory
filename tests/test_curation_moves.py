@@ -29,6 +29,43 @@ async def props(store, item_id):
     return row["n"]
 
 
+async def test_approved_explicit_proposal_merges_members_and_demotion_restores_both(store, config):
+    memory = await setup(store, config)
+    await memory.long_term.add_entity(A, "Blender B9", "product")
+    a, b = [await memory.long_term.add_fact(scope, "Blender B9", "lid_seal_part_is", "S-12", level="agent")
+            for scope in (A, Scope("lee", "other", agent_id="b"))]
+    await memory.flush()
+    [row] = await memory.review.pending(W, kind="promotion")
+    await reviewer(memory).review.decide(row.id, "promote")
+    assert (await props(store, a.id))["space"] == "org:"
+    assert (await props(store, b.id))["mergedInto"] == a.id
+    assert not await store.read("MATCH (s:Statement)-[:ABOUT]->() RETURN s.id", {})
+    assert await memory.curation.demote(W, [a.id], reason="Check part number") == 1
+    for fact, agent, user in ((a, "a", "sam"), (b, "b", "lee")):
+        restored = await props(store, fact.id)
+        assert restored["space"] == "agent:" + agent and restored["boundUserId"] == user
+        assert not restored.get("mergedInto")
+
+
+async def test_approval_rechecks_explicit_alias_before_merging_into_workspace_target(store, config):
+    memory = await setup(store, config)
+    old = await memory.long_term.add_entity(A, "Museum", "place")
+    current = await memory.long_term.add_entity(A, "Gallery", "place")
+    await memory.long_term.merge_duplicate_entities(A, old.id, current.id)
+    owner = await memory.long_term.add_fact(A, "Gallery", "opens", "daily", level="agent")
+    await memory.flush()
+    [first] = await memory.review.pending(W, kind="promotion")
+    await memory.review.decide(W, first.id, "promote")
+    other = await memory.long_term.add_fact(A, "Museum", "opens", "daily", level="agent")
+    await memory.flush()
+    [row] = await memory.review.pending(W, kind="promotion")
+    assert row.target_id == owner.id
+    await memory.long_term.add_entity(A, "Museum", "organization")
+    with pytest.raises(ValueError, match="workspace comparison changed"):
+        await memory.review.decide(W, row.id, "promote")
+    assert not (await props(store, other.id)).get("mergedInto")
+
+
 async def test_team_move_is_solo_and_each_demotion_restores_one_binding(store, config):
     memory, proposal = await pair(store, config)
     first, other = [s["id"] for s in proposal.support]

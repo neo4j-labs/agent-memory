@@ -346,6 +346,15 @@ async def move(memory: Memory, scope: Scope, proposal: dict, *, target: str,
         candidates, curated = await _catalogue(memory)
         candidate = candidates.get(proposal["itemId"])
         key = equivalence(candidate) if candidate and candidate["entities"] else None
+        if candidate and not candidate["sourced"]:
+            if len(members) > 1 and (not key or any(
+                i not in candidates or equivalence(candidates[i]) != key for i in members
+            )):
+                raise ValueError("support changed, refresh the review queue")
+            if proposal.get("targetId") and not any(
+                other["id"] == proposal["targetId"] and key and equivalence(other) == key for other in curated
+            ):
+                raise ValueError("workspace comparison changed, refresh the review queue")
         if key and any(other["id"] not in (proposal.get("targetId"), proposal.get("supersedesId"))
                        and (other_key := equivalence(other)) and other_key[:-1] == key[:-1] for other in curated):
             raise ValueError("workspace comparison changed, refresh the review queue")

@@ -268,3 +268,181 @@ async def test_equal_wording_still_requires_every_source_grant(store, config):
     with pytest.raises(VisibilityError):
         await reviewer(memory, (*ORG, *SOURCE)).decide(row.id, "promote")
     assert await dump(store) == before
+
+
+async def test_replayed_explicit_facts_share_only_the_proposal(store, config, tmp_path):
+    from neo4j_agent_memory import NotFoundError
+    from neo4j_agent_memory.outbox import apply, entries
+    from neo4j_agent_memory.spaces import grants_user_agent
+    from support.sync_cases import NOW, local_cache
+
+    memory = await scripted(store, config, clock=lambda: NOW, extra={
+        "curation.direct_writes": True, "curation.review_at": 0., "curation.promote_at": 0.})
+    await memory.long_term.add_entity(Scope(""), "Blender B9", "product")
+    facts = {}
+    for user, agent in (("alice", "support"), ("bob", "research")):
+        cache = await local_cache(config, tmp_path / f"{agent}.rl", outbox=True)
+        actor = Principal(agent, "agent")
+        grants = grants_user_agent(user, agent)
+        try:
+            online = memory.session(SessionContext(agent, user, agent, memory.origin, actor, grants))
+            await online.slices.export(path=tmp_path / agent, users=[user])
+            await cache.slices.apply(tmp_path / agent)
+            session = cache.session(SessionContext(agent, user, agent, cache.origin, actor, grants))
+            facts[agent] = await session.long_term.add_fact("Blender B9", "lid_seal_part_is", "S-12", level="agent")
+            [ack] = await apply(memory, actor, grants, await entries(cache, ["pending"]))
+            assert ack.result == "applied"
+        finally:
+            await cache.close()
+
+    await memory.flush()
+    rows = await memory.review.pending(W, kind="promotion")
+    assert len(rows) == 1
+    [row] = rows
+    assert {s["id"] for s in row.support} == {f.id for f in facts.values()}
+    assert row.inputs["agents"] == 2 and row.inputs["users"] == row.inputs["trusted"] == row.inputs["runs"] == 0
+    assert row.inputs["blocked"] == ["sources", "users", "trusted"]
+    assert not await store.read("MATCH (q:PipelineMeta) WHERE q.used IS NOT NULL RETURN q.id", {})
+    assert not await store.read("MATCH (s:Statement)-[:ABOUT]->() RETURN s.id", {})
+    assert await reviewer(memory, grants_workspace()).pending(kind="promotion") == [row]
+    grants = grants_user_agent("alice", "support")
+    partial = reviewer(memory, (*grants, Grant("org:", "share")))
+    [view] = await partial.pending(kind="promotion")
+    assert {s["agent_id"]: s["text"] for s in view.support} == {"support": row.text, "research": None}
+    with pytest.raises(VisibilityError):
+        await partial.decide(row.id, "promote")
+    session = memory.session(SessionContext("support", "alice", "support", memory.origin,
+                                            Principal("support", "agent"), grants))
+    scope = Scope("alice", "support", agent_id="support")
+    [own] = await memory.lookup(scope, facts["support"].identifier)
+    assert own.space == "agent:support" and await session.lookup(facts["support"].identifier) == [own]
+    with pytest.raises(NotFoundError):
+        await memory.lookup(scope, facts["research"].identifier)
+    with pytest.raises(NotFoundError):
+        await session.lookup(facts["research"].identifier)
+
+
+@pytest.mark.parametrize("matches", [0, 2])
+async def test_unresolved_explicit_subjects_stay_separate(store, config, matches):
+    memory = await scripted(store, config)
+    for agent, kind in zip("ab", ("product", "organization")):
+        scope = Scope("user-" + agent, agent_id=agent)
+        if matches:
+            await memory.long_term.add_entity(scope, "Blender B9", kind)
+        await memory.long_term.add_fact(scope, "Blender B9", "lid_seal_part_is", "S-12", level="agent")
+    await memory.flush()
+    rows = await memory.review.pending(W, kind="promotion")
+    assert len(rows) == 2
+    assert all(len(p.support) == 1 and "about" in p.inputs["blocked"] for p in rows)
+
+
+@pytest.mark.parametrize("field", ["subject", "object"])
+async def test_explicit_alias_resolution_uses_only_live_entities_and_rechecks_approval(store, config, field):
+    memory = await scripted(store, config)
+    a, b = Scope("sam", agent_id="a"), Scope("lee", agent_id="b")
+    old = await memory.long_term.add_entity(a, "Kitchen Mixer", "product")
+    live = await memory.long_term.add_entity(a, "Blender B9", "product")
+    await memory.long_term.merge_duplicate_entities(a, old.id, live.id)
+    for scope, name in ((a, "The KITCHEN mixer"), (b, "Blender B9")):
+        subject, obj = (name, "S-12") if field == "subject" else ("S-12", name)
+        await memory.long_term.add_fact(scope, subject, "fits", obj, level="agent")
+    await memory.flush()
+    [row] = await memory.review.pending(W, kind="promotion")
+    assert row.wordings_differ and row.inputs["blocked"] == ["sources", "wording", "users", "trusted"]
+    await memory.long_term.add_entity(a, "Kitchen Mixer", "organization")
+    with pytest.raises(ValueError, match="refresh"):
+        await memory.review.decide(W, row.id, "promote", wording=row.item_id)
+    await memory.flush()
+    rows = await memory.review.pending(W, kind="promotion")
+    assert len(rows) == 2 and all(len(p.support) == 1 for p in rows)
+    assert {p.inputs["blocked"][0] for p in rows} == {"sources", "about"}
+
+
+async def test_explicit_fact_does_not_change_extracted_evidence_or_promotion(store, config):
+    memory, extracted = await pair(store, config)
+    private = await memory.long_term.add_fact(Scope("sam", agent_id="a"), "Acme", "is", "open", level="agent")
+    await memory.flush()
+    rows = await memory.review.pending(W, kind="promotion")
+    assert extracted in rows
+    [explicit] = [row for row in rows if row != extracted]
+    assert explicit.item_id == private.id and "sources" in explicit.inputs["blocked"]
+    memory = await scripted(store, config, extra={"curation.promote_at": .48})
+    report = (await memory.flush()).stage("curation")
+    assert report.written["promoted"] == 1
+    [remaining] = await memory.review.pending(W, kind="promotion")
+    assert remaining.item_id == private.id
+    assert await store.read("MATCH (s:Fact {space:'org:'}) RETURN s.id AS id", {}) == [{"id": extracted.item_id}]
+
+
+async def test_review_cap_resets_at_utc_midnight_and_exempts_scored_proposals(store, config):
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime(2026, 12, 10, 16, 59, tzinfo=timezone(timedelta(hours=-7)))
+    memory = await scripted(store, config, clock=lambda: now, extra={"curation.max_review_per_agent_per_day": 2})
+    scope = Scope("sam", "run-a", agent_id="a")
+    for n in range(5):
+        await memory.long_term.add_fact(scope, "Blender B9", "supports", f"part {n}", level="agent")
+    report = (await memory.flush()).stage("curation")
+    assert report.written == {"proposals": 2} and report.dropped == {"review_cap": 3}
+    first = await memory.review.pending(W, kind="promotion")
+    assert len(first) == 2
+    assert await store.read("MATCH (s:Fact {space:'agent:a', boundUserId:'sam'}) RETURN count(s) AS n", {}) == [{"n": 5}]
+    await evidence(memory, "sam", "a")
+    await evidence(memory, "lee", "b")
+    report = (await memory.flush()).stage("curation")
+    assert report.written == {"proposals": 1} and report.dropped == {"review_cap": 3}
+    [scored] = [p for p in await memory.review.pending(W, kind="promotion") if p not in first]
+    assert scored.score == pytest.approx(.48) and not scored.inputs["blocked"]
+    now += timedelta(minutes=2)
+    report = (await memory.flush()).stage("curation")
+    assert report.written == {"proposals": 2} and report.dropped == {"review_cap": 1}
+    assert len(await memory.review.pending(W, kind="promotion")) == 5
+
+
+async def test_review_cap_charges_each_agent_once_and_never_a_refresh(store, config):
+    from support.sync_cases import NOW
+
+    memory = await scripted(store, config, clock=lambda: NOW, extra={"curation.max_review_per_agent_per_day": 1})
+    a = Scope("sam", agent_id="a")
+    await memory.long_term.add_entity(a, "Acme", "company")
+    for agent in "aab":
+        scope = Scope("user-" + agent, agent_id=agent)
+        await memory.long_term.add_fact(scope, "Acme", "is", "open", level="agent")
+    await memory.flush()
+    [first] = await memory.review.pending(W, kind="promotion")
+    assert len(first.support) == 3
+    # A new member invalidates the prior id but refreshes the existing review.
+    await memory.long_term.add_fact(Scope("lee", agent_id="c"), "Acme", "is", "open", level="agent")
+    report = (await memory.flush()).stage("curation")
+    assert not report.dropped
+    [again] = await memory.review.pending(W, kind="promotion")
+    assert again.id != first.id and len(again.support) == 4
+    assert await store.read("MATCH (q:PipelineMeta) WHERE q.id STARTS WITH 'curation-review:' "
+                            "RETURN q.id AS id, q.used AS used ORDER BY id", {}) == [
+        {"id": f"curation-review:2026-12-10:{agent}", "used": 1} for agent in "ab"]
+
+
+async def test_review_cap_rolls_back_every_charge_when_one_agent_loses_the_last_slot(store, config, monkeypatch):
+    from neo4j_agent_memory import queries as Q
+    from support.sync_cases import NOW
+
+    memory = await scripted(store, config, clock=lambda: NOW, extra={"curation.max_review_per_agent_per_day": 1})
+    await memory.long_term.add_entity(Scope("sam", agent_id="a"), "Acme", "company")
+    for agent in "ab":
+        scope = Scope("user-" + agent, agent_id=agent)
+        await memory.long_term.add_fact(scope, "Acme", "is", "open", level="agent")
+    original = memory._write_metadata
+    other = "curation-review:2026-12-10:b"
+
+    async def race(ops):
+        if any(Q.QUOTA_CHARGE in query for query, _ in ops):
+            monkeypatch.setattr(memory, "_write_metadata", original)
+            await store.write(Q.QUOTA_CHARGE, {"id": other, "limit": 1, "amount": 1})
+        await original(ops)
+
+    monkeypatch.setattr(memory, "_write_metadata", race)
+    report = (await memory.flush()).stage("curation")
+    assert report.dropped == {"review_cap": 1} and not report.written
+    assert not await memory.review.pending(W, kind="promotion")
+    assert await store.read("MATCH (q:PipelineMeta) WHERE q.id STARTS WITH 'curation-review:' "
+                            "RETURN q.id AS id, q.used AS used", {}) == [{"id": other, "used": 1}]

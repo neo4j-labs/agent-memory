@@ -512,3 +512,12 @@ Migration leaves older statements unattributed. They remain unless other
 evidence ties them to the erasure. Use `forget_memory` with the public
 identifier for individual removal. See
 [ADR 0460](../../../docs/adr/ADR/0460.md).
+
+### Daily review admissions (ADR 0466, proposed)
+
+When curation admits a new unscored review, each supporting agent's
+`PipelineMeta` record with id `curation-review:<UTC date>:<agent>` and empty
+`workspaceId` increments `used` in the proposal transaction. The date uses
+`YYYY-MM-DD`. This reuses the version 2 quota fields and compound key.
+No new label, property, index, constraint or migration is required.
+See [ADR 0466](../../../docs/adr/ADR/0466.md).

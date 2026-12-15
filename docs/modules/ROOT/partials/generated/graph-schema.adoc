@@ -965,7 +965,7 @@ Written: The store and schema records by `setup()`; cursors by `flush()` while a
 |`used`
 |INTEGER
 |on a quota record
-|Items written by the agent on that UTC date, for `quota:<date>:<agent>`.
+|Per-agent count on a UTC date. The id prefix distinguishes items written (`quota:<date>:<agent>`), automatic promotions (`curation:<date>:<agent>`) and new unscored reviews (`curation-review:<date>:<agent>`).
 
 |`origin`
 |STRING

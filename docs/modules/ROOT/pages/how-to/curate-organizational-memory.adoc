@@ -62,6 +62,20 @@ The `level="team"` option uses the deciding session's `team_id`.
 An unresolved conflict between revisions prevents promotion.
 To run just the scoring stage from a trusted program, call `engine.run_stage(memory, "curation", Scope.workspace())` using `neo4j_agent_memory.engine`.
 
+== Limit new reviews below the score threshold
+
+Set `curation.max_review_per_agent_per_day` to limit unscored reviews per agent per UTC day.
+These are new proposals with a score below `curation.review_at` that enter review because of `structured_fact`, `about` or `sources` in `inputs["blocked"]`.
+The default is 50. Set it to zero to exclude these new proposals.
+Refreshing a pending proposal costs nothing, as does a proposal that meets the score threshold.
+
+Each supporting agent uses one place per admitted proposal, even when several facts came from that agent.
+If any agent has reached the limit, no agent spends a place and all the facts stay private.
+Check the curation stage's `dropped` counts for `review_cap` after a flush.
+With a limit of two and five separate explicit facts from one agent, the first flush admits two and reports three drops.
+Flush again after midnight UTC to admit two more.
+See xref:explanation/curated-memory.adoc[] for the blocking codes and the separate daily limit on automatic promotions.
+
 [#redact]
 == Write a redaction hook
 
