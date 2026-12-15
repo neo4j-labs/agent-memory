@@ -154,13 +154,14 @@ def test_code_blocks_recognizes_matching_asciidoc_fences(fence, tmp_path):
     from tests.docs.utils.extract_code import code_blocks
 
     page = tmp_path / "lesson.adoc"
+    interior = "---" if fence == "----" else "----"
     content = (
-        f".A title\n[source,Python]\n{fence}\nprint(1)\n----\nprint(2)\n"
+        f".A title\n[source,Python]\n{fence}\nprint(1)\n{interior}\nprint(2)\n"
         f"{fence}\n[source,python]\n----\nprint(3)\n----\n"
     )
     blocks = list(code_blocks(content, page))
     assert blocks == [
-        (1, "A title", "python", "print(1)\n----\nprint(2)"),
+        (1, "A title", "python", f"print(1)\n{interior}\nprint(2)"),
         (8, None, "python", "print(3)"),
     ]
 
