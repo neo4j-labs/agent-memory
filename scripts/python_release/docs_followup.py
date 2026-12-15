@@ -483,8 +483,9 @@ def compose(context, edits, results):
     return "\n\n".join(report)
 
 
-def retains_changes(prior, base, head):
+def retains_changes(context, base, head):
     """Require new material and preserve the additions and deletions from the published diff."""
+    prior = context["prior"]
     changed = set(git("diff", "--name-only", "-z", base, head).split("\0")[:-1])
     progress = bool(changed - prior.keys())
     for path, previous in prior.items():
@@ -502,10 +503,17 @@ def retains_changes(prior, base, head):
         deleted = original - verified
         if added & (verified - current) or deleted & (current - verified):
             return False
-        # A verified fix can reorder existing steps without changing any counts.
-        # Compare the shared lines in order, allowing new material between them.
-        if [line for line in previous_lines if line in current] != [
-            line for line in current_lines if line in verified
+        # A verified edit can reorder existing steps without changing counts.
+        # Protect its replacement lines even if the refresh dropped one. Blank
+        # separators can recur between new paragraphs without changing order.
+        ordered = verified.keys() & current.keys()
+        for edit in context["inherited"]:
+            for part in edit["files"]:
+                if part["path"] == path:
+                    ordered.update(part["after"].splitlines())
+        ordered = {line for line in ordered if line.strip()}
+        if [line for line in previous_lines if line in ordered] != [
+            line for line in current_lines if line in ordered
         ]:
             return False
     return progress
@@ -543,7 +551,7 @@ def plan_pr(context, edits, results):
             if digest != candidate.digest(Path(path).read_bytes().decode()):
                 summary("Preserved the previous state because replay differs from verification.")
                 return
-    if pr and not retains_changes(context["prior"], base, head):
+    if pr and not retains_changes(context, base, head):
         summary("Preserved the previous PR because the new diff could drop verified changes.")
         return
     return {
