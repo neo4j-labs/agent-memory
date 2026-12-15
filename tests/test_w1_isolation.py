@@ -289,14 +289,16 @@ async def test_exact_agent_spaces_follow_peer_retirement(store, config, monkeypa
     await check(reviewer, (), "AB")
 
 
-async def test_run_sets_follow_peer_retirement(store, config, monkeypatch):
+async def test_run_sets_and_markers_follow_peer_retirement(store, config, monkeypatch):
     cfg = config.with_values({"agents.enabled": True})
     owner, peer = Memory(store, config=cfg), Memory(store, config=cfg)
     await owner.setup()
     await peer.setup()
-    sets = {}
+    sets, markers = {}, {}
     for agent in ("A", "B"):
-        await owner.agents.create(W, agent, name=agent)
+        record = await owner.agents.create(W, agent, name=agent)
+        markers[agent] = await owner.runs.add_marker(W, "skill_published", "private" + agent, record.created_at,
+                                                    agent_id=agent)
         await owner.runs.start(Scope("U", agent, agent_id=agent))
         sets[agent] = await owner.run_sets.create(W, name=agent, agent_id=agent, conversation_ids=[agent])
     a, b = sets["A"].id, sets["B"].id
@@ -309,7 +311,8 @@ async def test_run_sets_follow_peer_retirement(store, config, monkeypatch):
     for target, args in ((peer, (scope,)), (exact, ())):
         checked.clear()
         assert (await target.run_sets.compare(*args, a, a)).left.runs == 1
-        assert checked == [["A"]]
+        assert await target.runs.markers(*args) == [markers["A"]]
+        assert checked == [["A"]] * 2
 
     await owner.agents.delete(W, "A")
     for target, args in ((peer, (scope,)), (peer, (Scope.agent("A"),)), (exact, ())):
@@ -317,21 +320,47 @@ async def test_run_sets_follow_peer_retirement(store, config, monkeypatch):
         for method, ids in (("list", ()), ("get", (a,)), ("compare", (a, a))):
             with pytest.raises(VisibilityError):
                 await getattr(target.run_sets, method)(*args, *ids)
-        assert checked == [["A"]] * 3
+        with pytest.raises(VisibilityError):
+            await target.runs.markers(*args)
+        assert checked == [["A"]] * 4
 
     checked.clear()
+    with pytest.raises(VisibilityError):
+        await mixed.runs.markers(agent_id="A")
+    assert await mixed.runs.markers(agent_id="B") == [markers["B"]]
     assert await mixed.run_sets.list() == [sets["B"]]
     with pytest.raises(NotFoundError):
         await mixed.run_sets.get(a)
     with pytest.raises(NotFoundError):
         await mixed.run_sets.compare(b, a)
-    assert checked == [["A", "B"]] * 3
+    assert checked == [["A", "B"]] * 5
     with pytest.raises(VisibilityError):
         await mixed.run_sets.create(name="forbidden", agent_id="A", conversation_ids=[])
 
     checked.clear()
     for target, args in ((peer, (W,)), (reviewer, ())):
+        assert await target.runs.markers(*args, agent_id="A") == [markers["A"]]
         assert {item.id for item in await target.run_sets.list(*args)} == {a, b}
         assert (await target.run_sets.get(*args, a)).held_elsewhere == 1
         assert (await target.run_sets.compare(*args, a, b)).left.runs == 1
     assert not checked
+
+
+async def test_distill_refuses_retired_holder_on_peer(store, config):
+    from support.skill_scenarios import setup
+
+    owner = await setup(store, config)
+    peer = Memory(store, config=owner.config, llm=owner.llm)
+    await peer.setup()
+    exact = peer.session(bind(peer, Scope("U"), grants_user_agent("U", "a")))
+    denied = peer.session(bind(peer, Scope("U"), grants_user("U")))
+    assert (await exact.skills.distill(agent_id="a")).stage == "selecting"
+    await owner.agents.delete(W, "a")
+    before = await dump(store)
+    with pytest.raises(NotFoundError, match="no such agent"):
+        await peer.skills.distill(Scope.agent("a"))
+    with pytest.raises(NotFoundError, match="no such agent"):
+        await exact.skills.distill(agent_id="a")
+    with pytest.raises(VisibilityError):
+        await denied.skills.distill(agent_id="a")
+    assert await dump(store) == before
