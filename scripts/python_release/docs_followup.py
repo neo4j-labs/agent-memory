@@ -7,6 +7,8 @@ import subprocess
 import sys
 import zipfile
 from collections import Counter, defaultdict, deque
+from difflib import SequenceMatcher
+from itertools import accumulate
 from pathlib import Path
 
 from . import candidate, drafts, publish, pypi
@@ -411,52 +413,109 @@ def _contributors(owners, span):
     ]
 
 
-def retains_changes(spans):
-    """Carry protected occurrences through replacements in replay order."""
-    protected = defaultdict(list)
-    deleted = defaultdict(set)
-    for span in spans:
+def _net_changes(pinned, published, owners):
+    """Locate only the additions, removals and reordering visible in the draft."""
+    before = pinned.splitlines(keepends=True)
+    after = published.splitlines(keepends=True)
+    offsets = list(accumulate(map(len, after), initial=0))
+    # When a verified insertion duplicates an existing line, the diff could
+    # align the inserted copy with the original. Use the plan's surviving
+    # coordinates to disambiguate just those extra occurrences.
+    contributions = [span for ranges in owners.values() for span in ranges]
+    repeated = set(before).intersection(Counter(after) - Counter(before))
+    aligned = after.copy()
+    for index, line in enumerate(after):
+        if line in repeated and any(
+            a < offsets[index + 1] and b > offsets[index] for a, b in contributions
+        ):
+            aligned[index] = None
+
+    removed = defaultdict(list)
+    inserted = defaultdict(list)
+    ranges = []
+    for tag, i, j, a, b in SequenceMatcher(None, before, aligned, autojunk=False).get_opcodes():
+        if tag == "equal":
+            continue
+        for line in before[i:j]:
+            if line.strip():
+                removed[line].append(offsets[a])
+        for line in after[a:b]:
+            if line.strip():
+                inserted[line].append(offsets[a])
+
+        # An unchanged prefix or suffix on a partially edited line is still editable.
+        old, new = "".join(before[i:j]), published[offsets[a] : offsets[b]]
+        prefix = len(os.path.commonprefix([old, new]))
+        suffix = len(os.path.commonprefix([old[prefix:][::-1], new[prefix:][::-1]]))
+        # Adjacent edits share a diff hunk. Only protect the portions that
+        # surviving edits actually contributed, leaving untouched gaps editable.
+        start, end = offsets[a] + prefix, offsets[b] - suffix
+        if start < end:
+            ranges.extend(
+                (max(left, start), min(right, end))
+                for left, right in contributions
+                if left < end and right > start
+            )
+
+    # A move appears as a deletion and insertion. The lines it crossed also
+    # participate in the verified order, even if the diff aligned them as equal.
+    for line in removed.keys() & inserted.keys():
+        positions = removed[line] + inserted[line]
+        ranges.append((min(positions), max(positions)))
+
+    deleted = Counter(pinned.splitlines()) - Counter(published.splitlines())
+    return ranges, {line for line in deleted if line.strip()}
+
+
+def retains_changes(plan, prior):
+    """Protect the published diff while advancing through fresh proposals only."""
+    protected = {}
+    deleted = {}
+    owners = defaultdict(dict)
+    for span in plan.replacements():
         path = span.path
+        if path not in prior:
+            continue
+        if span.inherited:
+            _contributors(owners[path], span)
+            continue
+        if path not in protected:
+            # The first new replacement starts at the byte-verified inherited boundary.
+            if span.original != prior[path]:
+                return False
+            protected[path], deleted[path] = _net_changes(
+                plan.pinned[path] or "", prior[path], owners[path]
+            )
+
         delta = len(span.after) - len(span.before)
         source, before, after, matches = _matched_lines(span)
-        if span.inherited:
-            deleted[path].update(line for line in before - after if line.strip())
-            start, end = _affected(span)
-        else:
-            if deleted[path].intersection(after - before):
-                return False
-            start = span.start - len(span.prefix)
-            end = start + len(source)
-
+        if deleted[path].intersection(after - before):
+            return False
+        start = span.start - len(span.prefix)
         ranges = protected[path]
-        updated = _outside(ranges, start, end, delta)
-        if span.inherited:
-            # The verified baseline can itself contain successive replacements.
-            if end + delta > start:
-                updated.append((start, end + delta))
-        else:
-            # Within a match each protected line must map unambiguously, in
-            # order. Insertions between steps remain outside the protected ranges.
-            stop = span.start + len(span.before)
-            cursor = 0
-            for line in re.finditer(r"[^\n]+", source):
-                left, right = start + line.start(), start + line.end()
-                covered = [(a, b) for a, b in ranges if a < right and b > left]
-                if not line[0].strip() or not covered:
-                    continue
-                portions = [(max(a, left), min(b, right)) for a, b in covered]
-                # An edit elsewhere on the same line need only shift our offsets.
-                if not any(a < stop and b > span.start for a, b in covered):
-                    updated.extend(_outside(portions, span.start, stop, delta))
-                    continue
-                match = matches.get(line[0])
-                if match is None:
-                    return False
-                if match.start() < cursor:
-                    return False
-                shift = match.start() - line.start()
-                updated.extend((a + shift, b + shift) for a, b in portions)
-                cursor = match.end()
+        updated = _outside(ranges, start, start + len(source), delta)
+        # Within a match each protected line must map unambiguously, in
+        # order. Insertions between steps remain outside the protected ranges.
+        stop = span.start + len(span.before)
+        cursor = 0
+        for line in re.finditer(r"[^\n]+", source):
+            left, right = start + line.start(), start + line.end()
+            covered = [(a, b) for a, b in ranges if a < right and b > left]
+            if not line[0].strip() or not covered:
+                continue
+            portions = [(max(a, left), min(b, right)) for a, b in covered]
+            # An edit elsewhere on the same line need only shift our offsets.
+            if not any(a < stop and b > span.start for a, b in covered):
+                updated.extend(_outside(portions, span.start, stop, delta))
+                continue
+            match = matches.get(line[0])
+            if match is None:
+                return False
+            if match.start() < cursor:
+                return False
+            shift = match.start() - line.start()
+            updated.extend((a + shift, b + shift) for a, b in portions)
+            cursor = match.end()
         protected[path] = updated
     return True
 
@@ -469,7 +528,7 @@ def replay(context, edits, results):
             plan.accept(plan.resolve(edit))
     if plan.pins and plan.edits and results["pins"]["status"] != "passed":
         raise ValueError("missing verified pins")
-    if context["prior"] and not retains_changes(plan.replacements()):
+    if context["prior"] and not retains_changes(plan, context["prior"]):
         raise ValueError("the refresh could drop verified changes")
     return plan
 
