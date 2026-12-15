@@ -49,7 +49,7 @@ def test_only_a_store_without_a_draft_is_current(draft, refused):
     assert v2.draft_refusal(1, draft) is None and v2.draft_refusal(3, draft) is None
 
 
-def test_version_2_is_version_1_with_each_keys_index_replaced_and_sixteen_indexes_added():
+def test_version_2_is_version_1_with_each_keys_index_replaced_and_lookup_indexes_added():
     replaced = {o.name for objects in v2.REPLACED_INDEXES.values() for o in objects}
     assert replaced == REPLACED
     assert v2.DECLARED_INDEXES == (v1.DECLARED_INDEXES - REPLACED) | ADDED

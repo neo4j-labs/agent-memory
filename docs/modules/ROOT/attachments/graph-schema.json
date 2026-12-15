@@ -308,6 +308,13 @@
       "extends": null,
       "properties": [
         {
+          "name": "formerAgentId",
+          "type": "STRING",
+          "present": "after agent erasure",
+          "always": false,
+          "about": "Previous agent assignment of the retained run."
+        },
+        {
           "name": "afterStepId",
           "type": "STRING",
           "present": "when recorded",
@@ -1286,6 +1293,13 @@
       "extends": null,
       "properties": [
         {
+          "name": "formerAgentId",
+          "type": "STRING",
+          "present": "after agent erasure",
+          "always": false,
+          "about": "Previous agent assignment of the retained run."
+        },
+        {
           "name": "space",
           "type": "STRING",
           "present": "always",
@@ -1506,6 +1520,13 @@
       "extends": null,
       "properties": [
         {
+          "name": "formerAgentId",
+          "type": "STRING",
+          "present": "after agent erasure",
+          "always": false,
+          "about": "Previous agent assignment of the retained run."
+        },
+        {
           "name": "space",
           "type": "STRING",
           "present": "always",
@@ -1627,6 +1648,13 @@
       "writtenByDefault": true,
       "extends": null,
       "properties": [
+        {
+          "name": "formerAgentId",
+          "type": "STRING",
+          "present": "after agent erasure",
+          "always": false,
+          "about": "Previous agent assignment of the retained run."
+        },
         {
           "name": "space",
           "type": "STRING",
@@ -7652,6 +7680,25 @@
       "properties": []
     },
     {
+      "name": "SUPPORTED_BY",
+      "about": "A statement named in the proposal's supportIds, including the representative.",
+      "written": "From a proposal to each supporting statement. Membership changes in the same transaction as the support list.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "Proposal"
+          ],
+          "to": [
+            "Statement"
+          ]
+        }
+      ],
+      "properties": []
+    },
+    {
       "name": "TARGETS",
       "about": "An existing curated fact that could absorb the candidate.",
       "written": "From a proposal to a matching curated fact.",
@@ -8417,6 +8464,210 @@
       "properties": [
         "name",
         "description"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_entitycontribution_agentid",
+      "type": "range",
+      "entity": "node",
+      "on": "EntityContribution",
+      "properties": [
+        "agentId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_runset_agentid",
+      "type": "range",
+      "entity": "node",
+      "on": "RunSet",
+      "properties": [
+        "agentId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_marker_agentid",
+      "type": "range",
+      "entity": "node",
+      "on": "Marker",
+      "properties": [
+        "agentId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_distillationrun_agentid",
+      "type": "range",
+      "entity": "node",
+      "on": "DistillationRun",
+      "properties": [
+        "agentId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_conversation_agentid",
+      "type": "range",
+      "entity": "node",
+      "on": "Conversation",
+      "properties": [
+        "agentId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_message_agentid",
+      "type": "range",
+      "entity": "node",
+      "on": "Message",
+      "properties": [
+        "agentId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_reasoningtrace_agentid",
+      "type": "range",
+      "entity": "node",
+      "on": "ReasoningTrace",
+      "properties": [
+        "agentId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_agentstep_agentid",
+      "type": "range",
+      "entity": "node",
+      "on": "AgentStep",
+      "properties": [
+        "agentId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_toolcall_agentid",
+      "type": "range",
+      "entity": "node",
+      "on": "ToolCall",
+      "properties": [
+        "agentId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_observation_space",
+      "type": "range",
+      "entity": "node",
+      "on": "Observation",
+      "properties": [
+        "space"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_skill_space",
+      "type": "range",
+      "entity": "node",
+      "on": "Skill",
+      "properties": [
+        "space"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_memoryrevision_space",
+      "type": "range",
+      "entity": "node",
+      "on": "MemoryRevision",
+      "properties": [
+        "space"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_memoryrevision_conversationid",
+      "type": "range",
+      "entity": "node",
+      "on": "MemoryRevision",
+      "properties": [
+        "conversationId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_statement_bounduserid",
+      "type": "range",
+      "entity": "node",
+      "on": "Statement",
+      "properties": [
+        "boundUserId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_memoryrevision_bounduserid",
+      "type": "range",
+      "entity": "node",
+      "on": "MemoryRevision",
+      "properties": [
+        "boundUserId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_memoryrevision_userid",
+      "type": "range",
+      "entity": "node",
+      "on": "MemoryRevision",
+      "properties": [
+        "userId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_proposal_previousbinding",
+      "type": "range",
+      "entity": "node",
+      "on": "Proposal",
+      "properties": [
+        "previousBinding"
       ],
       "filters": [],
       "options": {},

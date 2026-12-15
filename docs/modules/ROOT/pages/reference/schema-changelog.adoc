@@ -54,6 +54,9 @@ If `long_term.allowed_relations` includes extra types, it creates any missing co
 Action `verified`.
 If the store has no `embeddingModel` and `embedding.model` is set, it records the model, so that a later run with another model is refused.
 
+|At version 2 without the erasure indexes
+|Raises `UpgradeRequiredError`. Stop writers, back up the database and run the <<erasure-upgrade,erasure upgrade>>.
+
 |At version 2 with a development draft number
 |Raises `UpgradeRequiredError`. Rebuild the store with `setup()` and reload your data.
 
@@ -102,12 +105,12 @@ It moves the store forward one version at a time, to the library's version, and 
 It returns a `SchemaStatus` whose `action` is `migrated`, with the steps it ran in `applied`, or `current` when there was nothing to do.
 
 * On an empty store it does what `setup()` does.
-* On a store at the library's version it changes nothing, except that it records the embedding model as `setup()` does.
+* On an existing version 2 store it applies the <<erasure-upgrade,erasure upgrade>> if needed and records the embedding model as `setup()` does.
 * On a store at a newer version, or at the library's version with another draft, it raises `UpgradeRequiredError`, as `setup()` does.
 * On a store opened read-only it raises `ReadOnlyError` before it writes anything, when there is a step to run.
 * It checks the embedding configuration as `setup()` does before running any step.
 
-Two steps exist.
+Two steps change the version number.
 
 The first brings a store written by the hosted Neo4j Agent Memory Service to version 1.
 It removes the empty `userId` the service gives shared items, copies each conversation's `userId` onto its messages, drops and re-creates the service's seven vector indexes with the filterable properties version 1 needs, and adds this library's constraints and indexes.
@@ -124,6 +127,22 @@ If the hosted writer omitted `Entity.key`, migration derives it from owner, type
 How 1.0 relates to the hosted service, and what is and is not known about using such a store after the step, is in xref:explanation/hosted-service-and-0-8.adoc[].
 
 == Version 2
+
+[#erasure-upgrade]
+=== Upgrading erasure lookups within version 2
+
+For an existing version 2 store without the erasure indexes, stop all writers and make a native backup.
+Run `migrate(store, config)` with the store open for writing, then verify it with `setup()`.
+If interrupted, repeat the migration with the same configuration.
+The schema version stays at 2.
+
+The upgrade adds a `SUPPORTED_BY` relationship from each proposal to each existing statement in its support list.
+A missing statement has no endpoint to link.
+`PROPOSES` still identifies only the representative.
+After rebuilding those links, the migration adds the range indexes for user bindings, emptied revision heads, agent spaces and assignments listed in the xref:reference/graph-schema.adoc[graph schema].
+A graph restore also rebuilds missing support links from older version 2 snapshots.
+
+=== Changes from version 1
 
 The schema version of this release.
 With the default configuration, an empty store gets {schema-index-count} indexes and {schema-constraint-count} constraints.

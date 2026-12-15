@@ -33,6 +33,14 @@ ADDED = {"idx_conversation_agent_started", "idx_tombstone_identifier", "idx_comm
          "idx_alias_user", "idx_reasoningtrace_task_fulltext", "idx_conversation_space", "idx_reasoningtrace_space",
          "idx_message_space", "idx_statement_space", "idx_entity_space", "idx_reflection_space", "idx_community_space"}
 
+ADDED |= {f"idx_{label}_agentid" for label in (
+    "entitycontribution", "runset", "marker", "distillationrun", "conversation",
+    "message", "reasoningtrace", "agentstep", "toolcall")}
+ADDED |= {"idx_observation_space", "idx_skill_space", "idx_memoryrevision_space",
+          "idx_memoryrevision_conversationid", "idx_statement_bounduserid", "idx_memoryrevision_bounduserid",
+          "idx_memoryrevision_userid", "idx_proposal_previousbinding"}
+
+
 async def schema_snapshot(store) -> dict:
     """Everything setup() could change: indexes, constraints, the record."""
     indexes = await store.read("SHOW INDEXES YIELD name, type RETURN name, type ORDER BY name", {})

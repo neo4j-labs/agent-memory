@@ -56,12 +56,7 @@ async def successful_runs(memory: Memory, run_ids: Sequence[str]) -> set[str]:
     """Only the newest human or, failing that, conclusive judge verdict counts."""
     if not run_ids:
         return set()
-    rows = await memory._read(
-        "UNWIND $ids AS id MATCH (c:Conversation {id: id})-[:HAS_VERDICT]->(v:Verdict) "
-        "WHERE v.source = 'human' OR v.value <> 'cannot_tell' "
-        "RETURN c.id AS id, v.value AS value ORDER BY v.source, v.createdAt DESC, v.id DESC",
-        {"ids": list(run_ids)},
-    )
+    rows = await memory._read(Q.SUCCESSFUL_RUNS, {"ids": list(run_ids)})
     effective = {}
     for row in rows:
         effective.setdefault(row["id"], row["value"])

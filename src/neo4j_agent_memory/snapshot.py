@@ -279,14 +279,18 @@ async def restore_graph(store: GraphStore, path: str | os.PathLike[str], *,
     try:
         await ledger.write(store)
         found = await _load(store, source, ledger)
-        if origin is not None and ledger.complete(found, header):
+        complete = ledger.complete(found, header)
+        if complete:
+            # Older version 2 snapshots predate the reverse membership links.
+            await manager.current.backfill_support(store)
+        if complete and origin is not None:
             level_keys = header.get("levelEntityKeys") is True
             await store.write(Q.META_WRITE, {"id": "store", "workspaceId": META_WORKSPACE,
                                              "meta": {"origin": origin, "levelEntityKeys": level_keys or None}})
             manager.remember_key_format(store, level_keys)
     except Exception as error:
         raise SnapshotError(f"the restore failed part way ({error}); the target holds a partial restore, so wipe it before retrying") from error
-    if not ledger.complete(found, header):
+    if not complete:
         raise SnapshotError(
             f"restored {found[0]} nodes and {found[1]} relationships, the snapshot holds {header['nodes']} and "
             f"{header['relationships']}; the target holds a partial restore, so wipe it before retrying"

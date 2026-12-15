@@ -74,6 +74,20 @@ Entities stay, with their mention counts corrected.
 It is not an erasure of what the message said.
 An entity's description and aliases, a relationship (kept, with an empty list of sources, when this message was its only source), and any item that also rests on another message can still carry the message's content.
 
+=== What erasure reads across spaces
+
+A message deletion starts with that message and the summaries drawn from it.
+Forgetting a conversation starts with its messages, summaries, reasoning traces, steps and tool calls.
+Forgetting a user follows that user's runs and also looks up current and previous user bindings and emptied revision heads.
+Forgetting an agent starts with the agent's space, assigned records and contributions.
+
+From those starting points, the library follows source links to the affected memories.
+It checks their other sources, direct restatements in the same space, merged members, skill versions, proposal memberships and revision history.
+For a workspace entity it checks the contributions and incident relationships.
+The database counts distinct surviving messages, including when one message both mentions the entity and supplied its description.
+The number of records returned depends on the affected items and their evidence.
+Adding unrelated memories to another space does not increase that count.
+
 === How forgetting works, and why
 
 Forgetting includes what a processing stage wrote even if that stage is now off.

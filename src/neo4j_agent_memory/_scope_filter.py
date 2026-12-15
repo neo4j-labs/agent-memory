@@ -156,8 +156,16 @@ class ScopedStatement(str):
         return self._variants[key]
 
 
-def scoped(text: str) -> ScopedStatement:
-    """Declares a statement that holds a scope fragment, so the shipped stores bind it."""
+class ExactStatement(str):
+    """A dependency lookup scoped by an exact key already selected by the caller."""
+
+
+def scoped(text: str, *, exact: bool = False) -> ScopedStatement | ExactStatement:
+    """Declare a binding template or a fixed query scoped by a previously authorized key."""
+    if exact:
+        if holds_fragment(text) or "$" not in text:
+            raise ValueError("an exact dependency query must take a key and no scope fragments")
+        return ExactStatement(text)
     return ScopedStatement(text)
 
 
