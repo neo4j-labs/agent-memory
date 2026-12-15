@@ -11,7 +11,11 @@ from scripts.python_release import candidate
 from scripts.python_release import merge_gate as gate
 from scripts.python_release.evidence import git
 
-from .test_candidate import commit, history, repository, response
+from . import test_candidate
+from .test_candidate import commit, response
+
+history = test_candidate.history
+repository = test_candidate.repository
 
 TAG = "python-v0.9.1"
 REPO = {"id": 17}
@@ -52,15 +56,7 @@ def merged_history(evidence, intervening):
     return sha, tip, head, digest, files
 
 
-@pytest.fixture
-def remote(monkeypatch, request, tmp_path):
-    if hasattr(request, "param"):
-        sha, tip, head, digest, files = merged_history(
-            request.getfixturevalue("history"), request.param
-        )
-    else:
-        sha, tip, head, digest, files = "1" * 40, "2" * 40, "3" * 40, "4" * 64, []
-        monkeypatch.setattr(gate, "reviewed", lambda *_: TAG)
+def merge_service(monkeypatch, tmp_path, sha, tip, head, digest, files):
     pr = {
         "number": 12,
         "merged": True,
@@ -125,6 +121,18 @@ def remote(monkeypatch, request, tmp_path):
     monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
     monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
     return state
+
+
+@pytest.fixture
+def remote(monkeypatch, tmp_path, request):
+    monkeypatch.setattr(gate, "reviewed", lambda *_: TAG)
+    files = getattr(request, "param", [])
+    return merge_service(monkeypatch, tmp_path, "1" * 40, "2" * 40, "3" * 40, "4" * 64, files)
+
+
+@pytest.fixture
+def reviewed_remote(monkeypatch, tmp_path, history, request):
+    return merge_service(monkeypatch, tmp_path, *merged_history(history, request.param))
 
 
 def created(state):
@@ -197,26 +205,26 @@ def test_ordinary_events_do_nothing(monkeypatch):
         gate.merge("inspect", {"action": "closed", "pull_request": pr}, 17)
 
 
-@pytest.mark.parametrize("remote", ["src/drift.py"], indirect=True)
-def test_stale_review(remote):
+@pytest.mark.parametrize("reviewed_remote", ["src/drift.py"], indirect=True)
+def test_stale_review(reviewed_remote):
     with pytest.raises(ValueError, match="relevant main drift"):
-        gate.merge("inspect", remote.event, 17)
-    assert not remote.writes
+        gate.merge("inspect", reviewed_remote.event, 17)
+    assert not reviewed_remote.writes
 
 
-@pytest.mark.parametrize("remote", ["typescript/a.ts"], indirect=True)
-def test_wrong_result_or_reviewed_content(remote):
-    gate.merge("inspect", remote.event, 17)
-    remote.files[-1]["sha"] = "a" * 40
+@pytest.mark.parametrize("reviewed_remote", ["typescript/a.ts"], indirect=True)
+def test_wrong_result_or_reviewed_content(reviewed_remote):
+    gate.merge("inspect", reviewed_remote.event, 17)
+    reviewed_remote.files[-1]["sha"] = "a" * 40
     with pytest.raises(ValueError, match="merged files"):
-        gate.merge("inspect", remote.event, 17)
-    remote.pr["body"] = "<!-- python-release:lookalike -->"
+        gate.merge("inspect", reviewed_remote.event, 17)
+    reviewed_remote.pr["body"] = "<!-- python-release:lookalike -->"
     with pytest.raises(ValueError, match="review its record"):
-        gate.merge("inspect", remote.event, 17)
-    remote.pr["merge_commit_sha"] = remote.tip
+        gate.merge("inspect", reviewed_remote.event, 17)
+    reviewed_remote.pr["merge_commit_sha"] = reviewed_remote.tip
     with pytest.raises(ValueError, match="merged into main"):
-        gate.merge("inspect", remote.event, 17)
-    assert not remote.writes
+        gate.merge("inspect", reviewed_remote.event, 17)
+    assert not reviewed_remote.writes
 
 
 def test_fallback_only_for_missing_exact_ci(remote):

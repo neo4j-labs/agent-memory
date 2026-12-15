@@ -6,27 +6,30 @@ import socket
 import subprocess
 from fnmatch import fnmatchcase
 from pathlib import Path
+from unittest.mock import Mock, call
 
 import pytest
 import yaml
 
-from scripts.python_release import candidate, editorial, github_release, merge_gate
+from scripts.python_release import candidate, distributions, editorial, github_release, merge_gate
 from scripts.python_release import docs_followup as docs
 from scripts.python_release.consumers import update_pins
 from scripts.python_release.evidence import collect, git
 
-from . import test_candidate, test_github_release, test_merge_gate, test_publish
-from .test_candidate import commit, repository
-from .test_distributions import get
+from . import test_candidate, test_distributions, test_github_release, test_merge_gate, test_publish
+from .test_candidate import commit
 from .test_github_release import GitHub
-from .test_merge_gate import TAG, created
-from .test_publish import FILES, REVIEW, attempt, index
+from .test_merge_gate import TAG, created, merge_service, merged_history
+from .test_publish import FILES, REVIEW, attempt, index, publisher_harness
 
-candidate_history = test_candidate.history
-remote = test_merge_gate.remote
-publisher = test_publish.publisher
 github = test_github_release.github
 historical = test_github_release.historical
+history = test_candidate.history
+repository = test_candidate.repository
+get = test_distributions.get
+remote = test_merge_gate.remote
+reviewed_remote = test_merge_gate.reviewed_remote
+simulated_publisher = test_publish.simulated_publisher
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -50,10 +53,8 @@ def no_live_writes(monkeypatch):
 
 
 @pytest.fixture
-def history(candidate_history, request):
+def packaging_history(history):
     # Keep the scripted change range and previous tags, build the real package.
-    if "publisher" not in request.fixturenames:
-        return candidate_history
     shutil.copytree(
         ROOT / "src/neo4j_agent_memory",
         Path("src/neo4j_agent_memory"),
@@ -67,27 +68,56 @@ def history(candidate_history, request):
     return collect(base, {"releases": {"0.8.0": [{}]}}, [])
 
 
-@pytest.mark.parametrize("remote", ["typescript/unrelated.ts"], indirect=True)
-def test_release_rehearsal(remote, publisher, monkeypatch, tmp_path):
-    p = publisher
+@pytest.fixture
+def rehearsal_merge(packaging_history, monkeypatch, tmp_path):
+    merge = merge_service(
+        monkeypatch, tmp_path, *merged_history(packaging_history, "typescript/unrelated.ts")
+    )
+    created(merge)
+    merge_gate.merge("dispatch", merge.event, 17)
+    assert merge.writes[-1] == (
+        "actions/workflows/publish-python.yml/dispatches",
+        {"ref": TAG, "inputs": merge.inputs},
+    )
+    return merge
+
+
+@pytest.fixture
+def rehearsal_publisher(rehearsal_merge, monkeypatch, tmp_path, get):
+    checkout = Path.cwd()
+    monkeypatch.setattr(distributions, "ROOT", checkout)
+    return publisher_harness(
+        checkout, rehearsal_merge, distributions.build, tmp_path, monkeypatch, get
+    )
+
+
+def test_release_rehearsal(rehearsal_merge, rehearsal_publisher, monkeypatch, tmp_path):
+    p = rehearsal_publisher
+    smoke_install = Mock(wraps=distributions.smoke_install)
+    monkeypatch.setattr(distributions, "smoke_install", smoke_install)
     notes = candidate.read(candidate.NOTES)
     preview = editorial.preview(json.loads(candidate.read(candidate.RECORD)), notes)
     assert notes.strip() in preview and "Fallback" not in preview
     print("\n## Simulated release PR\n", preview)
-    print(f"Simulated merge, tag and successful exact Python CI: {TAG} at {remote.sha}")
+    print(f"Simulated merge, tag and successful exact Python CI: {TAG} at {rehearsal_merge.sha}")
 
-    attempt(p, conclusion="success")
-    record = json.loads((p.directory / "record.json").read_text())
+    attempt(p, "10", conclusion="success")
+    record = json.loads((p.bundle / "record.json").read_text())
     files = record["files"]
     print("Built and installed both distributions. SHA-256", json.dumps(files, indent=2))
     print("Simulated approval by maintainer and matching PyPI files")
-    dist = p.directory / "dist"
+    dist = p.bundle / "dist"
+    assert files.keys() == distributions.filenames(record["version"])
+    assert smoke_install.call_count == 2
+    smoke_install.assert_has_calls(
+        [call(dist / name, record["version"]) for name in files], any_order=True
+    )
     p.get.return_value = index(files)
-    p.invoke("verify")
+    p.complete("verify", "10")
     server = GitHub()
-    server.tags[TAG] = remote.sha
+    server.tags[TAG] = rehearsal_merge.sha
     monkeypatch.setattr(github_release, "_api", server)
-    p.invoke("github")
+    p.complete("github", "10")
     (release,) = server.releases
     assert release["body"] == notes and not release["draft"]
     assert {a["name"]: a["digest"][7:] for a in release["assets"]} == files
@@ -95,20 +125,20 @@ def test_release_rehearsal(remote, publisher, monkeypatch, tmp_path):
 
     server.writes.clear()
     p.inputs["mode"] = "github"
-    assert p.invoke("prepare", "11") == {"original": "10", "previous": "10"}
-    assert p.invoke("inspect", "11") == {"upload_run": "10"}
-    p.invoke("verify", "11")
-    p.invoke("github", "11")
+    assert p.prepare("11") == {"original": "10", "previous": "10"}
+    assert p.inspect("11") == {"upload_run": "10"}
+    p.complete("verify", "11")
+    p.complete("github", "11")
     assert not server.writes and len(p.builds) == 1
     assert [j["name"] for jobs in p.jobs.values() for j in jobs] == ["Prepare", "Upload"]
     print("Retry skipped upload and preserved the GitHub Release")
 
     # Retry docs independently with the same approved build.
     p.inputs["mode"] = "docs"
-    assert p.invoke("prepare", "12") == {"original": "10", "previous": "10"}
-    assert p.invoke("inspect", "12") == {"upload_run": "10"}
-    p.invoke("verify", "12")
-    git("tag", TAG, remote.sha)
+    assert p.prepare("12") == {"original": "10", "previous": "10"}
+    assert p.inspect("12") == {"upload_run": "10"}
+    p.complete("verify", "12")
+    git("tag", TAG, rehearsal_merge.sha)
     monkeypatch.setenv("RELEASE_TAG", TAG)
     monkeypatch.setenv("RELEASE_RUN", record["run_id"])
     run = merge_gate.api("actions/runs/10/attempts/1")
@@ -128,6 +158,7 @@ def test_release_rehearsal(remote, publisher, monkeypatch, tmp_path):
     )
     assert "Version updates" in preview and "Document parser." in preview
     print(preview)
+    assert len(p.builds) == 1 and smoke_install.call_count == 2
 
 
 @pytest.mark.parametrize("draft", [None, {"invalid": True}])
@@ -138,11 +169,11 @@ def test_drafting_fallback(history, draft):
     assert history["unreleased"] in candidate.read("CHANGELOG.md")
 
 
-@pytest.mark.parametrize("remote", ["src/drift.py"], indirect=True)
-def test_stale_pr(remote):
+@pytest.mark.parametrize("reviewed_remote", ["src/drift.py"], indirect=True)
+def test_stale_pr(reviewed_remote):
     with pytest.raises(ValueError, match="relevant main drift"):
-        merge_gate.merge("inspect", remote.event, 17)
-    assert not remote.writes
+        merge_gate.merge("inspect", reviewed_remote.event, 17)
+    assert not reviewed_remote.writes
 
 
 def test_incorrect_tag_and_missing_ci(remote):
@@ -157,25 +188,25 @@ def test_incorrect_tag_and_missing_ci(remote):
     assert len(remote.writes) == 1
 
 
-def test_rejected_approval(publisher):
-    publisher.invoke("prepare")
-    publisher.invoke("inspect")
-    publisher.reviews["10"] = [dict(REVIEW, state="rejected")]
+def test_rejected_approval(simulated_publisher):
+    simulated_publisher.prepare("10")
+    simulated_publisher.inspect("10")
+    simulated_publisher.reviews["10"] = [dict(REVIEW, state="rejected")]
     with pytest.raises(ValueError, match="approval"):
-        publisher.invoke("approve")
-    assert len(publisher.artifacts) == 1
+        simulated_publisher.approve("10")
+    assert len(simulated_publisher.artifacts) == 1
 
 
 @pytest.mark.parametrize("observed", [(503, b""), index(dict(list(FILES.items())[:1]))])
-def test_uncertain_or_partial(publisher, observed):
-    attempt(publisher, conclusion="timed_out")
-    publisher.get.return_value = observed
+def test_uncertain_or_partial(simulated_publisher, observed):
+    attempt(simulated_publisher, "10", conclusion="timed_out")
+    simulated_publisher.get.return_value = observed
     with pytest.raises(ValueError, match="unknown|partial"):
-        publisher.invoke("verify")
-    publisher.invoke("prepare", "11")
+        simulated_publisher.complete("verify", "10")
+    simulated_publisher.prepare("11")
     with pytest.raises(ValueError, match="unknown|partial"):
-        publisher.invoke("inspect", "11")
-    assert len(publisher.builds) == 1
+        simulated_publisher.inspect("11")
+    assert len(simulated_publisher.builds) == 1
 
 
 def test_historical_preview(github, historical):
