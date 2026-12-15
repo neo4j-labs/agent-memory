@@ -31,6 +31,14 @@ TOKEN = re.compile(
 EXTRAS = r"(?:\[[^\]]+\])?"
 REQUIREMENT = re.compile(rf"(?P<name>[A-Za-z0-9._-]+){EXTRAS}(?P<pin>.*)")
 RELEASE_LINE = re.compile(r"^[> *\t]*Python release:")
+LISTING = re.compile(
+    r"^ {0,3}(?:"
+    r"(?P<markdown>`{3,}|~{3,})[ \t]*(?P<language>\S*)[^\n]*"
+    r"|\[source[ \t]*,[ \t]*(?P<source>[^,\]\s]+)[^\n]*\][ \t]*\r?\n"
+    r"[ \t]*(?P<asciidoc>-{4,})[ \t]*\r?)\n",
+    re.MULTILINE | re.IGNORECASE,
+)
+MCP_JSON_PIN = re.compile(rf'("args"\s*:\s*\[\s*"--from"\s*,\s*"{PACKAGE}{EXTRAS}==){VERSION}(?=")')
 RELEASE_PIN = re.compile(rf"""(?<![\w.-]){PACKAGE}(?![\w.-]){EXTRAS}(?P<pin>[^\s'"`]*)""")
 PYTHON = ("src/", "tests/", "pyproject.toml", "uv.lock", "README-pypi.md")
 CHANGELOG = "CHANGELOG.md"
@@ -208,7 +216,6 @@ def rewrite_installs(text: str, version: str, *, prose: Callable[[str], str] | N
     """Rewrite exact install pins. Consumer docs supply their own non-command updates."""
     strict = prose is None
     has_install = False
-    fence = ""
 
     def replace(match: re.Match, source: str | None = None) -> str:
         if not re.fullmatch("==" + VERSION, match["pin"]):
@@ -223,9 +230,9 @@ def rewrite_installs(text: str, version: str, *, prose: Callable[[str], str] | N
             raise ValueError(f"Expected a literal README-pypi.md version in {source!r}")
         return prefix + version + suffix
 
-    def update(line: str, release: bool) -> str:
+    def update(line: str, release: bool, *, listing: bool = False) -> str:
         nonlocal has_install
-        arguments = _install_arguments(line, strict, listing=bool(fence))
+        arguments = _install_arguments(line, strict, listing)
         if arguments is None:
             if prose:
                 return prose(line)
@@ -239,16 +246,6 @@ def rewrite_installs(text: str, version: str, *, prose: Callable[[str], str] | N
         return line
 
     def update_inline(line: str) -> str:
-        nonlocal fence
-        # Inside a listing a leading hash is a comment, never a heading.
-        if fence:
-            if line.strip().startswith(fence) and not line.strip().strip(fence[0]):
-                fence = ""
-            return update(line, False)
-        if marker := re.match(r" {0,3}(`{3,}|~{3,}|-{4,}(?=\s*$))", line):
-            fence = marker[1]
-            return line
-
         # The release label applies to prose across the entire logical line.
         release = bool(RELEASE_LINE.match(line))
         if "`" not in line:
@@ -269,10 +266,30 @@ def rewrite_installs(text: str, version: str, *, prose: Callable[[str], str] | N
         parts.append(update(line[start:], release))
         return "`".join(parts)
 
-    result = rewrite_current(text, update_inline)
+    # Split on physical boundaries first. Even a historical line ending in
+    # a shell continuation must not swallow a listing's opener or closer.
+    result = []
+    start = 0
+    while opening := LISTING.search(text, start):
+        result.append(rewrite_current(text[start : opening.start()], update_inline))
+        result.append(opening[0])
+        fence = opening["markdown"] or opening["asciidoc"]
+        language = (opening["source"] or opening["language"]).lower()
+        closer = re.compile(rf"^ {{0,3}}{fence}{fence[0]}*[ \t]*\r?$", re.MULTILINE)
+        closing = closer.search(text, opening.end())
+        body = text[opening.end() : closing.start() if closing else len(text)]
+        if language in {"", "bash", "sh", "shell", "console"}:
+            body = rewrite_current(body, lambda line: update(line, False, listing=True))
+        elif language == "json" and not strict:
+            body = MCP_JSON_PIN.sub(rf"\g<1>{version}", body)
+        result.append(body)
+        if closing:
+            result.append(closing[0])
+        start = closing.end() if closing else len(text)
+    result.append(rewrite_current(text[start:], update_inline))
     if strict and not has_install:
         raise ValueError("Missing current install examples in README-pypi.md")
-    return result
+    return "".join(result)
 
 
 def pin_readme(text: str, version: str) -> str:
