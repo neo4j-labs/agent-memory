@@ -444,21 +444,39 @@ def _outside(ranges, start, end, delta):
     return updated
 
 
+def _matched_lines(span):
+    """Map complete lines occurring exactly once on each side of the excerpt."""
+    source = span.prefix + span.before + span.suffix
+    replacement = span.prefix + span.after + span.suffix
+    before = Counter(source.splitlines())
+    after = Counter(replacement.splitlines())
+    matches = {
+        line[0]: line
+        for line in re.finditer(r"[^\n]+", replacement)
+        if before[line[0]] == after[line[0]] == 1
+    }
+    return source, before, after, matches
+
+
 def _contributors(owners, span):
     """Track each edit's surviving ranges in this file and commit."""
     start, end = _affected(span)
     delta = len(span.after) - len(span.before)
+    source, _, _, matches = _matched_lines(span)
+    origin = span.start - len(span.prefix)
     for key, ranges in list(owners.items()):
         if not ranges:  # A pure deletion contributes no inserted bytes.
             continue
         remaining = _outside(ranges, start, end, delta)
-        # An earlier contribution can also survive inside a larger replacement.
+        # A contribution may be part of a line moved by a larger replacement.
         for left, right in ranges:
             if start <= left and right <= end:
-                text = span.before[left - span.start : right - span.start]
-                if span.before.count(text) == span.after.count(text) == 1:
-                    position = span.start + span.after.index(text)
-                    remaining.append((position, position + len(text)))
+                line_start = source.rfind("\n", 0, left - origin) + 1
+                line_end = source.find("\n", right - origin)
+                text = source[line_start : None if line_end < 0 else line_end]
+                if match := matches.get(text):
+                    shift = match.start() - line_start
+                    remaining.append((left + shift, right + shift))
         if remaining:
             owners[key] = remaining
         else:
@@ -478,11 +496,7 @@ def retains_changes(spans):
     for span in spans:
         path = span.path
         delta = len(span.after) - len(span.before)
-        # Resolve complete lines so a partial excerpt cannot split a protected step.
-        source = span.prefix + span.before + span.suffix
-        replacement = span.prefix + span.after + span.suffix
-        before = Counter(source.splitlines())
-        after = Counter(replacement.splitlines())
+        source, before, after, matches = _matched_lines(span)
         if span.inherited:
             deleted[path].update(line for line in before - after if line.strip())
             start, end = _affected(span)
@@ -502,7 +516,6 @@ def retains_changes(spans):
             # Within a match each protected line must map unambiguously, in
             # order. Insertions between steps remain outside the protected ranges.
             stop = span.start + len(span.before)
-            positions = {m[0]: m for m in re.finditer(r"[^\n]+", replacement)}
             cursor = 0
             for line in re.finditer(r"[^\n]+", source):
                 left, right = start + line.start(), start + line.end()
@@ -514,9 +527,9 @@ def retains_changes(spans):
                 if not any(a < stop and b > span.start for a, b in covered):
                     updated.extend(_outside(portions, span.start, stop, delta))
                     continue
-                if before[line[0]] != 1 or after[line[0]] != 1:
+                match = matches.get(line[0])
+                if match is None:
                     return False
-                match = positions[line[0]]
                 if match.start() < cursor:
                     return False
                 shift = match.start() - line.start()

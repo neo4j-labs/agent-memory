@@ -394,8 +394,14 @@ def test_refresh_prior_lesson(release, service, monkeypatch, repair):
         ("Run setup", "Run setup\nComplete migration", True),
         ("Run setup", "Before migration\nRun setup\nComplete migration", True),
         ("Run setup\nCall API", "Heading\nRun setup\nNote\nCall API\nFooter", True),
+        (
+            "Run setup\nCall API",
+            "Heading\nRun setup\nNote\nCall API\nRemember to Run setup and Call API.",
+            True,
+        ),
+        ("Run setup\nCall API", "Remember to Run setup and Call API.", False),
     ],
-    ids=["overwritten", "extended", "wrapped", "disjoint"],
+    ids=["overwritten", "extended", "wrapped", "disjoint", "repeated-phrases", "phrases-only"],
 )
 def test_report_surviving_edits(release, monkeypatch, initial, replacement, survives):
     verified = Path.cwd()
