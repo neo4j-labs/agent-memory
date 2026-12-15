@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable, Iterable
 
 from neo4j_agent_memory._levels import SpaceReader
 from neo4j_agent_memory._scope_filter import SpaceFilter
@@ -19,7 +19,7 @@ from neo4j_agent_memory.spaces import readable
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
-    from neo4j_agent_memory.models import Context, ContextLine
+    from neo4j_agent_memory.models import ContextLine
 
 
 # An exact revision uses the compound constraint. For concurrent heads expand
@@ -251,10 +251,20 @@ def publication(agent: str | None) -> str:
     return quote_line(f"(curated, promoted from agent {agent})" if agent else "(curated)")
 
 
-async def annotate(memory: Memory, reader: SpaceReader, context: Context) -> Context:
+async def line_annotations(
+    reader: SpaceReader, candidates: dict[str, Iterable[str]]
+) -> Callable[[ContextLine], ContextLine]:
+    """Resolve one section's readable marks in batches, before any line spends its budget."""
     from dataclasses import replace
 
-    from neo4j_agent_memory.model_calls import estimate_tokens
+    f = await reader.visibility()
+    found = {}
+    for label, ids in candidates.items():
+        if not f.keys[label] or not (keys := sorted(set(ids))):
+            continue
+        query = conflicts(label, f)
+        rows = await reader.store.read(query, _used(query, {**f.params, "ids": keys}))
+        found.update({(label, row["id"]): row for row in rows})
 
     def sources(line: ContextLine):
         # Statements may also be rendered in an entity's supporting facts.
@@ -269,47 +279,13 @@ async def annotate(memory: Memory, reader: SpaceReader, context: Context) -> Con
         elif line.kind == "community":
             yield "Community", line.sources[:1]
 
-    shown: dict[str, set[str]] = {}
-    for section in context.sections:
-        for line in section.lines:
-            for label, ids in sources(line):
-                if ids:
-                    shown.setdefault(label, set()).update(ids)
-    if not shown:
-        return context
-    f = await reader.visibility()
-    found = {}
-    for label, ids in shown.items():
-        if not f.keys[label]:
-            continue
-        query = conflicts(label, f)
-        rows = await memory._read(query, _used(query, {**f.params, "ids": sorted(ids)}))
-        found.update({(label, row["id"]): row for row in rows})
-    if not found:
-        return context
+    def annotate(line: ContextLine) -> ContextLine:
+        matches = [found[label, i] for label, ids in sources(line) for i in ids if (label, i) in found]
+        if not matches:
+            return line
+        conflict = next((m["conflict"] for m in matches if m["conflict"]), line.conflict_id)
+        marks = dict.fromkeys(publication(m["agent"]) for m in matches if m["curated"])
+        text = line.text + (" " + " ".join(marks) if marks else "")
+        return replace(line, text=text, conflict_id=conflict)
 
-    # Spend available headroom on provenance. If it cannot fit, omit the
-    # complete curated line instead of stripping its mark or clipping the id.
-    remaining = context.token_budget
-    size = len(context.text)
-    sections = []
-    for section in context.sections:
-        lines = []
-        for line in section.lines:
-            matches = [found[label, i] for label, ids in sources(line) for i in ids if (label, i) in found]
-            conflict = next((m["conflict"] for m in matches if m["conflict"]), None)
-            marks = dict.fromkeys(publication(m["agent"]) for m in matches if m["curated"])
-            if marks:
-                suffix = " " + " ".join(marks)
-                if remaining is not None and size + len(suffix) > remaining * 4:
-                    size -= len(line.text)
-                    continue
-                size += len(suffix)
-                line = replace(line, text=line.text + suffix)
-            lines.append(replace(line, conflict_id=conflict) if conflict else line)
-        if lines:
-            sections.append(replace(section, lines=tuple(lines)))
-    if all(s.name == "guidance" for s in sections):
-        sections = []
-    text = "\n\n".join(section.text for section in sections)
-    return replace(context, sections=tuple(sections), text=text, tokens=estimate_tokens(text))
+    return annotate

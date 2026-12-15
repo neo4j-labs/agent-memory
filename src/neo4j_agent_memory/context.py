@@ -128,6 +128,7 @@ from neo4j_agent_memory.search import (
 if TYPE_CHECKING:
     from neo4j_agent_memory.config import MemoryConfig
     from neo4j_agent_memory.memory import Memory
+    from neo4j_agent_memory.supersession import Replaced
 
 EXCERPTS = "excerpts"
 TIMELINE = "timeline"
@@ -659,10 +660,6 @@ def _fuse(kind: str, legs: Sequence[tuple[str, list[dict]]], config: ContextConf
 STANDING_SCAN_ROWS = 2000  # rows of one kind `context.instructions_complete` reads at most
 
 
-async def _all_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return rows
-
-
 async def _standing_rows(memory: Memory, scope: Scope, config: ContextConfig, keep: Any,
                          reports: list[LegReport] | None) -> list[dict[str, Any]]:
     """`context.instructions_complete`: the first read,
@@ -726,19 +723,52 @@ async def _standing_rows(memory: Memory, scope: Scope, config: ContextConfig, ke
     return out
 
 
+async def _annotations(memory: Memory, **candidates: Iterable[str]) -> Callable[[ContextLine], ContextLine]:
+    if not memory.config.agents.enabled:
+        return lambda line: line
+    from neo4j_agent_memory._lookup import line_annotations
+
+    return await line_annotations(memory.store, candidates)
+
+
+async def _admit_statements(memory: Memory, section: str, candidates: Sequence[tuple[Statement, str]],
+                            budget: _Budget, share: float, lines: dict[str, ContextLine]) -> list[Statement]:
+    """Keep the exact lines charged in priority order. Source messages are linked after selection."""
+    annotate = await _annotations(memory, Statement=(s.id for s, _ in candidates))
+    allowance = _share(budget, share)
+    chosen = []
+    for statement, mark in candidates:
+        line = annotate(ContextLine(render_statement(statement) + mark, (statement.id,), kind=STATEMENT))
+        if not budget.admit(section, line.text, allowance, archived=bool(statement.mark), replaced=bool(mark)):
+            break
+        lines[statement.id] = line
+        chosen.append(statement)
+    return sorted(chosen, key=said_order)
+
+
 async def _instructions(memory: Memory, scope: Scope, config: ContextConfig, budget: _Budget,
-                        reports: list[LegReport] | None = None, view: Any = None) -> list[Statement]:
-    """The always-on block's statements, oldest first.
-    `view`: the retention states (archived rows left out or marked)."""
+                        lines: dict[str, ContextLine], reports: list[LegReport], view: Any) -> list[Statement]:
+    """Keep the newest of each repeat. Hide or flag superseded rows before taking the block."""
+    info: dict[str, Replaced] = {}
+
+    async def keep(page: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if view is not None:
+            page = await view.keep_rows(STATEMENT, page)
+        if config.instructions_superseded != "show":
+            from neo4j_agent_memory.supersession import superseded
+
+            info.update(await superseded(memory, scope, [row["id"] for row in page]))
+            if config.instructions_superseded == "hide":
+                return [row for row in page if row["id"] not in info]
+        return page
+
     if config.instructions_complete:
-        keep = _all_rows if view is None else (lambda page: view.keep_rows(STATEMENT, page))
         rows = await _standing_rows(memory, scope, config, keep, reports)
     else:
         cypher = Q.for_user(scope, user=Q.STANDING_STATEMENTS_USER, shared=Q.STANDING_STATEMENTS_SHARED)
         rows = await _read(memory, cypher, {**scope.params(), "kinds": list(config.instructions_kinds),
                                             "limit": 4 * config.instructions_max})
-        if view is not None:
-            rows = await view.keep_rows(STATEMENT, rows)
+        rows = await keep(rows)
     latest: dict[tuple[str, str], Statement] = {}
     for row in rows:  # newest first: the first of each repeat is kept
         statement = Statement.of(row)
@@ -746,35 +776,8 @@ async def _instructions(memory: Memory, scope: Scope, config: ContextConfig, bud
             latest.setdefault(statement.key, statement)
     priority = {kind: n for n, kind in enumerate(config.instructions_kinds)}
     ordered = sorted(latest.values(), key=lambda s: (priority[s.kind], newest(s)))
-    share = _share(budget, config.instructions_share)
-    chosen: list[Statement] = []
-    for statement in ordered[:config.instructions_max]:
-        line = render_statement(statement)
-        if not budget.admit(INSTRUCTIONS, line, share, archived=bool(statement.mark)):
-            break
-        chosen.append(statement)
-    return sorted(chosen, key=said_order)
-
-
-def _select_statements(ranked: Sequence[Hit], config: ContextConfig, budget: _Budget,
-                       shown: Sequence[Statement]) -> list[Statement]:
-    """The Statements section's statements, oldest first."""
-    share = _share(budget, config.statements_share)
-    skip = {s.id for s in shown}
-    seen = {s.key for s in shown}
-    chosen: list[Statement] = []
-    for hit in ranked:
-        if len(chosen) >= config.statements_max:
-            break
-        statement = Statement.of(hit.item)  # type: ignore[arg-type]
-        if statement.id in skip or statement.key in seen or not statement.text:
-            continue
-        line = render_statement(statement)
-        if not budget.admit(STATEMENTS, line, share, archived=bool(statement.mark)):
-            break
-        seen.add(statement.key)
-        chosen.append(statement)
-    return sorted(chosen, key=said_order)
+    candidates = [(s, info[s.id].mark() if s.id in info else "") for s in ordered[:config.instructions_max]]
+    return await _admit_statements(memory, INSTRUCTIONS, candidates, budget, config.instructions_share, lines)
 
 
 async def _statement_sources(memory: Memory, scope: Scope, statements: Sequence[Statement]) -> dict[str, tuple[str, ...]]:
@@ -790,81 +793,27 @@ async def _statement_sources(memory: Memory, scope: Scope, statements: Sequence[
 
 
 def _statement_section(name: str, statements: Sequence[Statement], sources: Mapping[str, tuple[str, ...]],
-                       marks: Mapping[str, str] | None = None) -> ContextSection:
-    """`marks`: what a superseded statement's line ends with ("mark")."""
-    marks = marks or {}
-    return ContextSection(name, tuple(ContextLine(render_statement(s) + marks.get(s.id, ""), (s.id, *sources.get(s.id, ())),
-                                                  kind=STATEMENT) for s in statements))
+                       lines: Mapping[str, ContextLine]) -> ContextSection:
+    return ContextSection(name, tuple(replace(lines[s.id], sources=(s.id, *sources.get(s.id, ()))) for s in statements))
 
-
-# --- Superseded statements on the read side ------------------------------------------------
-#
-# Used only while one of the `*_superseded` values is on; with every value at its default the
-# functions above run alone and `neo4j_agent_memory.supersession` is not imported.
 
 CONTRADICTIONS = "contradictions"
 
 
-async def _instructions_reconciled(memory: Memory, scope: Scope, config: ContextConfig, budget: _Budget,
-                                   marks: dict[str, str], reports: list[LegReport] | None = None,
-                                   view: Any = None) -> list[Statement]:
-    """The always-on block with `context.instructions_superseded` at "mark", "flag" or "hide".
-    The block pulls no replacement in, so "flag" reads as "mark" here."""
-    from neo4j_agent_memory.supersession import superseded
-
-    if config.instructions_complete:
-        info: dict[str, Any] = {}
-
-        async def keep(page: list[dict[str, Any]]) -> list[dict[str, Any]]:
-            if view is not None:
-                page = await view.keep_rows(STATEMENT, page)
-            found = await superseded(memory, scope, [row["id"] for row in page])
-            info.update(found)
-            return [row for row in page if row["id"] not in found] if config.instructions_superseded == "hide" else page
-
-        rows = await _standing_rows(memory, scope, config, keep, reports)
-    else:
-        cypher = Q.for_user(scope, user=Q.STANDING_STATEMENTS_USER, shared=Q.STANDING_STATEMENTS_SHARED)
-        rows = await _read(memory, cypher, {**scope.params(), "kinds": list(config.instructions_kinds),
-                                            "limit": 4 * config.instructions_max})
-        if view is not None:
-            rows = await view.keep_rows(STATEMENT, rows)
-        info = await superseded(memory, scope, [row["id"] for row in rows])
-        if config.instructions_superseded == "hide":
-            rows = [row for row in rows if row["id"] not in info]
-    latest: dict[tuple[str, str], Statement] = {}
-    for row in rows:
-        statement = Statement.of(row)
-        if statement.text and statement.kind in config.instructions_kinds:
-            latest.setdefault(statement.key, statement)
-    priority = {kind: n for n, kind in enumerate(config.instructions_kinds)}
-    ordered = sorted(latest.values(), key=lambda s: (priority[s.kind], newest(s)))
-    share = _share(budget, config.instructions_share)
-    chosen: list[Statement] = []
-    for statement in ordered[:config.instructions_max]:
-        mark = info[statement.id].mark() if statement.id in info else ""
-        line = render_statement(statement) + mark
-        if not budget.admit(INSTRUCTIONS, line, share, archived=bool(statement.mark), replaced=bool(mark)):
-            break
-        if mark:
-            marks[statement.id] = mark
-        chosen.append(statement)
-    return sorted(chosen, key=said_order)
-
-
-async def _select_statements_reconciled(memory: Memory, scope: Scope, ranked: Sequence[Hit], config: ContextConfig,
-                                        budget: _Budget, shown: Sequence[Statement], marks: dict[str, str],
-                                        view: Any = None) -> list[Statement]:
-    """The Statements section with `context.statements_superseded` at "mark" (a superseded line
-    marked, its replacement taken right after it), "flag" (the line marked, nothing taken for
-    it) or "hide" (the replacement in its place)."""
-    from neo4j_agent_memory.supersession import superseded
-
+async def _select_statements(memory: Memory, scope: Scope, ranked: Sequence[Hit], config: ContextConfig,
+                             budget: _Budget, shown: Sequence[Statement], lines: dict[str, ContextLine],
+                             view: Any) -> list[Statement]:
+    """Select distinct statements in rank order. A replacement follows a marked line, replaces a
+    hidden one, and is not pulled in for a flagged one."""
     rows: list[Mapping[str, Any]] = [hit.item for hit in ranked]  # type: ignore[misc]
-    info = await superseded(memory, scope, [row["id"] for row in rows])
-    if view is not None and view.filters and info:  # an archived replacement is no replacement
-        await view.load(STATEMENT, [i.replacement["id"] for i in info.values()])
-        info = {k: i for k, i in info.items() if not view.is_archived(STATEMENT, i.replacement["id"])}
+    info: dict[str, Replaced] = {}
+    if config.statements_superseded != "show":
+        from neo4j_agent_memory.supersession import superseded
+
+        info = await superseded(memory, scope, [row["id"] for row in rows])
+        if view is not None and view.filters and info:  # an archived replacement is no replacement
+            await view.load(STATEMENT, [i.replacement["id"] for i in info.values()])
+            info = {k: i for k, i in info.items() if not view.is_archived(STATEMENT, i.replacement["id"])}
     if config.statements_superseded == "hide":
         present = {row["id"] for row in rows if row["id"] not in info}
         kept: list[Mapping[str, Any]] = []
@@ -875,38 +824,28 @@ async def _select_statements_reconciled(memory: Memory, scope: Scope, ranked: Se
                 kept.append(info[row["id"]].replacement)
                 present.add(info[row["id"]].replacement["id"])
         rows = kept
-    share = _share(budget, config.statements_share)
-    skip = {s.id for s in shown}
+    taken = {s.id for s in shown}
     seen = {s.key for s in shown}
-    taken: set[str] = set()
-    chosen: list[Statement] = []
+    candidates: list[tuple[Statement, str]] = []
 
-    def take(statement: Statement, mark: str = "") -> bool:
-        line = render_statement(statement) + mark
-        if not budget.admit(STATEMENTS, line, share, archived=bool(statement.mark), replaced=bool(mark)):
+    def add(statement: Statement, mark: str = "") -> bool:
+        if statement.id in taken or statement.key in seen or not statement.text:
             return False
         seen.add(statement.key)
         taken.add(statement.id)
-        if mark:
-            marks[statement.id] = mark
-        chosen.append(statement)
+        candidates.append((statement, mark))
         return True
 
     for row in rows:
-        if len(chosen) >= config.statements_max:
+        if len(candidates) >= config.statements_max:
             break
         statement = Statement.of(row)
-        if statement.id in skip or statement.id in taken or statement.key in seen or not statement.text:
-            continue
         replaced = info.get(statement.id) if config.statements_superseded in ("mark", "flag") else None
-        if not take(statement, replaced.mark() if replaced else ""):
-            break
-        if replaced is not None and config.statements_superseded == "mark" and len(chosen) < config.statements_max:
-            successor = Statement.of(replaced.replacement)
-            if (successor.id not in skip and successor.id not in taken and successor.key not in seen
-                    and successor.text and not take(successor)):
-                break
-    return sorted(chosen, key=said_order)
+        if not add(statement, replaced.mark() if replaced else ""):
+            continue
+        if replaced is not None and config.statements_superseded == "mark" and len(candidates) < config.statements_max:
+            add(Statement.of(replaced.replacement))
+    return await _admit_statements(memory, STATEMENTS, candidates, budget, config.statements_share, lines)
 
 
 async def _contradictions(memory: Memory, scope: Scope, config: ContextConfig, budget: _Budget,
@@ -924,14 +863,17 @@ async def _contradictions(memory: Memory, scope: Scope, config: ContextConfig, b
         return ContextSection(CONTRADICTIONS, ())
     ordered = sorted(((Statement.of(e), Statement.of(l)) for e, l in pairs), key=lambda p: (said_order(p[0]), p[1].id))
     sources = await _statement_sources(memory, scope, [s for pair in ordered for s in pair])
+    pairs_to_show = ordered[:config.contradictions_max]
+    annotate = await _annotations(memory, Statement=(s.id for pair in pairs_to_show for s in pair))
     share = _share(budget, config.contradictions_share)
     lines: list[ContextLine] = []
-    for earlier, later in ordered[:config.contradictions_max]:
-        line = render_statement(earlier) + DISAGREES + render_statement(later)
-        if not budget.admit(CONTRADICTIONS, line, share, archived=bool(earlier.mark or later.mark)):
+    for earlier, later in pairs_to_show:
+        text = render_statement(earlier) + DISAGREES + render_statement(later)
+        source_ids = (earlier.id, later.id, *sources.get(earlier.id, ()), *sources.get(later.id, ()))
+        line = annotate(ContextLine(text, source_ids, kind=CONTRADICTION))
+        if not budget.admit(CONTRADICTIONS, line.text, share, archived=bool(earlier.mark or later.mark)):
             break
-        lines.append(ContextLine(line, (earlier.id, later.id, *sources.get(earlier.id, ()), *sources.get(later.id, ())),
-                                 kind=CONTRADICTION))
+        lines.append(line)
     return ContextSection(CONTRADICTIONS, tuple(lines))
 
 
@@ -1096,16 +1038,19 @@ async def _entities(memory: Memory, scope: Scope, config: ContextConfig, budget:
         return (not isinstance(seen, datetime), -seen.timestamp() if isinstance(seen, datetime) else 0.0,
                 row["type"], row.get("otherName") or "", row["otherId"], not row["outgoing"])
 
+    selected = {i: sorted(sorted(facts.get(i, {}).values(), key=newest)[:config.entity_facts], key=said_order)
+                for i in ids}
+    annotate = await _annotations(memory, Entity=ids, Statement=(f.id for group in selected.values() for f in group))
     share = _share(budget, config.entities_share)
     lines: list[ContextLine] = []
     for entity in chosen:
         rendered = [relation_text(entity, row) for row in sorted(relations.get(entity["id"], ()), key=recent)]
-        about = sorted(sorted(facts.get(entity["id"], {}).values(), key=newest)[:config.entity_facts], key=said_order)
-        line = render_entity(entity, list(dict.fromkeys(rendered))[:config.entity_relations], about,
-                             marks if marks else None)
-        if not budget.admit(ENTITIES, line, share, replaced=any(f.id in marks for f in about)):
+        about = selected[entity["id"]]
+        text = render_entity(entity, list(dict.fromkeys(rendered))[:config.entity_relations], about, marks or None)
+        line = annotate(ContextLine(text, (entity["id"], *(fact.id for fact in about)), kind=ENTITY))
+        if not budget.admit(ENTITIES, line.text, share, replaced=any(f.id in marks for f in about)):
             break
-        lines.append(ContextLine(line, (entity["id"], *(fact.id for fact in about)), kind=ENTITY))
+        lines.append(line)
     return ContextSection(ENTITIES, tuple(lines))
 
 
@@ -1134,7 +1079,9 @@ async def _outline(memory: Memory, query: str, scope: Scope, config: ContextConf
         kept = {row["id"] for row in await view.keep_rows("observation", observations)}
         read = [s for s in read if s.kind != "observation" or s.id in kept]
     found = summaries.rank(read, embedding, query_terms(query))
-    section = summaries.section(found, config, budget, _share(budget, share_value))
+    summary_ids = [s.id for s in found]
+    annotate = await _annotations(memory, Observation=summary_ids, Reflection=summary_ids)
+    section = summaries.section(found, config, budget, _share(budget, share_value), annotate)
     if not (config.outline_leg and broad):
         return section, ranked
     ids = summaries.leg_message_ids(found, config.leg_depth)
@@ -1547,11 +1494,9 @@ async def _assemble(memory: Memory, query: str, scope: Scope, config: ContextCon
     if config.excerpts_share and tokens is not None:  # kept for the Excerpts until they are filled
         budget.reserved = int(config.excerpts_share * tokens) * 4
     # The sections over statements and entities, each filled in the order it is rendered.
-    marks: dict[str, str] = {}  # "mark": what a superseded statement's line ends with
-    if config.instructions and config.instructions_superseded != "show":
-        standing = await _instructions_reconciled(memory, scope, config, budget, marks, reports, view)
-    else:
-        standing = await _instructions(memory, scope, config, budget, reports, view) if config.instructions else []
+    statement_lines: dict[str, ContextLine] = {}
+    standing = (await _instructions(memory, scope, config, budget, statement_lines, reports, view)
+                if config.instructions else [])
     skills = None
     if plan.procedures:
         from neo4j_agent_memory.recall import procedure_lines
@@ -1593,14 +1538,11 @@ async def _assemble(memory: Memory, query: str, scope: Scope, config: ContextCon
             statement_legs += await graph_legs.feature_legs(memory, scope, config, STATEMENT, statement_legs, reports,
                                                             anchors, ranked, statements=first_statements)
         fused_statements = await fuse(STATEMENT, statement_legs)
-        if config.statements_superseded != "show":
-            matching = await _select_statements_reconciled(memory, scope, fused_statements, config, budget, standing, marks,
-                                                           view)
-        else:
-            matching = _select_statements(fused_statements, config, budget, standing)
+        matching = await _select_statements(memory, scope, fused_statements, config, budget, standing,
+                                            statement_lines, view)
     sources = await _statement_sources(memory, scope, [*standing, *matching])
-    instructions = _statement_section(INSTRUCTIONS, standing, sources, marks) if config.instructions else None
-    statements = _statement_section(STATEMENTS, matching, sources, marks) if config.statements else None
+    instructions = _statement_section(INSTRUCTIONS, standing, sources, statement_lines) if config.instructions else None
+    statements = _statement_section(STATEMENTS, matching, sources, statement_lines) if config.statements else None
     mark = view.message_mark if view is not None and view.mode == "include" else None
     outcomes = (await session_outcomes(memory, scope, sessions)
                 if config.timeline and config.timeline_outcomes and sessions is not None else None)
