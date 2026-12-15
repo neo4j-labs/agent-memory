@@ -263,7 +263,7 @@ async def _retire_relationships(memory: Memory, support: list[dict], erased: dic
 
     lost = {c["id"] for c in support if _erased(c, erased)}
     if not lost:
-        return [], {}
+        return [], {}, set()
     affected = {c["entityId"] for c in support if c["id"] in lost}
     items = {c["id"]: dict(item=c, positions={}, values={}) for c in support if c["entityId"] in affected}
     links = await memory.store.read(
@@ -281,16 +281,18 @@ async def _retire_relationships(memory: Memory, support: list[dict], erased: dic
     groups = defaultdict(list)
     for c in items.values():
         groups[c["item"]["entityId"]].append(c)
-    ops, changes = [], {}
+    ops, changes, endpoints = [], {}, set()
     for key, contributions in groups.items():
         keep = [c["item"] for c in contributions if c["item"]["id"] not in lost]
         patch = surviving_properties(contributions, lost)
         if keep and any(c.get("journalId") for c in keep):
             patch["journalId"] = max(keep, key=lambda c: c["updatedAt"]).get("journalId")
         changes[key] = patch if keep else None
+        if not keep:
+            endpoints.update(ends[key].values())
         if len(ends[key]) == 2:
             ops.append((Q.ERASE_RELATION_CHOICE, dict(ends[key], id=key, props=patch, unsupported=not keep)))
-    return ops, changes
+    return ops, changes, endpoints
 
 
 async def _retire_contributions(memory: Memory, local: list[dict], erased: dict, journal: RefreshJournal, held):
@@ -309,17 +311,18 @@ async def _retire_contributions(memory: Memory, local: list[dict], erased: dict,
         "WHERE c.source IN ['explicit','relationship'] RETURN properties(c) AS item", {"users": list(erased)})
     support.extend(r["item"] for r in marked if _erased(r["item"], erased))
     relationships = [c for c in support if c.get("source") == "relationship"]
-    ops, changes = await _retire_relationships(memory, relationships, erased, held)
+    # A relationship can be the only support left after an earlier erasure.
+    ops, changes, ids = await _retire_relationships(memory, relationships, erased, held)
     owners = {r["props"]["id"]: r["props"] for r in local if "Entity" in r["labels"]}
-    ids = {c["entityId"] for c in support if c.get("source") != "relationship" and _erased(c, erased)}
+    ids.update(c["entityId"] for c in support if c.get("source") != "relationship" and _erased(c, erased))
     unsupported = set()
     removed = {i for i, patch in changes.items() if patch is None}
     for key, row in (await read_entities(memory, ids & owners.keys())).items():
         keep = [c for c in row["contributions"] if not _erased(c, erased)]
-        if len(keep) == len(row["contributions"]):
-            continue
         if not keep and not row["sources"] and not await has_other_relationship(memory, row["key"], removed=removed):
             unsupported.add(key)
+            continue
+        if len(keep) == len(row["contributions"]):
             continue
         if owners[key].get("journalId") in journal.discard:
             entry = max(keep, key=lambda c: c["updatedAt"], default={}).get("journalId")

@@ -343,6 +343,35 @@ async def test_refresh_retires_local_contributions_without_outbox(store, cache, 
     assert not await entries(cache, ["pending"])
 
 
+async def test_refresh_retires_both_endpoints_after_last_relationship_without_outbox(store, cache, config, tmp_path):
+    from test_write_extract import entities
+
+    now = NOW
+    source = await server(store, config, clock=lambda: now)
+    bob = Scope("bob", "visit", agent_id="desk")
+    export = session(source, grants_user_agent("sam", "desk") + (Grant("user:bob", "write"),)).slices.export
+    path = tmp_path / "slice"
+    await export(path=path, users=["sam", "bob"])
+    await cache.slices.apply(path)
+    first = await cache.long_term.add_entity(A, "First", "person", description="Private")
+    second = await cache.long_term.add_entity(A, "Second", "person")
+    await cache.long_term.add_relationship(bob, first.id, second.id, "KNOWS")
+
+    now += timedelta(minutes=1)
+    await source.forget(Scope("sam"))
+    await export(path=path, users=["sam", "bob"])
+    await cache.slices.apply(path)
+    assert (await cache.long_term.get_entity(bob, first.id)).description is None
+    assert await cache.long_term.get_related_entities(bob, first.id) == [second]
+
+    now += timedelta(minutes=1)
+    await source.forget(Scope("bob"))
+    await export(path=path, users=["sam", "bob"])
+    await cache.slices.apply(path)
+    assert not await cache.store.read("MATCH (c:EntityContribution) RETURN c.id", {})
+    assert not await entities(cache)
+
+
 async def test_team_wildcard_keeps_ledger_only_spaces_and_applies_a_demotion(store, cache, config, tmp_path):
     from test_curation_exit import pending_fact, reviewer
 
