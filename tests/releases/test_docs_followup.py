@@ -20,6 +20,8 @@ from tests.releases.test_consumers import package as package
 
 TAG = "python-v0.9.0"
 FEATURE = "Check the SDK version"
+GUIDE = docs.ROOT + "pages/how-to/guide.adoc"
+STEPS = docs.ROOT + "pages/how-to/steps.adoc"
 INDEX = docs.ROOT + "pages/how-to/index.adoc"
 PAGE = docs.ROOT + "pages/how-to/version.adoc"
 SAMPLE = docs.ROOT + "examples/version.py"
@@ -110,6 +112,8 @@ def release(package, tmp_path, monkeypatch, service):
             "examples/second.py": "print(0)\n",
             docs.NAV: "Start\n",
             INDEX: "Guides\n",
+            GUIDE: "= Heading\nObsolete advice\nRetained text\n",
+            STEPS: "= Steps\n\nCall API\nRun setup\n",
         },
     )
     git("tag", TAG)
@@ -212,12 +216,28 @@ def release(package, tmp_path, monkeypatch, service):
 
 def run(release, monkeypatch, proposals):
     directory, prs = release
+    runner = Path.cwd()
+    if prs:
+        prepare = directory.parent / "prepare"
+        shutil.copytree(runner, prepare)
+        monkeypatch.chdir(prepare)
     docs.prepare(directory)
     assert FEATURE in (directory / "prompt.txt").read_text()
     context = json.loads((directory / "context.json").read_text())
     assert context["pr"] == docs.snapshot(prs[0] if prs else None)
     if prs:
-        assert context["prior"]["README.md"] == git("show", f"{prs[0]['head']['sha']}:README.md")
+        draft = directory.parent / "draft"
+        shutil.copytree(directory.parent / "fresh", draft)
+        monkeypatch.chdir(draft)
+        monkeypatch.setattr(sys, "argv", ["docs_followup", "pins"])
+        docs.main()
+        for path, text in context["prior"].items():
+            assert (
+                Path(path).read_text()
+                == text
+                == git("-C", str(runner), "show", f"{prs[0]['head']['sha']}:{path}")
+            )
+        monkeypatch.chdir(runner)
     else:
         assert context["prior"] is None
     if proposals is not None:
@@ -753,19 +773,187 @@ def setup_fix(key):
 
 @pytest.mark.parametrize(
     "proposals",
-    [None, [edit("repair", "README.md", "old API", "Unrelated prose")]],
-    ids=["missing", "replaced"],
+    [
+        None,
+        [edit("repair", "README.md", "old API", "Unrelated prose")],
+        [setup_fix("same")],
+        [edit("conflict", "README.md", "released API", "wrong API")],
+    ],
+    ids=["missing", "replaced", "unchanged", "conflict"],
 )
 def test_preserve_more_verified_work(release, service, monkeypatch, proposals):
     pr = published_draft(release, service, monkeypatch, [setup_fix("repair")])
     before = docs.snapshot(pr)
     _, results = run(release, monkeypatch, proposals)
-    if proposals:
-        assert results["repair"]["status"] == "passed"
+    if "repair" in results:
+        assert results["repair"]["status"] == "invalid"
     assert docs.snapshot(pr) == before and service.head == before["head"]
     assert not service.pushes and not service.writes
     assert not (release[0] / "intent.json").exists()
     assert "drop verified changes" in (release[0].parent / "summary").read_text()
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["moved", "failed", "addition"],
+)
+def test_refresh_deleted_line(release, service, monkeypatch, change):
+    pr = published_draft(
+        release, service, monkeypatch, [edit("remove", GUIDE, "Obsolete advice\n", "")]
+    )
+    verified = Path.cwd()
+    before = docs.snapshot(pr)
+    original = "= Heading\nRetained text\n"
+    assert git("show", f"{service.head}:{GUIDE}") == original
+    if change == "moved":
+        proposals = [
+            edit("tidy", GUIDE, "Obsolete advice\n", ""),
+            edit("heading", GUIDE, "= Heading", "= New heading"),
+            edit("append", GUIDE, "Retained text", "Retained text\nObsolete advice"),
+        ]
+    elif change == "failed":
+        proposals = [edit("broken", "examples/second.py", "print(0)", "raise ValueError()")]
+    else:
+        proposals = [edit("append", GUIDE, "Retained text", "Retained text\nExtra advice")]
+    _, results = run(release, monkeypatch, proposals)
+    if change == "addition":
+        assert service.pushes == [service.head] and service.head != before["head"]
+        assert service.writes == [("PATCH", pr["body"])]
+        assert git("show", f"{service.head}:{GUIDE}") == original + "Extra advice\n"
+        assert (verified / GUIDE).read_bytes() == Path(GUIDE).read_bytes()
+    else:
+        if change == "failed":
+            assert results["broken"]["status"] == "failed"
+        else:
+            assert (
+                verified / GUIDE
+            ).read_text() == "= New heading\nRetained text\nObsolete advice\n"
+        assert docs.snapshot(pr) == before and service.head == before["head"]
+        assert git("-C", str(verified), "show", f"{service.head}:{GUIDE}") == original
+        assert not service.pushes and not service.writes
+        assert not (release[0] / "intent.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("path", "before_steps", "proposed", "preserve"),
+    [
+        (GUIDE, "Obsolete advice", "Call API\nRun setup\nNew note", True),
+        (GUIDE, "Obsolete advice", "Run setup\nNew note\nCall API", False),
+        (STEPS, "Call API\nRun setup", "Call API\nNew note", True),
+        (STEPS, "Call API\nRun setup", "Run setup\nCall API\n\nNew note", False),
+    ],
+    ids=["reversed", "addition", "removed-step", "repeated-separator"],
+)
+def test_refresh_verified_order(
+    release, service, monkeypatch, path, before_steps, proposed, preserve
+):
+    steps = "Run setup\nCall API"
+    pr = published_draft(release, service, monkeypatch, [edit("steps", path, before_steps, steps)])
+    before = docs.snapshot(pr)
+    runner = Path.cwd()
+    original = git("show", f"{service.head}:{path}")
+    assert original == git("show", f"{TAG}:{path}").replace(before_steps, steps)
+    run(release, monkeypatch, [edit("note", path, steps, proposed)])
+    expected = original.replace(steps, proposed)
+    assert (runner / path).read_text() == expected
+    if preserve:
+        assert docs.snapshot(pr) == before and service.head == before["head"]
+        assert git("-C", str(runner), "show", f"{service.head}:{path}") == original
+        assert not service.pushes and not service.writes
+        assert not (release[0] / "intent.json").exists()
+        assert "drop verified changes" in (release[0].parent / "summary").read_text()
+    else:
+        assert service.pushes == [service.head] and service.head != before["head"]
+        assert service.writes == [("PATCH", pr["body"])]
+        assert git("show", f"{service.head}:{path}") == expected
+
+
+def test_refresh_rechecks_inherited_program(release, service, monkeypatch):
+    program = "examples/second.py"
+    example = edit(
+        "repair",
+        program,
+        "print(0)",
+        "from pathlib import Path\nassert 'unsafe' not in Path(__file__).parents[1].joinpath('README.md').read_text()",
+    )
+    pr = published_draft(release, service, monkeypatch, [example])
+    before = docs.snapshot(pr)
+    verified = Path.cwd()
+    _, results = run(release, monkeypatch, [edit("update", "README.md", "old API", "unsafe")])
+    assert any(
+        row["status"] == "failed" and "run " + program in row["checks"] for row in results.values()
+    )
+    assert docs.snapshot(pr) == before and service.head == before["head"]
+    assert "old API" in git("-C", str(verified), "show", f"{service.head}:README.md")
+    assert not service.pushes and not service.writes
+    assert not (release[0] / "intent.json").exists()
+
+
+@pytest.mark.parametrize("mismatch", [False, True], ids=["extra-file", "mismatch"])
+def test_refresh_replays_only_verified_inputs(release, service, monkeypatch, mismatch):
+    pr = published_draft(release, service, monkeypatch, [setup_fix("repair")])
+    before = docs.snapshot(pr)
+    verify = docs.verify
+
+    def altered_checks(directory, context, edits):
+        verify(directory, context, edits)
+        path = directory / "results.json"
+        results = json.loads(path.read_text())
+        results["more"]["files"] = {"unexpected.md": "extraneous"}
+        results["more"]["digests"]["unexpected.md"] = "untrusted"
+        if mismatch:
+            results["more"]["digests"][GUIDE] = "wrong"
+        path.write_text(json.dumps(results))
+
+    monkeypatch.setattr(docs, "verify", altered_checks)
+    run(release, monkeypatch, [edit("more", GUIDE, "Retained text", "Extra material")])
+    assert not Path("unexpected.md").exists()
+    if mismatch:
+        assert docs.snapshot(pr) == before and service.head == before["head"]
+        assert not service.pushes and not service.writes
+        assert not (release[0] / "intent.json").exists()
+    else:
+        assert service.pushes == [service.head]
+        assert service.writes == [("PATCH", pr["body"])]
+        assert "Extra material" in git("show", f"HEAD:{GUIDE}")
+        assert "Run setup" in git("show", "HEAD:README.md")
+
+
+def test_preserve_main_drift(release, service, monkeypatch):
+    pr = published_draft(release, service, monkeypatch, [setup_fix("repair")])
+    before = docs.snapshot(pr)
+    commit("main moved", {"README.md": "Changed on main\n"})
+    docs.prepare(release[0])
+    assert docs.snapshot(pr) == before and service.head == before["head"]
+    assert not service.pushes and not service.writes
+    assert not (release[0] / "context.json").exists()
+    assert not (release[0] / "intent.json").exists()
+
+
+def test_refresh_prior_lesson(release, service, monkeypatch):
+    unavailable = edit("later", GUIDE, "Retained text", "New text", requires=["MISSING_SERVICE"])
+    pr = published_draft(release, service, monkeypatch, [new_lesson(), unavailable])
+    runner = Path.cwd()
+    _, results = run(
+        release,
+        monkeypatch,
+        [
+            edit(
+                "extend", PAGE, "Expected output is 0.9.0", "Expected output is 0.9.0\nSee README."
+            ),
+            setup_fix("setup"),
+        ],
+    )
+    assert service.pushes == [service.head]
+    assert service.writes == [("PATCH", pr["body"])]
+    assert (runner / SAMPLE).with_suffix(".ran").read_text() == "0.9.0"
+    assert any("run " + SAMPLE in row["checks"] for row in results.values())
+    assert git("log", "--reverse", "--format=%s", f"{TAG}..HEAD").splitlines() == [
+        f"{TAG}: {title}" for title in docs.GROUPS.values()
+    ]
+    assert "Run setup" in git("show", "HEAD~1:README.md")
+    assert not git("ls-tree", "HEAD~1", "--", PAGE)
+    assert "See README." in git("show", f"HEAD:{PAGE}") == (runner / PAGE).read_text()
 
 
 def test_refresh_renamed_fix_with_more_material(release, service, monkeypatch):
