@@ -146,12 +146,10 @@ def archived_skill(props: Mapping[str, Any]) -> dict[str, Any]:
 
 
 async def _revision_ops(memory: Memory, label: str, props: dict, rev: str) -> list[Op]:
-    from neo4j_agent_memory.write.contributions import _choice
-
     identifier = props["identifier"]
     params = {"identifier": identifier, "rev": rev}
     rows = await memory._read(
-        f"MATCH (n:{label} {{identifier:$identifier}})-[:EARLIER_REVISION|HAS_VERSION|CONTRIBUTES_TO]-(r) "
+        f"MATCH (n:{label} {{identifier:$identifier}})-[:EARLIER_REVISION|HAS_VERSION]-(r) "
         "RETURN properties(r) AS props, labels(r) AS labels", {"identifier": identifier})
     for row in rows:
         item = row["props"]
@@ -161,10 +159,6 @@ async def _revision_ops(memory: Memory, label: str, props: dict, rev: str) -> li
                            and item["id"] == props.get("latestVersionId"))
         if item.get("rev") != rev and not (current_version and rev == props["rev"]):
             continue
-        if "EntityContribution" in row["labels"]:
-            entity = (await memory._read(Q.ENTITY_CONTRIBUTIONS, {"key": props["key"]}))[0]
-            remaining = [r for r in entity["contributions"] if r["id"] != item["id"]]
-            return [(Q.CONTRIBUTIONS_DELETE, {"ids": [item["id"]]})] + await _choice(memory, props["key"], entity, remaining)
         if "SkillVersion" in row["labels"]:
             ops = [
                 ("MATCH (v:SkillVersion {id:$id})-[:HAS_STEP|HAS_COMPONENT]->(x) DETACH DELETE x", {"id": item["id"]}),
@@ -303,6 +297,13 @@ async def forget_memory(memory: Memory, scope: Scope, identifier: str, *, reason
             async with removal(memory, [dict(props, label=label)], context) as ops:
                 await memory._write_metadata(ops)
             return
+        if label == "Entity" and props["space"] == "org:":
+            from neo4j_agent_memory.write.remove_contributions import forget_entity
+
+            entity_ops = await forget_entity(memory, props, rev, context)
+            if entity_ops is not None:
+                await memory._write_metadata(entity_ops)
+                return
         ops = remove_ops(label, identifier) if rev is None else await _revision_ops(memory, label, props, rev)
         if (label in ("Statement", "Observation", "Reflection")
                 and props.get("space", "").startswith("agent:") and rev in (None, props["rev"])):

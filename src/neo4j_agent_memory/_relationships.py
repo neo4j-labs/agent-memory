@@ -172,9 +172,32 @@ async def has_other_relationship(memory, key, *, user=None, conversation=None, r
     return bool(await memory._read(Q.ERASE_OTHER_RELATIONS, params))
 
 
+async def merge_copies(memory, scope, source_id, target_id, others):
+    """Project member relationships onto the live target and collect other members' evidence."""
+    params = scope.params()
+    relation_types = [*memory.config.long_term.allowed_relations, NAMS_FALLBACK_RELATION]
+
+    async def own(entity_id: str):
+        rels = await memory._read(Q.ENTITY_RELATIONSHIPS, {**params, "entityId": entity_id, "relationTypes": relation_types})
+        for r in sorted(rels, key=lambda r: repr((r["type"], r["predicate"], r["otherId"], r["outgoing"]))):
+            other = r["otherId"]
+            if other == target_id:
+                continue
+            a, b = (target_id, other) if r["outgoing"] else (other, target_id)
+            key = relationship_id(a, r["type"], r["predicate"], b)
+            copy = dict(sourceId=a, targetId=b, type=r["type"], predicate=r["predicate"])
+            yield key, copy, set(r["properties"].get("sourceMessages") or ())
+
+    others_rels = {}
+    for member in others:
+        async for key, _, messages in own(member):
+            others_rels.setdefault(key, set()).update(messages)
+    copies = {key: (copy, messages) async for key, copy, messages in own(source_id)}
+    return copies, others_rels
+
+
 async def undo_support(memory, copies, others, source, target, context):
     """Undo just this member's copies, preserving direct writes and other members' support."""
-    from neo4j_agent_memory.write.remove_contributions import read_entities, retire_entities
 
     # A live relationship can carry just messages. A missing relationship
     # can still have private assignments. Retire each destination only once.
@@ -201,15 +224,7 @@ async def undo_support(memory, copies, others, source, target, context):
             if len(held) == len(lost) and removed_messages.issuperset(current.get("sourceMessages", ())):
                 removed.append(key)
 
-    # The target may have outlived its creator solely through the copies we just undid.
-    if removed:
-        entities = await read_entities(memory, {target})
-        entity = entities[target]
-        if (entity["identifier"] and not entity["contributions"] and not entity["sources"]
-                and not await has_other_relationship(memory, entity["key"], removed=removed)):
-            for repair in await retire_entities(memory, entities, {target: None}, context):
-                ops.extend(repair)
-    return ops
+    return ops, removed
 
 
 async def erase_support(memory, user, conversation, context):

@@ -95,14 +95,14 @@ async def prepare(
 
 
 async def _choice(memory: Memory, key: str, entity: Mapping[str, Any], remaining: list[dict[str, Any]],
-                  *, aliases: list[str] | None = None) -> list[Op]:
+                  *, aliases: list[str] | None = None, identity: dict | None = None) -> list[Op]:
     description = await _winner(memory, remaining)
     if description == entity["description"]:
         return []
     name = entity["name"]
     vector, = await memory._embed([f"{name}: {description}" if description else name])
     return [(Q.CONTRIBUTION_CHOICE, {
-        **keys.mint("choose"), "key": key, "description": description, "embedding": vector,
+        **(identity or keys.mint("choose")), "key": key, "description": description, "embedding": vector,
         "aliases": aliases, "now": memory._now(),
     })]
 

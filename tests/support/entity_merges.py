@@ -21,3 +21,22 @@ async def merge_pair(memory, source, target, method):
 async def references(store):
     return await store.read("MATCH (n:Tombstone) RETURN n.identifier AS id, n.rev AS rev, n.space AS space, "
                             "n.forgottenBy AS actor, n.reason AS reason ORDER BY id", {})
+
+
+async def deletion_pair(memory, method, owner, *, alternative=False):
+    """Return (source, target, writer revision, fact) with the writer on the selected end."""
+    add = memory.long_term.add_entity
+    if alternative:
+        await add(Scope("v"), "Private Name", "company", description="PublicBody")
+    private = await add(Scope("u"), "Private Name", "company", description="PrivateBody")
+    await add(Scope(""), "Public Name", "company")
+    public = await add(Scope(""), "PUBLIC NAME", "company")
+    [lost] = await memory.store.read(
+        "MATCH (c:EntityContribution {forUserId:'u'})-[:CONTRIBUTES_TO]->(:Entity {id:$id}) RETURN c.rev AS rev",
+        {"id": private.id})
+    fact = await memory.long_term.add_fact(Scope("v", agent_id="a"), "Transit", "runs", "daily", level="agent")
+    await memory.store.write("MATCH (f:Fact {id:$fact}), (e:Entity {id:$id}) CREATE (f)-[:ABOUT]->(e)",
+                             {"fact": fact.id, "id": private.id})
+    source, target = (private, public) if owner == "source" else (public, private)
+    await merge_pair(memory, source, target, method)
+    return source, target, lost["rev"], fact
