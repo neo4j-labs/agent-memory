@@ -237,8 +237,7 @@ def restore(run, tag, directory, expected=None):
     return record, notes, proof, source
 
 
-def reconcile(record, allowed, after=False):
-    status = pypi.reconcile(record, after_upload=after)
+def require_state(status, allowed):
     report("PyPI comparison\n\n    " + json.dumps(status) + "\n")
     if status["state"] not in allowed:
         raise ValueError(f"Stop for manual review: {status}")
@@ -270,7 +269,7 @@ def approve(inputs, directory, source):
     (directory / "record.json").write_text(json.dumps(record))
 
 
-def check_publication(release, run, source):
+def check_approval(release, run, source):
     upload = step(jobs(run, release), "Upload", "Publish to PyPI") if run else {}
     if not upload.get("started_at") or upload["conclusion"] == "skipped":
         raise ValueError(f"Expected an approved upload step, observed {upload}")
@@ -283,12 +282,13 @@ def check_publication(release, run, source):
     report(f"Approved by {saved['login']} in [run {run}]({REPO}/actions/runs/{run}).\n")
 
 
-def inspect(release, directory, mode, original, previous, verify=False):
+def reviewed_build(release, directory, original):
     if step(jobs(original, release), "Prepare", "Retain release").get("conclusion") != "success":
         raise ValueError(f"Missing successful release retention in run {original}")
     record, notes, proof, source = restore(original, release["tag"], directory)
-    if proof != evidence(release) or notes != Path(candidate.NOTES).read_bytes():
-        raise ValueError(f"Expected reviewed release {evidence(release)}, found {proof}")
+    expected = evidence(release)
+    if proof != expected or notes != Path(candidate.NOTES).read_bytes():
+        raise ValueError(f"Expected reviewed release {expected}, found {proof}")
     version, sha, tag = record["version"], record["sha"], record["tag"]
     report(
         f"## {distributions.PROJECT} {version} · [{tag}]({REPO}/tree/{tag})\n\n"
@@ -296,24 +296,37 @@ def inspect(release, directory, mode, original, previous, verify=False):
         f"[Python CI]({release['ci']['html_url']})\n\nPassed — {CHECKS}\n\n"
         f"Reviewed notes · SHA-256 {record['notes_sha256']}\n\n{notes.decode()}\n"
     )
-    state = reconcile(record, {"match"} if verify else {"absent", "match"}, after=verify)
-    if previous or state == "match":
-        check_publication(release, previous, source)
-    if state == "absent":
-        if mode != "publish" or os.environ["GITHUB_RUN_ATTEMPT"] != "1":
-            raise ValueError("PyPI absent. Dispatch again on the same tag for fresh approval")
-        protections()
-        output(upload="true", source=json.dumps(source))
-    else:
-        report(
-            f"[PyPI files and attestations](https://pypi.org/project/{distributions.PROJECT}/{version}/#files) · "
-            f"[GitHub Release]({REPO}/releases/tag/{tag}) · "
-            f"[Docs PR]({REPO}/pulls?q=is%3Apr+head%3Adocs%2F{tag})\n\n"
-            "Manually confirm both PyPI attestations and review the docs draft and pending checks."
-        )
-    if not verify:
-        output(upload_run=previous if state == "match" else os.environ["GITHUB_RUN_ID"])
-    return record
+    return record, source
+
+
+def confirm_publication(release, run, source):
+    check_approval(release, run, source)
+    version, tag = release["version"], release["tag"]
+    report(
+        f"[PyPI files and attestations](https://pypi.org/project/{distributions.PROJECT}/{version}/#files) · "
+        f"[GitHub Release]({REPO}/releases/tag/{tag}) · "
+        f"[Docs PR]({REPO}/pulls?q=is%3Apr+head%3Adocs%2F{tag})\n\n"
+        "Manually confirm both PyPI attestations and review the docs draft and pending checks."
+    )
+
+
+def inspect(release, record, source, mode, previous):
+    state = require_state(pypi.reconcile(record), {"absent", "match"})
+    if state == "match":
+        confirm_publication(release, previous, source)
+        output(upload_run=previous)
+        return
+    if previous:
+        check_approval(release, previous, source)
+    if mode != "publish" or os.environ["GITHUB_RUN_ATTEMPT"] != "1":
+        raise ValueError("PyPI absent. Dispatch again on the same tag for fresh approval")
+    protections()
+    output(upload="true", source=json.dumps(source), upload_run=os.environ["GITHUB_RUN_ID"])
+
+
+def verify(release, record, source, run):
+    require_state(pypi.reconcile(record, after_upload=True), {"match"})
+    confirm_publication(release, run, source)
 
 
 def main():
@@ -338,20 +351,20 @@ def main():
     if command == "before-upload":
         record = json.loads((directory / "record.json").read_text())
         distributions.verify_files(directory / "dist", record)
-        reconcile(record, {"absent"})
+        require_state(pypi.reconcile(record), {"absent"})
         return
     release = gate.validate(inputs, repo)
     if command == "prepare":
         prepare(release, directory, mode)
         return
-    record = inspect(
-        release,
-        directory,
-        mode,
-        os.environ["ORIGINAL"],
-        os.environ["UPLOAD_RUN"],
-        verify=command != "inspect",
-    )
+    if command not in {"inspect", "verify", "github"}:
+        raise ValueError(f"Unsupported publisher command: {command}")
+    record, source = reviewed_build(release, directory, os.environ["ORIGINAL"])
+    run = os.environ["UPLOAD_RUN"]
+    if command == "inspect":
+        inspect(release, record, source, mode, run)
+        return
+    verify(release, record, source, run)
     if command == "github":
         from .github_release import finish
 

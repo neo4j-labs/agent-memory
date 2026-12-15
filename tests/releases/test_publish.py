@@ -107,6 +107,7 @@ def publisher(tmp_path, monkeypatch, request):
         reviews={},
         archives={},
         summary=tmp_path / "summary",
+        output=tmp_path / "output",
         environment={
             "id": 99,
             "name": "pypi",
@@ -208,11 +209,10 @@ def publisher(tmp_path, monkeypatch, request):
         monkeypatch.setenv("RUNNER_TEMP", str(state.directory.parent))
         monkeypatch.setenv("GITHUB_RUN_ID", run)
         (tmp_path / "event").write_text(json.dumps(event))
-        out = tmp_path / "output"
-        out.write_text("")
+        state.output.write_text("")
         monkeypatch.setattr(sys, "argv", ["publish", command])
         pub.main()
-        values = dict(line.split("=", 1) for line in out.read_text().splitlines())
+        values = dict(line.split("=", 1) for line in state.output.read_text().splitlines())
         if command == "prepare":
             monkeypatch.setenv("ORIGINAL", values["original"])
             monkeypatch.setenv("UPLOAD_RUN", values["previous"])
@@ -292,6 +292,10 @@ def test_protections_rechecked_and_approval_mandatory(publisher, monkeypatch):
     monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
     with pytest.raises(ValueError, match="new dispatch"):
         p.invoke("approve")
+    monkeypatch.setenv("UPLOAD_RUN", "")
+    with pytest.raises(ValueError, match="fresh approval"):
+        p.invoke("inspect")
+    assert not p.output.read_text()
 
 
 def test_expired_or_changed_original(publisher):
@@ -326,8 +330,6 @@ def test_restore_rejects_mismatched_notes_digest(publisher, monkeypatch):
 def test_failed_upload_retry_requires_fresh_approval(publisher):
     p = publisher
     attempt(p)
-    with pytest.raises(ValueError, match="unknown"):
-        p.invoke("verify")
     p.inputs["mode"] = "docs"
     p.invoke("prepare", "11")
     with pytest.raises(ValueError, match="absent"):
@@ -384,7 +386,17 @@ def test_match_without_evidence_stops(publisher):
         p.invoke("verify")
 
 
-@pytest.mark.parametrize("mode", ["github", "docs"])
+@pytest.mark.parametrize("command", ["verify", "github"])
+def test_absent_files_cannot_request_upload_or_complete(publisher, monkeypatch, command):
+    p = publisher
+    attempt(p)
+    monkeypatch.setattr(github_release, "finish", lambda *_: pytest.fail("premature write"))
+    with pytest.raises(ValueError, match="unknown"):
+        p.invoke(command)
+    assert not p.output.read_text()
+
+
+@pytest.mark.parametrize("mode", ["publish", "github", "docs"])
 def test_completion_requires_original_receipt(publisher, monkeypatch, mode):
     p = publisher
     attempt(p, conclusion="success")
@@ -393,19 +405,21 @@ def test_completion_requires_original_receipt(publisher, monkeypatch, mode):
     assert p.invoke("prepare", "11") == {"original": "10", "previous": "10"}
     monkeypatch.setattr(github_release, "finish", lambda *_: pytest.fail("premature write"))
     commands = ["inspect", "verify"]
-    if mode == "github":
+    if mode != "docs":
         commands.append("github")
 
     receipt = p.artifacts.pop(("10", pub.RECEIPT))
     for command in commands:
         with pytest.raises(ValueError, match="Expected one python-approval"):
             p.invoke(command, "11")
+        assert not p.output.read_text()
 
     p.artifacts["10", pub.RECEIPT] = receipt
     p.reviews["10"] = [dict(REVIEW, user=dict(REVIEW["user"], id=99))]
     for command in commands:
         with pytest.raises(ValueError, match="Expected approval receipt"):
             p.invoke(command, "11")
+        assert not p.output.read_text()
 
     p.reviews["10"] = [REVIEW]
     assert p.invoke("inspect", "11") == {"upload_run": "10"}
