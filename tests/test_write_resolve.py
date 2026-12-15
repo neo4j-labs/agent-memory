@@ -894,3 +894,99 @@ async def test_add_entity_on_a_merged_away_name_makes_both_explicit(store):
     assert entity.id == found["Maria Lopez"]["id"]  # the write went to the live entity
     after = await entities(memory)
     assert after["Maria Lopez"].get("origin") is None and after["Maria López"].get("origin") is None
+
+
+@pytest.mark.parametrize("method", ["direct", "confirm"])
+@pytest.mark.parametrize("kind", ["KNOWS", "works with"])
+async def test_unmerge_retires_only_copied_relationship_support(store, config, method, kind):
+    from test_forget_levels import _merge_pair, references
+
+    memory = Memory(store, config=config.with_values({"agents.enabled": True}))
+    await memory.setup()
+    owner, writer = Scope("owner"), Scope("writer", agent_id="a")
+    add = memory.long_term.add_entity
+    source = await add(owner, "Duplicate", "person")
+    target = await add(owner, "Target", "person")
+    other = await add(owner, "Other", "person")
+    link = memory.long_term.add_relationship
+    original = await link(writer, source.id, other.id, kind, properties={"note": "original"})
+    incoming = await link(writer, other.id, source.id, kind, properties={"note": "copied"})
+    # A write by the same agent and user on the destination is independent.
+    destination = await link(writer, other.id, target.id, kind, properties={"note": "earlier"})
+    support = ("MATCH (:Entity)<-[o:SUPPORTED_BY]-(c:EntityContribution)-[p:TARGETS]->(:Entity) "
+               "RETURN c.entityId AS id, c.rev AS rev, o.note AS position, p.note AS note ORDER BY id")
+    edges = ("MATCH (:Entity)-[r]->(:Entity) WHERE r.id IS NOT NULL RETURN r.id AS id, r.note AS note")
+    before = await store.read(support, {})
+    assert len(before) == 3
+    await _merge_pair(memory, source, target, method)
+    merged = await store.read(support, {})
+    copies = [r for r in merged if r not in before]
+    assert len(merged) == 5 and {r["note"] for r in copies} == {"original", "copied"}
+    assert all(r["position"] > 0 for r in merged)
+    assert {r["id"]: r["note"] for r in await store.read(edges, {})}[destination.id] == "copied"
+    later = Scope("later", agent_id="a")
+    await link(later, other.id, target.id, kind, properties={"note": "latest"})
+    await memory.review.unmerge(Scope.workspace(), source.id, by="reviewer")
+    expected = {original.id: "original", incoming.id: "copied", destination.id: "latest"}
+    assert {r["id"]: r["note"] for r in await store.read(edges, {})} == expected
+    after = await store.read(support, {})
+    assert [r for r in after if r["note"] != "latest"] == before
+    assert {(r["id"], r["rev"], r["actor"]) for r in await references(store)} == {
+        (r["id"], r["rev"], "reviewer") for r in copies}
+    await memory.forget(Scope("later"))
+    assert await store.read(support, {}) == before
+    expected[destination.id] = "earlier"
+    assert {r["id"]: r["note"] for r in await store.read(edges, {})} == expected
+    await memory.forget(Scope("writer"))
+    assert not await store.read(support, {})
+    assert not await store.read("MATCH (c:EntityContribution {source:'relationship'}) RETURN c.id", {})
+    assert not await store.read(edges, {})
+    assert {(r["id"], r["rev"]) for r in await references(store)} == {
+        (r["id"], r["rev"]) for r in [*copies, *after]}
+
+
+async def test_unmerge_preserves_independent_relationship_messages(store, config):
+    from test_forget_levels import _merge_pair
+
+    memory = Memory(store, config=config.with_values({"agents.enabled": True}))
+    await memory.setup()
+    owner = Scope("owner")
+    source, target, other = [await memory.long_term.add_entity(owner, name, "person")
+                             for name in ("Source", "Target", "Other")]
+    await memory.remember(Scope("v", "run"), [{"id": key, "role": "user", "content": key}
+                                             for key in ("original", "later")])
+    edge = await memory.long_term.add_relationship(Scope("u"), source.id, other.id, "KNOWS",
+                                                    properties={"note": "private"})
+    await store.write("MATCH ()-[r:KNOWS {id:$id}]->() SET r.sourceMessages=['original']", {"id": edge.id})
+    await _merge_pair(memory, source, target, "confirm")
+    await store.write("MATCH (:Entity {id:$id})-[r:KNOWS]->() SET r.sourceMessages=r.sourceMessages + 'later'",
+                      {"id": target.id})
+    await memory.review.unmerge(Scope.workspace(), source.id)
+    query = ("MATCH (:Entity {id:$id})-[r:KNOWS]->() "
+             "RETURN r.sourceMessages AS sources, r.note AS note, r.method AS method")
+    assert await store.read(query, {"id": target.id}) == [dict(sources=["later"], note=None, method="llm")]
+    assert await store.read(query, {"id": source.id}) == [dict(sources=["original"], note="private", method="explicit")]
+    await memory.forget(Scope("u"))
+    await memory.forget(owner)
+    assert await store.read(query, {"id": target.id}) == [dict(sources=["later"], note=None, method="llm")]
+
+
+async def test_unmerge_retires_target_after_creator_erasure(store, config):
+    from test_forget_levels import references
+
+    memory = Memory(store, config=config.with_values({"agents.enabled": True}))
+    await memory.setup()
+    owner, writer = Scope("owner"), Scope("writer")
+    source, target, other = [await memory.long_term.add_entity(owner, name, "person")
+                             for name in ("Source", "Target", "Other")]
+    edge = await memory.long_term.add_relationship(writer, source.id, other.id, "KNOWS", properties={"note": "keep"})
+    await memory.long_term.merge_duplicate_entities(owner, source.id, target.id)
+    await memory.forget(owner)
+    await memory.review.unmerge(Scope.workspace(), source.id)
+    assert await memory.long_term.get_entity_by_name(writer, "Target") is None
+    assert (await memory.long_term.get_entity(writer, source.id)).merged_into is None
+    assert await store.read("MATCH ()-[r:KNOWS]->() RETURN r.id AS id, r.note AS note", {}) == [
+        {"id": edge.id, "note": "keep"}]
+    assert {r["id"] for r in await references(store) if r["rev"] is None} == {target.identifier}
+    await memory.forget(writer)
+    assert not await store.read("MATCH (e:Entity) RETURN e.id", {})

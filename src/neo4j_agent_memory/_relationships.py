@@ -53,6 +53,16 @@ def _position(contributions):
     return max((i for c in contributions for i in c["positions"].values()), default=0)
 
 
+def _original(row, source, target):
+    a, b = (source, row["targetId"]) if row["sourceId"] == target else (row["sourceId"], source)
+    return dict(sourceId=a, targetId=b, id=relationship_id(a, row["type"], row["predicate"], b))
+
+
+def _copy_id(edge, contribution):
+    # Even the same writer and conversation can independently support both edges.
+    return keys.derived_id("relationship-copy", edge, contribution)
+
+
 async def support_ops(memory, rows, now, *, writer=None, merged=None):
     """Record explicit support or copy it together with the materialized relationship."""
     writes = []
@@ -70,14 +80,12 @@ async def support_ops(memory, rows, now, *, writer=None, merged=None):
             patches.append(_support(row, writer.agent_id or "", writer.user_id, writer.conversation_id,
                                     row["props"], position))
         else:
-            source, target = merged
-            a, b = (source, row["targetId"]) if row["sourceId"] == target else (row["sourceId"], source)
-            original = dict(sourceId=a, targetId=b, id=relationship_id(a, row["type"], row["predicate"], b))
-            for entry in await memory._read(Q.RELATION_CONTRIBUTIONS, original):
+            for entry in await memory._read(Q.RELATION_CONTRIBUTIONS, _original(row, *merged)):
                 for c in entry["contributions"]:
                     item = c["item"]
                     patch = _support(row, item["agentId"], item.get("forUserId"),
                                      next(iter(item["runIds"]), None), c["values"], position)
+                    patch["item"]["id"] = _copy_id(row["id"], item["id"])
                     patch["positions"] = {k: v + position for k, v in c["positions"].items()}
                     patches.append(patch)
         writes.extend(dict(patch, sourceId=row["sourceId"], targetId=row["targetId"]) for patch in patches)
@@ -94,22 +102,69 @@ def surviving_properties(contributions, lost):
     return values
 
 
-async def erase_support(memory, user, conversation, context):
-    """Erase one user's relationship support, with each edge repair and its evidence in one batch."""
+def _retire_support(edge, held, lost, context, *, messages=None, keep=False):
+    """Remove private links, rechoose public properties and record the cut in one transaction."""
     from neo4j_agent_memory.forgetting import record_op
 
-    batches = []
-    for edge in await memory._read(Q.ERASE_USER_RELATIONS, {"user": user, "run": conversation}):
+    props = surviving_properties(held, lost)
+    if messages is not None:
+        props["sourceMessages"] = messages
+    unsupported = not keep and all(c["item"]["id"] in lost for c in held)
+    ops = [(Q.ERASE_RELATION_CHOICE, dict(edge, props=props, unsupported=unsupported))]
+    if lost:
+        ops.insert(0, (Q.CONTRIBUTIONS_DELETE, {"ids": sorted(lost)}))
+        records = [dict(identifier=edge["id"], revision=rev, space="org:") for rev in lost.values() if rev]
+        if records:
+            ops.append(record_op(records, **context))
+    return ops
+
+
+async def has_other_relationship(memory, key, *, user=None, conversation=None, removed=()):
+    params = {"key": key, "user": user, "run": conversation, "ids": list(removed)}
+    return bool(await memory._read(Q.ERASE_OTHER_RELATIONS, params))
+
+
+async def undo_support(memory, copies, source, target, context):
+    """Undo just this member's copies, preserving direct writes and other members' support."""
+    from neo4j_agent_memory.write.remove_contributions import read_entities, retire_entities
+
+    ops, removed = [], []
+    for copy in copies:
+        edge = dict(sourceId=copy["sourceId"], targetId=copy["targetId"],
+                    id=relationship_id(copy["sourceId"], copy["type"], copy["predicate"], copy["targetId"]))
         for row in await memory._read(Q.RELATION_CONTRIBUTIONS, edge):
             held = row["contributions"]
-            lost = {c["item"]["id"]: c["item"]["rev"] for c in held if c["item"].get("forUserId") == user
-                    and (not conversation or conversation in c["item"]["runIds"])}
-            if not lost:
-                continue
-            batches.append([
-                (Q.CONTRIBUTIONS_DELETE, {"ids": sorted(lost)}),
-                (Q.ERASE_RELATION_CHOICE, dict(edge, props=surviving_properties(held, lost),
-                                               unsupported=len(lost) == len(held))),
-                record_op([dict(identifier=edge["id"], revision=rev, space="org:") for rev in lost.values()], **context),
-            ])
+            original = await memory._read(Q.RELATION_CONTRIBUTIONS, _original(copy, source, target))
+            copied = {_copy_id(edge["id"], c["item"]["id"]) for r in original for c in r["contributions"]}
+            lost = {c["item"]["id"]: c["item"]["rev"] for c in held if c["item"]["id"] in copied}
+            current = row["edge"]
+            messages = current.get("sourceMessages")
+            if messages:
+                messages = [i for i in messages if i not in copy["removed"]]
+            keep = not lost and (current.get("method") != "merge" or copy["shared"])
+            if lost or not keep or messages != current.get("sourceMessages"):
+                ops.extend(_retire_support(edge, held, lost, context, messages=messages, keep=keep))
+                if lost and len(held) == len(lost) and not messages:
+                    removed.append(edge["id"])
+
+    # The other endpoint still has the original relationship. The target
+    # may have outlived its creator solely through the copies we just undid.
+    if removed:
+        entities = await read_entities(memory, {target})
+        entity = entities[target]
+        if (entity["identifier"] and not entity["contributions"] and not entity["sources"]
+                and not await has_other_relationship(memory, entity["key"], removed=removed)):
+            for repair in await retire_entities(memory, entities, {target: None}, context):
+                ops.extend(repair)
+    return ops
+
+
+async def erase_support(memory, user, conversation, context):
+    """Return each affected endpoint pair and its atomic relationship retirement."""
+    batches = []
+    for edge in await memory._read(Q.ERASE_USER_RELATIONS, {"user": user, "run": conversation}):
+        lost = {c["id"]: c["rev"] for c in edge.pop("lost")}
+        rows = await memory._read(Q.RELATION_CONTRIBUTIONS, edge)
+        held = rows[0]["contributions"] if rows else []
+        batches.append(((edge["sourceId"], edge["targetId"]), _retire_support(edge, held, lost, context)))
     return batches

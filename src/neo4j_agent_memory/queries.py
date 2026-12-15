@@ -4245,9 +4245,11 @@ RELATION_CONTRIBUTIONS_WRITE = scoped(
 ERASE_USER_RELATIONS = scoped(
     # Bind the indexed candidates first. A single pattern can start with
     # a scan of every TARGETS link, including unrelated proposals.
-    "MATCH (c:EntityContribution {forUserId:$user}) WHERE $run IS NULL OR $run IN c.runIds "
-    "WITH DISTINCT c MATCH (s:Entity)<-[:SUPPORTED_BY]-(c)-[:TARGETS]->(t:Entity) "
-    "RETURN DISTINCT s.id AS sourceId, t.id AS targetId, c.entityId AS id", exact=True
+    # Keep the attributed revisions even when an older undo lost the edge.
+    "MATCH (c:EntityContribution {forUserId:$user}) "
+    "WHERE c.source='relationship' AND ($run IS NULL OR $run IN c.runIds) "
+    "OPTIONAL MATCH (c)-[:SUPPORTED_BY]->(s:Entity) OPTIONAL MATCH (c)-[:TARGETS]->(t:Entity) "
+    "RETURN s.id AS sourceId, t.id AS targetId, c.entityId AS id, collect({id:c.id,rev:c.rev}) AS lost", exact=True
 )
 ERASE_RELATION_CHOICE = scoped(
     "MATCH (s:Entity {id:$sourceId})-[r]->(t:Entity {id:$targetId}) "
@@ -4258,8 +4260,11 @@ ERASE_RELATION_CHOICE = scoped(
 )
 ERASE_OTHER_RELATIONS = scoped(
     "MATCH (e:Entity {key:$key})<-[:SUPPORTED_BY|TARGETS]-(c:EntityContribution) "
-    "WHERE $user IS NULL OR c.forUserId IS NULL OR c.forUserId <> $user OR ($run IS NOT NULL AND NOT $run IN c.runIds) "
-    "RETURN c.id AS id LIMIT 1", exact=True
+    "WHERE NOT c.entityId IN $ids AND ($user IS NULL OR c.forUserId IS NULL OR c.forUserId <> $user "
+    "OR ($run IS NOT NULL AND NOT $run IN c.runIds)) RETURN c.id AS id LIMIT 1 UNION ALL "
+    "MATCH (e:Entity {key:$key})-[r]-(:Entity) WHERE NOT r.id IN $ids UNWIND r.sourceMessages AS source "
+    "WITH r, source WHERE NOT EXISTS { MATCH (m:Message {id:source}) WHERE m.userId=$user "
+    "AND ($run IS NULL OR m.conversationId=$run) } RETURN r.id AS id LIMIT 1", exact=True
 )
 CONTRIBUTION_CHOICE = _stage(
     "MATCH (e:Entity {key:$key}) WHERE <<derived_entity>>e.space = 'org:' "

@@ -95,10 +95,13 @@ def _drop(label: str, props: dict, context: dict) -> list[Op]:
 
 async def _entities(memory: Memory, params: dict, context: dict, *, whole: bool, agent: str | None = None,
                     user: str | None = None, conversation: str | None = None):
+    from neo4j_agent_memory._relationships import erase_support, has_other_relationship
     from neo4j_agent_memory.write.remove_contributions import read_entities, retire_entities
 
     batches = []
     ids = set()
+    relationships = []
+    endpoints = set()
     if agent is not None:
         ids.update(row["id"] for row in await memory._read(Q.CONTRIBUTION_ENTITIES, {"agentId": agent}))
     else:
@@ -111,9 +114,9 @@ async def _entities(memory: Memory, params: dict, context: dict, *, whole: bool,
             ids.update(row["id"] for row in await memory._read(Q.ERASE_ENTITY_KEYS[shape], source))
             batches.append([(Q.ERASE_RELATION_SOURCES[shape], source)])
         if user and not params["message"]:
-            from neo4j_agent_memory._relationships import erase_support
-
-            batches.extend(await erase_support(memory, user, conversation, context))
+            relationships = await erase_support(memory, user, conversation, context)
+            endpoints = {i for ends, _ in relationships for i in ends if i}
+            ids.update(endpoints)
     entities = await read_entities(memory, ids)
     survivors, lost_messages = {}, set()
     for row in entities.values():
@@ -137,13 +140,17 @@ async def _entities(memory: Memory, params: dict, context: dict, *, whole: bool,
                 if remaining != runs and item["source"] == "extract":
                     item = {**item, "runIds": remaining}
                 keep.append(item)
-        if not gone and keep == row["contributions"]:
+        endpoint = row["id"] in endpoints
+        changed = bool(gone) or keep != row["contributions"]
+        if not endpoint and not changed:
             continue
-        drop = (not other_runs and not keep and (whole or any(c["source"] == "explicit" for c in removed))
-                and not await memory._read(Q.ERASE_OTHER_RELATIONS,
-                                           {"key": row["key"], "user": user, "run": conversation}))
-        survivors[row["id"]] = None if drop else keep
-    batches.extend(await retire_entities(memory, entities, survivors, context, lost_messages=lost_messages))
+        drop = (not other_runs and not keep and (whole or endpoint or any(c["source"] == "explicit" for c in removed))
+                and not await has_other_relationship(memory, row["key"], user=user, conversation=conversation))
+        if drop or changed:
+            survivors[row["id"]] = None if drop else keep
+
+    batches.extend(await retire_entities(memory, entities, survivors, context, lost_messages=lost_messages,
+                                         relationships=relationships))
     return batches
 
 

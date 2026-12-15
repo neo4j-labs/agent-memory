@@ -43,7 +43,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._quote import collapse, quote_block, quote_line
-from neo4j_agent_memory._relationships import copied_properties, support_ops
+from neo4j_agent_memory._relationships import copied_properties, support_ops, undo_support
 from neo4j_agent_memory.context import excerpt, query_terms
 from neo4j_agent_memory.keys import alias_id, derived_id, key_parts, normalise_name, mint, relationship_id
 from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
@@ -778,23 +778,36 @@ async def unmerge(memory: Memory, scope: Scope, source_id: str, *, review: dict[
         norms = sorted({normalise_name(n) for n in removed} - {""})
         relation_types = [*memory.config.long_term.allowed_relations, NAMS_FALLBACK_RELATION]
 
-        async def own(entity_id: str) -> set[tuple[str, str | None, str, bool]]:
+        async def own(entity_id: str):
             rels = await memory._read(Q.ENTITY_RELATIONSHIPS, {**params, "entityId": entity_id, "relationTypes": relation_types})
-            return {(r["type"], r["predicate"], r["otherId"], r["outgoing"]) for r in rels if r["otherId"] != target["id"]}
+            return {(r["type"], r["predicate"], r["otherId"], r["outgoing"]): set(r["properties"].get("sourceMessages") or ())
+                    for r in rels if r["otherId"] != target["id"]}
 
-        others_rels: set[tuple[str, str | None, str, bool]] = set()
+        others_rels = {}
         for t in others:
-            others_rels |= await own(t["id"])
+            for key, messages in (await own(t["id"])).items():
+                others_rels.setdefault(key, set()).update(messages)
         copies = []
-        for kind, predicate, other, outgoing in sorted(await own(source_id) - others_rels, key=repr):
+        for key, messages in sorted((await own(source_id)).items(), key=lambda pair: repr(pair[0])):
+            kind, predicate, other, outgoing = key
             ends = (target["id"], other) if outgoing else (other, target["id"])
-            copies.append({"sourceId": ends[0], "targetId": ends[1], "type": kind, "predicate": predicate})
+            copy = {"sourceId": ends[0], "targetId": ends[1], "type": kind, "predicate": predicate}
+            if memory.config.agents.enabled:
+                copies.append(dict(copy, shared=key in others_rels, removed=messages - others_rels.get(key, set())))
+            elif key not in others_rels:
+                copies.append(copy)
         now = memory._now()
         ops: list[tuple[str, dict[str, Any]]] = [(Q.UNMERGE_TARGET_ALIASES, {**(identity or mint("review", scope=scope)), **params, "targetId": target["id"],
                                                                              "aliases": aliases, "now": now})]
         if norms:
             ops.append((Q.DELETE_UNMERGED_ALIASES, {**params, "targetId": target["id"], "norms": norms}))
-        if copies:
+        if copies and memory.config.agents.enabled:
+            from neo4j_agent_memory.forgetting import deletion_context
+
+            context = await deletion_context(memory, scope, "error", (review or {}).get("reviewedBy"))
+            context["by_kind"] = (review or {}).get("reviewedByKind")
+            ops.extend(await undo_support(memory, copies, source_id, target["id"], context))
+        elif copies:
             ops.append((Q.DELETE_MERGED_RELATIONS, {**params, "relationships": copies}))
         ops.append((Q.ENTITY_UNMERGE, {**params, "sourceId": source_id, "targetId": target["id"], "now": now}))
         rejected = {"status": "rejected", "reviewedAt": now, **(review or {"reviewedBy": "undo"})}
