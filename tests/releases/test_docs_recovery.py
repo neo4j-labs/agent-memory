@@ -547,6 +547,24 @@ def test_report_surviving_edits(release, monkeypatch, initial, replacement, surv
         ),
         (
             [
+                ("revise", "Run setup", "Check version"),
+                ("remove", "Step\nCall API", "Call API"),
+                ("restore", "Call API", "Step\nCall API"),
+                ("replace", "Step\nCall API", "New step\nCall API"),
+            ],
+            ["revise", "replace"],
+        ),
+        (
+            [
+                ("remove", "Step\nCall API", "Call API"),
+                ("heading", "= Steps", "= Revised steps"),
+                ("restore", "Call API", "Step\nCall API"),
+                ("delete", "Step\nCall API", "Call API"),
+            ],
+            ["heading", "delete"],
+        ),
+        (
+            [
                 ("other", "Step\nRun setup", "Run setup"),
                 ("remove", "Step\nCall API", "Call API"),
                 ("restore", "Call API", "Step\nCall API"),
@@ -566,7 +584,17 @@ def test_report_surviving_edits(release, monkeypatch, initial, replacement, surv
             ["revise"],
         ),
     ],
-    ids=["restored", "cancelled", "deleted", "replaced", "duplicate", "partial", "temporary"],
+    ids=[
+        "restored",
+        "cancelled",
+        "deleted",
+        "replaced",
+        "replaced-after-revision",
+        "deleted-again",
+        "duplicate",
+        "partial",
+        "temporary",
+    ],
 )
 @pytest.mark.parametrize(
     "release", [{STEPS: "= Steps\nStep\nCall API\nStep\nRun setup\n"}], indirect=True

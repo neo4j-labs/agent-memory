@@ -413,28 +413,42 @@ def _track_insertions(owners, span, start, end, delta):
 
 def _contributors(spans):
     """Locate inserted text in the final file and pure deletions in the parent."""
+    parent = spans[0].original or ""
     owners = {}
-    removals = {}
-    shifts = []
+    removals = defaultdict(list)
+    # Each surviving parent range has current coordinates and an offset back
+    # to the parent. A restoration rejoins these ranges for later edits.
+    live = [(0, len(parent), 0)]
     for span in spans:
-        if span.content == spans[0].original:
-            # A cancelled prefix cannot own a later edit at the same position.
-            owners.clear()
-            removals.clear()
-            shifts.clear()
-            continue
         start, end = _affected(span)
         delta = len(span.after) - len(span.before)
         _track_insertions(owners, span, start, end, delta)
-        if start == end + delta:
-            # Map a deletion back through prior coordinate shifts. Text added
-            # within this group never belonged to the parent.
-            ranges = [(start, end)]
-            for shift in reversed(shifts):
-                ranges = _outside(ranges, *shift)
-            if ranges:
-                removals[span.key] = ranges
-        shifts.append((start, end + delta, -delta))
+        updated = []
+        left, right = 0, len(parent)
+        replaces_parent = False
+        for a, b, offset in live:
+            if a < start:
+                updated.append((a, min(b, start), offset))
+                left = max(left, min(b, start) + offset)
+            if b > end:
+                updated.append((max(a, end) + delta, b + delta, offset - delta))
+                right = min(right, max(a, end) + offset)
+            if a < end and b > start:
+                replaces_parent = True
+                if start == end + delta:
+                    removals[span.key].append((max(a, start) + offset, min(b, end) + offset))
+
+        # Only text returned to its own gap can cancel a deletion. A duplicate
+        # inserted elsewhere still contributes to the final diff.
+        if not replaces_parent and start < end + delta and left < right:
+            text = span.content[start : end + delta]
+            restored = parent.find(text, left, right)
+            if restored >= 0:
+                updated.append((start, end + delta, restored - start))
+                del owners[span.key]
+                for key, ranges in removals.items():
+                    removals[key] = _outside(ranges, restored, restored + len(text), 0)
+        live = updated
     return owners, removals
 
 
