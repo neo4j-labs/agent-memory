@@ -28,54 +28,6 @@ TOKEN = re.compile(
     """,
     re.VERBOSE,
 )
-UVX_TAKES_VALUE = {
-    "--allow-insecure-host",
-    "--build-constraints",
-    "--cache-dir",
-    "--color",
-    "--config-file",
-    "--config-setting",
-    "--config-settings-package",
-    "--constraints",
-    "--default-index",
-    "--directory",
-    "--env-file",
-    "--exclude-newer",
-    "--exclude-newer-package",
-    "--extra-index-url",
-    "--find-links",
-    "--fork-strategy",
-    "--index",
-    "--index-strategy",
-    "--index-url",
-    "--keyring-provider",
-    "--link-mode",
-    "--no-binary-package",
-    "--no-build-isolation-package",
-    "--no-build-package",
-    "--no-sources-package",
-    "--overrides",
-    "--prerelease",
-    "--project",
-    "--python",
-    "--python-platform",
-    "--refresh-package",
-    "--reinstall-package",
-    "--resolution",
-    "--torch-backend",
-    "--upgrade-group",
-    "--upgrade-package",
-    "--with-editable",
-    "--with-requirements",
-    "-C",
-    "-P",
-    "-b",
-    "-c",
-    "-f",
-    "-i",
-    "-p",
-    "-w",
-}
 EXTRAS = r"(?:\[[^\]]+\])?"
 REQUIREMENT = re.compile(rf"(?P<name>[A-Za-z0-9._-]+){EXTRAS}(?P<pin>.*)")
 RELEASE_LINE = re.compile(r"^[> *\t]*Python release:")
@@ -95,7 +47,143 @@ def rewrite_current(text: str, update: Callable[[str], str]) -> str:
     return "\n".join(line if HISTORY.match(line) else update(line) for line in lines)
 
 
-def _install_arguments(line: str) -> list[tuple[str, re.Match]] | None:
+def _sdk_requirement(word: str) -> re.Match | None:
+    match = REQUIREMENT.fullmatch(word)
+    return match if match and normalize_project_name(match["name"]) == PACKAGE else None
+
+
+def _reject_ambiguous_install(words: list[tuple[str, re.Match]], reason: str) -> None:
+    if any(_sdk_requirement(w.partition("=")[2] if w.startswith("-") else w) for w, _ in words):
+        raise ValueError(f"Unsupported SDK install {reason} in README-pypi.md")
+
+
+def _python_pip_start(words: list[tuple[str, re.Match]]) -> int | None:
+    """Locate pip arguments without treating a script or another module as an install."""
+    i = 1
+    while i < len(words):
+        flag = words[i][0]
+        i += 1
+        if not flag.startswith("-") or flag in {"-", "--"}:
+            return None
+        if flag.startswith("--"):
+            if flag == "--check-hash-based-pycs":
+                i += 1
+            continue
+        # The first value-taking short option owns the rest of the cluster
+        # or the next word. Only -m selects a module (-Im pip, -mpip).
+        option = re.search(r"[cmWX]", flag)
+        if option is None:
+            continue
+        value = flag[option.end() :]
+        if not value and i < len(words):
+            value = words[i][0]
+            i += 1
+        if option[0] == "m":
+            return i if value == "pip" else None
+        if option[0] == "c":
+            return None
+    return None
+
+
+def _command_arguments(
+    words: list[tuple[str, re.Match]], strict: bool, listing: bool
+) -> list[tuple[str, re.Match]] | None:
+    """Parse one supported command. An empty result protects its text from prose edits."""
+    tool = basename(words[0][0])
+    i = 1
+    # Parse unsupported launchers only to distinguish installs from other
+    # subcommands and option values. Never rewrite those commands as prose.
+    unsupported = False
+    if tool == "uv":
+        while i < len(words) and words[i][0] in {"--quiet", "-q", "--offline"}:
+            i += 1
+        if i < len(words) and words[i][0] == "pip":
+            unsupported = i > 1
+            tool, i = "pip", i + 1
+    elif re.fullmatch(r"pip\d+(?:\.\d+)?", tool):
+        unsupported = True
+        tool = "pip"
+    elif re.fullmatch(r"python(?:3(?:\.\d+)?)?", tool):
+        pip_start = _python_pip_start(words)
+        if pip_start is None:
+            return []
+        unsupported = words[1][0] != "-m"
+        tool, i = "pip", pip_start
+
+    if tool not in {"pip", "uvx"}:
+        if tool in {"echo", "printf"}:
+            return []
+        # An unknown launcher in a listing can hide an install behind options
+        # or a wrapper. Diagnose the syntax without guessing the executable.
+        uv_options = tool == "uv" and len(words) > 1 and words[1][0].startswith("-")
+        if (listing or uv_options) and any(
+            w.partition("=")[0] in {"install", "--from", "--with"} for w, _ in words[1:]
+        ):
+            if strict:
+                _reject_ambiguous_install(words, f"via {tool!r}")
+            return []
+        return [] if uv_options else None
+
+    arguments = []
+    installing = False
+    while i < len(words):
+        word, token = words[i]
+        i += 1
+        if word == "--":
+            if installing:
+                arguments.extend(words[i:])
+            break
+        if not word.startswith("-"):
+            if tool == "uvx":
+                break  # The launched tool owns the rest, even its --from and --with.
+            if installing:
+                arguments.append((word, token))
+            elif word == "install":
+                installing = True
+            else:
+                break  # A different pip subcommand.
+            continue
+
+        option, equals, value = word.partition("=")
+        if tool == "uvx":
+            if word in {"--offline", "--quiet", "--isolated", "-q"}:
+                continue
+            requirement = option in {"--from", "--with"}
+            takes_value = requirement or option in {
+                "--python",
+                "-p",
+                "--index",
+                "--with-requirements",
+            }
+        else:
+            if word in {"--quiet", "-q"} or (installing and word in {"-U", "--upgrade"}):
+                continue
+            requirement = False
+            takes_value = option in {"--log", "--timeout"} or (
+                installing
+                and option in {"--target", "-t", "--index-url", "-i", "--extra-index-url"}
+            )
+        if takes_value:
+            if not equals and i < len(words):
+                value, token = words[i]
+                i += 1
+            if value and not value.startswith("-"):
+                if requirement:
+                    arguments.append((value, token))
+                continue
+
+        # Never guess an unknown option's arity. Discard just this command.
+        if strict:
+            _reject_ambiguous_install(words, f"option {word!r}")
+        return []
+    if unsupported:
+        if strict and any(_sdk_requirement(word) for word, _ in arguments):
+            raise ValueError(f"Unsupported SDK install via {words[0][0]!r} in README-pypi.md")
+        return []
+    return arguments
+
+
+def _install_arguments(line: str, strict: bool, listing: bool) -> list[tuple[str, re.Match]] | None:
     """Return decoded install arguments and source tokens, or None for prose."""
     arguments = []
     command = False
@@ -105,34 +193,14 @@ def _install_arguments(line: str) -> list[tuple[str, re.Match]] | None:
                 command = True  # Never treat a shell comment as release prose.
             continue
         # Decode adjacent quoted and unquoted segments before comparing any words.
-        words = (
+        words = [
             (shlex.split(re.sub(r"\\\r?\n", "", token[0]))[0], token)
             for token in tokens
             if token[0] not in {"'", '"'}
-        )
-        # This also covers python -m pip and Markdown prose before a command.
-        executables = (basename(word) for word, _ in words)
-        tool = next((name for name in executables if name in {"pip", "uvx"}), None)
-        if tool is None:
-            continue
-        command = True
-        if tool == "pip":
-            # Global options and their values precede the install subcommand.
-            if any(word == "install" for word, _ in words):
-                arguments.extend(words)
-        elif tool == "uvx":
-            for word, token in words:
-                if word == "--" or not word.startswith("-"):
-                    break  # The launched command owns all remaining arguments.
-                if word in {"--from", "--with"}:
-                    value = next(words, None)
-                    if value:
-                        arguments.append(value)
-                elif word.startswith(("--from=", "--with=")):
-                    arguments.append((word.partition("=")[2], token))
-                elif word in UVX_TAKES_VALUE:
-                    next(words, None)
-
+        ]
+        if words and (found := _command_arguments(words, strict, listing)) is not None:
+            command = True
+            arguments.extend(found)
     return arguments if command else None
 
 
@@ -157,15 +225,14 @@ def rewrite_installs(text: str, version: str, *, prose: Callable[[str], str] | N
 
     def update(line: str, release: bool) -> str:
         nonlocal has_install
-        arguments = _install_arguments(line)
+        arguments = _install_arguments(line, strict, listing=bool(fence))
         if arguments is None:
             if prose:
                 return prose(line)
             return RELEASE_PIN.sub(replace, line) if release else line
         # Work from the end so changes in version length never shift later offsets.
         for word, token in reversed(arguments):
-            match = REQUIREMENT.fullmatch(word)
-            if match and normalize_project_name(match["name"]) == PACKAGE:
+            if match := _sdk_requirement(word):
                 has_install = True
                 start, end = token.span()
                 line = line[:start] + replace(match, token[0]) + line[end:]
