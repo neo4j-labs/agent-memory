@@ -15,7 +15,29 @@ from tests.releases.docs_support import service as service
 from tests.releases.test_consumers import URL, edit, write
 
 
-def test_release_pr_runs_only_verified_edits(release, monkeypatch):
+def test_created_draft_response(release, service):
+    service.head = "a" * 40
+    payload = {
+        "head": docs.branch(TAG),
+        "base": "main",
+        "draft": True,
+        "title": "Docs for the release",
+        "body": "Pending review",
+    }
+    created = docs.api("pulls", payload)
+    assert docs.current_pr(TAG) == created
+    assert created == {
+        "number": 123,
+        "html_url": URL,
+        "state": "open",
+        "draft": True,
+        "title": payload["title"],
+        "body": payload["body"],
+        "head": {"sha": service.head},
+    }
+
+
+def test_release_pr_runs_only_verified_edits(release, service, monkeypatch):
     root = Path.cwd()
     prs, results = run(
         release,
@@ -58,7 +80,11 @@ def test_release_pr_runs_only_verified_edits(release, monkeypatch):
     ]
     assert "old API" in git("show", "HEAD~2:README.md")
     (pr,) = prs
-    assert pr["base"] == "main" and pr["draft"] and pr["head"] == f"docs/{TAG}"
+    (post,) = service.posts
+    assert post["base"] == "main" and post["draft"] and post["head"] == f"docs/{TAG}"
+    assert docs.current_pr(TAG) == pr
+    assert pr["head"]["sha"] == git("rev-parse", "HEAD").strip()
+    assert pr["title"] == post["title"] and pr["body"] == post["body"]
     assert all(
         text in pr["body"]
         for text in (
