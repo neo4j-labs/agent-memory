@@ -138,6 +138,84 @@ def test_preserve_more_verified_work(release, service, monkeypatch, proposals):
 
 
 @pytest.mark.parametrize(
+    ("intermediate", "restore"),
+    [(False, False), (True, False), (True, True)],
+    ids=["direct", "via-interim", "restore-baseline"],
+)
+def test_refresh_net_changes(release, service, monkeypatch, intermediate, restore):
+    old, interim, final = "Obsolete advice", "Interim advice", "Final advice"
+    edits = [edit("temporary", GUIDE, old, interim)] if intermediate else []
+    edits.append(edit("final", GUIDE, interim if intermediate else old, final))
+    pr = published_draft(release, service, monkeypatch, edits)
+    before = docs.snapshot(pr)
+    runner = Path.cwd()
+    original = "= Heading\nFinal advice\nRetained text\n"
+    assert git("show", f"{service.head}:{GUIDE}") == original
+
+    extra = old if restore else interim
+    _, results = run(
+        release, monkeypatch, [edit("append", GUIDE, "Retained text", "Retained text\n" + extra)]
+    )
+    assert all(row["status"] == "passed" for row in results.values())
+    expected = original + extra + "\n"
+    assert (runner / GUIDE).read_text() == expected
+    if restore:
+        assert docs.snapshot(pr) == before and service.head == before["head"]
+        assert git("-C", str(runner), "show", f"{service.head}:{GUIDE}") == original
+        assert not service.pushes and not service.writes
+        assert not (release[0] / "intent.json").exists()
+        assert "drop verified changes" in (release[0].parent / "summary").read_text()
+        return
+
+    assert service.pushes == [service.head] and service.head != before["head"]
+    assert service.writes == [("PATCH", pr["body"])]
+    assert git("show", f"{service.head}:{GUIDE}") == expected
+    sha = git("rev-parse", "--short", service.head).strip()
+    section = pr["body"].split(f"## Existing content ({sha})\n\n")[1].split("\n\n")[0]
+    assert "Explain temporary" not in pr["body"]
+    assert "Explain final" in section and "Explain append" in section
+    assert section.count(f"[source]({URL}) · Passed `docs, pins, probe, pytest") == 2
+
+
+def test_refresh_duplicate_in_prior_draft(release, service, monkeypatch):
+    # Only the first of the adjacent copies came from the verified edit.
+    pr = published_draft(
+        release, service, monkeypatch, [edit("repeat", GUIDE, "Obsolete advice", "Retained text")]
+    )
+    before = docs.snapshot(pr)
+    _, results = run(
+        release,
+        monkeypatch,
+        [edit("replace", GUIDE, "= Heading\nRetained text", "= Heading\nNote")],
+    )
+    assert results["replace"]["status"] == "passed"
+    assert docs.snapshot(pr) == before and service.head == before["head"]
+    assert not service.pushes and not service.writes
+    assert not (release[0] / "intent.json").exists()
+    assert "drop verified changes" in (release[0].parent / "summary").read_text()
+
+
+def test_refresh_cancelled_edit(release, service, monkeypatch):
+    pr = published_draft(
+        release,
+        service,
+        monkeypatch,
+        [
+            edit("heading", GUIDE, "= Heading", "= Setup"),
+            edit("temporary", GUIDE, "Obsolete advice", "Interim advice"),
+            edit("cancel", GUIDE, "Interim advice", "Obsolete advice"),
+            edit("footer", GUIDE, "Retained text", "See examples"),
+        ],
+    )
+    _, results = run(release, monkeypatch, [edit("update", GUIDE, "Obsolete advice", "New advice")])
+    assert all(row["status"] == "passed" for row in results.values())
+    assert service.pushes == [service.head] and service.writes == [("PATCH", pr["body"])]
+    assert git("show", f"{service.head}:{GUIDE}") == "= Setup\nNew advice\nSee examples\n"
+    assert "Explain temporary" not in pr["body"] and "Explain cancel" not in pr["body"]
+    assert all(f"Explain {key}" in pr["body"] for key in ("heading", "footer", "update"))
+
+
+@pytest.mark.parametrize(
     "change",
     ["moved", "reassembled", "failed", "addition", "repeated-line", "with-context"],
 )
