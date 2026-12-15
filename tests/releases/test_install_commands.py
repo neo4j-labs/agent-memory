@@ -95,7 +95,7 @@ def test_preserve_install_text():
     template = (
         "> **Python release:** Use `neo4j-agent-memory=={version}` here.\n"
         "Previously use `pip --quiet install neo4j-agent-memory==0.7.0`.\n"
-        "Use `python -m pip --log 'my log; file' install  \\\n"
+        "Here's `python -m pip --log 'my log; file' install  \\\n"
         '  "neo4j-agent-memory[nams]=={version}" other==0.7.0  '
         "'neo4j-agent-memory=={version}'` here.\n"
         "pip install neo4j-agent-memory=={version} # neo4j-agent-memory>=0.7.0\n"
@@ -149,6 +149,8 @@ def test_shared_install_rewrite(tmp_path, path):
     protected = (
         "uvx tool --from neo4j-agent-memory==0.8.0 'Install Python 0.8.0'\r\n"
         "pip install other==0.8.0 # neo4j-agent-memory==0.8.0\n"
+        "pip install other # use `neo4j-agent-memory==0.8.0`\n"
+        "uvx tool 'use `neo4j-agent-memory==0.8.0`'\n"
     )
     template = (
         CURRENT
@@ -173,7 +175,10 @@ def test_shared_install_rewrite(tmp_path, path):
     untouched.parent.mkdir(parents=True, exist_ok=True)
     untouched.write_bytes(protected.encode())
     unpinned = "pip install neo4j-agent-memory\n"
-    prose = "Use the published `neo4j-agent-memory=={version}` package.\n"
+    prose = (
+        "Use the published `neo4j-agent-memory=={version}` package "
+        "with `uvx tool --from neo4j-agent-memory==0.8.0`.\n"
+    )
     page.write_bytes((stale + unpinned + prose.format(version="0.8.0")).encode())
 
     before = page.read_bytes()

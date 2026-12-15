@@ -20,9 +20,10 @@ HISTORY = re.compile(
 # Keep source offsets. A hash begins a comment only at the start of a word.
 TOKEN = re.compile(
     r"""
-    (?P<boundary> [#][^`]* | [;&|`] )
+    (?P<boundary> [#](?s:.*) | [;&|`] )
     | (?!\\\r?\n)  # A continuation can join word fragments, never start a word.
-      (?: '[^'`]*' | "(?:\\\r?\n|\\.|[^"\\`])*" | \\\r?\n(?=[^\s;&|`]) | \\[^\r\n] | [^\s"'\\`;&|] )+
+      (?: (?<!\w)'[^']*' | (?<=\w)'[^'`]*'  # Don't pair a prose apostrophe across inline code.
+        | "(?:\\\r?\n|\\.|[^"\\])*" | \\\r?\n(?=[^\s;&|`]) | \\[^\r\n] | [^\s"'\\`;&|] )+
     | ['"]
     """,
     re.VERBOSE,
@@ -168,9 +169,21 @@ def rewrite_installs(text: str, version: str, *, prose: Callable[[str], str] | N
                 line = line[:start] + replace(match, token[0]) + line[end:]
         return line
 
+    def update_inline(line: str) -> str:
+        # Only unquoted backticks outside shell comments delimit inline examples.
+        if "`" not in line:
+            return update(line)
+        parts = []
+        start = 0
+        for token in TOKEN.finditer(line):
+            if token[0] == "`":
+                parts.append(update(line[start : token.start()]))
+                start = token.end()
+        parts.append(update(line[start:]))
+        return "`".join(parts)
+
     if prose:
-        # Inline commands and prose pins may share a documentation line.
-        return rewrite_current(text, lambda line: "`".join(map(update, line.split("`"))))
+        return rewrite_current(text, update_inline)
     result = rewrite_current(text, update)
     if not has_install:
         raise ValueError("Missing current install examples in README-pypi.md")
