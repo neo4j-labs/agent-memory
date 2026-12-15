@@ -168,30 +168,40 @@ def code_blocks(content: str, file_path: Path):
 
 @dataclass(frozen=True)
 class ExampleRegion:
-    """The lines of one tagged directive in its resolved source file."""
+    """One resolved directive. A whole-file include has no line selection."""
 
     source: Path
     directive: str
-    lines: frozenset[int]
+    lines: frozenset[int] | None
+
+
+@dataclass
+class ExampleIncludes:
+    """Track source dependencies even if reading or selecting a region fails."""
+
+    sources: set[Path] = field(default_factory=set)
+    regions: list[ExampleRegion] = field(default_factory=list)
+    authored: bool = False
 
 
 def expand_example_includes(
     code: str,
     file_path: Path,
     *,
-    sources: set[Path] | None = None,
-    regions: list[ExampleRegion] | None = None,
+    includes: ExampleIncludes | None = None,
     read_source: Callable[[Path], str] | None = None,
 ) -> str:
     """Resolve the full Antora example resources used by maintained programs.
 
     Callers comparing snapshots can supply a reader and collect the resolved
-    sources and selected line numbers. Only validated paths reach the reader.
+    directives and presence of authored lines. Only validated paths reach the reader.
     Missing files and unsupported include options fail visibly instead of
     silently certifying a block that contains only an include directive.
     """
     module = next((parent for parent in file_path.parents if parent.name == "pages"), None)
     if module is None or "include::example$" not in code:
+        if includes is not None:
+            includes.authored = bool(code.strip())
         return code
     examples = (module.parent / "examples").resolve()
     docs_root = module.parents[2]
@@ -201,7 +211,12 @@ def expand_example_includes(
     )
     repository = docs_root.parent.resolve()
 
-    def include(match: re.Match[str]) -> str:
+    def expand_line(line: str) -> str:
+        match = re.fullmatch(r"include::example\$([^\[]+)\[([^\]]*)\]", line)
+        if not match:
+            if includes is not None and line.strip():
+                includes.authored = True
+            return line
         target, options = match.groups()
         tags = None
         if options:
@@ -216,10 +231,12 @@ def expand_example_includes(
             source = (repository / external_examples[target]).resolve()
             if not source.is_relative_to(repository):
                 raise ValueError(f"Registered example escapes repository: {target}")
-        if sources is not None:
-            sources.add(source)
+        if includes is not None:
+            includes.sources.add(source)
         text = read_source(source) if read_source else source.read_text(encoding="utf-8")
         if tags is None:
+            if includes is not None:
+                includes.regions.append(ExampleRegion(source, match[0], None))
             return text.rstrip()
         active: set[str] = set()
         found: set[str] = set()
@@ -239,11 +256,11 @@ def expand_example_includes(
             raise ValueError(f"Missing example tags in {source}: {sorted(tags - found)}")
         if tags & active:
             raise ValueError(f"Unclosed example tags in {source}: {sorted(tags & active)}")
-        if regions is not None:
-            regions.append(ExampleRegion(source, match[0], frozenset(selected)))
+        if includes is not None:
+            includes.regions.append(ExampleRegion(source, match[0], frozenset(selected)))
         return "\n".join(selected.values()).rstrip()
 
-    return re.sub(r"^include::example\$([^\[]+)\[([^\]]*)\]$", include, code, flags=re.MULTILINE)
+    return "\n".join(expand_line(line) for line in code.split("\n"))
 
 
 def extract_snippets_from_file(file_path: Path) -> list[CodeSnippet]:
