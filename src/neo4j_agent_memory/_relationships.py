@@ -8,6 +8,12 @@ from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
 from neo4j_agent_memory.scope import Scope
 
 
+def check_relationship_properties(properties: Mapping[str, Any] | None) -> None:
+    reserved = sorted(RESERVED_RELATIONSHIP_PROPERTIES.intersection(properties or ()))
+    if reserved:
+        raise ValueError(f"relationship properties {reserved} are set by the core")
+
+
 def copied_properties(properties: Mapping[str, Any]) -> dict[str, Any]:
     """Only caller fields move to the surviving entity through the property map."""
     return {k: v for k, v in properties.items() if k not in RESERVED_RELATIONSHIP_PROPERTIES}

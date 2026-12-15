@@ -9,6 +9,7 @@ from functools import cache
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Callable
 
+from neo4j_agent_memory._relationships import check_relationship_properties
 from neo4j_agent_memory.errors import ConfigError, ScopeError, VisibilityError
 from neo4j_agent_memory.scope import Scope, SessionContext, _SessionScope, _literal_id
 from neo4j_agent_memory.spaces import _allows, _check_agents, check, readable
@@ -202,6 +203,7 @@ def _bind(fn: Callable[..., Any], scope: _SessionScope, memory: Memory, *,
     target = workbench and "agent_id" in inspect.signature(fn).parameters
     signature = _signature(fn.__func__, target)
     workspace_merge = scope._agents_enabled and fn.__name__ == "merge_duplicate_entities"
+    relationship_write = scope._agents_enabled and fn.__name__ == "add_relationship"
 
     async def call(*args: Any, **kwargs: Any) -> Any:
         _check_arguments(args, kwargs, target=target)
@@ -213,6 +215,10 @@ def _bind(fn: Callable[..., Any], scope: _SessionScope, memory: Memory, *,
             from neo4j_agent_memory.namespaces.review import _access
 
             _access(scope)
+        elif relationship_write:
+            # Refuse denied writes and reserved fields before the retirement read (ADR 0444).
+            _authorize(scope, memory.config, fn.__name__, supplied)
+            check_relationship_properties(supplied.get("properties"))
         if scope._agents_enabled:
             retired = await _check_agents(memory.store, scope.agent_id, readable(scope))
             target_scope = replace(scope, _retired=retired)
@@ -221,7 +227,7 @@ def _bind(fn: Callable[..., Any], scope: _SessionScope, memory: Memory, *,
             # their namespace, using the same code for program scopes.
             if "changes" in supplied:
                 supplied.update(supplied.pop("changes"))
-        elif not workspace_merge:
+        elif not (workspace_merge or relationship_write):
             _authorize(scope, memory.config, fn.__name__, supplied)
         if fn.__name__ == "start_trace":
             supplied["session_id"] = scope._session.session_id
