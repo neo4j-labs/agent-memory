@@ -177,8 +177,10 @@ class View:
             return
         for section in sections:
             for line in section.lines:
-                if line.text.endswith(MARK):
-                    kind = "statement" if line.kind == "statement" else "message"
+                # A statement's publication mark can follow the archive mark.
+                kind = "statement" if line.kind == "statement" else "message"
+                marked = self.is_archived(kind, line.sources[0]) if kind == "statement" else line.text.endswith(MARK)
+                if marked:
                     self.marked[kind] = self.marked.get(kind, 0) + 1
 
     def reports(self) -> list[LegReport]:

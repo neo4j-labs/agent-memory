@@ -334,13 +334,7 @@ class Memory:
         (default: `context.token_budget`). How it is assembled is the `context`
         section of the configuration (`neo4j_agent_memory.context`). No model is
         called beyond the query embedding."""
-        reader = self._reader(scope)
-        context = await _context.assemble(reader, query, scope, token_budget)
-        if not self.config.agents.enabled:
-            return context
-        from neo4j_agent_memory._lookup import annotate
-
-        return await annotate(self, reader.store, context)
+        return await _context.assemble(self._reader(scope), query, scope, token_budget)
 
     @local_maintenance
     async def learn(self, scope: Scope) -> FlushResult:
