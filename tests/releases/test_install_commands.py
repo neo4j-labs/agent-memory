@@ -2,6 +2,7 @@
 
 import pytest
 
+from scripts.python_release.consumers import update_pins
 from scripts.python_release.distributions import check_metadata
 from scripts.python_release.evidence import pin_readme
 
@@ -141,3 +142,45 @@ def test_continued_command_boundaries(command):
     text = CURRENT + command
     assert pin_readme(text, "0.9.1") == text
     check_metadata(HEADERS + text, "0.9.1", text)
+
+
+@pytest.mark.parametrize("path", ["README.md", "docs/modules/ROOT/pages/setup.adoc"])
+def test_shared_install_rewrite(tmp_path, path):
+    protected = (
+        "uvx tool --from neo4j-agent-memory==0.8.0 'Install Python 0.8.0'\r\n"
+        "pip install other==0.8.0 # neo4j-agent-memory==0.8.0\n"
+    )
+    template = (
+        CURRENT
+        + "pip install Neo4J_Agent.Memory=={version}\n"
+        + 'uvx --with  "neo4j-agent-\\\r\nmemory[mcp]=={version}" tool '
+        + "--from neo4j-agent-memory==0.8.0\r\n"
+        + protected
+    )
+    stale = template.format(version="0.8.0")
+    expected = template.format(version="0.9.1")
+    assert pin_readme(stale, "0.9.1") == expected
+    with pytest.raises(ValueError, match="Missing current install"):
+        pin_readme(protected, "0.9.1")
+
+    page = tmp_path / path
+    page.parent.mkdir(parents=True, exist_ok=True)
+    untouched = (
+        page.with_name("protected" + page.suffix)
+        if path.endswith(".adoc")
+        else tmp_path / "examples/protected.md"
+    )
+    untouched.parent.mkdir(parents=True, exist_ok=True)
+    untouched.write_bytes(protected.encode())
+    unpinned = "pip install neo4j-agent-memory\n"
+    prose = "Use the published `neo4j-agent-memory=={version}` package.\n"
+    page.write_bytes((stale + unpinned + prose.format(version="0.8.0")).encode())
+
+    before = page.read_bytes()
+    assert update_pins(tmp_path, "0.9.1", check=True) == [path]
+    assert page.read_bytes() == before
+    assert update_pins(tmp_path, "0.9.1") == [path]
+    assert page.read_bytes() == (expected + unpinned + prose.format(version="0.9.1")).encode()
+    assert untouched.read_bytes() == protected.encode()
+    assert not update_pins(tmp_path, "0.9.1", check=True)
+    assert not update_pins(tmp_path, "0.9.1")
