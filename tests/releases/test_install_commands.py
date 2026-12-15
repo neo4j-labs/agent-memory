@@ -126,3 +126,18 @@ def test_uvx_with_boundaries():
     prepared = pin_readme(template.format(version="0.7.0"), "0.9.1")
     assert prepared == template.format(version="0.9.1")
     check_metadata(HEADERS + prepared, "0.9.1", prepared)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "pip install other \\\n# neo4j-agent-memory==0.7.0",
+        "pip install other \\\n&& echo neo4j-agent-memory==0.7.0",
+        "pip install neo4j-agent-memory==0.9.1\\\r\n&& echo neo4j-agent-memory==0.7.0",
+    ],
+    ids=["comment", "separator", "adjacent-separator"],
+)
+def test_continued_command_boundaries(command):
+    text = CURRENT + command
+    assert pin_readme(text, "0.9.1") == text
+    check_metadata(HEADERS + text, "0.9.1", text)

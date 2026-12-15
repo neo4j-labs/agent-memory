@@ -21,7 +21,8 @@ HISTORY = re.compile(
 TOKEN = re.compile(
     r"""
     (?P<boundary> [#][^`]* | [;&|`] )
-    | (?: '[^'`]*' | "(?:\\\r?\n|\\.|[^"\\`])*" | \\\r?\n(?=\S) | \\[^\r\n] | [^\s"'\\`;&|] )+
+    | (?!\\\r?\n)  # A continuation can join word fragments, never start a word.
+      (?: '[^'`]*' | "(?:\\\r?\n|\\.|[^"\\`])*" | \\\r?\n(?=[^\s;&|`]) | \\[^\r\n] | [^\s"'\\`;&|] )+
     | ['"]
     """,
     re.VERBOSE,
