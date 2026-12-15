@@ -57,6 +57,14 @@ A section stops at the first line that does not fit: a shorter line ranked after
 What is cut first is therefore the excerpts, which fill last, and within each section its lowest-ranked lines.
 Lines are shortened only where a section's values say so: excerpts to `context.user_excerpt_chars` and `context.assistant_excerpt_chars` characters, timeline turns to `context.timeline_chars`, trace lines to `context.traces_chars`.
 
+A past run numbers only steps with an action or a tool call.
+If `context.traces_steps` or the character limit leaves steps out, the remaining steps keep their numbers.
+For example, `Steps (2 of 3 shown)` can introduce steps 2 and 3.
+To fit the character limit, the line first shortens or drops the model's reason, then drops steps from the front, then shortens the task and outcome.
+If the line still exceeds the limit, it ends with an ellipsis.
+`whole` is `False` whenever the line omits a step or shortens text, even if just one field reaches its own limit.
+Warnings about failed runs show no steps.
+
 `Context.tokens` is never above the budget.
 A budget too small for any line gives an empty `text` and no section.
 

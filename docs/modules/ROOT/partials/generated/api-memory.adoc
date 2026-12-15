@@ -820,7 +820,7 @@ A coroutine: call it with `await`.
 |`+char_budget+`
 |`+int \| None+`
 |`+None+`
-|Characters of each line at most. `None`: `context.traces_chars`.
+|Maximum characters per line. `None` uses `context.traces_chars`. When a line omits steps, it keeps their original numbering and reports how many steps it shows.
 
 |===
 

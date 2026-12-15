@@ -8,7 +8,8 @@ what `context()` renders, or in the statements it sends, with the section on.
 
 The statements a later change replaced are expected in their current form through the one
 translation table, `tests/support/recording_compatibility.py`. Its trace output translation
-also accounts for the warning removed after a budget cut in budget/u1 and budget/u1-c1 (#502)."""
+also accounts for the warning removed after a budget cut in budget/u1 and budget/u1-c1 (#502)
+and the numbered omissions in shortened trace lines (#557)."""
 
 from __future__ import annotations
 
