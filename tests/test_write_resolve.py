@@ -971,6 +971,34 @@ async def test_unmerge_preserves_independent_relationship_messages(store, config
     assert await store.read(query, {"id": target.id}) == [dict(sources=["later"], note=None, method="llm")]
 
 
+async def test_unmerge_relationship_after_writer_erasure_removes_last_copied_message(store, config):
+    from test_forget_levels import _merge_pair, references
+
+    memory = Memory(store, config=config.with_values({"agents.enabled": True}))
+    await memory.setup()
+    owner, writer = Scope("owner"), Scope("writer")
+    source, target, other = [await memory.long_term.add_entity(owner, name, "person")
+                             for name in ("Source", "Target", "Other")]
+    edge = await memory.long_term.add_relationship(writer, source.id, other.id, "KNOWS", properties={"note": "private"})
+    await memory.remember(Scope("v", "run"), [{"id": "m", "role": "user", "content": "evidence"}])
+    await store.write("MATCH ()-[r:KNOWS {id:$id}]->() SET r.sourceMessages=['m']", {"id": edge.id})
+    await _merge_pair(memory, source, target, "confirm")
+    support = await store.read("MATCH (c:EntityContribution {forUserId:'writer'}) "
+                               "RETURN c.entityId AS id, c.rev AS rev", {})
+    assert len(support) == 2
+    await memory.forget(writer)
+    assert {(r["id"], r["rev"]) for r in await references(store)} == {(r["id"], r["rev"]) for r in support}
+    assert not await store.read("MATCH (c:EntityContribution {source:'relationship'}) RETURN c.id", {})
+    edges = ("MATCH (s:Entity)-[r:KNOWS]->() RETURN s.name AS name, r.sourceMessages AS sources, "
+             "r.method AS method, r.note AS note ORDER BY name")
+    original = dict(name="Source", sources=["m"], method="llm", note=None)
+    assert await store.read(edges, {}) == [original, dict(original, name="Target")]
+    await memory.review.unmerge(Scope.workspace(), source.id)
+    assert await store.read(edges, {}) == [original]
+    assert not await memory.long_term.get_related_entities(owner, target.id)
+    assert [e.id for e in await memory.long_term.get_related_entities(owner, source.id)] == [other.id]
+
+
 async def test_unmerge_retires_target_after_creator_erasure(store, config):
     from test_forget_levels import references
 

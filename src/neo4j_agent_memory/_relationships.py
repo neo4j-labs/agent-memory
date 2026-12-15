@@ -149,7 +149,7 @@ def surviving_properties(contributions, lost):
     return values
 
 
-def _retire_support(edge, held, lost, context, *, current=None, removed=(), keep=False):
+def _retire_support(edge, held, lost, context, *, current=None, removed=()):
     """Remove private links, rechoose public properties and record the cut in one transaction."""
     from neo4j_agent_memory.forgetting import record_op
 
@@ -157,7 +157,7 @@ def _retire_support(edge, held, lost, context, *, current=None, removed=(), keep
     if removed:
         props["sourceMessages"] = [i for i in current["sourceMessages"] if i not in removed]
         props["mergedMessages"] = [i for i in current["mergedMessages"] if i not in removed] or None
-    unsupported = not keep and all(c["item"]["id"] in lost for c in held)
+    unsupported = all(c["item"]["id"] in lost for c in held)
     ops = [(Q.ERASE_RELATION_CHOICE, dict(edge, props=props, unsupported=unsupported))]
     if lost:
         ops.insert(0, (Q.CONTRIBUTIONS_DELETE, {"ids": sorted(lost)}))
@@ -187,12 +187,13 @@ async def undo_support(memory, copies, source, target, context):
             lost = {c["item"]["id"]: c["item"]["rev"] for c in held if c["item"]["id"] in copied}
             current = row["edge"]
             removed_messages = copy["removed"].intersection(current.get("mergedMessages", ()))
-            keep = not lost and (current.get("method") != "merge" or copy["shared"])
-            if lost or not keep or removed_messages:
-                ops.extend(_retire_support(edge, held, lost, context, current=current,
-                                           removed=removed_messages, keep=keep))
-                if not keep and len(held) == len(lost) and removed_messages.issuperset(current.get("sourceMessages", ())):
-                    removed.append(edge["id"])
+            # Erasing the last writer changes a message-backed copy to "llm".
+            # Undo must still retire it if the last message came from this merge.
+            if not (lost or removed_messages) and (current.get("method") != "merge" or copy["shared"]):
+                continue
+            ops.extend(_retire_support(edge, held, lost, context, current=current, removed=removed_messages))
+            if len(held) == len(lost) and removed_messages.issuperset(current.get("sourceMessages", ())):
+                removed.append(edge["id"])
 
     # The other endpoint still has the original relationship. The target
     # may have outlived its creator solely through the copies we just undid.
