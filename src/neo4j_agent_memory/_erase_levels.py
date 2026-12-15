@@ -200,9 +200,9 @@ async def across_levels(memory: Memory, scope: Scope, context: dict, message: st
     """Each inner group is committed together. Source runs are removed by the caller afterwards."""
     space = "user:" + scope.user_id if scope.user_id else "org:"
     query = Q.for_user(scope, user=Q.ERASE_LEVEL_RUNS_USER, shared=Q.ERASE_LEVEL_RUNS_SHARED)
-    found = await memory._read(query, {**scope.params(), "message": message})
+    found = await memory._read(query, {**scope.params(), "message": message, "drawnSummaries": list(summaries)})
     runs = [r["id"] for r in found]
-    gone = {i for r in found for i in r.get("proposedSummaries", ()) if not message or i in summaries}
+    gone = {i for r in found for i in r["proposedSummaries"]}
     touched = set(gone)
     bindings = {}
     drops = {}

@@ -75,11 +75,13 @@ def erasure_calls(items: list[Any]) -> list[Any]:
             return [Q.ERASE_SETS, params]
 
     out = []
+    runs = Q.ERASE_LEVEL_RUNS_USER.replace("WHERE $message IS NULL OR s.id IN $drawnSummaries ", "")
     calls = iter(items)
     for call in calls:
-        out.append(call)
-        if not isinstance(call, list) or call[:2] != ["read", Q.ERASE_LEVEL_RUNS_USER]:
+        if not isinstance(call, list) or call[:2] != ["read", runs]:
+            out.append(call)
             continue
+        out.append(["read", Q.ERASE_LEVEL_RUNS_USER, {**call[2], "drawnSummaries": []}])
         entities, statements, reflections, skills, heads = [next(calls) for _ in range(5)]
         assert entities[1].startswith("MATCH (e:Entity {space:'org:'}) OPTIONAL MATCH")
         for old, label in zip((statements, reflections, skills), ("Statement", "Reflection", "Skill")):

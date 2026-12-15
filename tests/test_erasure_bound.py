@@ -7,6 +7,7 @@ import pytest
 from neo4j_agent_memory import Memory, Scope, UpgradeRequiredError, migrate, queries as Q, setup
 from neo4j_agent_memory.schema import v2
 from test_curation_proposals import pair
+from test_delete_message import seeded
 
 
 async def unrelated(store, n):
@@ -77,6 +78,34 @@ async def test_unchanged_rows_per_statement(store, config, monkeypatch):
     changes = {(shape, query): (before[shape][query], after[shape][query]) for shape in shapes
                for query in before[shape].keys() | after[shape].keys() if before[shape][query] != after[shape][query]}
     assert not changes, changes
+
+
+async def test_message_reads_only_its_drawn_summaries(store, monkeypatch):
+    memory = await seeded(store)
+    # The run also has a reflection with mixed support and one with no link
+    # at all to the deleted message. Each has a private review copy.
+    await store.write(
+        "MATCH (c:Conversation {id:'c1'}) CREATE (c)-[:HAS_REFLECTION]->"
+        "(:Reflection {id:'other',conversationId:'c1',sourceObsIds:['obs-many']})", {})
+    await store.write(
+        "MATCH (:Conversation {id:'c1'})-[:HAS_REFLECTION]->(r:Reflection) "
+        "CREATE (:Proposal {id:r.id,itemId:r.id,status:'proposed'})-[:PROPOSES]->(r)", {})
+    summaries = {}
+    read = memory._read
+
+    async def capture(query, params):
+        rows = await read(query, params)
+        if query == Q.DELETE_MESSAGE_REFLECTIONS:
+            summaries["reflections"] = [row["id"] for row in rows]
+        if query == Q.ERASE_LEVEL_RUNS_USER:
+            summaries["proposals"] = rows[0]["proposedSummaries"]
+        return rows
+
+    monkeypatch.setattr(memory, "_read", capture)
+    assert await memory.short_term.delete_message(Scope("u1"), "c1-3")
+    assert summaries == {"reflections": ["refl-only"], "proposals": ["refl-only"]}
+    assert await store.read("MATCH (p:Proposal) RETURN p.id AS id ORDER BY id", {}) == [
+        {"id": "other"}, {"id": "refl-both"}]
 
 
 async def test_interrupted_version_two_backfill_and_recount(store, config, monkeypatch):

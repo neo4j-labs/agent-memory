@@ -3929,11 +3929,13 @@ DELETE_MESSAGE_FIND = scoped(
     "summarySources, "
     "CASE WHEN c IS NOT NULL THEN coalesce(c.summaryInputs, 0) END AS inputVersion"
 )
-# Read only when such an observation exists: the conversation's reflections (every version), and
-# the user-level reflections grounded, in one or two steps, in what $ids names, with their targets.
+# Read only when such an observation exists. Return conversation reflections drawn solely from
+# those observations, then user-level reflections grounded in the affected summaries.
 DELETE_MESSAGE_REFLECTIONS = scoped(
     f"MATCH (c:Conversation {{id: $conversationId}})-[:HAS_REFLECTION]->(r:Reflection) WHERE {_in_user('c')} "
-    "RETURN r.id AS id, r.sourceObsIds AS sources ORDER BY id"
+    "WITH r, [x IN coalesce(r.sourceObsIds, []) WHERE x <> ''] AS sources "
+    "WHERE size(sources) > 0 AND all(x IN sources WHERE x IN $drawnObservations) "
+    "RETURN r.id AS id ORDER BY id"
 )
 DELETE_MESSAGE_USER_REFLECTIONS = scoped(
     f"MATCH (c:Conversation {{id: $conversationId}})-[:HAS_OBSERVATION|HAS_REFLECTION]->(x) WHERE {_in_user('c')} "
@@ -4135,6 +4137,7 @@ def _erase_level_runs(anchor: str) -> str:
         f"MATCH (c:Conversation{anchor}) WHERE {_in_user('c')} AND {_in_conversation('c', 'id')} "
         "AND ($message IS NULL OR EXISTS { MATCH (c)-[:HAS_MESSAGE]->(:Message {id:$message}) }) "
         "OPTIONAL MATCH (c)-[:HAS_OBSERVATION|HAS_REFLECTION]->(s)<-[:PROPOSES]-(:Proposal) "
+        "WHERE $message IS NULL OR s.id IN $drawnSummaries "
         "RETURN c.id AS id, collect(DISTINCT s.id) AS proposedSummaries"
     )
 
