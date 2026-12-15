@@ -15,7 +15,8 @@ import tempfile
 import tomllib
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
+from enum import Enum, auto
 from pathlib import Path
 
 from tests.docs.utils.extract_code import code_blocks, expand_example_includes
@@ -189,7 +190,7 @@ def _changed_blocks(root, edits):
     for key, (_, original) in edits.items():
         for path, before in original.items():
             if path.endswith((".md", ".adoc")):
-                pages[path].append((key, _blocks(before, path)))
+                pages[path].append((key, _blocks(before.decode() if before else "", path)))
     for path, history in pages.items():
         final = _blocks((root / path).read_text(), path)
         baseline = history[0][1]
@@ -246,18 +247,8 @@ def _listing_failures(root, edits, programs):
             yield owner, {"check": path, "status": "unavailable", "detail": str(exc)}
 
 
-def _apply(root, files):
-    for path, text in files.items():
-        file = root / path
-        if text is None:
-            file.unlink(missing_ok=True)
-        else:
-            file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_text(text)
-
-
-def _stage(package, change, row, accepted, render, *, programs=None):
-    """Resolve one edit against its retained predecessors, including on replay."""
+def _resolve(package, change, row, accepted, render):
+    """Render against the current candidate, including after omissions."""
     root = package.root
     checks = row["checks"]
     missing = [d for d in change.get("depends_on", []) if d not in accepted]
@@ -277,8 +268,8 @@ def _stage(package, change, row, accepted, render, *, programs=None):
         file = root / path
         if not allowed_content(path) or file.resolve() != file or not isinstance(text, str):
             raise ValueError(f"invalid content: {path}")
-        before = file.read_text() if file.exists() else None
-        if text != before:
+        before = file.read_bytes() if file.exists() else None
+        if text.encode() != before:
             original[path] = before
     row["paths"] = list(original)
     if not original:
@@ -288,27 +279,72 @@ def _stage(package, change, row, accepted, render, *, programs=None):
     ):
         checks.append({"check": "program", "status": "unavailable", "detail": "no new program"})
     elif _status(checks) == "passed":
-        key = change["id"]
-        try:
-            _apply(root, {name: files[name] for name in original})
-            if programs is not None:
-                runs = {}
-                checks.extend(_runtime(package, change, original, runs))
-                if _status(checks) == "passed":
-                    # Reject unsupported edits before they can displace later source excerpts.
-                    staged = {key: (change, original)}
-                    checks.extend(
-                        check for _, check in _listing_failures(root, staged, programs | runs)
-                    )
-                if _status(checks) == "passed":
-                    checks.extend(package.gates())
-                if _status(checks) == "passed":
-                    programs.update(runs)
-            if _status(checks) == "passed":
-                accepted[key] = (change, original)
-        finally:
-            if key not in accepted:
-                _apply(root, original)
+        return files, original
+
+
+def _stage(package, change, row, accepted, render, batch, programs, *, replay):
+    resolved = _resolve(package, change, row, accepted, render)
+    if not resolved:
+        return
+    files, original = resolved
+    key = change["id"]
+    checks = row["checks"]
+    with ExitStack() as rollback:
+        for path, before in original.items():
+            file = package.root / path
+            if before is None:
+                file.parent.mkdir(parents=True, exist_ok=True)
+                rollback.callback(file.unlink, missing_ok=True)
+            else:
+                rollback.callback(file.write_bytes, before)
+            file.write_text(files[path])
+
+        if not replay:
+            runs = {}
+            checks.extend(_runtime(package, change, original, runs))
+            if _status(checks) != "passed":
+                return
+            staged = {key: (change, original)}
+            checks.extend(
+                check for _, check in _listing_failures(package.root, staged, programs | runs)
+            )
+            if _status(checks) != "passed":
+                return
+            checks.extend(package.gates())
+            if _status(checks) != "passed":
+                return
+            programs.update(runs)
+
+        # Accept this edit provisionally. The batch can still unwind it in reverse order.
+        batch.callback(rollback.pop_all().close)
+        accepted[key] = (change, original)
+
+
+class _Batch(Enum):
+    ACCEPT = auto()
+    REJECT = auto()
+
+
+def _final_pass(package, accepted, results) -> _Batch | set[str]:
+    """Return a batch decision or the nonempty set of edits to omit."""
+    programs = {}
+    for key, (change, original) in accepted.items():
+        results[key]["checks"].extend(_runtime(package, change, original, programs))
+    rejected = {key for key in accepted if _status(results[key]["checks"]) != "passed"}
+    if rejected:
+        return rejected
+
+    for key, check in _listing_failures(package.root, accepted, programs):
+        results[key]["checks"].append(check)
+        rejected.add(key)
+    if rejected:
+        return rejected
+
+    gates = package.gates()
+    for row in results.values():
+        if _status(row["checks"]) == "passed":
+            row["checks"].extend(gates)
+    return _Batch.ACCEPT if _status(gates) == "passed" else _Batch.REJECT
 
 
 def verify_changes(package: ReleasedPackage, changes: list[dict], *, render, pins=()) -> list[dict]:
@@ -324,15 +360,12 @@ def verify_changes(package: ReleasedPackage, changes: list[dict], *, render, pin
         return []
     probe = package.check("probe")
     results = {}
-    accepted = {}
-    programs = {}
     if pins:
         results["pins"] = {
             "id": "pins",
             "group": "pins",
             "paths": list(pins),
             "checks": [probe],
-            "status": probe["status"],
         }
     for change in changes:
         key = change["id"]
@@ -340,42 +373,26 @@ def verify_changes(package: ReleasedPackage, changes: list[dict], *, render, pin
             raise ValueError(f"invalid or duplicate change: {key}")
         row = {"id": key, "group": change["group"], "paths": [], "checks": [probe]}
         results[key] = row
-        _stage(package, change, row, accepted, render, programs=programs)
-        row["status"] = _status(row["checks"])
 
-    while (pins or accepted) and probe["status"] == "passed":
-        failed = False
+    replay = False
+    while pins or changes:
+        accepted = {}
         programs = {}
-        for key, (change, original) in accepted.items():
-            row = results[key]
-            checks = _runtime(package, change, original, programs)
-            row["checks"].extend(checks)
-            row["status"] = _status(checks)
-            failed |= row["status"] != "passed"
-        if not failed:
-            for key, check in _listing_failures(package.root, accepted, programs):
-                results[key]["checks"].append(check)
-                results[key]["status"] = check["status"]
-                failed = True
-        if not failed:
-            gates = package.gates()
-            for row in results.values():
-                if row["status"] == "passed":
-                    row["checks"].extend(gates)
-                    row["status"] = _status(gates)
-            if _status(gates) == "passed":
+        with ExitStack() as batch:
+            for change in changes:
+                row = results[change["id"]]
+                _stage(package, change, row, accepted, render, batch, programs, replay=replay)
+            if probe["status"] != "passed" or not (pins or accepted):
+                break
+            outcome = _final_pass(package, accepted, results)
+            if outcome is _Batch.ACCEPT:
+                batch.pop_all()
+                break
+            if outcome is _Batch.REJECT:
                 break
 
-        # Undo in reverse order to recover the pinned baseline, even for shared paths.
-        for _, original in reversed(accepted.values()):
-            _apply(package.root, original)
-        if not failed:
-            break  # Shared gate failure rejects the entire remaining diff.
+        # Back at the pinned baseline. Re-render only survivors in proposal order.
+        changes = [change for key, (change, _) in accepted.items() if key not in outcome]
+        replay = True
 
-        previous, accepted = accepted, {}
-        for key, (change, _) in previous.items():
-            row = results[key]
-            if row["status"] == "passed":
-                _stage(package, change, row, accepted, render)
-                row["status"] = _status(row["checks"])
-    return list(results.values())
+    return [dict(row, status=_status(row["checks"])) for row in results.values()]

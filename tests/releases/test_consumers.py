@@ -304,11 +304,45 @@ def test_checkout_shadow_and_wrong_version(package, verify):
     assert package.check("probe")["status"] == "failed"
 
 
+@pytest.mark.parametrize("raises", [False, True], ids=["rejection", "exception"])
+def test_staging_restores_original_bytes_and_removes_new_file(package, monkeypatch, raises):
+    page = package.root / "README.md"
+    program = package.root / "examples/new.py"
+    original = b"existing\r\n"
+    page.write_bytes(original)
+
+    def gates():
+        assert page.read_text() == "updated"
+        assert program.is_file()
+        if raises:
+            raise RuntimeError("interrupted")
+        return [{"check": "docs", "status": "failed", "detail": "broken link"}]
+
+    monkeypatch.setattr(package, "gates", gates)
+    verify = partial(
+        verify_changes,
+        package,
+        [{"id": "lesson", "group": "new"}],
+        render=lambda _: {"README.md": "updated", "examples/new.py": "print(1)"},
+    )
+    if raises:
+        with pytest.raises(RuntimeError, match="interrupted"):
+            verify()
+    else:
+        assert verify()[0]["status"] == "failed"
+    assert page.read_bytes() == original
+    assert not program.exists()
+
+
 def test_final_recheck_and_stale_pins(package, verify):
     write(package.root / "Makefile", "docs-lint:\n\ttest ! -f checked && touch checked\n")
-    result = verify([edit("doc", "README.md", "existing", "hello")])
-    assert result[0]["status"] == "failed"
-    assert (package.root / "README.md").read_text() == "existing"
+    page = package.root / "README.md"
+    write(page, "existing neo4j-agent-memory==0.8.0")
+    pins = update_pins(package.root, package.version)
+    baseline = page.read_bytes()
+    result = verify([edit("doc", "README.md", "existing", "hello")], pins=pins)
+    assert [row["status"] for row in result] == ["failed", "failed"]
+    assert page.read_bytes() == baseline
     write(package.root / "README.md", "neo4j-agent-memory==0.8.0")
     assert verify([], pins=["README.md"])[0]["status"] == "failed"
 
