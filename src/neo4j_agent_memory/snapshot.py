@@ -390,6 +390,11 @@ class _Grounding:
             self.users[identifier] = props.get("userId")
         if run := props.get("conversationId"):
             self.runs[key] = run
+        if label == "Proposal" and props.get("status") == "promoted" and props.get("kind") in ("fact", "decision"):
+            # The direct source of a published statement lives on its private
+            # proposal. A release can leave this as the only link to the user.
+            if run := props.get("previousConversation"):
+                self.runs[("Statement", props["itemId"])] = run
         if label in ("Statement", "Reflection", "SkillVersion"):
             self.spaces[key] = props.get("space", "")
         if label == "MemoryRevision" and props.get("head") is False:

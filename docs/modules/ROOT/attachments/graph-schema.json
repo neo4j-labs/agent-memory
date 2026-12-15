@@ -1904,7 +1904,7 @@
           "type": "STRING",
           "present": "when the writer is known",
           "always": false,
-          "about": "The stage or operation that wrote this revision."
+          "about": "The writer of this revision. Promotions and demotions record `curation`."
         },
         {
           "name": "prompt",
@@ -1993,8 +1993,8 @@
         {
           "name": "conversationId",
           "type": "STRING",
-          "present": "always",
-          "always": true,
+          "present": "when not promoted",
+          "always": false,
           "about": "The conversation summarised."
         },
         {
@@ -2180,7 +2180,7 @@
           "type": "STRING",
           "present": "when the writer is known",
           "always": false,
-          "about": "The stage or operation that wrote this revision."
+          "about": "The writer of this revision. Promotions and demotions record `curation`."
         },
         {
           "name": "prompt",
@@ -2311,7 +2311,7 @@
         {
           "name": "conversationId",
           "type": "STRING",
-          "present": "on conversation reflections",
+          "present": "on conversation reflections outside publication",
           "always": false,
           "about": "The conversation it reflects on."
         },
@@ -3227,7 +3227,7 @@
           "type": "STRING",
           "present": "when the writer is known",
           "always": false,
-          "about": "The stage or operation that wrote this revision."
+          "about": "The writer of this revision. Promotions and demotions record `curation`."
         },
         {
           "name": "prompt",
@@ -3358,7 +3358,7 @@
         {
           "name": "conversationId",
           "type": "STRING",
-          "present": "when written in a conversation",
+          "present": "when written in a conversation and still in its original space",
           "always": false,
           "about": "The conversation it was said in. A statement stored with a user-only scope, and every rule, has none."
         },
@@ -3550,7 +3550,7 @@
         {
           "name": "messageIndex",
           "type": "INTEGER",
-          "present": "on facts a stage derived",
+          "present": "on derived facts outside publication",
           "always": false,
           "about": "The `index` of the message it was derived from."
         },
@@ -4130,7 +4130,7 @@
           "type": "STRING",
           "present": "when the writer is known",
           "always": false,
-          "about": "The stage or operation that wrote this revision."
+          "about": "The writer of this revision. Promotions and demotions record `curation`."
         },
         {
           "name": "prompt",
@@ -5482,7 +5482,7 @@
           "type": "ZONED DATETIME",
           "present": "when applicable",
           "always": false,
-          "about": "When the latest decision was recorded."
+          "about": "When the item was approved or rejected."
         },
         {
           "name": "decidedBy",
@@ -5496,7 +5496,7 @@
           "type": "STRING",
           "present": "when applicable",
           "always": false,
-          "about": "Explanation for review, refusal or removal."
+          "about": "Explanation for review, approval or refusal. Removal and erasure clear this text."
         },
         {
           "name": "supportIds",
@@ -5595,6 +5595,97 @@
           "present": "when applicable",
           "always": false,
           "about": "Previous promotion needed to restore a team item."
+        },
+        {
+          "name": "previousConversation",
+          "type": "STRING",
+          "present": "when a promoted item had a source conversation",
+          "always": false,
+          "about": "Private source conversation id for erasure and restoration."
+        },
+        {
+          "name": "previousMessageIndex",
+          "type": "INTEGER",
+          "present": "when a promoted item had a message index",
+          "always": false,
+          "about": "Private source message position for restoration."
+        },
+        {
+          "name": "demotedAt",
+          "type": "ZONED DATETIME",
+          "present": "after demotion",
+          "always": false,
+          "about": "Time of withdrawal."
+        },
+        {
+          "name": "demotedBy",
+          "type": "STRING",
+          "present": "when supplied on demotion",
+          "always": false,
+          "about": "Who withdrew the item."
+        },
+        {
+          "name": "demotedByKind",
+          "type": "STRING",
+          "present": "on demotion by a session",
+          "always": false,
+          "about": "Kind of principal that withdrew the item."
+        },
+        {
+          "name": "demotionReason",
+          "type": "STRING",
+          "present": "after demotion until removal or erasure",
+          "always": false,
+          "about": "Reason for withdrawal."
+        },
+        {
+          "name": "removedAt",
+          "type": "ZONED DATETIME",
+          "present": "after removal",
+          "always": false,
+          "about": "Time of permanent removal."
+        },
+        {
+          "name": "removedBy",
+          "type": "STRING",
+          "present": "when supplied on removal",
+          "always": false,
+          "about": "Who removed the item."
+        },
+        {
+          "name": "removedByKind",
+          "type": "STRING",
+          "present": "on removal by a session",
+          "always": false,
+          "about": "Kind of principal that removed the item."
+        },
+        {
+          "name": "removalReason",
+          "type": "STRING",
+          "present": "after removal",
+          "always": false,
+          "about": "Deletion reason for removal of the publication."
+        },
+        {
+          "name": "erasedAt",
+          "type": "ZONED DATETIME",
+          "present": "after erasure",
+          "always": false,
+          "about": "Time the item lost its support or the published revision was erased."
+        },
+        {
+          "name": "erasedBy",
+          "type": "STRING",
+          "present": "when supplied on erasure",
+          "always": false,
+          "about": "Who erased the source or revision."
+        },
+        {
+          "name": "erasedByKind",
+          "type": "STRING",
+          "present": "on erasure by a session",
+          "always": false,
+          "about": "Kind of principal that requested erasure."
         }
       ]
     },
@@ -7681,12 +7772,20 @@
     },
     {
       "name": "SUPPORTED_BY",
-      "about": "A statement named in the proposal's supportIds, including the representative.",
-      "written": "From a proposal to each supporting statement. Membership changes in the same transaction as the support list.",
+      "about": "A statement in the support list or the direct source conversation of a published statement.",
+      "written": "From a proposal to each supporting statement and, during publication, to its saved conversation. The conversation link lets erasure find released statements.",
       "writtenByLibrary": true,
       "writtenByDefault": false,
       "configurable": false,
       "ends": [
+        {
+          "from": [
+            "Proposal"
+          ],
+          "to": [
+            "Conversation"
+          ]
+        },
         {
           "from": [
             "Proposal"

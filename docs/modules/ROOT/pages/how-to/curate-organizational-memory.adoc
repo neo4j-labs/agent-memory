@@ -65,6 +65,10 @@ The hook does not scrub the original messages or the shared entity graph.
 
 Observations and reflections require the hook even to enter review.
 Their review text already reflects its changes.
+If the hook raises while preparing a summary for review, the stage skips that summary for this flush.
+Look for `redaction failed` in the curation report's `dropped` counts.
+Other proposals proceed and the next flush retries the summary.
+A hook that returns a value other than text raises `TypeError` during summary preparation.
 For skill drafts, check the version's `redacted` flag before xref:how-to/distill-skills.adoc[publishing].
 
 include::partial$known-limits/promotion-publishes-text.adoc[]
@@ -74,10 +78,16 @@ include::partial$known-limits/promotion-publishes-text.adoc[]
 Pass a list of internal memory ids to `curation.promote()` for the team-to-workspace step.
 Use `row.item_id` from a proposal or the `id` of a memory you wrote.
 Reserve the public `identifier` for exact lookup and revision checks.
+A promotion removes the source conversation id and message index from the shared item.
+Other readers and exported slices receive neither field.
+The private proposal keeps both values for ownership checks, erasure and restoration on demotion.
 
 Use `curation.demote()` with the item ids and a reason to go back one step.
 For an item that went from an agent to a team and then to the workspace, demote it twice to return it to the agent.
 Each step leaves a withdrawal recording the revision and the space it left.
+A demotion records its own time, actor and reason on the proposal, preserving the approval.
+Use `lookup()` to check the new revision's `curation` stage and actor.
+An automatic promotion has no actor.
 The returned memory can be promoted again.
 An item written directly by an administrator has no previous space.
 Demotion also fails if someone has edited the item since promotion.
@@ -92,7 +102,8 @@ For demotion, use the time the agent created the supporting item, including a me
 For entity removal, use the time the agent created the contribution.
 The script simulates accepting two facts before finding an error, then uses three different operations.
 
-. Use `curation.demote_by_agent()` to withdraw curated items supported by that agent during the affected period.
+. Use `curation.demote_by_agent()` to withdraw workspace and team items supported by that agent during the affected period.
+If any required grant is missing, the call withdraws nothing.
 . Use `curation.remove()` to erase a particular curated item, including all its revisions and any merged members.
 Each removed memory leaves a tombstone, and an identical fact written later gets a new identifier.
 . Use `review.remove_by_agent()` to remove the agent's contributions to shared entities.
@@ -101,6 +112,18 @@ An entity with no other support disappears. Where another contribution remains, 
 The two removal calls default to `reason="error"`.
 Other valid reasons are `user_request`, `legal` and `retention_expiry`.
 Removal is permanent.
+The proposal keeps the time and actor of each decision and the removal reason.
+Removal and erasure clear the review copy, source fields and earlier free-text reasons.
+Erasure records its own actor and time.
+
+[NOTE]
+.Known limit
+====
+Earlier versions can leave the conversation id and message index on shared items.
+Check existing publications before sharing them or exporting slices.
+A previous demotion, removal or erasure may also have overwritten the original approver.
+There is no automatic backfill for either case.
+====
 Run this example only on its disposable data.
 
 [source,python]
@@ -130,7 +153,7 @@ Build sessions only after authenticating the caller and deciding which spaces th
 |Decide a team promotion |Read access to the proposed agent item and `share` on both `org:` and the session's team.
 |Promote from a team to the workspace |`read` on the team and `share` on `org:`.
 |Demote a memory |`read` and `share` on the space it leaves.
-|Demote by source agent |`read` and `share` on `org:`.
+|Demote by source agent |`read` and `share` on `org:` and every affected team.
 |Remove a curated item |`read` and `forget` on the space being cleared.
 |Remove entity contributions by source agent |`read` and `forget` on `org:`.
 |===

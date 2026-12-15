@@ -250,7 +250,7 @@ class Rule:
 class Observation:
     id: str
     content: str
-    conversation_id: str
+    conversation_id: str | None
     start_time: datetime | None
     end_time: datetime | None
     created_at: datetime

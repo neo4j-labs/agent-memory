@@ -57,7 +57,8 @@ async def _owners(memory: Memory, proposal: dict) -> set[str] | None:
     label = LABELS[proposal["kind"]]
     rows = await memory._read(
         f"UNWIND $ids AS id MATCH (n:{label} {{id:id}})<-[:PROMOTED_FROM*0..1]-(item:{label}) "
-        "OPTIONAL MATCH (direct:Conversation {id:item.conversationId}) "
+        "OPTIONAL MATCH (item)<-[:PROPOSES]-(p:Proposal {status:'promoted'}) "
+        "OPTIONAL MATCH (direct:Conversation {id:coalesce(item.conversationId,p.previousConversation)}) "
         "OPTIONAL MATCH (item)-[:EXTRACTED_FROM|GROUNDED_IN*1..2]->(source) "
         "OPTIONAL MATCH (c:Conversation {id:source.conversationId}) "
         "RETURN n.id AS id, n.rev AS rev, item.boundUserId AS bound, item.userId AS owner, "
@@ -220,7 +221,7 @@ def _inputs(items: Sequence[dict], verdicts: dict[str, str | None]) -> dict:
 
 async def _evidence(memory: Memory, items: dict[str, dict], *, excluding_runs: Sequence[str] = (),
                     excluding_message: str | None = None, hidden: set[str] | None = None) -> dict:
-    """Promotions never store a transcript, individual user ids, or verdict rationale."""
+    """The evidence counts never include a transcript, user ids or verdict rationale."""
     peers = bool(excluding_runs or excluding_message)
     rows = await memory._read(Q.ERASE_SUPPORT_MESSAGES[peers], {"ids": list(items)})
     affected = set()
@@ -351,7 +352,8 @@ async def _dependencies(memory: Memory, proposal: dict) -> dict | None:
                 supportRevs=[*proposal["supportRevs"], *compared.values()])
 
 
-async def _summaries(memory: Memory, scope: Scope | None) -> list[dict]:
+async def _summaries(run: StageRun, scope: Scope | None) -> list[dict]:
+    memory = run.memory
     redact = memory.config.curation.redact
     if redact is None:
         return []
@@ -370,7 +372,8 @@ async def _summaries(memory: Memory, scope: Scope | None) -> list[dict]:
             try:
                 text = redact(row.pop("content"))
             except Exception:
-                raise ValueError("summary redaction failed") from None
+                run.drop("redaction failed")
+                continue
             if not isinstance(text, str):
                 raise TypeError("curation.redact must return text")
             row["reviewText"] = text
@@ -611,7 +614,7 @@ async def execute(memory: Memory, scope: Scope | None, budget: FlushBudget | Non
     candidates, curated = await _catalogue(memory)
     verdicts = await _evidence(memory, candidates, hidden=await _excluded(memory))
     groups = defaultdict(list)
-    for item in [*candidates.values(), *await _summaries(memory, scope)]:
+    for item in [*candidates.values(), *await _summaries(run, scope)]:
         groups[_group_key(item)].append(item)
     rows = await memory._read(
         "MATCH (p:Proposal) WHERE p.status IN ['proposed','rejected'] RETURN properties(p) AS proposal "

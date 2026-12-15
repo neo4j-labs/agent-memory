@@ -186,9 +186,10 @@ async def test_erasure_removes_private_wording_from_every_space(store, config, l
     decisions = [n["props"] for n in graph["nodes"] if "Proposal" in n["labels"]]
     assert len(decisions) == (2 if level in ("team-then-workspace", "existing") else 1)
     for decision in decisions:
-        assert decision["status"] == "erased" and decision["decidedBy"] == "operator"
+        assert decision["status"] == "erased" and decision["erasedBy"] == "operator"
         assert decision["inputs"] == "{}" and not decision["supportIds"] and not decision["supportRevs"]
-        assert not {"previousBinding", "reviewText", "reason", "priorPromotion"} & decision.keys()
+        assert not {"previousBinding", "reviewText", "reason", "priorPromotion", "previousConversation",
+                    "previousMessageIndex", "demotionReason"} & decision.keys()
     assert await store.read(
         "MATCH (t:Tombstone {identifier:$id}) WHERE t.rev IS NULL RETURN t.space AS space, t.forgottenBy AS actor",
         {"id": item["identifier"]}) == [{"space": item["space"], "actor": "operator"}]
@@ -256,7 +257,7 @@ async def test_surviving_own_evidence_controls_demotion_and_history(store, confi
     assert all((r["actor"], r["reason"], r["space"]) == ("operator", "legal", "org:") for r in marks)
     assert await memory.curation.demote(W, [proposal.item_id], reason="Check hours") == 1
     [result] = await memory.lookup(Scope("sue", agent_id="a"), original["identifier"])
-    assert result.space == "agent:a"
+    assert result.space == "agent:a" and result.item.conversation_id is None
     visitor = Scope("stranger", agent_id="a")
     if len(users) == 1:
         with pytest.raises(NotFoundError):
@@ -342,3 +343,55 @@ async def test_interrupted_publication_erasure_resumes_to_the_same_store(store, 
         assert not await store.read("MATCH (s:Statement {identifier:$identifier}) RETURN s.id AS id", owner)
     assert await engine.reclaim(Memory(store, config=config)) == 1
     assert await dump(store) == expected
+
+
+@pytest.mark.parametrize("erase", ["user", "conversation"])
+async def test_private_source_reaches_unbound_explicit_publication(store, config, erase):
+    memory = Memory(store, config=config.with_values({"agents.enabled": True, "curation.enabled": True}))
+    await memory.setup()
+    source = Scope("sam", "private-run", agent_id="a")
+    fact = await memory.long_term.add_fact(source, "Pier", "opens", "Monday", level="agent")
+    await memory.review.release(W, [fact.id])
+    await memory.flush()
+    [row] = await memory.review.pending(W, kind="promotion")
+    await memory.review.decide(W, row.id, "promote", by="alice", reason="personal note")
+    [published] = await memory.lookup(W, fact.identifier)
+    assert published.item.conversation_id is None
+    assert await curation._owners(memory, dict(kind="fact", supportIds=[fact.id],
+                                               supportRevs=[published.rev])) == {"sam"}
+    await memory.forget(Scope("sam", "private-run" if erase == "conversation" else None), by="bob")
+    with pytest.raises(NotFoundError):
+        await memory.lookup(W, fact.identifier)
+    [record] = await store.read("MATCH (p:Proposal) RETURN properties(p) AS props", {})
+    props = record["props"]
+    assert props["status"] == "erased" and props["decidedBy"] == "alice" and props["erasedBy"] == "bob"
+    assert props["erasedAt"] >= props["decidedAt"]
+    assert not {"previousConversation", "previousMessageIndex", "reason"} & props.keys()
+    assert await store.read("MATCH (t:Tombstone {identifier:$id}) RETURN t.rev AS rev",
+                            {"id": fact.identifier}) == [{"rev": None}]
+
+
+async def test_statement_and_private_run_can_share_an_id_during_backfill_and_recount(store, config):
+    from neo4j_agent_memory.schema.v2 import backfill_support
+
+    memory = Memory(store, config=config.with_values({"agents.enabled": True, "curation.enabled": True}))
+    await memory.setup()
+    fact = await memory.long_term.add_fact(Scope("sam", "same", agent_id="a"), "Pier", "opens", "Monday",
+                                            level="agent", statement_id="same")
+    await memory.flush()
+    [row] = await memory.review.pending(W, kind="promotion")
+    await memory.review.decide(W, row.id, "promote")
+    await store.write("MATCH (:Proposal)-[r:SUPPORTED_BY]->() DELETE r", {})
+    await backfill_support(store)
+    links = ("MATCH (p:Proposal)-[:SUPPORTED_BY]->(s) RETURN s.id AS id, s:Conversation AS run, "
+             "s:Statement AS member ORDER BY run")
+    members = [{"id": "same", "run": False, "member": True}]
+    assert await store.read(links, {}) == members + [{"id": "same", "run": True, "member": False}]
+    await evidence(memory, "lee", "a", run="remaining")
+    await store.write("MATCH (s:Statement {id:'same'}), (m:Message {id:'m-remaining'}) "
+                      "CREATE (s)-[:EXTRACTED_FROM]->(m)", {})
+    await memory.forget(Scope("sam"))
+    assert await store.read(links, {}) == members
+    await memory.curation.demote(W, [fact.id], reason="Updated")
+    [restored] = await memory.lookup(Scope("lee", agent_id="a"), fact.identifier)
+    assert restored.item.conversation_id is None

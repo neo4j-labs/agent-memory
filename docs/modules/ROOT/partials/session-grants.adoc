@@ -103,7 +103,7 @@ For an exact lookup, an unreadable identifier and a missing identifier both rais
 |`read` and `share` on the space it leaves.
 
 |Demote by source agent
-|`read` and `share` on `org:`.
+|`read` and `share` on `org:` and every affected team. Missing any grant prevents the entire withdrawal.
 
 |Remove a curated memory or remove entity contributions by agent
 |`read` and `forget` on the curated memory's space or on `org:` for contributions. Removal includes the merged members.

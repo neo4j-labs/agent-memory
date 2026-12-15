@@ -1585,7 +1585,7 @@ Written: By the summarize stage while `summarize.enabled` is on.
 |`stage`
 |STRING
 |when the writer is known
-|The stage or operation that wrote this revision.
+|The writer of this revision. Promotions and demotions record `curation`.
 
 |`prompt`
 |STRING
@@ -1649,7 +1649,7 @@ Written: By the summarize stage while `summarize.enabled` is on.
 
 |`conversationId`
 |STRING
-|always
+|when not promoted
 |The conversation summarised.
 
 |`content`
@@ -1788,7 +1788,7 @@ Written: By the summarize stage while `summarize.enabled` is on; user-level refl
 |`stage`
 |STRING
 |when the writer is known
-|The stage or operation that wrote this revision.
+|The writer of this revision. Promotions and demotions record `curation`.
 
 |`prompt`
 |STRING
@@ -1882,7 +1882,7 @@ Written: By the summarize stage while `summarize.enabled` is on; user-level refl
 
 |`conversationId`
 |STRING
-|on conversation reflections
+|on conversation reflections outside publication
 |The conversation it reflects on.
 
 |`sourceObsIds`
@@ -2571,7 +2571,7 @@ Written: With one of its other labels; see each.
 |`stage`
 |STRING
 |when the writer is known
-|The stage or operation that wrote this revision.
+|The writer of this revision. Promotions and demotions record `curation`.
 
 |`prompt`
 |STRING
@@ -2665,7 +2665,7 @@ Written: With one of its other labels; see each.
 
 |`conversationId`
 |STRING
-|when written in a conversation
+|when written in a conversation and still in its original space
 |The conversation it was said in. A statement stored with a user-only scope, and every rule, has none.
 
 |`text`
@@ -2810,7 +2810,7 @@ Written: By `long_term.add_fact()`; by the distill stage while `distill.enabled`
 
 |`messageIndex`
 |INTEGER
-|on facts a stage derived
+|on derived facts outside publication
 |The `index` of the message it was derived from.
 
 |`kind`
@@ -3265,7 +3265,7 @@ Written: When a statement changes, or when a concurrent revision is received.
 |`stage`
 |STRING
 |when the writer is known
-|The stage or operation that wrote this revision.
+|The writer of this revision. Promotions and demotions record `curation`.
 
 |`prompt`
 |STRING
@@ -4301,7 +4301,7 @@ Written: When curation finds eligible memories. Review and erasure update the re
 |`decidedAt`
 |ZONED DATETIME
 |when applicable
-|When the latest decision was recorded.
+|When the item was approved or rejected.
 
 |`decidedBy`
 |STRING
@@ -4311,7 +4311,7 @@ Written: When curation finds eligible memories. Review and erasure update the re
 |`reason`
 |STRING
 |when applicable
-|Explanation for review, refusal or removal.
+|Explanation for review, approval or refusal. Removal and erasure clear this text.
 
 |`supportIds`
 |LIST<STRING>
@@ -4382,6 +4382,71 @@ Written: When curation finds eligible memories. Review and erasure update the re
 |STRING
 |when applicable
 |Previous promotion needed to restore a team item.
+
+|`previousConversation`
+|STRING
+|when a promoted item had a source conversation
+|Private source conversation id for erasure and restoration.
+
+|`previousMessageIndex`
+|INTEGER
+|when a promoted item had a message index
+|Private source message position for restoration.
+
+|`demotedAt`
+|ZONED DATETIME
+|after demotion
+|Time of withdrawal.
+
+|`demotedBy`
+|STRING
+|when supplied on demotion
+|Who withdrew the item.
+
+|`demotedByKind`
+|STRING
+|on demotion by a session
+|Kind of principal that withdrew the item.
+
+|`demotionReason`
+|STRING
+|after demotion until removal or erasure
+|Reason for withdrawal.
+
+|`removedAt`
+|ZONED DATETIME
+|after removal
+|Time of permanent removal.
+
+|`removedBy`
+|STRING
+|when supplied on removal
+|Who removed the item.
+
+|`removedByKind`
+|STRING
+|on removal by a session
+|Kind of principal that removed the item.
+
+|`removalReason`
+|STRING
+|after removal
+|Deletion reason for removal of the publication.
+
+|`erasedAt`
+|ZONED DATETIME
+|after erasure
+|Time the item lost its support or the published revision was erased.
+
+|`erasedBy`
+|STRING
+|when supplied on erasure
+|Who erased the source or revision.
+
+|`erasedByKind`
+|STRING
+|on erasure by a session
+|Kind of principal that requested erasure.
 
 |===
 
@@ -4654,9 +4719,9 @@ Written: A refused guarded write attempts duplicate keys. The transaction rolls 
 |From the proposal to its candidate.
 
 |`SUPPORTED_BY`
-|`Proposal` → `Statement`
-|A statement named in the proposal's supportIds, including the representative.
-|From a proposal to each supporting statement. Membership changes in the same transaction as the support list.
+|`Proposal` → `Conversation`, `Statement`
+|A statement in the support list or the direct source conversation of a published statement.
+|From a proposal to each supporting statement and, during publication, to its saved conversation. The conversation link lets erasure find released statements.
 
 |`TARGETS`
 |`Proposal` → `Statement`

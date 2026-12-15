@@ -4062,6 +4062,16 @@ _PROPOSAL_WRITE_TAIL = (
     "SET p += $fields MERGE (p)-[:PROPOSES]->(item) "
     "WITH p OPTIONAL MATCH (p)-[r:TARGETS]->() DELETE r"
 )
+# A prefix predicate scans the label on Relate. The half-open range
+# selects exactly the team: prefix on both space indexes.
+CURATION_BY_AGENT = {
+    (label, level): scoped(
+        f"MATCH (n:{label}) WHERE {space} AND n.curated=true AND n.mergedInto IS NULL "
+        f"MATCH (n)<-[:PROMOTED_FROM*0..1]-(m:{label}) WHERE coalesce(m.agentId,m.promotedFrom)=$agentId "
+        "RETURN n.id AS id, coalesce(m.createdAt,m.saidAt) AS created", exact=True)
+    for label in ("Statement", "Observation", "Reflection")
+    for level, space in (("workspace", "n.space='org:'"), ("team", "n.space >= 'team:' AND n.space < 'team;'"))
+}
 PROPOSAL_TARGET = (
     "MATCH (p:Proposal {id:$id, status:'proposed'}), (t:Statement {id:$target}) "
     "WHERE p.targetId = t.id MERGE (p)-[:TARGETS]->(t)"
@@ -4188,7 +4198,11 @@ ERASE_STATEMENTS = {
 ERASE_MESSAGE_STATEMENTS = scoped(
     _ERASE_MESSAGE["message"] + "<-[:EXTRACTED_FROM|GROUNDED_IN]-(n:Statement)" + _ERASE_ITEM, exact=True
 )
-ERASE_DIRECT = scoped("MATCH (n:Statement {conversationId:$run})" + _ERASE_ITEM, exact=True)
+ERASE_DIRECT = scoped(
+    "MATCH (n:Statement {conversationId:$run})" + _ERASE_ITEM +
+    " UNION ALL MATCH (:Conversation {id:$run})<-[:SUPPORTED_BY]-(p:Proposal)-[:PROPOSES]->(n:Statement) "
+    "WHERE p.status='promoted' AND p.previousConversation=$run RETURN n.id AS id", exact=True
+)
 ERASE_BOUND = scoped("MATCH (n:Statement {boundUserId:$user})" + _ERASE_ITEM, exact=True)
 ERASE_PREVIOUS = scoped(
     "MATCH (p:Proposal {previousBinding:$user})-[:PROPOSES]->(n) "
@@ -4215,11 +4229,13 @@ def _erase_support(label: str, path: str) -> str:
     return scoped(
         f"MATCH (n:{label} {{id:$id}}) WHERE n.identifier IS NOT NULL AND NOT n.space STARTS WITH 'user:' "
         "OPTIONAL MATCH (n)<-[:PROPOSES]-(p:Proposal) "
-        "WITH n, count(p)>0 AS proposed, collect(DISTINCT p.previousBinding) AS bindings "
+        "WITH n, count(p)>0 AS proposed, collect(DISTINCT p.previousBinding) AS bindings, "
+        "collect(DISTINCT CASE WHEN p.status='promoted' THEN p.previousConversation END) AS previous "
         f"OPTIONAL MATCH (n)-{path}->(s){same} "
         "OPTIONAL MATCH (c:Conversation {id:s.conversationId}) "
         "RETURN n.identifier AS identifier, n.id AS id, n.space AS space, n.boundUserId AS bound, "
-        "n.conversationId AS direct, proposed, bindings, collect(DISTINCT CASE WHEN c.id IS NOT NULL THEN "
+        "n.conversationId AS direct, previous[0] AS privateRun, proposed, bindings, "
+        "collect(DISTINCT CASE WHEN c.id IS NOT NULL THEN "
         f"{{id:s.id, run:c.id, user:c.userId{version}}} END) AS sources", exact=True
     )
 
@@ -4270,7 +4286,7 @@ ERASE_ARCHIVE = scoped("MATCH (s:Skill {identifier:$identifier}) SET s = $props"
 ERASE_RETAIN = {
     label: scoped(f"MATCH (n:{label} {{identifier:$identifier}}) "
                   f"FOREACH (_ IN CASE WHEN $bind THEN [1] ELSE [] END | SET n.{field}=$user) "
-                  "FOREACH (_ IN CASE WHEN $clearRun THEN [1] ELSE [] END | REMOVE n.conversationId)"
+                  "FOREACH (_ IN CASE WHEN $clearRun THEN [1] ELSE [] END | REMOVE n.conversationId,n.messageIndex)"
                   + (" FOREACH (_ IN CASE WHEN size($gone)>0 THEN [1] ELSE [] END | "
                      "SET n.sourceIds=[i IN n.sourceIds WHERE NOT i IN $gone])" if label == "Reflection" else ""),
                   exact=True)
@@ -4301,13 +4317,22 @@ ERASE_MERGED_PROPOSALS = scoped(
     "WHERE id IN p.supportIds RETURN DISTINCT properties(p) AS props", exact=True
 )
 ERASE_PROPOSAL = scoped("MATCH (p:Proposal {id:$id}) DETACH DELETE p", exact=True)
-_PRUNE_SUPPORT = " WITH p OPTIONAL MATCH (p)-[r:SUPPORTED_BY]->(s) WHERE NOT s.id IN p.supportIds DELETE r"
+_PRUNE_SUPPORT = (
+    " WITH p OPTIONAL MATCH (p)-[r:SUPPORTED_BY]->(s) WHERE "
+    "(s:Conversation AND (p.status<>'promoted' OR p.previousConversation IS NULL OR s.id<>p.previousConversation)) "
+    "OR (s:Statement AND NOT s.id IN p.supportIds) DELETE r"
+)
 # Supporters are independent of the representative and of the (optional)
 # comparison target. Read the final stored membership, including on rewrites.
 PROPOSAL_SUPPORT = scoped(
     "UNWIND $ids AS key MATCH (p:Proposal {id:key}) WHERE p.kind IN ['fact','decision']"
     + _PRUNE_SUPPORT +
-    " WITH DISTINCT p UNWIND p.supportIds AS member MATCH (s:Statement {id:member}) "
+    # Released explicit statements have no user binding or message edge. Use
+    # the private proposal to reach them from an indexed conversation id.
+    " WITH DISTINCT p OPTIONAL MATCH (c:Conversation {id:p.previousConversation}) "
+    "FOREACH (_ IN CASE WHEN c IS NULL OR p.status<>'promoted' THEN [] ELSE [1] END | "
+    "MERGE (p)-[:SUPPORTED_BY]->(c)) "
+    "WITH p UNWIND p.supportIds AS member MATCH (s:Statement {id:member}) "
     "MERGE (p)-[:SUPPORTED_BY]->(s)", exact=True
 )
 ERASE_RECOUNT = scoped("MATCH (p:Proposal {id:$id}) SET p += $changes" + _PRUNE_SUPPORT, exact=True)

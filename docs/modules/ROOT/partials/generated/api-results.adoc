@@ -533,8 +533,8 @@ A summary of part of a conversation.
 |The summary text.
 
 |[[api-observation-conversation-id]]`conversation_id`
-|`+str+`
-|The conversation it summarizes.
+|`+str \| None+`
+|The conversation it summarizes, or `None` on a promoted observation.
 
 |[[api-observation-start-time]]`start_time`
 |`+datetime \| None+`
@@ -577,7 +577,7 @@ A summary across observations or periods.
 
 |[[api-reflection-conversation-id]]`conversation_id`
 |`+str \| None+`
-|The conversation, or `None` for a user-level reflection.
+|The conversation, or `None` for a user-level or promoted reflection.
 
 |[[api-reflection-kind]]`kind`
 |`+str \| None+`

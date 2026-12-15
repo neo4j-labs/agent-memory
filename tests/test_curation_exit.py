@@ -59,6 +59,9 @@ async def test_two_agents_and_users_reach_review_by_default_and_promote_at_point
         assert fact.text == "Harbor Museum opens at nine."
         [result] = await memory.lookup(W, fact.identifier)
         assert result.space == "org:"
+        assert result.provenance.stage == "curation"
+        assert result.provenance.principal is result.provenance.principal_id is None
+        assert result.provenance.prompt is result.provenance.model is None
 
 
 async def test_a_fact_and_its_negation_never_corroborate(store, config):
@@ -103,8 +106,15 @@ def restored(graph, original, promoted_rev):
 
 async def test_promote_then_demote_restores_the_store(store, config):
     memory, proposal, original = await pending_fact(store, config)
+    assert original["conversationId"] == "run-0" and original["messageIndex"] is not None
     before = await dump(store)
     identifier = original["identifier"]
+    # Demotion writes its own revision. Expect the new writer explicitly
+    # without excluding any additional fields from the dump comparison.
+    [expected] = [node["props"] for node in before["nodes"] if node["props"].get("identifier") == identifier]
+    expected.update(stage="curation")
+    expected.pop("prompt")
+    expected.pop("model")
     await promote(memory, proposal)
     [published] = await memory.lookup(W, identifier)
     assert published.parent_revs == (original["rev"],)

@@ -171,7 +171,7 @@ curated = { type = "BOOLEAN", present = "on curated items", about = "Marks a pub
 promotedAt = { type = "ZONED DATETIME", present = "on promotion", about = "Time the current publication took effect." }
 promotedFrom = { type = "STRING", present = "on promotion", about = "The source of this promoted item." }
 mergedInto = { type = "STRING", present = "on hidden supporting statements", about = "Internal id of the curated fact absorbing this member." }
-stage = { type = "STRING", present = "when the writer is known", about = "The stage or operation that wrote this revision." }
+stage = { type = "STRING", present = "when the writer is known", about = "The writer of this revision. Promotions and demotions record `curation`." }
 prompt = { type = "STRING", present = "on a model-assisted write", about = "The name of the prompt used." }
 model = { type = "STRING", present = "on a model-assisted write", about = "The model used with that prompt." }
 principalId = { type = "STRING", present = "when the caller is recorded", about = "The session principal id or the optional writer id supplied by the program." }
@@ -190,7 +190,7 @@ identifier = { type = "STRING", present = "always", about = "Public memory id, a
 revAt = { type = "ZONED DATETIME", present = "when a write time is known", about = "The time of the content write that created this revision." }
 id = { type = "STRING", present = "always", about = "The statement id, unique." }
 userId = { type = "STRING", present = "except on shared items", about = "The owning user." }
-conversationId = { type = "STRING", present = "when written in a conversation", about = "The conversation it was said in. A statement stored with a user-only scope, and every rule, has none." }
+conversationId = { type = "STRING", present = "when written in a conversation and still in its original space", about = "The conversation it was said in. A statement stored with a user-only scope, and every rule, has none." }
 text = { type = "STRING", present = "always", about = "The statement as one sentence; what fulltext search and the embedding read." }
 saidAt = { type = "ZONED DATETIME", present = "always", about = "When it was said: the time it was stored, or, for a statement a stage derived, its message's time." }
 embedding = { type = "LIST<FLOAT>", present = "with an embedder", about = "The embedding of `text`." }
@@ -218,7 +218,7 @@ predicate = { type = "STRING", present = "always", about = "The relation, as giv
 object = { type = "STRING", present = "always", about = "The value." }
 denial = { type = "BOOLEAN", present = "on facts a stage derived", about = "True when the message said it is not, or no longer, so." }
 eventDate = { type = "STRING", present = "when the distill stage found a date", about = "The date the fact is about, as an ISO date." }
-messageIndex = { type = "INTEGER", present = "on facts a stage derived", about = "The `index` of the message it was derived from." }
+messageIndex = { type = "INTEGER", present = "on derived facts outside publication", about = "The `index` of the message it was derived from." }
 kind = { type = "STRING", present = "on facts made from entity properties", about = "`property`." }
 
 [label.Preference]
@@ -358,7 +358,7 @@ curated = { type = "BOOLEAN", present = "on curated items", about = "Marks a pub
 promotedAt = { type = "ZONED DATETIME", present = "on promotion", about = "Time the current publication took effect." }
 promotedFrom = { type = "STRING", present = "on promotion", about = "The source of this promoted item." }
 teamId = { type = "STRING", present = "on promotion to a team", about = "Team named by the space key." }
-stage = { type = "STRING", present = "when the writer is known", about = "The stage or operation that wrote this revision." }
+stage = { type = "STRING", present = "when the writer is known", about = "The writer of this revision. Promotions and demotions record `curation`." }
 prompt = { type = "STRING", present = "on a model-assisted write", about = "The name of the prompt used." }
 model = { type = "STRING", present = "on a model-assisted write", about = "The model used with that prompt." }
 principalId = { type = "STRING", present = "when the caller is recorded", about = "The session principal id or the optional writer id supplied by the program." }
@@ -371,7 +371,7 @@ parentRevs = { type = "LIST<STRING>", present = "when a revision was replaced", 
 identifier = { type = "STRING", present = "always", about = "Public memory id, a random UUID kept through edits." }
 revAt = { type = "ZONED DATETIME", present = "when a write time is known", about = "The time of the content write that created this revision." }
 id = { type = "STRING", present = "always", about = "The observation id." }
-conversationId = { type = "STRING", present = "always", about = "The conversation summarised." }
+conversationId = { type = "STRING", present = "when not promoted", about = "The conversation summarised." }
 content = { type = "STRING", present = "always", about = "The summary." }
 sourceMsgIds = { type = "LIST<STRING>", present = "always", about = "The messages it summarises, in order." }
 startIndex = { type = "INTEGER", present = "always", about = "The `index` of the first of them." }
@@ -399,7 +399,7 @@ curated = { type = "BOOLEAN", present = "on curated items", about = "Marks a pub
 promotedAt = { type = "ZONED DATETIME", present = "on promotion", about = "Time the current publication took effect." }
 promotedFrom = { type = "STRING", present = "on promotion", about = "The source of this promoted item." }
 teamId = { type = "STRING", present = "on promotion to a team", about = "Team named by the space key." }
-stage = { type = "STRING", present = "when the writer is known", about = "The stage or operation that wrote this revision." }
+stage = { type = "STRING", present = "when the writer is known", about = "The writer of this revision. Promotions and demotions record `curation`." }
 prompt = { type = "STRING", present = "on a model-assisted write", about = "The name of the prompt used." }
 model = { type = "STRING", present = "on a model-assisted write", about = "The model used with that prompt." }
 principalId = { type = "STRING", present = "when the caller is recorded", about = "The session principal id or the optional writer id supplied by the program." }
@@ -418,7 +418,7 @@ inputKey = { type = "STRING", present = "always", about = "A digest of the promp
 startTime = { type = "ZONED DATETIME", present = "when its inputs have times", about = "The earliest time it covers." }
 endTime = { type = "ZONED DATETIME", present = "when its inputs have times", about = "The latest time it covers." }
 createdAt = { type = "ZONED DATETIME", present = "always", about = "When it was first written." }
-conversationId = { type = "STRING", present = "on conversation reflections", about = "The conversation it reflects on." }
+conversationId = { type = "STRING", present = "on conversation reflections outside publication", about = "The conversation it reflects on." }
 sourceObsIds = { type = "LIST<STRING>", present = "on conversation reflections", about = "The observations it was drawn from." }
 supersededById = { type = "STRING", present = "on a conversation reflection replaced by a newer one", about = "The newer reflection. The old one is kept." }
 userId = { type = "STRING", present = "on user-level reflections, except shared ones", about = "The user it reflects on." }
@@ -963,7 +963,7 @@ userId = { type = "STRING", present = "on an emptied, bound agent summary head",
 conversationId = { type = "STRING", present = "on an emptied head restricted to a conversation", about = "The owning conversation for visibility and deletion." }
 space = { type = "STRING", present = "on an emptied head", about = "The original space of the erased revision." }
 emptied = { type = "BOOLEAN", present = "after erasure", about = "Content was erased from this revision." }
-stage = { type = "STRING", present = "when the writer is known", about = "The stage or operation that wrote this revision." }
+stage = { type = "STRING", present = "when the writer is known", about = "The writer of this revision. Promotions and demotions record `curation`." }
 prompt = { type = "STRING", present = "on a model-assisted write", about = "The name of the prompt used." }
 model = { type = "STRING", present = "on a model-assisted write", about = "The model used with that prompt." }
 principalId = { type = "STRING", present = "when the caller is recorded", about = "The session principal id or the optional writer id supplied by the program." }
@@ -1247,9 +1247,9 @@ rule = { type = "STRING", present = "when applicable", about = "Rule that promot
 stage = { type = "STRING", present = "always", about = "Stage that created the proposal." }
 targetSpace = { type = "STRING", present = "always", about = "Destination space." }
 createdAt = { type = "ZONED DATETIME", present = "always", about = "When the candidate entered the queue." }
-decidedAt = { type = "ZONED DATETIME", present = "when applicable", about = "When the latest decision was recorded." }
+decidedAt = { type = "ZONED DATETIME", present = "when applicable", about = "When the item was approved or rejected." }
 decidedBy = { type = "STRING", present = "when applicable", about = "Id of the reviewer." }
-reason = { type = "STRING", present = "when applicable", about = "Explanation for review, refusal or removal." }
+reason = { type = "STRING", present = "when applicable", about = "Explanation for review, approval or refusal. Removal and erasure clear this text." }
 supportIds = { type = "LIST<STRING>", present = "when applicable", about = "Memory ids used to assess the candidate." }
 targetId = { type = "STRING", present = "when applicable", about = "Existing equivalent curated fact." }
 supportRevs = { type = "LIST<STRING>", present = "when applicable", about = "Revisions corresponding to the support ids at scoring." }
@@ -1265,13 +1265,27 @@ promotedRev = { type = "STRING", present = "when applicable", about = "Revision 
 previousBinding = { type = "STRING", present = "when applicable", about = "User binding to restore on demotion. If that user is forgotten, this holds the sole remaining supporting user or is absent for several users." }
 priorPromotion = { type = "STRING", present = "when applicable", about = "Previous promotion needed to restore a team item." }
 
+previousConversation = { type = "STRING", present = "when a promoted item had a source conversation", about = "Private source conversation id for erasure and restoration." }
+previousMessageIndex = { type = "INTEGER", present = "when a promoted item had a message index", about = "Private source message position for restoration." }
+demotedAt = { type = "ZONED DATETIME", present = "after demotion", about = "Time of withdrawal." }
+demotedBy = { type = "STRING", present = "when supplied on demotion", about = "Who withdrew the item." }
+demotedByKind = { type = "STRING", present = "on demotion by a session", about = "Kind of principal that withdrew the item." }
+demotionReason = { type = "STRING", present = "after demotion until removal or erasure", about = "Reason for withdrawal." }
+removedAt = { type = "ZONED DATETIME", present = "after removal", about = "Time of permanent removal." }
+removedBy = { type = "STRING", present = "when supplied on removal", about = "Who removed the item." }
+removedByKind = { type = "STRING", present = "on removal by a session", about = "Kind of principal that removed the item." }
+removalReason = { type = "STRING", present = "after removal", about = "Deletion reason for removal of the publication." }
+erasedAt = { type = "ZONED DATETIME", present = "after erasure", about = "Time the item lost its support or the published revision was erased." }
+erasedBy = { type = "STRING", present = "when supplied on erasure", about = "Who erased the source or revision." }
+erasedByKind = { type = "STRING", present = "on erasure by a session", about = "Kind of principal that requested erasure." }
+
 [relationship.PROPOSES]
 about = "The memory considered for publication."
 written = "From the proposal to its candidate."
 
 [relationship.SUPPORTED_BY]
-about = "A statement named in the proposal's supportIds, including the representative."
-written = "From a proposal to each supporting statement. Membership changes in the same transaction as the support list."
+about = "A statement in the support list or the direct source conversation of a published statement."
+written = "From a proposal to each supporting statement and, during publication, to its saved conversation. The conversation link lets erasure find released statements."
 
 [relationship.TARGETS]
 about = "An existing curated fact that could absorb the candidate."

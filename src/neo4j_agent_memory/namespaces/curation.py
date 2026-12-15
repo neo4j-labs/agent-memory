@@ -65,13 +65,15 @@ def _decided(scope: Scope, by: str | None, reason: str | None, status: str, now:
     return dict(status=status, decidedAt=now, decidedBy=actor, decidedByKind=kind, reason=reason)
 
 
-def _revision(item: dict, fields: dict, now: datetime) -> Op:
+def _revision(item: dict, fields: dict, decision: dict) -> Op:
     """Capture the previous head before changing its space. No member gets a revision."""
+    fields.update(stage="curation", prompt=None, model=None, principalId=decision["decidedBy"],
+                  principalKind=decision["decidedByKind"])
     label = item["label"]
     archive = revisions.archive_statement("n", item["itemKind"].title(), "true") if label == "Statement" else ""
     return (f"MATCH (n:{label} {{id:$id}}) WHERE n.rev=$previous " + archive +
             "SET n += $fields, n.parentRevs=[$previous], n.revAt=$now",
-            dict(id=item["id"], previous=item["rev"], now=now, fields=fields))
+            dict(id=item["id"], previous=item["rev"], now=decision["decidedAt"], fields=fields))
 
 
 def _merge_members(owner: str, members: list[str]) -> list[Op]:
@@ -165,11 +167,8 @@ async def removal(memory: Memory, items: Sequence[dict], context: dict) -> Async
         "WHERE r.closed=true RETURN DISTINCT s.id AS id", {"owners": owners})
     ops: list[Op] = [(
         "MATCH (p:Proposal) WHERE p.itemId IN $ids OR p.targetId IN $owners "
-        "SET p.status=$status, p.decidedAt=$at, p.decidedBy=$by, p.decidedByKind=$kind, "
-        "p.inputs='{}', p.supportIds=[], p.supportRevs=[], p.reason=$reason "
-        "REMOVE p.reviewText, p.previousBinding, p.priorPromotion, p.score" + Q._PRUNE_SUPPORT,
-        dict(ids=ids, owners=owners, status="removed", by=context["by"], kind=context["by_kind"],
-             reason=context["reason"], at=context["at"]),
+        "SET p += $changes" + Q._PRUNE_SUPPORT,
+        dict(ids=ids, owners=owners, changes=forgetting.retire_proposal(context, removal=True)),
     )]
     for item in targets:
         ops.extend(forgetting.remove_ops(item["label"], item["identifier"]))
@@ -271,18 +270,20 @@ async def _promotion(memory: Memory, scope: Scope, proposal: dict, item: dict, *
                                                       if owner or i != item["id"]]))
     if not owner:
         rev = keys.new_rev()
-        decision.update(promotedRev=rev, previousBinding=item.get("boundUserId") or item.get("userId"))
+        decision.update(promotedRev=rev, previousBinding=item.get("boundUserId") or item.get("userId"),
+                        previousConversation=item.get("conversationId"), previousMessageIndex=item.get("messageIndex"))
         fields = dict(changes, rev=rev, space=target, agentId=None, boundUserId=None, userId=None,
+                      conversationId=None, messageIndex=None,
                       teamId=target[5:] if target.startswith("team:") else None, curated=True,
                       promotedFrom=item.get("promotedFrom", item.get("agentId")), promotedAt=now)
-        ops.append(_revision(item, fields, now))
+        ops.append(_revision(item, fields, decision))
         if changes and item["label"] == "Statement":
             context = await forgetting.deletion_context(memory, scope, "user_request", by)
             ops.extend(await _empty_history(memory, item, context))
         if target == "org:" and proposal.get("closeEarlier"):
             ops.extend(_supersede(proposal["supersedesId"], item["id"], decision, undo=False))
     ops.append(("MATCH (p:Proposal {id:$id}) SET p += $decision", {"id": proposal["id"], "decision": decision}))
-    if item["label"] == "Statement" and (team_source or "supportIds" in decision):
+    if item["label"] == "Statement" and (team_source or not owner):
         ops.append((Q.PROPOSAL_SUPPORT, {"ids": [proposal["id"]]}))
     return ops
 
@@ -327,6 +328,8 @@ async def _demotion(memory: Memory, item: dict, decision: dict) -> list[Op]:
     previous = proposal.get("previousBinding")
     fields = dict(rev=rev, space=source, agentId=source[6:] if agent else None,
                   teamId=None if agent else source[5:], curated=None, promotedAt=None, promotedFrom=None,
+                  conversationId=proposal.get("previousConversation", item.get("conversationId")),
+                  messageIndex=proposal.get("previousMessageIndex", item.get("messageIndex")),
                   boundUserId=previous if item["label"] == "Statement" else None,
                   userId=previous if item["label"] != "Statement" else None)
     ops = [("MATCH (p:Proposal {id:$id, status:'promoted', promotedRev:$rev}) " + _ABORT,
@@ -338,15 +341,17 @@ async def _demotion(memory: Memory, item: dict, decision: dict) -> list[Op]:
             "MATCH (p:Proposal {id:$id, status:'promoted'}) RETURN properties(p) AS p", {"id": prior})
         fields.update(curated=True, promotedAt=record["p"]["decidedAt"], promotedFrom=record["p"]["agentId"])
         ops.append(("MATCH (p:Proposal {id:$id}) SET p.promotedRev=$rev", {"id": prior, "rev": rev}))
-    ops.append(_revision(item, fields, now))
+    ops.append(_revision(item, fields, decision))
     if item["label"] == "Statement":
         ops.append(("MATCH (m:Statement)-[r:PROMOTED_FROM]->(:Statement {id:$id}) "
                     "REMOVE m.mergedInto DELETE r", {"id": item["id"]}))
         if proposal.get("closeEarlier"):
             ops.extend(_supersede(proposal["supersedesId"], item["id"], decision, undo=True))
     ops.append(("MATCH (p:Proposal) WHERE (p.id=$proposal OR p.targetId=$id) AND p.status='promoted' "
-                "SET p += $fields REMOVE p.previousBinding",
-                dict(proposal=proposal["id"], id=item["id"], fields=decision)))
+                "SET p.status='demoted', p.demotedAt=$at, p.demotedBy=$by, p.demotedByKind=$kind, "
+                "p.demotionReason=$reason" + Q._PRUNE_SUPPORT,
+                dict(proposal=proposal["id"], id=item["id"], at=now, by=decision["decidedBy"],
+                     kind=decision["decidedByKind"], reason=decision["reason"])))
     ops.append(await forgetting.withdrawal_op(memory, identifier=item["identifier"], space=item["space"],
                                               rev=item["rev"], by=decision["decidedBy"],
                                               by_kind=decision["decidedByKind"]))
@@ -439,17 +444,14 @@ class CurationMemory:
     @local_unsupported
     async def demote_by_agent(self, scope: Scope, agent_id: str, since: datetime, *,
                               reason: str = "error", by: str | None = None) -> int:
-        """Demote workspace items supported by this agent at or after the cutoff."""
+        """Demote workspace and team items supported by this agent at or after the cutoff."""
         _require(scope, "share", "org:")
         self._m._writable()
         params = _cutoff(agent_id, since)
         async with self._m._flush_lock():
             ids = []
-            for label in dict.fromkeys(LABELS.values()):
-                rows = await self._m._read(
-                    f"MATCH (n:{label} {{space:'org:', curated:true}})<-[:PROMOTED_FROM*0..1]-(m:{label}) "
-                    "WHERE coalesce(m.agentId,m.promotedFrom)=$agent "
-                    "RETURN n.id AS id, coalesce(m.createdAt,m.saidAt) AS created", params)
+            for query in Q.CURATION_BY_AGENT.values():
+                rows = await self._m._read(query, {"agentId": params["agent"]})
                 ids.extend(r["id"] for r in rows if r["created"] and r["created"] >= since)
             return await self._demote(scope, ids, reason, by)
 
