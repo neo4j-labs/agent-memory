@@ -6,7 +6,7 @@ import subprocess
 import tomllib
 from pathlib import Path
 
-from .evidence import rewrite_current
+from .evidence import rewrite_installs
 
 SDK = "neo4j-agent-memory"
 VERSION = r"\d+\.\d+\.\d+"
@@ -83,7 +83,7 @@ def _rewrite(path, text, version, cap):
         )
 
     if path.suffix in {".adoc", ".md"}:
-        return rewrite_current(text, update)
+        return rewrite_installs(text, version, prose=update)
     text = PIN.sub(pin, text)
     if path.name == "pyproject.toml":
         text = re.sub(rf'({SDK} = .*tag = "python-v){VERSION}', rf"\g<1>{version}", text)

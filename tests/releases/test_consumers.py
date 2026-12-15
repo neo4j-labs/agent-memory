@@ -163,9 +163,7 @@ neo4j-agent-memory={path="../../../..",editable=true}
     nested_env.pop("PYTHONPATH", None)
     subprocess.run(sweep, cwd=root, env=nested_env, check=True)
     write(manifest, f"neo4j-agent-memory>=0.8.0,<{cap}")
-    rejected = subprocess.run(
-        sweep, cwd=root, env=nested_env, capture_output=True, text=True
-    )
+    rejected = subprocess.run(sweep, cwd=root, env=nested_env, capture_output=True, text=True)
     assert rejected.returncode == 1, rejected.stdout + rejected.stderr
     assert "examples/nams-quickstart/requirements.txt" in rejected.stdout
     assert f"below the current floor {version}" in rejected.stdout

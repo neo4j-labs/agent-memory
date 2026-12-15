@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import shlex
 import subprocess
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from itertools import groupby
 from os.path import basename
 
@@ -20,9 +20,10 @@ HISTORY = re.compile(
 # Keep source offsets. A hash begins a comment only at the start of a word.
 TOKEN = re.compile(
     r"""
-    (?P<boundary> [#][^`]* | [;&|`] )
+    (?P<boundary> [#](?s:.*) | [;&|`] )
     | (?!\\\r?\n)  # A continuation can join word fragments, never start a word.
-      (?: '[^'`]*' | "(?:\\\r?\n|\\.|[^"\\`])*" | \\\r?\n(?=[^\s;&|`]) | \\[^\r\n] | [^\s"'\\`;&|] )+
+      (?: (?<!\w)'[^']*' | (?<=\w)'[^'`]*'  # Don't pair a prose apostrophe across inline code.
+        | "(?:\\\r?\n|\\.|[^"\\])*" | \\\r?\n(?=[^\s;&|`]) | \\[^\r\n] | [^\s"'\\`;&|] )+
     | ['"]
     """,
     re.VERBOSE,
@@ -77,9 +78,8 @@ UVX_TAKES_VALUE = {
 }
 EXTRAS = r"(?:\[[^\]]+\])?"
 REQUIREMENT = re.compile(rf"(?P<name>[A-Za-z0-9._-]+){EXTRAS}(?P<pin>.*)")
-RELEASE_PIN = re.compile(
-    rf"""^[> *\t]*Python release:.*?(?<![\w.-]){PACKAGE}(?![\w.-]){EXTRAS}(?P<pin>[^\s'"`]*)"""
-)
+RELEASE_LINE = re.compile(r"^[> *\t]*Python release:")
+RELEASE_PIN = re.compile(rf"""(?<![\w.-]){PACKAGE}(?![\w.-]){EXTRAS}(?P<pin>[^\s'"`]*)""")
 PYTHON = ("src/", "tests/", "pyproject.toml", "uv.lock", "README-pypi.md")
 CHANGELOG = "CHANGELOG.md"
 
@@ -95,10 +95,14 @@ def rewrite_current(text: str, update: Callable[[str], str]) -> str:
     return "\n".join(line if HISTORY.match(line) else update(line) for line in lines)
 
 
-def _install_arguments(line: str) -> Iterator[tuple[str, re.Match]]:
-    """Yield decoded install arguments with their original source tokens."""
+def _install_arguments(line: str) -> list[tuple[str, re.Match]] | None:
+    """Return decoded install arguments and source tokens, or None for prose."""
+    arguments = []
+    command = False
     for boundary, tokens in groupby(TOKEN.finditer(line), lambda t: t.lastgroup):
         if boundary:
+            if any(token[0].startswith("#") for token in tokens):
+                command = True  # Never treat a shell comment as release prose.
             continue
         # Decode adjacent quoted and unquoted segments before comparing any words.
         words = (
@@ -109,10 +113,13 @@ def _install_arguments(line: str) -> Iterator[tuple[str, re.Match]]:
         # This also covers python -m pip and Markdown prose before a command.
         executables = (basename(word) for word, _ in words)
         tool = next((name for name in executables if name in {"pip", "uvx"}), None)
+        if tool is None:
+            continue
+        command = True
         if tool == "pip":
             # Global options and their values precede the install subcommand.
             if any(word == "install" for word, _ in words):
-                yield from words
+                arguments.extend(words)
         elif tool == "uvx":
             for word, token in words:
                 if word == "--" or not word.startswith("-"):
@@ -120,31 +127,43 @@ def _install_arguments(line: str) -> Iterator[tuple[str, re.Match]]:
                 if word in {"--from", "--with"}:
                     value = next(words, None)
                     if value:
-                        yield value
+                        arguments.append(value)
                 elif word.startswith(("--from=", "--with=")):
-                    yield word.partition("=")[2], token
+                    arguments.append((word.partition("=")[2], token))
                 elif word in UVX_TAKES_VALUE:
                     next(words, None)
 
+    return arguments if command else None
 
-def pin_readme(text: str, version: str) -> str:
-    """Update current instructions only. Require an install example and exact pins."""
+
+def rewrite_installs(text: str, version: str, *, prose: Callable[[str], str] | None = None) -> str:
+    """Rewrite exact install pins. Consumer docs supply their own non-command updates."""
+    strict = prose is None
     has_install = False
+    fence = ""
 
     def replace(match: re.Match, source: str | None = None) -> str:
         if not re.fullmatch("==" + VERSION, match["pin"]):
+            if not strict:
+                return source or match[0]
             raise ValueError(f"Expected an exact README-pypi.md pin in {match[0]!r}")
         # Replace only the literal version in the original spelling of the word.
         prefix, old, suffix = (source or match[0]).rpartition(match["pin"][2:])
         if not old or suffix.strip("\"'"):
+            if not strict:
+                return source or match[0]
             raise ValueError(f"Expected a literal README-pypi.md version in {source!r}")
         return prefix + version + suffix
 
-    def update(line: str) -> str:
+    def update(line: str, release: bool) -> str:
         nonlocal has_install
-        line = RELEASE_PIN.sub(replace, line)
+        arguments = _install_arguments(line)
+        if arguments is None:
+            if prose:
+                return prose(line)
+            return RELEASE_PIN.sub(replace, line) if release else line
         # Work from the end so changes in version length never shift later offsets.
-        for word, token in reversed(list(_install_arguments(line))):
+        for word, token in reversed(arguments):
             match = REQUIREMENT.fullmatch(word)
             if match and normalize_project_name(match["name"]) == PACKAGE:
                 has_install = True
@@ -152,10 +171,46 @@ def pin_readme(text: str, version: str) -> str:
                 line = line[:start] + replace(match, token[0]) + line[end:]
         return line
 
-    result = rewrite_current(text, update)
-    if not has_install:
+    def update_inline(line: str) -> str:
+        nonlocal fence
+        # Inside a listing a leading hash is a comment, never a heading.
+        if fence:
+            if line.strip().startswith(fence) and not line.strip().strip(fence[0]):
+                fence = ""
+            return update(line, False)
+        if marker := re.match(r" {0,3}(`{3,}|~{3,}|-{4,}(?=\s*$))", line):
+            fence = marker[1]
+            return line
+
+        # The release label applies to prose across the entire logical line.
+        release = bool(RELEASE_LINE.match(line))
+        if "`" not in line:
+            return update(line, release)
+
+        # Skip Markdown heading markers when finding inline code. A shell
+        # comment or quoted argument still owns any backticks inside it.
+        heading = re.match(r" {0,3}#{1,6}[ \t]+", line)
+        offset = heading.end() if heading else 0
+        if heading and HISTORY.match(line[offset:]):
+            return line
+        parts = []
+        start = 0
+        for token in TOKEN.finditer(line, offset):
+            if token[0] == "`":
+                parts.append(update(line[start : token.start()], release))
+                start = token.end()
+        parts.append(update(line[start:], release))
+        return "`".join(parts)
+
+    result = rewrite_current(text, update_inline)
+    if strict and not has_install:
         raise ValueError("Missing current install examples in README-pypi.md")
     return result
+
+
+def pin_readme(text: str, version: str) -> str:
+    """Require a current install example and exact pins in the packaged README."""
+    return rewrite_installs(text, version)
 
 
 def git(*args: str) -> str:

@@ -2,6 +2,7 @@
 
 import pytest
 
+from scripts.python_release.consumers import update_pins
 from scripts.python_release.distributions import check_metadata
 from scripts.python_release.evidence import pin_readme
 
@@ -12,6 +13,7 @@ HEADERS = "Name: neo4j-agent-memory\nVersion: 0.9.1\n\n"
 @pytest.mark.parametrize(
     "command",
     [
+        "## Install `pip install neo4j-agent-memory{pin}`",
         "uvx --with neo4j-agent-memory{pin} tool",
         "uvx --with=neo4j-agent-memory{pin} tool",
         "pip install neo4j-agent-\\\nmemory{pin}",
@@ -35,6 +37,7 @@ HEADERS = "Name: neo4j-agent-memory\nVersion: 0.9.1\n\n"
         "uvx --from neo4j-'agent-memory''{pin}' tool",
     ],
     ids=[
+        "markdown-heading",
         "uvx-with",
         "uvx-with-equals",
         "continued-name",
@@ -94,13 +97,28 @@ def test_preserve_install_text():
     template = (
         "> **Python release:** Use `neo4j-agent-memory=={version}` here.\n"
         "Previously use `pip --quiet install neo4j-agent-memory==0.7.0`.\n"
-        "Use `python -m pip --log 'my log; file' install  \\\n"
+        "Here's `python -m pip --log 'my log; file' install  \\\n"
         '  "neo4j-agent-memory[nams]=={version}" other==0.7.0  '
         "'neo4j-agent-memory=={version}'` here.\n"
         "pip install neo4j-agent-memory=={version} # neo4j-agent-memory>=0.7.0\n"
         "pip install other # pip install neo4j-agent-memory==0.7.0\n"
     )
     assert pin_readme(template.format(version="0.7.0"), "0.9.1") == template.format(version="0.9.1")
+
+
+def test_release_pin_with_inline_install():
+    template = (
+        "> **Python release:** Use `neo4j-agent-memory{pin}` with "
+        "`pip install neo4j-agent-memory==0.9.1`.\n"
+    )
+    stale = template.format(pin="==0.8.0")
+    with pytest.raises(ValueError, match="current install"):
+        check_metadata(HEADERS + stale, "0.9.1", stale)
+    prepared = pin_readme(stale, "0.9.1")
+    assert prepared == template.format(pin="==0.9.1")
+    check_metadata(HEADERS + prepared, "0.9.1", prepared)
+    with pytest.raises(ValueError, match="exact"):
+        pin_readme(template.format(pin=""), "0.9.1")
 
 
 def test_uvx_launched_arguments():
@@ -141,3 +159,53 @@ def test_continued_command_boundaries(command):
     text = CURRENT + command
     assert pin_readme(text, "0.9.1") == text
     check_metadata(HEADERS + text, "0.9.1", text)
+
+
+@pytest.mark.parametrize("path", ["README.md", "docs/modules/ROOT/pages/setup.adoc"])
+def test_shared_install_rewrite(tmp_path, path):
+    protected = (
+        "uvx tool --from neo4j-agent-memory==0.8.0 'Install Python 0.8.0'\r\n"
+        "pip install other==0.8.0 # neo4j-agent-memory==0.8.0\n"
+        "pip install other # use `neo4j-agent-memory==0.8.0`\n"
+        "```bash\n# Install `pip install neo4j-agent-memory==0.8.0`\n```\n"
+        "## Previously `pip install neo4j-agent-memory==0.8.0`\n"
+        "uvx tool 'use `neo4j-agent-memory==0.8.0`'\n"
+    )
+    template = (
+        CURRENT
+        + "## Install `pip install neo4j-agent-memory=={version}`\n"
+        + "pip install Neo4J_Agent.Memory=={version}\n"
+        + 'uvx --with  "neo4j-agent-\\\r\nmemory[mcp]=={version}" tool '
+        + "--from neo4j-agent-memory==0.8.0\r\n"
+        + protected
+    )
+    stale = template.format(version="0.8.0")
+    expected = template.format(version="0.9.1")
+    assert pin_readme(stale, "0.9.1") == expected
+    with pytest.raises(ValueError, match="Missing current install"):
+        pin_readme(protected, "0.9.1")
+
+    page = tmp_path / path
+    page.parent.mkdir(parents=True, exist_ok=True)
+    untouched = (
+        page.with_name("protected" + page.suffix)
+        if path.endswith(".adoc")
+        else tmp_path / "examples/protected.md"
+    )
+    untouched.parent.mkdir(parents=True, exist_ok=True)
+    untouched.write_bytes(protected.encode())
+    unpinned = "pip install neo4j-agent-memory\n"
+    prose = (
+        "Use the published `neo4j-agent-memory=={version}` package "
+        "with `uvx tool --from neo4j-agent-memory==0.8.0`.\n"
+    )
+    page.write_bytes((stale + unpinned + prose.format(version="0.8.0")).encode())
+
+    before = page.read_bytes()
+    assert update_pins(tmp_path, "0.9.1", check=True) == [path]
+    assert page.read_bytes() == before
+    assert update_pins(tmp_path, "0.9.1") == [path]
+    assert page.read_bytes() == (expected + unpinned + prose.format(version="0.9.1")).encode()
+    assert untouched.read_bytes() == protected.encode()
+    assert not update_pins(tmp_path, "0.9.1", check=True)
+    assert not update_pins(tmp_path, "0.9.1")
