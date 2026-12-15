@@ -185,17 +185,36 @@ def test_refresh_deleted_line(release, service, monkeypatch, change):
 
 
 @pytest.mark.parametrize(
-    ("path", "before_steps", "proposed", "preserve"),
+    ("path", "before_steps", "excerpt", "proposed", "preserve"),
     [
-        (GUIDE, "Obsolete advice", "Call API\nRun setup\nNew note", True),
-        (GUIDE, "Obsolete advice", "Run setup\nNew note\nCall API", False),
-        (STEPS, "Call API\nRun setup", "Call API\nNew note", True),
-        (STEPS, "Call API\nRun setup", "Run setup\nCall API\n\nNew note", False),
+        (GUIDE, "Obsolete advice", "Run setup\nCall API", "Call API\nRun setup\nNew note", True),
+        (GUIDE, "Obsolete advice", "Run setup\nCall API", "Run setup\nNew note\nCall API", False),
+        (STEPS, "Call API\nRun setup", "Run setup\nCall API", "Call API\nNew note", True),
+        (
+            STEPS,
+            "Call API\nRun setup",
+            "Run setup\nCall API",
+            "Run setup\nCall API\n\nNew note",
+            False,
+        ),
+        (GUIDE, "Obsolete advice", "Run", "Run\nSkip", True),
+        (GUIDE, "Obsolete advice", "setup", "first\nsetup", True),
+        (GUIDE, "Obsolete advice", "setup\nCall", "setup\nNew note\nCall", False),
+        (GUIDE, "Obsolete", "advice", "tips", False),
     ],
-    ids=["reversed", "addition", "removed-step", "repeated-separator"],
+    ids=[
+        "reversed",
+        "addition",
+        "removed-step",
+        "repeated-separator",
+        "split-prefix",
+        "split-suffix",
+        "between-partial-lines",
+        "outside-on-same-line",
+    ],
 )
 def test_refresh_verified_order(
-    release, service, monkeypatch, path, before_steps, proposed, preserve
+    release, service, monkeypatch, path, before_steps, excerpt, proposed, preserve
 ):
     steps = "Run setup\nCall API"
     pr = published_draft(release, service, monkeypatch, [edit("steps", path, before_steps, steps)])
@@ -203,8 +222,9 @@ def test_refresh_verified_order(
     runner = Path.cwd()
     original = git("show", f"{service.head}:{path}")
     assert original == git("show", f"{TAG}:{path}").replace(before_steps, steps)
-    run(release, monkeypatch, [edit("note", path, steps, proposed)])
-    expected = original.replace(steps, proposed)
+    _, results = run(release, monkeypatch, [edit("note", path, excerpt, proposed)])
+    assert results["note"]["status"] == "passed"
+    expected = original.replace(excerpt, proposed)
     assert (runner / path).read_text() == expected
     if preserve:
         assert docs.snapshot(pr) == before and service.head == before["head"]
@@ -368,22 +388,23 @@ def test_refresh_prior_lesson(release, service, monkeypatch, repair):
 
 
 @pytest.mark.parametrize(
-    ("replacement", "survives"),
+    ("initial", "replacement", "survives"),
     [
-        ("Complete migration", False),
-        ("Run setup\nComplete migration", True),
-        ("Before migration\nRun setup\nComplete migration", True),
+        ("Run setup", "Complete migration", False),
+        ("Run setup", "Run setup\nComplete migration", True),
+        ("Run setup", "Before migration\nRun setup\nComplete migration", True),
+        ("Run setup\nCall API", "Heading\nRun setup\nNote\nCall API\nFooter", True),
     ],
-    ids=["overwritten", "extended", "wrapped"],
+    ids=["overwritten", "extended", "wrapped", "disjoint"],
 )
-def test_report_surviving_edits(release, monkeypatch, replacement, survives):
+def test_report_surviving_edits(release, monkeypatch, initial, replacement, survives):
     verified = Path.cwd()
     prs, results = run(
         release,
         monkeypatch,
         [
-            edit("first", "README.md", "old API", "Run setup"),
-            edit("second", "README.md", "Run setup", replacement, depends_on=["first"]),
+            edit("first", "README.md", "old API", initial),
+            edit("second", "README.md", initial, replacement, depends_on=["first"]),
         ],
     )
     assert results["first"]["status"] == results["second"]["status"] == "passed"

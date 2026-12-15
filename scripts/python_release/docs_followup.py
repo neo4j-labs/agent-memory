@@ -463,7 +463,12 @@ def _contributors(owners, span):
             owners[key] = remaining
         else:
             del owners[key]
-    owners[span.key] = [(start, end + delta)] if end + delta > start else []
+    # A later edit can wrap these lines and insert notes between them.
+    # Keep their positions independently so each surviving line still counts.
+    inserted = span.after[start - span.start : end + delta - span.start]
+    owners[span.key] = [
+        (start + line.start(), start + line.end()) for line in re.finditer(r"[^\n]+", inserted)
+    ]
 
 
 def retains_changes(spans):
@@ -472,17 +477,20 @@ def retains_changes(spans):
     deleted = defaultdict(set)
     for span in spans:
         path = span.path
-        start, end = (
-            _affected(span) if span.inherited else (span.start, span.start + len(span.before))
-        )
         delta = len(span.after) - len(span.before)
-        # Compare the complete lines touched, even for a mid-line substitution.
-        before = Counter((span.prefix + span.before + span.suffix).splitlines())
-        after = Counter((span.prefix + span.after + span.suffix).splitlines())
+        # Resolve complete lines so a partial excerpt cannot split a protected step.
+        source = span.prefix + span.before + span.suffix
+        replacement = span.prefix + span.after + span.suffix
+        before = Counter(source.splitlines())
+        after = Counter(replacement.splitlines())
         if span.inherited:
             deleted[path].update(line for line in before - after if line.strip())
-        elif deleted[path].intersection(after - before):
-            return False
+            start, end = _affected(span)
+        else:
+            if deleted[path].intersection(after - before):
+                return False
+            start = span.start - len(span.prefix)
+            end = start + len(source)
 
         ranges = protected[path]
         updated = _outside(ranges, start, end, delta)
@@ -493,20 +501,26 @@ def retains_changes(spans):
         else:
             # Within a match each protected line must map unambiguously, in
             # order. Insertions between steps remain outside the protected ranges.
-            before = Counter(span.before.splitlines())
-            after = Counter(span.after.splitlines())
-            positions = {m[0]: m for m in re.finditer(r"[^\n]+", span.after)}
+            stop = span.start + len(span.before)
+            positions = {m[0]: m for m in re.finditer(r"[^\n]+", replacement)}
             cursor = 0
-            for line in re.finditer(r"[^\n]+", span.before):
+            for line in re.finditer(r"[^\n]+", source):
                 left, right = start + line.start(), start + line.end()
-                if not line[0].strip() or not any(a < right and b > left for a, b in ranges):
+                covered = [(a, b) for a, b in ranges if a < right and b > left]
+                if not line[0].strip() or not covered:
+                    continue
+                portions = [(max(a, left), min(b, right)) for a, b in covered]
+                # An edit elsewhere on the same line need only shift our offsets.
+                if not any(a < stop and b > span.start for a, b in covered):
+                    updated.extend(_outside(portions, span.start, stop, delta))
                     continue
                 if before[line[0]] != 1 or after[line[0]] != 1:
                     return False
                 match = positions[line[0]]
                 if match.start() < cursor:
                     return False
-                updated.append((start + match.start(), start + match.end()))
+                shift = match.start() - line.start()
+                updated.extend((a + shift, b + shift) for a, b in portions)
                 cursor = match.end()
         protected[path] = updated
     return True
