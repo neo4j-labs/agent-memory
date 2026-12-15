@@ -718,8 +718,8 @@ outside = [{ "outbox.max_skew_seconds" = -1 }, { "outbox.max_skew_seconds" = tru
 
 [slices]
 _about = "Limits for the workspace part of an exported slice and the lifetime of the cache."
-max_items = "Maximum number of nodes in the budgeted workspace selection. Pinned items, the agent, readable teams, named users and deletion records are outside this budget."
-max_bytes = "Maximum total bytes of the encoded workspace records in that selection."
+max_items = "The most workspace nodes a client can request in the budgeted selection. Pinned items, the agent, readable teams, named users and deletion records are outside this budget."
+max_bytes = "The most encoded bytes a client can request for those workspace nodes and the links among them."
 ttl_days = "Lifetime of a slice, in days from the server's issue time."
 
 [local]

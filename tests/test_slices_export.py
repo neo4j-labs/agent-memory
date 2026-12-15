@@ -43,6 +43,28 @@ async def test_budget_and_pin(store, config, tmp_path):
         assert entity.id in path.read_text()
 
 
+def test_remote_budget_uses_the_smaller_limit_independently(config):
+    from neo4j_agent_memory._slice_export import remote_budget
+
+    limits = config.with_values({"slices.max_items": 5, "slices.max_bytes": 100}).slices
+    assert remote_budget(limits, None) == SliceBudget(5, 100)
+    assert remote_budget(limits, SliceBudget(8, 50)) == SliceBudget(5, 50)
+    assert remote_budget(limits, SliceBudget(3, 200)) == SliceBudget(3, 100)
+    assert remote_budget(limits, SliceBudget(0, 0)) == SliceBudget(0, 0)
+
+
+async def test_direct_export_keeps_explicit_budget(store, config, tmp_path):
+    memory = await server(store, config.with_values({"slices.max_items": 1, "slices.max_bytes": 1}))
+    for name in ("Acme", "Delta"):
+        await memory.long_term.add_entity(A, name, "organization")
+    path = tmp_path / "slice"
+    await memory.slices.export("desk", principal=Principal("desk", "agent"),
+                               grants=grants_user_agent("sam", "desk"), path=path, budget=SliceBudget(2, 10_000))
+    header, _ = read(path)
+    assert header["budget"] == {"max_items": 2, "max_bytes": 10_000}
+    assert header["budgetedNodes"] == 2
+
+
 async def test_program_export_requires_bound_agent_and_current_grants(store, config, tmp_path, monkeypatch):
     from neo4j_agent_memory import ScopeError
 

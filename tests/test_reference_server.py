@@ -17,7 +17,7 @@ from neo4j_agent_memory.remote import API_REVISION, LIBRARY_VERSION, VERSION_HEA
 from neo4j_agent_memory.schema.manager import CURRENT_VERSION
 from neo4j_agent_memory.slices import SliceBudget
 from support.recording import dump
-from support.sync_cases import SCOPE, event, seed, server
+from support.sync_cases import SCOPE, cache, event, seed, server
 
 URL = "http://testserver"
 TOKEN = "example-only"
@@ -153,6 +153,47 @@ async def test_slice_request_uses_only_token_identity(store, config, tmp_path):
         assert header["spaces"] == ["org:", "agent:desk", "team:red", "user:sam"]
         refused = await client.post("/v1/slices", json={"agent_id": "other", "users": ["lee"]})
         assert refused.status_code == 403
+
+
+async def test_remote_workspace_budget(store, config, tmp_path, caplog, cache):
+    memory = await server(store, config.with_values({"slices.max_items": 5, "slices.max_bytes": 100_000}))
+    for i in range(6):
+        await memory.long_term.add_entity(SCOPE, f"Company {i}", "organization")
+    app = create_app(memory, _file(tmp_path))
+    caplog.set_level(logging.INFO, logger="neo4j_agent_memory.reference_server")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url=URL, headers=AUTH) as client:
+        for request, items, size, count in [
+            ({"max_items": 10**12, "max_bytes": 10**15}, 5, 100_000, 5),
+            ({"max_items": 3, "max_bytes": 50_000}, 3, 50_000, 3),
+            (None, 5, 100_000, 5),
+            ({"max_items": 6, "max_bytes": 1}, 5, 1, 0),
+            ({"max_items": 3, "max_bytes": 200_000}, 3, 100_000, 3),
+        ]:
+            caplog.clear()
+            body = {"users": ["sam"]}
+            if request is not None:
+                body["budget"] = request
+            response = await client.post("/v1/slices", json=body)
+            assert response.status_code == 200
+            header = json.loads(response.content.splitlines()[0])
+            assert header["budget"] == {"max_items": items, "max_bytes": size}
+            assert header["budgetedNodes"] == count and header["budgetedBytes"] <= size
+            [audit] = [json.loads(r.message) for r in caplog.records if r.name == "neo4j_agent_memory.reference_server"]
+            assert audit["budget"] == header["budget"]
+            assert audit["users"] == ["sam"] and audit["nodes"] == count
+
+    async with NamsRemote(URL, TOKEN, transport=httpx.ASGITransport(app)) as remote:
+        info = await cache.slices.pull(remote, users=["sam"], budget=SliceBudget(10**12, 10**15))
+        assert info.nodes == 5
+
+
+async def test_remote_byte_ceiling_applies_before_selection(store, config, tmp_path, cache):
+    memory = await server(store, config.with_values({"slices.max_bytes": 1}))
+    await memory.long_term.add_entity(SCOPE, "Acme", "organization")
+    app = create_app(memory, _file(tmp_path))
+    async with NamsRemote(URL, TOKEN, transport=httpx.ASGITransport(app)) as remote:
+        info = await cache.slices.pull(remote, users=["sam"], budget=SliceBudget(3, 100_000))
+        assert info.nodes == 0
 
 
 async def test_unauthenticated_and_unbound_requests_do_not_touch_the_store(store, config, tmp_path, monkeypatch, caplog):

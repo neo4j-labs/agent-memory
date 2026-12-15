@@ -2372,12 +2372,12 @@ Limits for the workspace part of an exported slice and the lifetime of the cache
 |`slices.max_items`
 |`20000`
 |a positive integer
-|Maximum number of nodes in the budgeted workspace selection. Pinned items, the agent, readable teams, named users and deletion records are outside this budget.
+|The most workspace nodes a client can request in the budgeted selection. Pinned items, the agent, readable teams, named users and deletion records are outside this budget.
 
 |`slices.max_bytes`
 |`200000000`
 |a positive integer
-|Maximum total bytes of the encoded workspace records in that selection.
+|The most encoded bytes a client can request for those workspace nodes and the links among them.
 
 |`slices.ttl_days`
 |`7`

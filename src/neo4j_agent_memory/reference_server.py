@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from functools import partial
 import hashlib
@@ -29,6 +29,7 @@ try:
 except ImportError as exc:
     raise ImportError("Install neo4j-agent-memory[server] to run the reference server") from exc
 
+from neo4j_agent_memory._slice_export import remote_budget
 from neo4j_agent_memory._slice_format import string as valid_identity
 from neo4j_agent_memory.config import AgentsConfig, EmbeddingConfig, MemoryConfig
 from neo4j_agent_memory.errors import ConfigError, SchemaError, ScopeError, VisibilityError
@@ -39,6 +40,7 @@ from neo4j_agent_memory.remote import (
 from neo4j_agent_memory.schema.manager import transfer_schema
 from neo4j_agent_memory.scope import Grant, Principal, SessionContext
 from neo4j_agent_memory.session import _check_session_identity
+from neo4j_agent_memory.slices import SliceBudget
 
 _LOG = logging.getLogger(__name__)
 
@@ -112,12 +114,12 @@ def _error(status: int, message: str) -> JSONResponse:
                         headers={"WWW-Authenticate": "Bearer"} if status == 401 else None)
 
 
-async def _pull(session: Any, selection: PullRequest, audit: dict[str, Any]) -> Response:
+async def _pull(session: Any, selection: PullRequest, budget: SliceBudget, audit: dict[str, Any]) -> Response:
     directory = TemporaryDirectory()
     path = Path(directory.name) / "slice.jsonl"
     try:
         info = await session.slices.export(users=selection.users, personal_vectors=selection.personal_vectors,
-                                           pinned=selection.pinned, budget=selection.budget, path=path)
+                                           pinned=selection.pinned, budget=budget, path=path)
         audit.update(nodes=info.nodes, relationships=info.relationships, withdrawn=len(info.withdrawn))
     except BaseException:
         directory.cleanup()
@@ -186,9 +188,10 @@ async def _select_slice(memory: Memory, origin: str, token: _Token, data: Any, a
         return _error(400, "Invalid slice request")
     if "*" not in token.users and not set(selection.users).issubset(token.users):
         return _error(403, "User outside token grants")
-    audit.update(users=selection.users)
+    budget = remote_budget(memory.config.slices, selection.budget)
+    audit.update(users=selection.users, budget=asdict(budget))
     try:
-        return await _pull(memory.session(token.session(origin)), selection, audit)
+        return await _pull(memory.session(token.session(origin)), selection, budget, audit)
     except ValueError:
         return _error(400, "Invalid slice request")
 

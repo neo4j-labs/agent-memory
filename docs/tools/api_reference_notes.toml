@@ -3288,7 +3288,7 @@ agent_id = "Agent whose accessible records to select."
 principal = "Authenticated agent principal matching the requested agent."
 grants = "Current permissions supplied by the application."
 users = "End users to include. Each requires a write grant."
-budget = "Optional limits on workspace nodes and encoded bytes."
+budget = "Optional limits on workspace nodes and encoded bytes. An explicit budget overrides the configured limits for a direct export."
 pinned = "Authorized records to retain outside the workspace budget."
 personal_vectors = "Include embeddings of personal records."
 path = "Destination file to replace after successful export."
@@ -3320,7 +3320,7 @@ returns = "Slice details and the preceding push's report."
 ["Slices.pull".params]
 remote = "An authenticated memory remote."
 users = "End users to include in the refresh."
-budget = "Limits on the workspace selection. Omit for the server defaults."
+budget = "Requested workspace limits. The reference server caps each at its configured value. Omit for the server defaults."
 personal_vectors = "Request embeddings for personal content as well."
 
 ["Slices.pull".raises]

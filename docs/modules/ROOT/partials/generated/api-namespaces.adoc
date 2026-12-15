@@ -6897,7 +6897,7 @@ A coroutine: call it with `await`.
 |`+budget+` (keyword only)
 |`+SliceBudget \| None+`
 |`+None+`
-|Optional limits on workspace nodes and encoded bytes.
+|Optional limits on workspace nodes and encoded bytes. An explicit budget overrides the configured limits for a direct export.
 
 |`+pinned+` (keyword only)
 |`+Sequence[str]+`
@@ -7045,7 +7045,7 @@ A coroutine: call it with `await`.
 |`+budget+` (keyword only)
 |`+SliceBudget \| None+`
 |`+None+`
-|Limits on the workspace selection. Omit for the server defaults.
+|Requested workspace limits. The reference server caps each at its configured value. Omit for the server defaults.
 
 |`+personal_vectors+` (keyword only)
 |`+bool+`
