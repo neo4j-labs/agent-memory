@@ -6,9 +6,7 @@ import re
 import subprocess
 import sys
 import zipfile
-from collections import Counter, defaultdict, deque
-from dataclasses import dataclass, replace
-from itertools import accumulate
+from collections import defaultdict
 from pathlib import Path
 
 from . import candidate, drafts, github_api, publish, pypi
@@ -16,6 +14,7 @@ from .consumers import update_pins
 from .distributions import check_record
 from .docs_plan import NAV as NAV
 from .docs_plan import ROOT, EditPlan
+from .docs_projection import net_changes, project, retains_changes
 from .evidence import PACKAGE, REPO, git
 from .verification import released_package, verify_changes
 
@@ -350,267 +349,6 @@ def describe(text):
     return " ".join(str(text).split()).replace("`", "'").replace("@", "＠")[:500]
 
 
-def _affected(span):
-    """Exclude unchanged context used only to locate a replacement."""
-    start = span.start
-    # A line appended before an existing terminator owns its own newline.
-    tail = ""
-    if (
-        span.after.startswith(span.before + "\n") or span.before.startswith(span.after + "\n")
-    ) and span.content.startswith("\n", start + len(span.after)):
-        tail = "\n"
-    before = deque((span.before + tail).splitlines(keepends=True))
-    after = deque((span.after + tail).splitlines(keepends=True))
-    while before and after and before[0] == after[0]:
-        start += len(before.popleft())
-        after.popleft()
-    while before and after and before[-1] == after[-1]:
-        before.pop()
-        after.pop()
-    left, right = "".join(before), "".join(after)
-    end = start + len(left)
-    # Inserting or deleting text at one edge also preserves a partial line.
-    if left.startswith(right) or right.startswith(left):
-        start += min(len(left), len(right))
-    elif left.endswith(right) or right.endswith(left):
-        end -= min(len(left), len(right))
-    return start, end
-
-
-def _outside(ranges, start, end, delta):
-    """Keep the parts outside a replacement in their new coordinates."""
-    updated = [(a, min(b, start)) for a, b in ranges if a < start]
-    updated.extend((max(a, end) + delta, b + delta) for a, b in ranges if b > end)
-    return updated
-
-
-def _matched_lines(span):
-    """Map complete lines occurring exactly once on each side of the excerpt."""
-    source = span.prefix + span.before + span.suffix
-    replacement = span.prefix + span.after + span.suffix
-    before = Counter(source.splitlines())
-    after = Counter(replacement.splitlines())
-    matches = {
-        line[0]: line
-        for line in re.finditer(r"[^\n]+", replacement)
-        if before[line[0]] == after[line[0]] == 1
-    }
-    return source, before, after, matches
-
-
-@dataclass(frozen=True)
-class _Segment:
-    """One piece of the parent or an insertion. Gaps occupy no visible space."""
-
-    text: str
-    origin: int | None
-    key: str | None = None
-    gap: bool = False
-    move: str | None = None
-    order: tuple[int, int] | None = None
-
-
-def _split(parts, at, *, include_gaps=False):
-    """Partition at a visible offset, assigning boundary gaps to the edited side."""
-    for i, piece in enumerate(parts):
-        if at == 0 and not (include_gaps and piece.gap):
-            return parts[:i], parts[i:]
-        if piece.gap:
-            continue
-        if at < len(piece.text):
-            origin = None if piece.origin is None else piece.origin + at
-            left = replace(piece, text=piece.text[:at])
-            right = replace(piece, text=piece.text[at:], origin=origin)
-            return parts[:i] + [left], [right] + parts[i + 1 :]
-        at -= len(piece.text)
-    return parts, []
-
-
-def _replace(parts, text, key):
-    """Replace an unmatched stretch, restoring parent text only in its own gap."""
-    if text == "".join(p.text for p in parts if not p.gap):
-        return parts
-
-    # Discard overwritten insertions. Temporarily count the original lengths
-    # of the gaps so a partial restoration can split them at either boundary.
-    original = [replace(p, gap=False) for p in parts if p.origin is not None]
-    parent = "".join(p.text for p in original)
-    start = parent.find(text)
-    if start >= 0:
-        left, rest = _split(original, start)
-        restored, right = _split(rest, len(text))
-        deletion = key if any(not p.gap for p in parts) else None
-        return (
-            [replace(p, gap=True, key=p.key or deletion) for p in left]
-            + [replace(p, key=None) for p in restored]
-            + [replace(p, gap=True, key=p.key or deletion) for p in right]
-        )
-
-    # Unchanged ends of a partial line remain editable even when included
-    # in a larger locator. They may also restore an earlier deletion.
-    prefix = len(os.path.commonprefix([parent, text]))
-    suffix = len(os.path.commonprefix([parent[prefix:][::-1], text[prefix:][::-1]]))
-    left, rest = _split(original, prefix)
-    removed, right = _split(rest, len(parent) - prefix - suffix)
-    inserted = text[prefix : len(text) - suffix]
-    deletion = None if inserted else key
-    return (
-        [replace(p, key=None) for p in left]
-        + [replace(p, gap=True, key=p.key or deletion) for p in removed]
-        + ([_Segment(inserted, None, key)] if inserted else [])
-        + [replace(p, key=None) for p in right]
-    )
-
-
-def _crossed(positions):
-    """Identify both sides of order inversions using known occurrence positions."""
-    high = accumulate(positions, max)
-    low = reversed(list(accumulate(reversed(positions), min)))
-    return {p for p, a, b in zip(positions, high, low, strict=True) if p < a or p > b}
-
-
-def _apply(parts, span):
-    """Carry complete, unambiguous lines through the changed excerpt in their new order."""
-    start, end = _affected(span)
-    stop = end + len(span.after) - len(span.before)
-    left, rest = _split(parts, start)
-    block, right = _split(rest, end - start, include_gaps=start == end)
-    source, _, _, matches = _matched_lines(span)
-    base = span.start - len(span.prefix)
-    kept = []
-    chunks = []
-    anchor = next((p.origin for p in reversed(left) if p.origin is not None), -1)
-    cursor = start
-    for line in re.finditer(r"[^\n]+", source):
-        match = matches.get(line[0])
-        if not match or not (
-            start <= base + line.start()
-            and base + line.end() <= end
-            and start <= base + match.start()
-            and base + match.end() <= stop
-        ):
-            continue
-        chunk, block = _split(block, base + line.start() - cursor)
-        # Deletions before a matched line belong to the preceding stretch,
-        # where they can be restored. A rename's uncredited gap stays with it.
-        while block and block[0].gap and block[0].key:
-            chunk.append(block.pop(0))
-        chunks.append(chunk)
-        pieces, block = _split(block, len(line[0]))
-        # A renamed line keeps its parent position through the gap. Inserted
-        # lines share the preceding anchor in their order before the first move.
-        anchor = next((p.origin for p in pieces if p.origin is not None), anchor)
-        order = next((p.order for p in pieces if p.order), (anchor, base + line.start()))
-        kept.append((base + match.start(), base + match.end(), pieces, order))
-        cursor = base + line.end()
-    crossed = _crossed([a for a, _, _, _ in kept])
-    cursor = start
-    for old, (a, b, pieces, order) in zip(chunks, sorted(kept), strict=True):
-        left.extend(_replace(old, span.content[cursor:a], span.key))
-        if a in crossed:
-            pieces = [replace(part, move=span.key, order=order) for part in pieces]
-        left.extend(pieces)
-        cursor = b
-    text = span.content[cursor:stop]
-    if right and right[0].gap:
-        # A replacement may restore the gap just before its unchanged suffix.
-        # Do not take a shared ending (e.g. the heading's newline) from the gap.
-        gaps, tail = _split(right, 0, include_gaps=True)
-        missing = "".join(p.text for p in gaps)
-        restored = os.path.commonprefix([missing[::-1], text[::-1]])[::-1]
-        if restored and not span.original[start:end].endswith(restored):
-            text = text.removesuffix(restored)
-            right = _replace(gaps, restored, span.key) + tail
-    left.extend(_replace(block, text, span.key))
-    return left + right
-
-
-def _net_changes(spans):
-    """Project the inherited boundary or commit parent onto its surviving segments."""
-    if not spans:
-        return [], set(), set()
-    parent = spans[0].original or ""
-    parts = [_Segment(parent, 0)] if parent else []
-    for span in spans:
-        parts = _apply(parts, span)
-
-    # Reversing an earlier move re-establishes the original occurrence order.
-    crossed = _crossed([p.order for p in parts if p.move and not p.gap])
-    ranges = []
-    keys = {spans[0].key} if spans[0].original is None else set()
-    offset = 0
-    for part in parts:
-        if part.key:
-            keys.add(part.key)
-        if part.gap:
-            continue
-        if part.order in crossed:
-            keys.add(part.move)
-        if part.key or part.order in crossed:
-            ranges.append((offset, offset + len(part.text)))
-        offset += len(part.text)
-
-    current = "".join(p.text for p in parts if not p.gap)
-    deleted = Counter(parent.splitlines()) - Counter(current.splitlines())
-    for part in parts:
-        if part.gap and part.key:
-            start = parent.rfind("\n", 0, part.origin) + 1
-            end = parent.find("\n", part.origin + len(part.text) - 1)
-            deleted.update(parent[start : None if end < 0 else end].splitlines())
-    return ranges, {line for line in deleted if line.strip()}, keys
-
-
-def retains_changes(plan, prior):
-    """Protect the published diff while advancing through fresh proposals only."""
-    protected = {}
-    deleted = {}
-    inherited = defaultdict(list)
-    for span in plan.replacements():
-        path = span.path
-        if path not in prior:
-            continue
-        if span.inherited:
-            inherited[path].append(span)
-            continue
-        if path not in protected:
-            # The first new replacement starts at the byte-verified inherited boundary.
-            if span.original != prior[path]:
-                return False
-            protected[path], deleted[path], _ = _net_changes(inherited[path])
-
-        delta = len(span.after) - len(span.before)
-        source, before, after, matches = _matched_lines(span)
-        if deleted[path].intersection(after - before):
-            return False
-        start = span.start - len(span.prefix)
-        ranges = protected[path]
-        updated = _outside(ranges, start, start + len(source), delta)
-        # Within a match each protected line must map unambiguously, in
-        # order. Insertions between steps remain outside the protected ranges.
-        stop = span.start + len(span.before)
-        cursor = 0
-        for line in re.finditer(r"[^\n]+", source):
-            left, right = start + line.start(), start + line.end()
-            covered = [(a, b) for a, b in ranges if a < right and b > left]
-            if not line[0].strip() or not covered:
-                continue
-            portions = [(max(a, left), min(b, right)) for a, b in covered]
-            # An edit elsewhere on the same line need only shift our offsets.
-            if not any(a < stop and b > span.start for a, b in covered):
-                updated.extend(_outside(portions, span.start, stop, delta))
-                continue
-            match = matches.get(line[0])
-            if match is None:
-                return False
-            if match.start() < cursor:
-                return False
-            shift = match.start() - line.start()
-            updated.extend((a + shift, b + shift) for a, b in portions)
-            cursor = match.end()
-        protected[path] = updated
-    return True
-
-
 def replay(context, edits, results):
     """Reconstruct the verified prefix from preparation and immutable proposals."""
     plan = EditPlan(Path.cwd(), context, edits)
@@ -619,9 +357,10 @@ def replay(context, edits, results):
             plan.accept(plan.resolve(edit))
     if plan.pins and plan.edits and results["pins"]["status"] != "passed":
         raise ValueError("missing verified pins")
-    if context["prior"] and not retains_changes(plan, context["prior"]):
+    projections = [project(span) for span in plan.replacements()]
+    if context["prior"] and not retains_changes(projections, context["prior"]):
         raise ValueError("the refresh could drop verified changes")
-    return plan
+    return plan, projections
 
 
 def compose(context, edits, results):
@@ -637,14 +376,15 @@ def compose(context, edits, results):
             "Codex unavailable or invalid output. Retry existing docs and examples with reviewed evidence."
         )
     proposed = list(edits or [])
-    plan = replay(context, proposed, results)
+    plan, projections = replay(context, proposed, results)
     staged = {group: {} for group in GROUPS}
     changes = {group: defaultdict(list) for group in GROUPS}
     if plan.pins and results["pins"]["status"] == "passed":
         staged["pins"].update(plan.pins)
-    for span in plan.replacements():
+    for projection in projections:
+        span = projection.span
         staged[span.group][span.path] = span.content
-        changes[span.group][span.path].append(span)
+        changes[span.group][span.path].append(projection)
     if context["pins"]:
         proposed.insert(
             0,
@@ -681,7 +421,7 @@ def compose(context, edits, results):
             keys.add("pins")
         else:
             for path in changed:
-                _, _, contributors = _net_changes(changes[group][path])
+                _, _, contributors = net_changes(changes[group][path])
                 keys.update(contributors)
         git(
             "-c",
