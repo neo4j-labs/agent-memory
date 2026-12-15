@@ -75,11 +75,18 @@ UVX_TAKES_VALUE = {
     "-p",
     "-w",
 }
-TARGET = rf"{PACKAGE}(?![\w.-])(?:\[[^\]]+\])?"
-REQUIREMENT = re.compile(TARGET + r"(?P<pin>.*)")
-RELEASE_PIN = re.compile(rf"""^[> *\t]*Python release:.*?(?<![\w.-]){TARGET}(?P<pin>[^\s'"`]*)""")
+EXTRAS = r"(?:\[[^\]]+\])?"
+REQUIREMENT = re.compile(rf"(?P<name>[A-Za-z0-9._-]+){EXTRAS}(?P<pin>.*)")
+RELEASE_PIN = re.compile(
+    rf"""^[> *\t]*Python release:.*?(?<![\w.-]){PACKAGE}(?![\w.-]){EXTRAS}(?P<pin>[^\s'"`]*)"""
+)
 PYTHON = ("src/", "tests/", "pyproject.toml", "uv.lock", "README-pypi.md")
 CHANGELOG = "CHANGELOG.md"
+
+
+def normalize_project_name(name: str) -> str:
+    """PEP 503 name normalisation (``Neo4J_Agent.Memory`` -> ``neo4j-agent-memory``)."""
+    return re.sub(r"[-_.]+", "-", name).lower()
 
 
 def rewrite_current(text: str, update: Callable[[str], str]) -> str:
@@ -136,7 +143,8 @@ def pin_readme(text: str, version: str) -> str:
         line = RELEASE_PIN.sub(replace, line)
         # Work from the end so changes in version length never shift later offsets.
         for word, token in reversed(list(_install_arguments(line))):
-            if match := REQUIREMENT.fullmatch(word):
+            match = REQUIREMENT.fullmatch(word)
+            if match and normalize_project_name(match["name"]) == PACKAGE:
                 has_install = True
                 start, end = token.span()
                 line = line[:start] + replace(match, token[0]) + line[end:]

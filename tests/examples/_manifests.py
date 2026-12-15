@@ -54,6 +54,8 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+from scripts.python_release.evidence import normalize_project_name
+
 REPO_ROOT = Path(__file__).parent.parent.parent
 EXAMPLES_DIR = REPO_ROOT / "examples"
 
@@ -82,11 +84,6 @@ def _rel(path: Path) -> str:
         return str(path.relative_to(REPO_ROOT))
     except ValueError:
         return str(path)
-
-
-def _normalize(name: str) -> str:
-    """PEP 503 name normalisation (``Neo4J_Agent.Memory`` -> ``neo4j-agent-memory``)."""
-    return re.sub(r"[-_.]+", "-", name).lower()
 
 
 def _version_tuple(version: str) -> tuple[int, ...]:
@@ -146,7 +143,7 @@ def _parse_requirement(line: str, manifest: Path, package: str) -> LibraryPin | 
     if not requirement:
         return None
     match = _REQUIREMENT_RE.match(requirement)
-    if match is None or _normalize(match.group("name")) != _normalize(package):
+    if match is None or normalize_project_name(match["name"]) != normalize_project_name(package):
         return None
 
     rest = match.group("rest").strip()
