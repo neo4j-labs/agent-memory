@@ -138,3 +138,16 @@ async def test_invalid_envelope_blocks_same_run_only(store, config):
     assert await apply(memory, AGENT, GRANTS, [bad, event(2), event(3, cid="other")]) == [
         Ack("1", "rejected", "invalid"), Ack("2", "blocked", "blocked"), Ack("3", "applied")]
     assert not await store.read("MATCH (m:Message {id:'m2'}) RETURN m.id", {})
+
+
+async def test_literal_replay_scope_is_invalid_before_data_access(store, config, monkeypatch):
+    memory = await server(store, config)
+    before = await dump(store)
+    entry = event(1)
+    grants = (*GRANTS, Grant("user:*", "write"))
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "read", lambda *args: pytest.fail("read for invalid scope"))
+        for field, value in (("user_id", "*"), ("agent_id", "a*"), ("team_id", "*t")):
+            bad = replace(entry, scope={**entry.scope, field: value})
+            assert await apply(memory, AGENT, grants, [bad]) == [Ack("1", "rejected", "invalid")]
+    assert await dump(store) == before

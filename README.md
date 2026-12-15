@@ -93,6 +93,7 @@ Both run the same Cypher (a portable subset with no APOC) against the same schem
 
 Pass a `Scope(user_id, conversation_id=None, workspace_id=None, agent_id=None, team_id=None)` to each operation, or bind the caller and conversation with `memory.session(SessionContext(...))`.
 
+- User, agent and team ids cannot contain `*`. Colons, spaces and non-Latin text are allowed. Use the [named grant sets](docs/modules/ROOT/partials/grant-sets.adoc) to build grants from ids.
 - With the default configuration, each user has a partition. `Scope("")` selects the shared partition.
 - A `conversation_id` selects a conversation for messages, runs and traces. Message search and `list_traces` stay in that conversation. Facts, preferences and entities can span conversations. With agents off, trace search and recall span conversations too. With agents on, the selected conversation limits trace retrieval unless a wide grant allows run text across users.
 - The store's database isolates workspaces. The `workspace_id` property is metadata.
@@ -259,7 +260,7 @@ Everything here is exported from `neo4j_agent_memory` unless a module is named.
 
 | Call | Returns | What it does |
 |---|---|---|
-| `setup()` | `SchemaStatus` | Creates the current schema (version 2) in an empty store, or verifies one. On a writable store it also records an unrecorded embedding model and creates constraints for additional types in `long_term.allowed_relations`. Raises `UpgradeRequiredError` (a store at another version or draft, or one NAMS provisioned), `EmbeddingMismatchError`, `SchemaError` (a missing node key or a missing or failed schema object) or `ReadOnlyError` (a read-only `Memory` over an empty store). |
+| `setup()` | `SchemaStatus` | Creates the current schema (version 2) in an empty store, or verifies one. On a writable store it also records an unrecorded embedding model and creates constraints for additional types in `long_term.allowed_relations`. Raises `UpgradeRequiredError` (a store at another version or draft, or one NAMS provisioned), `EmbeddingMismatchError`, `SchemaError` (a stored user, agent or team id containing `*`, a missing node key or a missing or failed schema object) or `ReadOnlyError` (a read-only `Memory` over an empty store). |
 | `session(context)` | `neo4j_agent_memory.session.MemorySession` | Bind the scoped operations to a `SessionContext`. The factory is synchronous. |
 | `remember(scope, messages)` | `list[Message]` | Stores messages in the scope's conversation, creating it on first use. Each is a mapping with `role` (`user`, `assistant`, `system` or `tool`) and `content`, and optionally `metadata`, `created_at` (timezone-aware), `id`, `after_step_id` and `token_count`. |
 | `flush(scope=None)` | `FlushResult` | Runs enabled write stages in the selected user, conversation or shared scope until drained or deferred by a ceiling or another worker’s lease. `None` selects the whole store. A conversation scope only reports per-user after-pass analyses. With agents enabled, also runs pending skill jobs as described above. Raises `ProcessingError`, carrying the result, after doing what it can. |

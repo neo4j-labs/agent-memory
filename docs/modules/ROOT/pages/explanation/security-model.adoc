@@ -66,6 +66,7 @@ An embedded library cannot authenticate anyone: it sees only the arguments of a 
 Your application chooses the user at each call or binds a xref:reference/scope.adoc[session] to an authenticated principal.
 Session calls reject attempts to supply a different identity or scope.
 The application must choose the correct store and supply the principal's grants from a trusted source.
+Use the xref:reference/scope.adoc#grant-sets[named grant sets] and never pass a session a grant formatted from an externally supplied id, since `*` could give access to every space of that kind.
 The library verifies that the session origin matches the store and checks each call against the grants.
 It keeps no accounts, membership list or grant list in the store.
 A session with no grants can neither read nor change memory.

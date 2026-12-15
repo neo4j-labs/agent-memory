@@ -90,6 +90,11 @@ Earlier graph snapshots restore unchanged because the exporter refused
 stores with rules. No DDL, schema version change, migration or NAMS
 change is required. See [snapshot tests](../../../tests/test_snapshot.py).
 
+2026-12-14 (ADR 0464). On existing stores, `setup()` checks for
+asterisks in stored user, agent and team ids. Move or erase affected
+records before retrying setup. No DDL, version change or automatic
+migration. Wildcard grants retain their meaning.
+
 **Reaching version 2.** Call `setup()` on an empty store. Stop writers and
 take a native backup before calling `migrate()` on an existing store.
 One call takes a hosted-service store through version 1 and then version 2.

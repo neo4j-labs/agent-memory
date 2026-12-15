@@ -10,7 +10,7 @@ from neo4j_agent_memory._scope_filter import run_query
 from neo4j_agent_memory.errors import VisibilityError
 from neo4j_agent_memory.namespaces._args import _aware
 from neo4j_agent_memory.namespaces._ids import required_id
-from neo4j_agent_memory.scope import Scope, _SessionScope
+from neo4j_agent_memory.scope import Scope, _SessionScope, _literal_id
 from neo4j_agent_memory.spaces import check, readable
 
 if TYPE_CHECKING:
@@ -64,6 +64,7 @@ async def select_runs(memory: Memory, scope: Scope, selection: str | RunPage | N
                       agent_id: str | None = None, aggregate: bool = False,
                       text_only: bool = False) -> RunSelection:
     """Select by id, a page, or all matching runs using the same grant policy."""
+    _literal_id(agent_id)
     listing = not isinstance(selection, str)
     users = user_reads(scope, numbers=listing and not text_only)
     wildcard = "*" in users

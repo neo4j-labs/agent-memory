@@ -463,3 +463,16 @@ async def test_journal_rejects_relationship_provenance(store, config, tmp_path):
             assert await remote.push([entry]) == [Ack(str(i), "applied")]
     assert await store.read("MATCH ()-[r:RELATED_TO]->() RETURN r.route AS route, r.method AS method", {}) == [
         {"route": "road", "method": "explicit"}]
+
+
+async def test_literal_ids_with_wildcard_token(store, config, tmp_path):
+    memory = await server(store, config)
+    app = create_app(memory, _file(tmp_path, FILE.replace("user:sam", "user:*")))
+    before = await dump(store)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url=URL, headers=AUTH) as client:
+        assert (await client.post("/v1/slices", json={"users": ["x*"]})).status_code == 400
+        entry = event(1).to_dict()
+        entry["scope"]["user_id"] = "*"
+        reply = await client.post("/v1/journal", json=[entry])
+        assert reply.json() == [Ack("1", "rejected", "invalid").to_dict()]
+    assert await dump(store) == before

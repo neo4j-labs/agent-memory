@@ -375,6 +375,60 @@ MISSING_NODE_KEYS = _missing_node_keys()
 MISSING_LEGACY_KEYS = _missing_node_keys(before_backfill=True)
 
 
+async def check_literal_ids(store: GraphStore) -> None:
+    """Reject ambiguous legacy owners before setup can change the store."""
+    import json
+
+    from neo4j_agent_memory._workspace import _owned
+    from neo4j_agent_memory.schema.erasure_records import ERASURE_PREFIX
+    from neo4j_agent_memory.schema.sync_records import SLICE
+    from neo4j_agent_memory.scope import _literal_id
+
+    # Session attribution can survive the agent. A human or an untyped
+    # program-supplied name is ordinary text, even when it contains '*'.
+    agent_attribution = " OR ".join(
+        f"(n.{field}Kind = 'agent' AND n.{field} CONTAINS '*')"
+        for field in ("by", "createdBy", "decidedBy", "demotedBy", "removedBy", "erasedBy",
+                      "eraseRequestedBy", "releasedBy", "publishedBy", "forgottenBy", "withdrawnBy")
+    )
+    # A grant pattern must never double as a stored identity. Record ids such
+    # as conversation and message ids, in contrast, may contain asterisks.
+    rows = await store.read(
+        f"MATCH (n) WHERE {_owned('n')} AND ("
+        "any(value IN [n.userId, n.agentId, n.teamId, n.space, n.boundUserId, n.formerAgentId, "
+        "n.forUserId, n.createdByAgent, n.promotedFrom, n.priorSpace, n.sourceSpace, n.targetSpace, "
+        "n.previousBinding] "
+        "WHERE value CONTAINS '*') OR (n:Agent AND n.id CONTAINS '*') "
+        f"OR {agent_attribution} "
+        "OR (n.principalKind = 'agent' AND n.principalId CONTAINS '*') "
+        "OR (n:Proposal AND any(agent IN n.autoAgents WHERE agent CONTAINS '*')) "
+        "OR (n:PipelineMeta AND ((n.id CONTAINS '*' AND any(prefix IN $prefixes WHERE n.id STARTS WITH prefix)) "
+        "OR n.agent CONTAINS '*' OR any(user IN n.users WHERE user CONTAINS '*') "
+        "OR any(space IN n.spaces WHERE space CONTAINS '*')))) RETURN 1 AS invalid LIMIT 1",
+        {"owned": list(LIBRARY_LABELS),
+         "prefixes": [ERASURE_PREFIX, v1.ANALYSIS_ID_PREFIX, SLICE.prefix, "quota:", "curation:", "curation-review:"]},
+    )
+    message = "A stored user, agent or team id contains '*'. Please move or erase the affected records before setup()."
+    if rows or await store.read(
+        "MATCH (:Entity)-[r]->(:Entity) WHERE r.createdByAgent CONTAINS '*' OR r.space CONTAINS '*' "
+        "OR (type(r) = 'SAME_AS' AND r.reviewedByKind = 'agent' AND r.reviewedBy CONTAINS '*') "
+        "OR (r.principalKind = 'agent' AND r.principalId CONTAINS '*') RETURN 1 AS invalid LIMIT 1", {},
+    ):
+        raise SchemaError(message)
+
+    # Journal scopes are serialized as JSON. Asterisks in conversation
+    # and workspace ids must not prevent an otherwise valid cache reopening.
+    for row in await store.read(
+        "MATCH (j:JournalEntry) WHERE j.scope CONTAINS '*' RETURN DISTINCT j.scope AS scope", {},
+    ):
+        scope = json.loads(row["scope"])
+        try:
+            for field in ("user_id", "agent_id", "team_id"):
+                _literal_id(scope.get(field))
+        except ValueError:
+            raise SchemaError(message) from None
+
+
 async def check_node_keys(store: GraphStore) -> None:
     """Property uniqueness alone allows absent properties on both backends."""
     rows = await store.read(MISSING_NODE_KEYS, {})

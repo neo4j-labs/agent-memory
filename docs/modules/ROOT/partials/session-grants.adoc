@@ -12,6 +12,11 @@ Each grant gives one principal one permission in an exact space or all spaces of
 For example, `agent:*` includes the Unassigned bucket and deleted agents.
 The library stores no grant list.
 
+Use the xref:reference/scope.adoc#grant-sets[named grant sets] to build grants from ids.
+Never pass a session a grant you built by formatting an id your application did not issue into a space key.
+For example, inserting `*` after `user:` produces `user:*`, which covers every user.
+The named sets reject that id.
+
 * `read` permits retrieval.
 On a user space, the application can limit it to `runs` (conversations, messages, traces, steps, tool calls and verdicts) or `numbers` (run numbers without text).
 Neither restriction permits reading personal statements.

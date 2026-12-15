@@ -36,3 +36,18 @@ def test_agent_configuration_and_entity_keys():
         key = keys.entity_key(scope, "PERSON", "Ada", level=level)
         assert key == f"{prefix}|person|ada"
         assert keys.key_parts(keys.conversation_key(key, "a|b")) == (key, "a|b", ())
+
+
+@pytest.mark.parametrize("identifier", ["*", "x*", "*x", "x*:y"])
+def test_literal_scope_ids(identifier):
+    for build in (lambda: Scope(identifier), lambda: Scope("u", agent_id=identifier),
+                  lambda: Scope("u", team_id=identifier), lambda: Scope.agent(identifier)):
+        with pytest.raises(ValueError, match=r"^an id cannot contain '\*'$"):
+            build()
+
+
+def test_literal_scope_keeps_other_characters_and_opaque_ids():
+    scope = Scope("user:V", conversation_id="run*1", agent_id="a:b", team_id="旅 行")
+    assert scope.params() == dict(userId="user:V", conversationId="run*1", workspaceId=None,
+                                  agentId="a:b", teamId="旅 行")
+    assert Scope.agent("a:b").agent_id == "a:b"

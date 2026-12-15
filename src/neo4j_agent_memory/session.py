@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Callable
 
 from neo4j_agent_memory.errors import ConfigError, ScopeError, VisibilityError
-from neo4j_agent_memory.scope import Scope, SessionContext, _SessionScope
+from neo4j_agent_memory.scope import Scope, SessionContext, _SessionScope, _literal_id
 from neo4j_agent_memory.spaces import _allows, _check_agents, check, readable
 
 if TYPE_CHECKING:
@@ -206,6 +206,7 @@ def _bind(fn: Callable[..., Any], scope: _SessionScope, memory: Memory, *,
     async def call(*args: Any, **kwargs: Any) -> Any:
         _check_arguments(args, kwargs, target=target)
         supplied = signature.bind(*args, **kwargs).arguments
+        _literal_id(supplied.get("agent_id"))
         target_scope = scope
         if workspace_merge:
             # Check the same grants as unmerge before even reading agent status.

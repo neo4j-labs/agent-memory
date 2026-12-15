@@ -262,7 +262,7 @@ A coroutine: call it with `await`.
 |The `Memory` is read-only and the store is empty, so the schema would have to be written.
 
 |xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
-|The store holds data but no schema record, nodes lack required key properties, a required schema object is missing, or an index failed to come online within the time allowed.
+|A stored user, agent or team id contains `*`, the store holds data but no schema record, nodes lack required key properties, a required schema object is missing, or an index failed to come online within the time allowed.
 
 |xref:reference/errors.adoc#api-storeerror[`StoreError`]
 |The store declares a `read_only` that is not a bool.

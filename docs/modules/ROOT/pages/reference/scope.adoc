@@ -14,6 +14,16 @@ include::partial$generated/api-scope.adoc[tag=Scope.head]
 
 Pass a `Scope` object: a plain string where a scope is expected raises `AttributeError`.
 
+User, agent and team ids cannot contain an asterisk (`*`) anywhere, even with agents disabled.
+An asterisk in place of an id in a grant means every space of that kind.
+Only the first colon separates the kind from the id. An id can contain colons, spaces and non-Latin text, as in `user:V` or `旅 行`.
+This restriction leaves conversation, session, message and memory ids unchanged.
+
+An invalid id raises `ValueError` before store access, including on workbench calls that name a target agent and on slice requests that name users.
+The reference server rejects a journal entry with such a scope as `invalid`.
+If an existing store contains one of these ids, even read-only `setup()` raises `SchemaError`.
+An operator must xref:how-to/setup-and-checks.adoc[move or erase the affected records] before retrying.
+
 Use `agent_id` and `team_id` only with agents enabled. They select the acting agent and the destination of a team write.
 A program scope naming a user can read the team it names.
 A team write requires both a user and a team. A session reads only teams covered by its grants, which can include teams other than its write destination.

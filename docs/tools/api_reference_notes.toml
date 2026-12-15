@@ -81,7 +81,7 @@ LocalStoreError = "The local cache has conflicting slice records."
 StoreError = "The store declares a `read_only` that is not a bool."
 ReadOnlyError = "The `Memory` is read-only and the store is empty, so the schema would have to be written."
 UpgradeRequiredError = "The store is at another schema version, or holds data of the hosted service's schema: run `migrate()` first, or use a release that supports the store's version. Also raised for a store at a development draft, which is rebuilt rather than migrated."
-SchemaError = "The store holds data but no schema record, nodes lack required key properties, a required schema object is missing, or an index failed to come online within the time allowed."
+SchemaError = "A stored user, agent or team id contains `*`, the store holds data but no schema record, nodes lack required key properties, a required schema object is missing, or an index failed to come online within the time allowed."
 EmbeddingMismatchError = "`embedding.dimensions` differs from the store's vector indexes, or `embedding.model` differs from the model the store recorded."
 ["Memory.setup".ignore]
 ValueError = "Setup never runs migration backfills, which call keys.mint without a stage, session or by."
@@ -991,7 +991,7 @@ conversation_id = "One of the user's conversations. Required by the calls that w
 workspace_id = "Written on new conversations, entities, traces and learned skills; no query filters on it. Separate workspaces are separate databases, chosen by the store."
 [Scope.raises]
 TypeError = "`user_id`, `agent_id` or `team_id` is supplied with the wrong type."
-ValueError = "A supplied conversation or workspace id is not a non-empty string, or a supplied agent or team id is empty. Use `Scope.agent(\"\")` for a wide read of Unassigned."
+ValueError = "A user, agent or team id contains `*`, a supplied conversation or workspace id is not a non-empty string, or a supplied agent or team id is empty. Use `Scope.agent(\"\")` for a wide read of Unassigned."
 
 ["Scope.agent"]
 text = "Creates the wide scope for one agent. It allows no direct writes or reads of personal text."
@@ -1001,8 +1001,7 @@ agent_id = "The agent id, or the empty string for Unassigned."
 
 ["Scope.agent".raises]
 TypeError = "The agent id is not a string."
-["Scope.agent".ignore]
-ValueError = "The shared string validator accepts the empty string on this call."
+ValueError = "The agent id contains `*`."
 
 ["Scope.workspace"]
 text = "Creates the wide scope of a workbench member. It reads runs across users and excludes personal statements."
@@ -1022,7 +1021,7 @@ id = "A non-empty identifier supplied by the application."
 kind = "One of `human`, `agent` and `system`."
 [Principal.raises]
 TypeError = "A field has the wrong type."
-ValueError = "An empty id or an unknown kind."
+ValueError = "The id is empty, the kind is unknown or an agent id contains `*`."
 
 [Grant]
 text = "A permission supplied by the application and enforced on session calls."
@@ -1047,7 +1046,7 @@ team_id = "The optional team for direct team writes with agents enabled. Gives n
 consent = "An optional declaration of consent. Kept on this context only."
 [SessionContext.raises]
 TypeError = "A field has the wrong type, including a non-grant in `grants`."
-ValueError = "A required non-empty string is empty, the consent value is unknown or an agent principal differs from the agent."
+ValueError = "A user, agent or team id contains `*`, a required non-empty string is empty, the consent value is unknown or an agent principal differs from the agent."
 
 # --- Results ---------------------------------------------------------------------------------
 
@@ -1672,7 +1671,7 @@ read_only = "`True`: write nothing; an empty store raises `ReadOnlyError`. A sto
 StoreError = "The store declares a `read_only` that is not a bool."
 ReadOnlyError = "`read_only` is `True` and the store is empty."
 UpgradeRequiredError = "The store is at another schema version or draft, or holds data of the hosted service's schema."
-SchemaError = "The store holds data but no schema record, nodes lack required key properties, a required schema object is missing, an index failed to come online within `index_timeout`, or `migrations` is inconsistent."
+SchemaError = "A stored user, agent or team id contains `*`, the store holds data but no schema record, nodes lack required key properties, a required schema object is missing, an index failed to come online within `index_timeout`, or `migrations` is inconsistent."
 EmbeddingMismatchError = "The configuration's embedding dimensions or model differ from the store's."
 [setup.ignore]
 ValueError = "Setup never runs migration backfills, which call keys.mint without a stage, session or by."
@@ -3319,7 +3318,7 @@ text = "Refresh the agent's local cache. With `outbox.enabled`, send pending wri
 returns = "Slice details and the preceding push's report."
 ["Slices.pull".params]
 remote = "An authenticated memory remote."
-users = "End users to include in the refresh."
+users = "End users to include in the refresh. A user id containing `*` raises `ValueError` before any pending writes are sent."
 budget = "Requested workspace limits. The reference server caps each at its configured value. Omit for the server defaults."
 personal_vectors = "Request embeddings for personal content as well."
 

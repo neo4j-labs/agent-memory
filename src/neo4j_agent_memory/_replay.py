@@ -10,14 +10,14 @@ from typing import TYPE_CHECKING, Any, Callable, Sequence
 from uuid import UUID
 
 from neo4j_agent_memory import forgetting, keys, revisions
-from neo4j_agent_memory._slice_format import string as _space_id
+from neo4j_agent_memory._slice_format import opaque_id
 from neo4j_agent_memory._write_batch import WriteEffects
 from neo4j_agent_memory.errors import IdConflictError, NotFoundError, ScopeError, VisibilityError
 from neo4j_agent_memory.journal import dumps
 from neo4j_agent_memory._journal_dependencies import References, step_traces
 from neo4j_agent_memory.remote import JournalOperation
 from neo4j_agent_memory.schema.sync_records import REPLAY_RECEIPT
-from neo4j_agent_memory.scope import Grant, Principal, SessionContext, _SessionScope
+from neo4j_agent_memory.scope import Grant, Principal, SessionContext, _SessionScope, _literal_id
 from neo4j_agent_memory.session import _authorize, _bind, _session_scope
 from neo4j_agent_memory.spaces import _allows, check
 
@@ -190,7 +190,9 @@ def _write_scope(memory: Memory, data: dict, principal: Principal, grants: tuple
     supplied = data.get("scope")
     if not isinstance(supplied, dict) or supplied.keys() - _SCOPE_FIELDS:
         raise Reject("invalid")
-    if (not _space_id(supplied.get("user_id")) or supplied.get("agent_id") != principal.id
+    for field in ("user_id", "agent_id", "team_id"):
+        _literal_id(supplied.get(field))
+    if (not opaque_id(supplied.get("user_id")) or supplied.get("agent_id") != principal.id
             or supplied.get("team_id") not in (None, team_id) or supplied.get("workspace_id") is not None):
         raise Reject("forbidden")
     conversation = supplied.get("conversation_id")

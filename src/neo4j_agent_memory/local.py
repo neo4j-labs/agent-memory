@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 from neo4j_agent_memory._local_policy import LocalOperation
 from neo4j_agent_memory.errors import LocalStoreError, VisibilityError
-from neo4j_agent_memory.scope import _SessionScope
+from neo4j_agent_memory.scope import _SessionScope, _literal_id
 from neo4j_agent_memory.slices import record
 
 if TYPE_CHECKING:
@@ -99,6 +99,7 @@ def _guard(memory, operation, fn, *, agent_metadata: bool):
     @wraps(fn.__func__)
     async def guarded(self, *args, **kwargs):
         bound = signature.bind(*args, **kwargs)
+        _literal_id(bound.arguments.get("agent_id"))
         scope = bound.arguments.get("scope")
         actor = (memory, asyncio.current_task())
         reading = operation.mode in ("read", "maintenance")

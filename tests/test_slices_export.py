@@ -366,3 +366,22 @@ async def test_reassigned_statement_requires_named_user_on_export_and_apply(stor
             assert [h.item.text for h in facts.hits] == (["Delta is open"] if user == "u2" else [])
     finally:
         await cache.close()
+
+
+async def test_literal_pull_users_precede_store_and_remote_access(store, config, tmp_path, monkeypatch):
+    from neo4j_agent_memory.remote import PullRequest
+    from support.recording import dump
+    from support.sync_cases import local_cache
+
+    memory = await server(store, config)
+    before = await dump(store)
+    assert PullRequest(("user:V", "旅 行"), pinned=("p*n",)).users == ("user:V", "旅 行")
+    with pytest.raises(ValueError, match=r"^an id cannot contain '\*'$"):
+        PullRequest.from_dict({"users": ["ok", "x*"]})
+    with pytest.raises(ValueError, match=r"^an id cannot contain '\*'$"):
+        await session(memory).slices.export(path=tmp_path / "out", users=["x*"])
+    assert await dump(store) == before
+    async with await local_cache(config, tmp_path / "cache.rl", outbox=True) as cache:
+        monkeypatch.setattr(cache.store, "read", lambda *args: pytest.fail("read for invalid pull"))
+        with pytest.raises(ValueError, match=r"^an id cannot contain '\*'$"):
+            await cache.slices.pull(None, users=["*"])

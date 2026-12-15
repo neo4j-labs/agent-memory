@@ -13,6 +13,7 @@ from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING, Any, Callable, Sequence
 
 from neo4j_agent_memory.errors import LocalStoreError
+from neo4j_agent_memory.scope import _literal_id
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.slices import SliceInfo
@@ -45,7 +46,8 @@ def opaque_id(value: Any) -> bool:
 
 def string(value: Any) -> bool:
     """A space owner must be an exact identity."""
-    return opaque_id(value) and "*" not in value
+    _literal_id(value)
+    return opaque_id(value)
 
 
 def pin_id(value: Any) -> bool:

@@ -7040,7 +7040,7 @@ A coroutine: call it with `await`.
 |`+users+` (keyword only)
 |`+Sequence[str]+`
 |`+()+`
-|End users to include in the refresh.
+|End users to include in the refresh. A user id containing `*` raises `ValueError` before any pending writes are sent.
 
 |`+budget+` (keyword only)
 |`+SliceBudget \| None+`

@@ -21,7 +21,7 @@ from neo4j_agent_memory.namespaces._args import _aware, _text_arg
 from neo4j_agent_memory.namespaces._run_read import RunPage, select_runs, user_reads
 from neo4j_agent_memory.namespaces.agents import workspace
 from neo4j_agent_memory.queries import Workbench
-from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.scope import Scope, _literal_id
 from neo4j_agent_memory.spaces import ReadableSpace, readable
 
 if TYPE_CHECKING:
@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 def target(scope: Scope, agent_id: str | None, *, required: bool = False,
            spaces: tuple[ReadableSpace, ...] | None = None) -> str | None:
     """Check an explicit target, or infer one when only a single agent is readable."""
+    _literal_id(agent_id)
     if spaces is None:
         spaces = readable(scope)
     agents = {s.space[6:] for s in spaces if s.space.startswith("agent:")}
@@ -40,7 +41,7 @@ def target(scope: Scope, agent_id: str | None, *, required: bool = False,
         agent_id = scope.agent_id if scope.agent_id is not None else next(iter(agents)) if len(agents) == 1 else None
     if agent_id is not None and not isinstance(agent_id, str):
         raise TypeError("agent_id must be a string")
-    if agent_id == "*" or ("*" not in agents and agent_id not in agents):
+    if "*" not in agents and agent_id not in agents:
         raise VisibilityError("read permission required on agent space")
     if required and agent_id is None:
         raise ValueError("agent_id is required")
@@ -225,6 +226,7 @@ class RunAggregates:
     @local_read
     async def markers(self, scope: Scope, *, agent_id: str | None = None) -> list[Marker]:
         """The publication, ontology and criteria milestones on an agent's timeline."""
+        _literal_id(agent_id)
         user_reads(scope, numbers=True)
         spaces = await self._m._reader(scope).store.spaces()
         agent = target(scope, agent_id, spaces=spaces)

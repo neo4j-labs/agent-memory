@@ -12,7 +12,7 @@ from neo4j_agent_memory._slice_format import _object, read_info
 from neo4j_agent_memory.outbox import PushReport
 from neo4j_agent_memory.errors import ConfigError, LocalStoreError, ScopeError
 from neo4j_agent_memory.schema.sync_records import REFRESH_LINK, SLICE
-from neo4j_agent_memory.scope import Grant, Principal, SessionContext
+from neo4j_agent_memory.scope import Grant, Principal, SessionContext, _literal_id
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -141,6 +141,7 @@ class Slices:
         """Export on behalf of an authenticated agent using the caller's current grants."""
         from neo4j_agent_memory._slice_export import export
 
+        _literal_id(agent_id)
         if not isinstance(principal, Principal) or principal.kind != "agent" or principal.id != agent_id:
             raise ScopeError("the authenticated agent must match the requested slice")
         context = SessionContext("export", "", agent_id, self._m.origin or "uninitialized", principal, tuple(grants))

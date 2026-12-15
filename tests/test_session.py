@@ -226,3 +226,13 @@ async def test_sessions_do_not_share_state_or_forget_the_whole_user(store, confi
     await sessions[0].forget()
     assert await sessions[0].short_term.get_conversation() is None
     assert (await sessions[1].short_term.get_conversation()).id == "tomorrow"
+
+
+def test_literal_session_ids():
+    for identity in ({"user_id": "*"}, {"agent_id": "a*"}, {"team_id": "*t"}):
+        with pytest.raises(ValueError, match=r"^an id cannot contain '\*'$"):
+            replace(CONTEXT, grants=(Grant("user:*", "write"),), **identity)
+    with pytest.raises(ValueError, match=r"^an id cannot contain '\*'$"):
+        Principal("a*b", "agent")
+    ctx = replace(CONTEXT, session_id="*", user_id="user:V", agent_id="a:b", team_id="旅 行")
+    assert (ctx.session_id, ctx.user_id, ctx.agent_id, ctx.team_id) == ("*", "user:V", "a:b", "旅 行")

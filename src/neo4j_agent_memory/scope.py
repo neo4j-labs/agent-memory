@@ -31,6 +31,7 @@ class Scope:
     def __post_init__(self) -> None:
         if not isinstance(self.user_id, str):
             raise TypeError(f"Scope.user_id must be a string ('' for shared), got {type(self.user_id).__name__}")
+        _literal_id(self.user_id)
         for name in ("conversation_id", "workspace_id"):
             value = getattr(self, name)
             if value is not None and (not isinstance(value, str) or not value):
@@ -40,11 +41,13 @@ class Scope:
             value = getattr(self, name)
             if value is not None:
                 _string("Scope." + name, value)
+                _literal_id(value)
 
     @classmethod
     def agent(cls, agent_id: str) -> Scope:
         """Read across the agent's runs. The empty string selects Unassigned."""
         _string("agent_id", agent_id, empty=True)
+        _literal_id(agent_id)
         scope = cls("")
         object.__setattr__(scope, "_wide", "agent")
         object.__setattr__(scope, "agent_id", agent_id)
@@ -121,6 +124,12 @@ class Scope:
         }
 
 
+def _literal_id(value: object) -> None:
+    """Reserve the wildcard for grant patterns. Optional ids may be absent."""
+    if isinstance(value, str) and "*" in value:
+        raise ValueError("an id cannot contain '*'")
+
+
 def _string(name: str, value: str, *, empty: bool = False, choices: tuple[str, ...] = ()) -> None:
     if not isinstance(value, str):
         raise TypeError(f"{name} must be a string")
@@ -140,6 +149,8 @@ class Principal:
     def __post_init__(self) -> None:
         _string("Principal.id", self.id)
         _string("Principal.kind", self.kind, choices=("human", "agent", "system"))
+        if self.kind == "agent":
+            _literal_id(self.id)
 
 
 def _validate_space(space: str) -> None:
@@ -147,9 +158,10 @@ def _validate_space(space: str) -> None:
     _string("space", space)
     kind, sep, value = space.partition(":")
     if (not sep or kind not in {"user", "agent", "team", "org"}
-            or (kind == "org" and value) or (kind in {"user", "team"} and not value)
-            or ("*" in value and value != "*")):
+            or (kind == "org" and value) or (kind in {"user", "team"} and not value)):
         raise ValueError("expected a space key or user:*, agent:* or team:*")
+    if value != "*":
+        _literal_id(value)
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,6 +199,8 @@ class SessionContext:
         _string("session_id", self.session_id)
         _string("user_id", self.user_id, empty=True)
         _string("agent_id", self.agent_id, empty=True)
+        for identifier in (self.user_id, self.agent_id, self.team_id):
+            _literal_id(identifier)
         _string("origin", self.origin)
         if not isinstance(self.principal, Principal):
             raise TypeError("principal must be a Principal")

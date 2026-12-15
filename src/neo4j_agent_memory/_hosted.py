@@ -22,7 +22,7 @@ from neo4j_agent_memory.models import (
     Context, ContextLine, ContextSection, Conversation, Hit, LegReport, Message,
     SearchResult, Step, ToolCall, ToolCallStatus, Trace, decode_metadata,
 )
-from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.scope import Scope, _literal_id
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.nams import MemoryClient
@@ -123,10 +123,12 @@ class HostedShortTerm:
         self._request = client._request
 
     async def create_conversation(self, *, user_id: str | None = None, metadata: Mapping[str, Any] | None = None) -> Conversation:
+        _literal_id(user_id)
         body = _present(userId=user_id, metadata=metadata)
         return _conversation(await self._request("POST", "conversations", json=body))
 
     async def list_conversations(self, *, user_id: str | None = None, limit: int = 100) -> list[Conversation]:
+        _literal_id(user_id)
         check_count(limit, "limit", minimum=0)
         result = []
         cursor = None
