@@ -308,21 +308,19 @@ def combined_edits(context, edits):
     for index, previous in enumerate(context["inherited"]):
         key = f"_prior_{index}"
         current = previous
+        dependencies = [aliases[k] for k in previous.get("depends_on", [])]
         for edit in remaining:
             if (
                 edit["files"] == previous["files"]
                 and edit["group"] == previous["group"]
                 and edit.get("evidence") == previous.get("evidence")
-                and all(
-                    edit.get(k, []) == previous.get(k, [])
-                    for k in ("requires", "tests", "depends_on")
-                )
+                and edit.get("depends_on", []) == dependencies
+                and all(edit.get(k, []) == previous.get(k, []) for k in ("requires", "tests"))
             ):
                 remaining.remove(edit)
                 key = edit["id"]
                 current = dict(previous, summary=edit["summary"])
                 break
-        dependencies = [aliases[k] for k in previous.get("depends_on", [])]
         combined.append(dict(current, id=key, depends_on=dependencies))
         aliases[previous["id"]] = key
     return combined + remaining
