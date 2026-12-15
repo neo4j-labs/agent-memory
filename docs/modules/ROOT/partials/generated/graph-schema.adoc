@@ -4650,7 +4650,7 @@ Written: A refused guarded write attempts duplicate keys. The transaction rolls 
 
 |`RESTATES`
 |`Statement` → `Statement`
-|Two statements of one agent express the same fact or decision.
+|Two statements express the same fact or decision. A link across agents after reassignment preserves history but does not count as corroboration.
 |When different users supply corroborating messages for an agent statement.
 
 |<<schema-rel-contradicts,`CONTRADICTS`>>

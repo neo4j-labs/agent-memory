@@ -7181,7 +7181,7 @@
     },
     {
       "name": "RESTATES",
-      "about": "Two statements of one agent express the same fact or decision.",
+      "about": "Two statements express the same fact or decision. A link across agents after reassignment preserves history but does not count as corroboration.",
       "written": "When different users supply corroborating messages for an agent statement.",
       "writtenByLibrary": true,
       "writtenByDefault": false,

@@ -5663,7 +5663,7 @@ async def memory.runs.assign(
 ) -> int
 ----
 
-Moves runs and memories supported solely by them to one active agent in a single transaction.
+Moves runs and memories supported solely by them to one active agent in a single transaction. Facts and decisions with one supporting user in either agent become bound to that user. A release in the previous agent does not carry over.
 
 A coroutine: call it with `await`.
 

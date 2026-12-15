@@ -2160,7 +2160,7 @@ ValueError = "An id, time or argument value is invalid."
 VisibilityError = "The caller lacks permission for this operation."
 
 ["RunsMemory.assign"]
-text = "Moves runs and memories supported solely by them to one active agent in a single transaction."
+text = "Moves runs and memories supported solely by them to one active agent in a single transaction. Facts and decisions with one supporting user in either agent become bound to that user. A release in the previous agent does not carry over."
 scope = "Requires a workspace scope or a session with share permission on the workspace."
 returns = "Number of runs whose agent changed."
 ["RunsMemory.assign".params]

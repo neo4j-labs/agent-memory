@@ -188,6 +188,13 @@ A second user's corroborating message to that agent releases the binding, as can
 A domain fact can still name a person.
 A personal fact misclassified as a domain fact the same way in two users' conversations becomes readable by all users of that agent.
 
+Corroboration and a reviewer's release apply within one agent.
+If two users tell the same fact to one agent and only the second user's run moves, each agent now has evidence from just one user.
+Each copy becomes bound to its own user, even if a reviewer had released it before the move.
+A link between the copies preserves their history but cannot corroborate either copy across agents.
+A different user's matching message in the destination agent counts whether it arrived earlier, moves in the same batch or arrives later.
+The same rules apply to decisions.
+
 Observations and conversation reflections keep the user id in the agent's space.
 Period and recurring reflections built from just one user's conversations stay bound to that user.
 When several users contribute, the reflection stays with the agent and has no user id.

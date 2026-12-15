@@ -20,11 +20,12 @@ if TYPE_CHECKING:
 Op = tuple[str, dict[str, Any]]
 
 
-async def _moves(memory: Memory, scope: Scope, previous: str, agent: str, ids: list[str],
+async def _moves(memory: Memory, scope: Scope, previous: str, agent: str, users: dict[str, str],
                  destinations: dict[str, dict]) -> list[Op]:
     """Plan all changes before committing. Shared support always wins over a direct link."""
     ops: list[Op] = []
-    selected = set(ids)
+    selected = set(users)
+    moved, affected = [], []
     for label in ("Statement", "Entity", "Observation", "Reflection", "Skill"):
         # A statement may have a direct conversation and explicit grounding as
         # well. Reflections can reach runs through observations, skills through
@@ -44,6 +45,8 @@ async def _moves(memory: Memory, scope: Scope, previous: str, agent: str, ids: l
             support = set(row["conversations"]) | set(row["sources"]) | set(row["mentions"])
             if row["direct"]:
                 support.add(row["direct"])
+            if label == "Statement" and support & selected:
+                affected.append(row["id"])
             if not support or not support <= selected:
                 continue
             kind = next((k for k in row["kinds"] if k in ("Fact", "Preference", "Decision", "Rule")), label)
@@ -82,11 +85,21 @@ async def _moves(memory: Memory, scope: Scope, previous: str, agent: str, ids: l
             text = (f"MATCH (n:{label} {{id: $id}}) WHERE n.space = $old "
                     + _identity.update("n", kind, changed="true")
                     + "SET n.space = $space, n.agentId = $agentId")
+            if label in ("Statement", "Observation", "Reflection"):
+                owners = {users[run] for run in support}
+                params["binding"] = next(iter(owners)) if len(owners) == 1 else None
+                if label == "Statement":
+                    text += ", n.boundUserId = $binding"
+                    moved.append(row["id"])
+                else:
+                    text += ", n.userId = $binding"
             if "newKey" in params:
                 text += ", n.key = $newKey"
             if label == "Entity":
                 text += " WITH n MATCH (a:Alias)-[:ALIAS_OF]->(n) SET a.space = $space"
             elif label == "Skill":
+                # Draft access follows the owning agent's reviewer grants. Move
+                # every part with that owner and leave the draft unpublished.
                 text += (
                     " WITH n MATCH (n)-[:HAS_VERSION]->(v:SkillVersion) WHERE v.space = $old "
                     "SET v.space = $space, v.agentId = $agentId "
@@ -94,6 +107,11 @@ async def _moves(memory: Memory, scope: Scope, previous: str, agent: str, ids: l
                     "SET part.space = $space, part.agentId = $agentId"
                 )
             ops.append((text, params))
+    if affected:
+        ops.append((Q.ASSIGN_REBIND, {"ids": affected, "space": "agent:" + previous, "agentId": previous}))
+    if moved:
+        # Earlier source agents in this batch are already in the destination.
+        ops.append((Q.CORROBORATE_STATEMENTS, {"ids": moved}))
     return ops
 
 
@@ -110,21 +128,23 @@ async def assign(memory: Memory, scope: Scope, conversation_ids: Sequence[str], 
             raise NotFoundError(f"unknown active agent {agent_id}")
         rows = await memory._read(
             "UNWIND $ids AS id MATCH (c:Conversation {id: id}) WHERE c.userId IS NOT NULL AND NOT c.userId IN $excluded "
-            "RETURN c.id AS id, c.agentId AS agent",
+            "RETURN c.id AS id, c.agentId AS agent, c.userId AS user",
             {"ids": ids, "excluded": sorted(await memory._forget.excluded_users())},
         )
         missing = set(ids).difference(r["id"] for r in rows)
         if missing:
             raise NotFoundError(f"unknown runs {sorted(missing)}")
+        users = {r["id"]: r["user"] for r in rows}
         by_agent = defaultdict(list)
         for row in rows:
             if row["agent"] != agent_id:
                 by_agent[row["agent"] or ""].append(row["id"])
         ops = await reassign(memory, by_agent, agent_id, scope=scope)
-        destinations: dict[str, dict] = {}
-        for previous, run_ids in sorted(by_agent.items()):
-            ops.extend(await _moves(memory, scope, previous, agent_id, run_ids, destinations))
         if by_agent:
             ops.append((Q.Workbench.ASSIGN, {"ids": ids, "agentId": agent_id}))
+            destinations: dict[str, dict] = {}
+            for previous, run_ids in sorted(by_agent.items()):
+                owners = {cid: users[cid] for cid in run_ids}
+                ops.extend(await _moves(memory, scope, previous, agent_id, owners, destinations))
             await memory._write_metadata(ops)
         return sum(map(len, by_agent.values()))
