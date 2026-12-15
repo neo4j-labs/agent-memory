@@ -1,4 +1,4 @@
-"""Curation rows of #506. See test_curation_redact for row 9 and test_curation_proposals for row 12."""
+"""Curation enforces review and publication permissions and withdraws erased wording."""
 
 import pytest
 

@@ -85,6 +85,7 @@ HOSTILE_MUTATIONS = {
     "review-link": lambda h, rows: _edge(rows).update(type="PROMOTED_FROM"),
     "binding": lambda h, rows: _fact(rows).update(boundUserId="lee"),
     "team-space": lambda h, rows: _team(rows).update(space="team:blue", teamId="blue"),
+    "served-user": lambda h, rows: _team(rows).update(forUserId="sam"),
     "wrong-team": lambda h, rows: _team(rows).update(teamId="blue"),
     "space-header": lambda h, rows: h["spaces"].append("agent:other"),
     "embedding": lambda h, rows: _fact(rows).update(embedding=[1.0]),
