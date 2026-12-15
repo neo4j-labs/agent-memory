@@ -3,15 +3,21 @@
 The public entry point checks *kinds* before any store access. An implicit leg of
 a composite read (context, procedure recall) with no readable spaces contributes
 nothing. Every leg, including a follow-up fetch by id, uses this same view.
+
+Every targeted Cypher rewrite goes through _rewrite. If a canned statement
+changes under a guard, fail before executing an under-filtered read.
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any, Mapping, Sequence
 
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._forget import ForgetJobs
-from neo4j_agent_memory._scope_filter import PERSONAL_ENTITY, SUMMARY_VECTORS, SpaceFilter, distinct_spaces, seek_ids, vector_label
+from neo4j_agent_memory._scope_filter import (
+    PERSONAL_ENTITY, SUMMARY_VECTORS, SpaceFilter, _rewrite, distinct_spaces, seek_ids, vector_label,
+)
 from neo4j_agent_memory.errors import VisibilityError
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.search import _used
@@ -140,64 +146,77 @@ def variant(f: SpaceFilter, query: str, vectors: tuple[str, ...] = ()) -> str:
             return "(" + " OR ".join(f"({var}:{label} AND {visible(var, label)})"
                                       for label in ("Message", "Statement", "Entity")) + ")"
         if query == Q.GdsGraph.PAGERANK_STREAM:
-            return query.replace("e.userId = $userId", visible("e", "Entity")).replace("n.userId = $userId", node("n"))
-        return (query.replace(" {userId: $userId}) WHERE NOT", f") WHERE {node('s')} AND NOT")
-                .replace("t.userId = $userId", node("t")))
+            text = _rewrite(query, "e.userId = $userId", visible("e", "Entity"))
+            return _rewrite(text, "n.userId = $userId", node("n"))
+        text = _rewrite(query, " {userId: $userId}) WHERE NOT", f") WHERE {node('s')} AND NOT")
+        return _rewrite(text, "t.userId = $userId", node("t"))
     text = f.bind(query, vectors)
     if query in (Q.SUMMARY_NODES_USER, Q.SUMMARY_NODES_SHARED):
-        return ("MATCH (c:Conversation)-[:HAS_OBSERVATION|HAS_REFLECTION]->(x) WHERE "
-                + visible("x", "Observation") + " AND x.supersededById IS NULL RETURN " + query.split(" RETURN ", 1)[1])
+        return _rewrite(query, re.compile(r"^MATCH \(c:Conversation\) .+? RETURN "),
+                        "MATCH (c:Conversation)-[:HAS_OBSERVATION|HAS_REFLECTION]->(x) WHERE "
+                        + visible("x", "Observation") + " AND x.supersededById IS NULL RETURN ")
     if query == Q.OUTLINE_USER_SUMMARIES:
-        outline = ("MATCH (r:Reflection) WHERE r.conversationId IS NULL AND " + visible("r", "Reflection")
-                   + " RETURN " + query.split(" RETURN ", 1)[1])
+        outline = _rewrite(query, re.compile(r"^MATCH \(c:Conversation .+? RETURN "),
+                           "MATCH (r:Reflection) WHERE r.conversationId IS NULL AND "
+                           + visible("r", "Reflection") + " RETURN ")
         return f.seek_spaces(outline, "r", "Reflection")
     if query == Q.RETENTION_OF_OBSERVATIONS:
-        return text.replace(visible("c", "Conversation"), visible("o", "Observation"))
+        return _rewrite(text, visible("c", "Conversation"), visible("o", "Observation"))
     if query == Q.RETENTION_LIST["Observation"]:
-        return text.replace(visible("c", "Conversation"), visible("n", "Observation"))
+        return _rewrite(text, visible("c", "Conversation"), visible("n", "Observation"))
     if query == Q.RECALL_DECISIONS:
-        text = text.replace("RETURN s.id AS id,", "RETURN s.curated AS curated, s.promotedFrom AS agent, s.id AS id,")
+        text = _rewrite(text, "RETURN s.id AS id,", "RETURN s.curated AS curated, s.promotedFrom AS agent, s.id AS id,")
     if query == Q.STATEMENT_SOURCE_MESSAGES:
-        text = text.replace(" RETURN ", f" AND {visible('m', 'Message')} RETURN ")
-    if query == Q.RECALL_STATEMENT_LINKS or "COLLECT { MATCH (s)-[r]->(x)" in query:
+        text = _rewrite(text, " RETURN ", f" AND {visible('m', 'Message')} RETURN ")
+    if query in (Q.RECALL_STATEMENT_LINKS, Q.DECISION_FULLTEXT_PAGED, Q.DECISION_VECTOR_SEARCH_USER,
+                 Q.DECISION_VECTOR_SEARCH_SHARED) or "COLLECT { MATCH (s)-[r]->(x)" in query:
         # A decision can link to text in another space. Check the target before returning
         # either the text or its id, including inside the paged search's COLLECT subquery.
         target = (f"((x:Statement AND {visible('x', 'Statement')}) OR "
                   f"((x:Message OR x:AgentStep OR x:ToolCall) AND {visible('x', 'Message')}) OR "
                   f"(x:Entity AND {visible('x', 'Entity')}))")
-        text = text.replace("type(r) IN ", f"{target} AND type(r) IN ")
-        text = text.replace("targetText: x.text,", "targetText: x.text, curated: x.curated, agent: x.promotedFrom,")
+        text = _rewrite(text, "type(r) IN ", f"{target} AND type(r) IN ")
+        # RECALL_STATEMENT_LINKS returns columns, only the paged variants return maps.
+        if query != Q.RECALL_STATEMENT_LINKS:
+            text = _rewrite(text, "targetText: x.text,", "targetText: x.text, curated: x.curated, agent: x.promotedFrom,")
     if query == Q.RECALL_SKILL_MEMBERS:
-        text = text.replace("WHERE sv.id", f"WHERE {visible('rt', 'ReasoningTrace')} AND sv.id")
+        text = _rewrite(text, "WHERE sv.id", f"WHERE {visible('rt', 'ReasoningTrace')} AND sv.id")
     if query == Q.RECALL_SKILL_STEPS:
         for var in ("a", "b"):
-            text = text.replace(f"({var}:AgentStep) WITH", f"({var}:AgentStep) WHERE {visible(var, 'AgentStep')} WITH")
+            text = _rewrite(text, f"({var}:AgentStep) WITH", f"({var}:AgentStep) WHERE {visible(var, 'AgentStep')} WITH")
     if query == Q.STATEMENT_SUPERSESSION:
-        text = text.replace("WHERE o.id", f"WHERE {visible('n', 'Statement')} AND o.id")
-        text = text.replace("WHERE all(r", f"WHERE {visible('s', 'Statement')} AND all(r")
-    if "[:SUPERSEDED_BY]" in text or "[x:SUPERSEDED_BY]" in text:
-        text = text.replace("[x:SUPERSEDED_BY]->(:Statement) WHERE x.closed",
-                            f"[x:SUPERSEDED_BY]->(later:Statement) WHERE {visible('later', 'Statement')} AND x.closed")
+        text = _rewrite(text, "WHERE o.id", f"WHERE {visible('n', 'Statement')} AND o.id")
+        text = _rewrite(text, "WHERE all(r", f"WHERE {visible('s', 'Statement')} AND all(r")
+    # Reconciliation stages already name their successor t and use stage_space.
+    successor = query in (Q.STATEMENT_SUPERSESSION, Q.STATEMENT_CONTRADICTIONS, Q.CURRENT_STATEMENT_FULLTEXT_PAGED,
+                          Q.STATEMENT_VECTOR_SEARCH_CURRENT_USER, Q.STATEMENT_VECTOR_SEARCH_CURRENT_SHARED)
+    if (successor or "[:SUPERSEDED_BY]" in text or "[x:SUPERSEDED_BY]" in text) and query not in (
+        Q.RECONCILE_KIND_CANDIDATES_USER, Q.RECONCILE_KIND_CANDIDATES_SHARED,
+        Q.RECONCILE_KIND_CANDIDATES_OF_IDS_USER, Q.RECONCILE_KIND_CANDIDATES_OF_IDS_SHARED,
+    ):
+        text = _rewrite(text, "[x:SUPERSEDED_BY]->(:Statement) WHERE x.closed",
+                        f"[x:SUPERSEDED_BY]->(later:Statement) WHERE {visible('later', 'Statement')} AND x.closed",
+                        count=2 if query == Q.STATEMENT_CONTRADICTIONS else 1)
     if query in (Q.CONVERSATION_GET, Q.CONVERSATIONS_LIST):
-        text = text.replace("RETURN c.id AS id", "RETURN c.agentId AS agentId, c.id AS id")
-        text = text.replace("COUNT { (c)-[:HAS_MESSAGE]->(:Message) }",
-                            "COUNT { (c)-[:HAS_MESSAGE]->(m:Message) WHERE m.space = c.space }")
+        text = _rewrite(text, "RETURN c.id AS id", "RETURN c.agentId AS agentId, c.id AS id")
+        text = _rewrite(text, "COUNT { (c)-[:HAS_MESSAGE]->(:Message) }",
+                        "COUNT { (c)-[:HAS_MESSAGE]->(m:Message) WHERE m.space = c.space }")
     if query == Q.CONVERSATION_JUDGEMENTS:
-        text = text.replace("MATCH (c:Conversation) WHERE c.id IN $ids",
-                            seek_ids("c", "Conversation") + " WHERE " + visible("c", "Conversation"))
+        text = _rewrite(text, "MATCH (c:Conversation) WHERE c.id IN $ids",
+                        seek_ids("c", "Conversation") + " WHERE " + visible("c", "Conversation"))
     for var, label, param in (("e", "Entity", "entityIds"), ("s", "Statement", "ids"), ("m", "Message", "ids"),
                               ("c", "Community", "communityIds")):
         membership = f"MATCH ({var}:{label}) WHERE {var}.id IN ${param} AND "
         if text.startswith(membership):
-            text = seek_ids(var, label, param) + " WHERE " + text[len(membership):]
+            text = _rewrite(text, membership, seek_ids(var, label, param) + " WHERE ")
     if text.startswith("MATCH (x:Entity) WHERE ") and "x.mergedInto IN $entityIds" in text:
         # A reference may point to the live node or a merged alias. Seek both indexes and
         # remove duplicate nodes before checking the candidate's space and continuing the path.
         anchor = f"MATCH (x:Entity) WHERE {visible('x', 'Entity')} AND (x.id IN $entityIds OR x.mergedInto IN $entityIds)"
-        if text.startswith(anchor):
-            text = ("CALL () { UNWIND $entityIds AS eid MATCH (x:Entity {id: eid}) RETURN x UNION "
-                    "UNWIND $entityIds AS eid MATCH (x:Entity {mergedInto: eid}) RETURN x } "
-                    "WITH x WHERE " + visible("x", "Entity") + text[len(anchor):])
+        text = _rewrite(text, anchor,
+                        "CALL () { UNWIND $entityIds AS eid MATCH (x:Entity {id: eid}) RETURN x UNION "
+                        "UNWIND $entityIds AS eid MATCH (x:Entity {mergedInto: eid}) RETURN x } "
+                        "WITH x WHERE " + visible("x", "Entity"))
     if query in (Q.STANDING_KIND_PAGE_SHARED, Q.STANDING_STATEMENTS_SHARED, Q.STANDING_UNDATED_PAGE_SHARED,
                  Q.STANDING_KIND_PAGE_USER, Q.STANDING_STATEMENTS_USER, Q.STANDING_UNDATED_PAGE_USER):
         text = f.seek_spaces(text, "s", "Statement")
@@ -210,20 +229,20 @@ def variant(f: SpaceFilter, query: str, vectors: tuple[str, ...] = ()) -> str:
     if query == Q.COMMUNITY_LARGEST:
         text = f.seek_spaces(text, "c", "Community")
     if query in (Q.CONVERSATION_MESSAGES, Q.CONVERSATION_RECENT_MESSAGES, Q.CONVERSATION_STARTS):
-        text = text.replace(" WHERE ", f" WHERE {visible('m', 'Message')} AND ", 1)
+        text = _rewrite(text, "(m:Message) WHERE ", f"(m:Message) WHERE {visible('m', 'Message')} AND ")
     if query in (Q.TRACE_STEPS, Q.TRACES_STEPS):
-        text = text.replace(" WHERE ", f" WHERE {visible('s', 'AgentStep')} AND ", 1)
-        text = text.replace("(tc:ToolCall) WITH", f"(tc:ToolCall) WHERE {visible('tc', 'ToolCall')} WITH")
+        text = _rewrite(text, "(s:AgentStep) WHERE ", f"(s:AgentStep) WHERE {visible('s', 'AgentStep')} AND ")
+        text = _rewrite(text, "(tc:ToolCall) WITH", f"(tc:ToolCall) WHERE {visible('tc', 'ToolCall')} WITH")
     if query == Q.TOOL_STATS:
-        text = text.replace("WHERE ", f"WHERE {visible('tc', 'ToolCall')} AND ", 1)
+        text = _rewrite(text, "(tc:ToolCall) WHERE ", f"(tc:ToolCall) WHERE {visible('tc', 'ToolCall')} AND ")
     if query in (Q.STATEMENT_ENTITIES, Q.MESSAGE_ENTITIES):
         source = visible("s", "Statement") if query == Q.STATEMENT_ENTITIES else visible("m", "Message")
-        text = text.replace(" WHERE ", f" WHERE {source} AND ", 1)
+        text = _rewrite(text, "(x:Entity) WHERE ", f"(x:Entity) WHERE {source} AND ")
     if query in (Q.BRIDGE_OF_MESSAGES, Q.BRIDGE_OF_STATEMENTS):
-        text = text.replace(" WHERE ", f" WHERE {visible('x', 'Entity')} AND ", 1)
-        text = text.replace(" WITH m,", f" WHERE {visible('t', 'Entity')} WITH m,")
-        text = text.replace(" WITH s,", f" WHERE {visible('t', 'Entity')} WITH s,")
+        text = _rewrite(text, "(x:Entity) WHERE ", f"(x:Entity) WHERE {visible('x', 'Entity')} AND ")
+        source_var = "m" if query == Q.BRIDGE_OF_MESSAGES else "s"
+        text = _rewrite(text, f" WITH {source_var},", f" WHERE {visible('t', 'Entity')} WITH {source_var},")
     if query in (Q.ENTITY_LINK_COUNTS_SHARED, Q.ENTITY_LINK_COUNTS_USER):
         for var, label in (("m", "Message"), ("s", "Statement")):
-            text = text.replace(f"(:{label}) }}", f"({var}:{label}) WHERE {visible(var, label)} }}")
+            text = _rewrite(text, f"(:{label}) }}", f"({var}:{label}) WHERE {visible(var, label)} }}")
     return text

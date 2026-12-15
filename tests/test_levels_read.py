@@ -6,9 +6,13 @@ import pytest
 
 from conftest import axis
 from neo4j_agent_memory import Grant, Memory, NotFoundError, Principal, Scope, SessionContext, VisibilityError
+from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory._levels import filters, variant
+from neo4j_agent_memory._scope_filter import stage_space
 from neo4j_agent_memory.spaces import (
-    grants_agent_wide, grants_org_read, grants_user, grants_user_agent, grants_workspace,
+    grants_agent_wide, grants_org_read, grants_user, grants_user_agent, grants_workspace, readable,
 )
+from support.query_catalog import sample_params
 from support.recording import RecordingStore
 
 T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -117,6 +121,8 @@ async def test_context_and_recall_cannot_follow_a_hidden_source(levels):
     await store.write("MATCH (s:Statement {id: 'Fact-org'}), (d:Statement {id: 'Decision-org'}), "
                       "(p:Statement {id: 'Decision-v'}), (m:Message {id: 'm-v'}) "
                       "CREATE (d)-[:HAS_PRECEDENT]->(p), (s)-[:EXTRACTED_FROM]->(m), (d)-[:GROUNDED_IN]->(m)", {})
+    links = await _guarded(levels, Q.RECALL_STATEMENT_LINKS, ids=["Decision-org"], types=["HAS_PRECEDENT", "GROUNDED_IN"])
+    assert links == []
     cfg = levels.config.with_values({"context.statements": True, "context.statements_max": 20})
     memory = Memory(levels.store, Embedder(), cfg)
     for scope in (Scope("u", agent_id="a"), Scope.agent("a"), Scope("")):
@@ -135,8 +141,6 @@ async def test_context_and_recall_cannot_follow_a_hidden_source(levels):
 
 
 async def test_pending_user_hidden_including_workspace_and_bound_grants(levels):
-    from neo4j_agent_memory import queries as Q
-
     await levels.store.inner.write(Q.FORGET_JOB_START, {"jobId": "forget:v"})
     hidden = await levels.search("Lisbon", Scope("v", agent_id="a"))
     assert not hidden.hits and all(leg.status == "skipped" for leg in hidden.legs)
@@ -218,3 +222,166 @@ async def test_salience_ranks_only_readable_statements_even_without_an_end_user(
             ids = set(result.section("statements").sources)
             assert {i for i in ids if i.startswith("Fact-")} == {"Fact-" + name for name in names}
             assert report.hits == len(ids), (scope, report, ids)
+
+
+async def _guarded(levels, query, **values):
+    """Run the same variant as a user-agent read. Include only parameters used by the text."""
+
+    scope = Scope("u", "c-u", agent_id="a")
+    f = filters(readable(scope), set(), scope.conversation_id)
+    text = variant(f, query)
+    params = sample_params("guard", text, {"userId": "u", **f.params, **values})
+    return await levels.store.inner.read(text, params)
+
+
+async def test_summary_and_retention_follow_the_observation_space(levels):
+    await levels.store.inner.write(
+        "MATCH (c:Conversation {id:'c-u'}) UNWIND ['a','b'] AS agent "
+        "CREATE (c)-[:HAS_OBSERVATION]->(o:Observation {id:'o'+agent, space:'agent:'+agent, userId:'u', retention:'archived'}) "
+        "CREATE (r:Reflection {id:'r'+agent, space:'agent:'+agent, userId:'u'})-[:GROUNDED_IN]->(o)", {})
+    for query in (Q.SUMMARY_NODES_USER, Q.SUMMARY_NODES_SHARED, Q.RETENTION_OF_OBSERVATIONS, Q.RETENTION_LIST["Observation"]):
+        rows = await _guarded(levels, query, ids=["oa", "ob"], states=["archived"])
+        assert [row["id"] for row in rows] == ["oa"], query
+    rows = await _guarded(levels, Q.OUTLINE_USER_SUMMARIES)
+    assert [row["id"] for row in rows] == ["ra"]
+    await levels.store.inner.write(
+        "CREATE (:Message {id:'other-run', space:'user:u', conversationId:'other', retention:'archived'}), "
+        "(:Message {id:'hidden', space:'user:v', conversationId:'c-u', retention:'archived'})", {})
+    assert await _guarded(levels, Q.RETENTION_LIST["Message"], states=["archived"]) == []
+
+
+async def test_conversation_children_and_judgements_check_space(levels):
+    await levels.store.inner.write(
+        "MATCH (c:Conversation {id:'c-u'}), (d:Conversation {id:'c-v'}), (m:Message {id:'m-v'}) "
+        "SET c.judgedVerdict='ok', d.judgedVerdict='hidden', m.createdAt=$earlier "
+        "CREATE (c)-[:HAS_MESSAGE]->(m)", {"earlier": T0 - timedelta(days=1)})
+    for query in (Q.CONVERSATION_GET, Q.CONVERSATIONS_LIST):
+        assert [r["messageCount"] for r in await _guarded(levels, query)] == [1]
+    for query in (Q.CONVERSATION_MESSAGES, Q.CONVERSATION_RECENT_MESSAGES):
+        assert [r["id"] for r in await _guarded(levels, query)] == ["m-u"]
+    assert [r["startedAt"] for r in await _guarded(levels, Q.CONVERSATION_STARTS)] == [T0]
+    rows = await _guarded(levels, Q.CONVERSATION_JUDGEMENTS, ids=["c-u", "c-v"])
+    assert [r["id"] for r in rows] == ["c-u"]
+
+
+async def test_trace_and_skill_traversals_guard_each_step_and_call(levels):
+    await levels.store.inner.write(
+        "MATCH (rt:ReasoningTrace {id:'r-u'}), (other:ReasoningTrace {id:'r-v'}) "
+        "CREATE (rt)-[:HAS_STEP]->(a:AgentStep {id:'a',space:'user:u',traceId:'r-u'}) "
+        "CREATE (rt)-[:HAS_STEP]->(b:AgentStep {id:'b',space:'user:v',traceId:'r-v'}) "
+        "CREATE (a)-[:USED_TOOL]->(tc:ToolCall {id:'tc',space:'user:v',toolName:'hidden'}) "
+        "CREATE (b)-[:USED_TOOL]->(tc) "
+        "CREATE (v:SkillVersion {id:'ver'})-[:HAS_STEP]->(st:SkillStep {id:'st'}) "
+        "CREATE (v)-[:DISTILLED_FROM]->(rt), (v)-[:DISTILLED_FROM]->(other), "
+        "(st)-[:GROUNDED_IN]->(a), (st)-[:GROUNDED_IN]->(b), (st)-[:GROUNDED_IN]->(tc) "
+        "CREATE (:ReasoningTrace {id:'other', space:'user:u', conversationId:'other', task:'Lisbon', completedAt:$now})",
+        {"now": T0})
+    for query in (Q.TRACE_STEPS, Q.TRACES_STEPS):
+        rows = await _guarded(levels, query, traceId="r-u", ids=["r-u"])
+        assert [r["id"] for r in rows] == ["a"]
+        assert rows[0]["toolCalls"] == []
+    assert await _guarded(levels, Q.TOOL_STATS) == []
+    members = await _guarded(levels, Q.RECALL_SKILL_MEMBERS, versionIds=["ver"])
+    assert [r["traceId"] for r in members] == ["r-u"]
+    steps = await _guarded(levels, Q.RECALL_SKILL_STEPS, versionIds=["ver"])
+    assert set(steps[0]["groundedTraces"]) == {"r-u"}
+    page = await _guarded(levels, Q.TRACE_FULLTEXT_PAGED, text="Lisbon")
+    assert [r["id"] for r in page[0]["rows"]] == ["r-u"]
+
+
+async def test_hidden_successors_do_not_replace_or_suppress_visible_results(levels):
+    await levels.store.inner.write(
+        "MATCH (old:Statement {id:'Fact-org'}), (current:Statement {id:'Fact-u'}), (hidden:Statement {id:'Fact-v'}) "
+        "SET hidden.saidAt=$earlier CREATE (old)-[:SUPERSEDED_BY {closed:true}]->(current), "
+        "(old)-[:SUPERSEDED_BY {closed:true}]->(hidden), (current)-[:SUPERSEDED_BY {closed:true}]->(hidden)",
+        {"earlier": T0 - timedelta(days=1)})
+    rows = await _guarded(levels, Q.STATEMENT_SUPERSESSION, ids=["Fact-org"])
+    assert [r["id"] for r in rows] == ["Fact-u"]
+    assert rows[0]["replacedOn"] == T0
+
+
+async def test_entity_joins_check_source_alias_target_and_counts(levels):
+    await levels.store.inner.write(
+        "MATCH (m:Message), (s:Statement:Fact), (e:Entity {id:'e-org'}), "
+        "(alias:Entity {id:'e-u'}), (hidden:Entity {id:'e-v'}) "
+        "WHERE m.userId=s.userId AND m.userId IN ['u','v'] "
+        "SET alias.mergedInto=hidden.id, hidden.betweenness=100.0, e.betweenness=1.0 "
+        "CREATE (m)-[:MENTIONS]->(e), (s)-[:ABOUT]->(e), (m)-[:MENTIONS]->(alias), (s)-[:ABOUT]->(alias), "
+        "(m)-[:MENTIONS]->(hidden), (s)-[:ABOUT]->(hidden)", {})
+    for prefix, entities, bridges in (("m-", Q.MESSAGE_ENTITIES, Q.BRIDGE_OF_MESSAGES),
+                                     ("Fact-", Q.STATEMENT_ENTITIES, Q.BRIDGE_OF_STATEMENTS)):
+        ids = [prefix + "u", prefix + "v"]
+        rows = await _guarded(levels, entities, ids=ids, messageIds=ids)
+        assert rows == [{"sourceId": ids[0], "entityId": "e-org"}]
+        rows = await _guarded(levels, bridges, ids=ids)
+        assert rows == [{"id": ids[0], "value": 1.0}]
+    for query in (Q.ENTITY_LINK_COUNTS_USER, Q.ENTITY_LINK_COUNTS_SHARED):
+        rows = await _guarded(levels, query, entityIds=["e-org"])
+        assert rows == [{"entityId": "e-org", "messages": 1, "statements": 1}]
+
+
+async def test_agent_writes_and_stages_check_the_right_owner(levels):
+    store = levels.store.inner
+    await store.write(
+        "MATCH (c:Conversation {id:'c-u'}), (m:Message {id:'m-v'}), (s:Statement {id:'Fact-u'}) "
+        "CREATE (c)-[:HAS_OBSERVATION]->(:Observation {id:'foreign', space:'agent:b'}), "
+        "(s)-[:EXTRACTED_FROM]->(m)", {})
+    summaries = await store.read(Q.AGENT_SUMMARIES, {"agentId": "a", "space": "agent:a"})
+    assert summaries == []
+    assert await store.read(Q.RECONCILE_SPACE_MESSAGES, {"messageIds": ["m-v"], "userId": "u"}) == []
+    text = stage_space(Q.RECONCILE_STATEMENTS, statements=True)
+    rows = await store.read(text, {"ids": ["Fact-a", "Fact-b"], "userId": "agent:a"})
+    assert [r["id"] for r in rows] == ["Fact-a"]
+    text = stage_space(Q.COMMUNITY_GRAPH_ENTITIES)
+    assert [r["id"] for r in await store.read(text, {"userId": "org:"})] == ["e-org"]
+    params = sample_params("guard", Q.MESSAGES_WRITE_AGENT, {
+        "ids": ["attempt"], "messages": [{"id": "attempt", "offset": 0, "createProps": {}, "props": {}}],
+        "conversationId": "c-u", "userId": "u", "agentId": "b",
+    })
+    await store.write(Q.MESSAGES_WRITE_AGENT, params)
+    assert await store.read("MATCH (m:Message {id:'attempt'}) RETURN m.id AS id", {}) == []
+
+
+async def test_projection_and_pagerank_guard_both_ends(levels):
+    """Execute the portable graph selection on both engines, replacing only the GDS procedure."""
+
+    store = levels.store.inner
+    await store.write(
+        "MATCH (s:Statement {id:'Fact-a'}), (visible:Entity {id:'e-org'}), (hidden:Entity {id:'e-v'}), "
+        "(other:Statement {id:'Fact-v'}) "
+        "SET hidden.userId='u', other.userId='u' "
+        "CREATE (s)-[:ABOUT]->(hidden), (s)-[:ABOUT]->(visible), (s)-[:CONTRADICTS]->(other) "
+        "CREATE (:Entity {id:'agent-alias', space:'agent:a', mergedInto:'e-org'})", {})
+    f = filters(readable(Scope("u", agent_id="a")), set(), None)
+
+    async def read(text):
+        return await store.read(text, sample_params("guard", text, {
+            "userId": "u", "seedIds": ["e-org", "e-v"], **f.params,
+        }))
+
+    projection = variant(f, Q.GdsGraph.PROJECT_USER_GRAPH).partition("RETURN gds.graph.project")[0]
+    rows = await read(projection + "RETURN s.id AS source, t.id AS target")
+    assert {"Fact-v", "e-v"}.isdisjoint(r["source"] for r in rows)
+    assert {r["target"] for r in rows if r["source"] == "Fact-a"} == {"e-org"}
+    pagerank = variant(f, Q.GdsGraph.PAGERANK_STREAM)
+    seeds = pagerank.partition("WITH collect(e)")[0]
+    assert await read(seeds + "RETURN e.id AS id") == [{"id": "e-org"}]
+    results = pagerank.partition("WITH gds.util.asNode(nodeId) AS n, score ")[2]
+    rows = await read("MATCH (n:Statement) WITH n, 1 AS score " + results)
+    assert "Fact-a" in {r["id"] for r in rows} and "Fact-v" not in {r["id"] for r in rows}
+
+    for agent in (False, True):
+        query = stage_space(Q.GdsGraph.PROJECT_USER_ANALYSIS, statements=agent)
+        selection = query.partition("RETURN gds.graph.project")[0]
+        rows = await store.read(selection + "RETURN s.id AS source, t.id AS target", {
+            "userId": "agent:a" if agent else "org:", "types": ["ABOUT", "CONTRADICTS"],
+        })
+        expected = {f"{label}-{key}" for label in ("Fact", "Decision", "Preference") for key in ("a", "au", "av")}
+        assert {r["source"] for r in rows} == (expected if agent else {"e-org"})
+        assert {r["target"] for r in rows if r["target"]} == ({"e-org"} if agent else set())
+
+
+async def test_shared_recency_uses_only_readable_messages(levels):
+    await levels.store.inner.write(
+        "CREATE (:Message {id:'hidden', space:'user:v', createdAt:$later})", {"later": T0 + timedelta(days=2)})
+    assert await _guarded(levels, Q.RECENCY_REFERENCE_SHARED) == [{"reference": T0}]
