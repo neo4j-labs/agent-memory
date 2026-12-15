@@ -377,7 +377,6 @@ class _Grounding:
         self.spaces: dict[_NodeKey, str] = {}
         self.sources: dict[_NodeKey, set[_NodeKey]] = defaultdict(set)
         self.peers: dict[_NodeKey, set[_NodeKey]] = defaultdict(set)
-        self.members: dict[_NodeKey, set[_NodeKey]] = defaultdict(set)
         self.changed: set[str] = set()
         self.history: set[_NodeKey] = set()
 
@@ -389,8 +388,6 @@ class _Grounding:
             self.runs[key] = run
         if label in ("Statement", "Reflection", "SkillVersion"):
             self.spaces[key] = props.get("space", "")
-        if label == "Statement" and props.get("mergedInto"):
-            self.members["Statement", props["mergedInto"]].add(key)
         if label == "MemoryRevision" and props.get("head") is False:
             self.history.add(key)
 
@@ -414,11 +411,6 @@ class _Grounding:
             label, _ = key
             sources = set(self.sources.get(key, ()))
             if label == "Statement":
-                # A curated owner retains the evidence of its surviving merged
-                # members. A member cannot borrow evidence from its owner.
-                for member in self.members.get(key, ()):
-                    if member not in ledger.skip:
-                        sources.update(self.sources.get(member, ()))
                 # Corroboration is through another statement in the same space.
                 for peer in self.peers.get(key, ()):
                     if self.spaces.get(peer) == space:
@@ -635,6 +627,8 @@ class _Ledger:
                     if field in props:
                         shell[field] = props[field]
             return shell
+        if key[0] == "Statement" and ("Statement", props.get("mergedInto")) in self.skip:
+            props.pop("mergedInto", None)
         if key in self.rechoose:
             # Never import the deleted contributor's materialized text or its vector,
             # even if recovery stops before the surviving description is selected.

@@ -291,7 +291,7 @@ ConfigError = "A model caller with a cache and an embedder were given to `Memory
 EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
 
 ["Memory.forget"]
-text = "Deletes one conversation transactionally, or by default hides a whole user’s memory and erases it in bounded, resumable transactions. Whole-user erasure waits for other flushers’ live leases for the user. Erasure rechecks support for shared data, including each skill version separately. See xref:how-to/forget-and-delete.adoc[deletion and recovery]."
+text = "Deletes one conversation transactionally, or by default hides a whole user’s memory and erases it in bounded, resumable transactions. Whole-user erasure waits for other flushers’ live leases for the user. Erasure checks the evidence for each published fact, merged member and skill version separately. See xref:how-to/forget-and-delete.adoc[deletion and recovery]."
 scope = "A session erases its own conversation with a read covering run text and forget permission on the user space. To erase a whole user, pass `Scope(user_id)` without an agent or team. With agents disabled, `Scope(\"\")` deletes shared data. With agents enabled, use `Scope.agent(id)` to erase an agent’s private memory and return its runs to Unassigned. Whole-team erasure is unavailable. Use `forget_memory()` for individual team memories."
 returns = "Completes after deletion. Shared tool names and memories with surviving support can remain. Deleting a conversation leaves no tombstone for that conversation."
 ["Memory.forget".params]

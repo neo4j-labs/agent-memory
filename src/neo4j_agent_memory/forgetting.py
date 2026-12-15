@@ -318,7 +318,7 @@ async def forget_memory(memory: Memory, scope: Scope, identifier: str, *, reason
             from neo4j_agent_memory._erase_levels import _proposals
 
             gone = {props["id"]}
-            ops.extend(await _proposals(memory, gone, gone, gone, [], None, scope.user_id, context))
+            ops.extend(await _proposals(memory, gone, gone, {}, [], None, scope.user_id, context))
         ops.append(record_op([{**props, "revision": rev}], **context))
         if props.get("curated") and label in ("Statement", "Observation", "Reflection") and rev == props["rev"]:
             await _forget_published_head(memory, label, props, context, ops)
@@ -351,12 +351,17 @@ def transaction_target_queries(ops: list):
         yield scoped(text) if holds_fragment(text) else text, params
 
 
-async def transaction_records(memory: Memory, ops: list, context: dict) -> list[Op]:
+async def record_targets(memory: Memory, targets: Iterable[tuple[str, Mapping[str, Any]]], context: dict) -> list[Op]:
+    """Read identifier, space and optional revision before the cut. Commit the result with the delete."""
     records = []
-    for query, params in transaction_target_queries(ops):
+    for query, params in targets:
         refs = await memory._read(query, params)
         records.extend(r for r in refs if r["identifier"])
     return [record_op(records, **context)] if records else []
+
+
+async def transaction_records(memory: Memory, ops: list, context: dict) -> list[Op]:
+    return await record_targets(memory, transaction_target_queries(ops), context)
 
 
 async def message_deletion(memory: Memory, scope: Scope, params: dict, context: dict,

@@ -1046,7 +1046,7 @@ async def memory.forget(
 ) -> None
 ----
 
-Deletes one conversation transactionally, or by default hides a whole user’s memory and erases it in bounded, resumable transactions. Whole-user erasure waits for other flushers’ live leases for the user. Erasure rechecks support for shared data, including each skill version separately. See xref:how-to/forget-and-delete.adoc[deletion and recovery].
+Deletes one conversation transactionally, or by default hides a whole user’s memory and erases it in bounded, resumable transactions. Whole-user erasure waits for other flushers’ live leases for the user. Erasure checks the evidence for each published fact, merged member and skill version separately. See xref:how-to/forget-and-delete.adoc[deletion and recovery].
 
 A coroutine: call it with `await`.
 

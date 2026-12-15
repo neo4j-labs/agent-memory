@@ -4351,7 +4351,7 @@ Written: When curation finds eligible memories. Review and erasure update the re
 |`previousBinding`
 |STRING
 |when applicable
-|Prior binding for restoration on demotion.
+|User binding to restore on demotion. If that user is forgotten, this holds the sole remaining supporting user or is absent for several users.
 
 |`priorPromotion`
 |STRING
