@@ -307,3 +307,22 @@ def test_review_rollback(history, github, monkeypatch, tmp_path, failure):
     assert record["manual_notes"] and not record["manual_changelog"]
     assert "Parse CSV." in read(NOTES)
     assert editorial.preview(record, read(NOTES)) == (work / "preview.md").read_text()
+
+
+def test_validation_diagnostic_reaches_annotation_summary_and_pr(
+    history, github, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    draft = response(history)
+    draft["changelog"] *= 6
+    draft["changelog"][10] = dict(draft["changelog"][10], text="[untrusted](somewhere)")
+    (tmp_path / "draft.json").write_text(json.dumps(draft))
+    run(monkeypatch, "review", tmp_path)
+    diagnostic = "changelog entry 11 has square brackets outside a closed inline code span."
+    record = check(history["base_sha"])
+    assert record["fallback"] == "invalid" and record["draft_error"] == diagnostic
+    warning = capsys.readouterr().err
+    assert "::warning::" in warning
+    run(monkeypatch, "submit", tmp_path)
+    for surface in (warning, (tmp_path / "preview.md").read_text(), github[0]["body"]):
+        assert diagnostic in surface and "untrusted" not in surface

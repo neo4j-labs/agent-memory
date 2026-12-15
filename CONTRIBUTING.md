@@ -369,7 +369,11 @@ entries. This can increase API costs. The local skill uses the same inputs.
 
 Check the run summary and PR for a fallback warning even on a green run. A missing
 key, oversized history, incomplete summary or invalid draft still permits manual
-review. Inspect the indicated step, correct the problem and start a **new** run
+review. For invalid entries, the warning identifies the field, the entry number
+(counting from 1) and the failed check. Compare it with `draft.json` in the
+`python-draft-<attempt>` artifact. Keep square brackets inside inline code, as
+in `neo4j-agent-memory[typesafe]`, and put citations in the evidence list.
+Inspect the indicated step, correct the problem and start a **new** run
 on `main` to refresh the same PR. Review any preserved manual edits.
 
 The docs job passes reviewed features and source URLs without the release diff.

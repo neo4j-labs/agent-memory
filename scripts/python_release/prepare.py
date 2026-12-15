@@ -106,7 +106,7 @@ def review(directory: Path, version: str | None) -> str:
     record, files = candidate.proposal(data, draft, version, overlay, fallback=fallback)
     if not record["draft"] and os.getenv("GITHUB_ACTIONS"):
         print(
-            f"::warning::{editorial.FALLBACK[record['fallback']]} Review the changelog fallback.",
+            f"::warning::{editorial.fallback_message(record)} Review the changelog fallback.",
             file=sys.stderr,
         )
     preview = editorial.preview(record, files[Path(NOTES)])
