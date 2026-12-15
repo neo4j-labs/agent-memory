@@ -172,31 +172,36 @@ async def has_other_relationship(memory, key, *, user=None, conversation=None, r
     return bool(await memory._read(Q.ERASE_OTHER_RELATIONS, params))
 
 
-async def undo_support(memory, copies, source, target, context):
+async def undo_support(memory, copies, others, source, target, context):
     """Undo just this member's copies, preserving direct writes and other members' support."""
     from neo4j_agent_memory.write.remove_contributions import read_entities, retire_entities
 
+    # A live relationship can carry just messages. A missing relationship
+    # can still have private assignments. Retire each destination only once.
+    edges = {key: dict(sourceId=row["sourceId"], targetId=row["targetId"], id=key)
+             for key, (row, _) in copies.items()}
+    for edge in await memory._read(Q.UNDO_RELATION_COPIES, {"sourceId": source, "targetId": target}):
+        edges[edge["id"]] = edge
+
     ops, removed = [], []
-    for copy in copies:
-        edge = dict(sourceId=copy["sourceId"], targetId=copy["targetId"],
-                    id=relationship_id(copy["sourceId"], copy["type"], copy["predicate"], copy["targetId"]))
+    for key, edge in edges.items():
+        lost = {c["id"]: c["rev"] for c in edge.pop("lost", ())}
         for row in await memory._read(Q.RELATION_CONTRIBUTIONS, edge):
-            held = row["contributions"]
-            original = await memory._read(Q.RELATION_CONTRIBUTIONS, _original(copy, source, target))
-            copied = {_copy_id(edge["id"], _origin(c["item"])) for r in original for c in r["contributions"]}
-            lost = {c["item"]["id"]: c["item"]["rev"] for c in held if c["item"]["id"] in copied}
-            current = row["edge"]
-            removed_messages = copy["removed"].intersection(current.get("mergedMessages", ()))
+            held, current = row["contributions"], row["edge"]
+            # Without the original edge the survivor's merge markers are
+            # the remaining evidence. Keep messages held by other members.
+            merged = set(current.get("mergedMessages", ()))
+            messages = copies[key][1] if key in copies else merged
+            removed_messages = (merged & messages) - others.get(key, set())
             # Erasing the last writer changes a message-backed copy to "llm".
             # Undo must still retire it if the last message came from this merge.
-            if not (lost or removed_messages) and (current.get("method") != "merge" or copy["shared"]):
+            if not (lost or removed_messages) and (current.get("method") != "merge" or key in others):
                 continue
             ops.extend(_retire_support(edge, held, lost, context, current=current, removed=removed_messages))
             if len(held) == len(lost) and removed_messages.issuperset(current.get("sourceMessages", ())):
-                removed.append(edge["id"])
+                removed.append(key)
 
-    # The other endpoint still has the original relationship. The target
-    # may have outlived its creator solely through the copies we just undid.
+    # The target may have outlived its creator solely through the copies we just undid.
     if removed:
         entities = await read_entities(memory, {target})
         entity = entities[target]

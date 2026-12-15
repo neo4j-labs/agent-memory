@@ -4230,11 +4230,25 @@ ERASE_USER_CONTRIBUTIONS = scoped(
 )
 # A relationship has no node of its own. Link its private support to both
 # endpoints, separately from the CONTRIBUTES_TO descriptions used by lookup.
+# A previous cleanup may have removed either public edge. Find copies
+# through the member's original assignments and the survivor's marked end.
+UNDO_RELATION_COPIES = scoped(
+    "MATCH (m:Entity {id:$sourceId})<-[:SUPPORTED_BY|TARGETS]-(a:EntityContribution) "
+    "WHERE m.space='org:' AND a.source='relationship' WITH collect(a.id) AS origins "
+    "MATCH (e:Entity {id:$targetId})<-[link:SUPPORTED_BY|TARGETS]-(c:EntityContribution) "
+    "WHERE e.space='org:' AND c.source='relationship' AND "
+    "(CASE type(link) WHEN 'SUPPORTED_BY' THEN c.copiedSource ELSE c.copiedTarget END) IN origins "
+    "MATCH (s:Entity)<-[:SUPPORTED_BY]-(c)-[:TARGETS]->(t:Entity) "
+    "RETURN s.id AS sourceId, t.id AS targetId, c.entityId AS id, collect({id:c.id,rev:c.rev}) AS lost",
+    exact=True
+)
 RELATION_CONTRIBUTIONS = scoped(
-    "MATCH (s:Entity {id:$sourceId})-[r]->(t:Entity {id:$targetId}) "
-    "WHERE s.space='org:' AND t.space='org:' AND r.id=$id "
+    "MATCH (s:Entity {id:$sourceId}), (t:Entity {id:$targetId}) "
+    "WHERE s.space='org:' AND t.space='org:' "
+    "OPTIONAL MATCH (s)-[r]->(t) WHERE r.id=$id "
     "OPTIONAL MATCH (s)<-[o:SUPPORTED_BY]-(c:EntityContribution {entityId:$id})-[p:TARGETS]->(t) "
-    "RETURN properties(r) AS edge, collect(CASE WHEN c IS NOT NULL THEN "
+    "WITH r, o, c, p WHERE r IS NOT NULL OR c IS NOT NULL "
+    "RETURN coalesce(properties(r), {}) AS edge, collect(CASE WHEN c IS NOT NULL THEN "
     "{item:properties(c), positions:properties(o), values:properties(p)} END) AS contributions", exact=True
 )
 RELATION_CONTRIBUTIONS_WRITE = scoped(
