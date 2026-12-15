@@ -60,10 +60,23 @@ prints a key, a password or the model's name from the environment.
 
 ## With Neo4j
 
-A notebook that runs on Neo4j reads `NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD` and `NEO4J_DATABASE`
-(the last two default to `neo4j`). Use an empty Neo4j 2026.x database with Graph Data Science that you can
-lose: the notebooks write to it and expect to start from nothing. `00-smoke.ipynb` uses Neo4j when
-`NEO4J_URI` is set and embedded Relate otherwise.
+Set `NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD` and `NEO4J_DATABASE` for an **empty, disposable
+Neo4j 2026.x database with Graph Data Science**. The username and database default to `neo4j`.
+Notebook 02 requires Neo4j. With `NEO4J_URI` unset, 00 and 03 use embedded Relate.
+
+Give 02 and 03 exclusive access to their database. On a fresh database, `setup()` creates the schema.
+Both notebooks default to `RESET_MEMORY = False` and stop before seeding an existing memory.
+
+**To discard a previous run**, close the previous notebook's connections and stop any other clients.
+Set `RESET_MEMORY = True` in the setup cell only for this rerun on the initialized, writable example
+database. `Memory.reset()` deletes data across all users, including workbench records, nodes with a
+library label (even if they also carry other labels) and their incident relationships. It drops the
+library's indexes and constraints. It keeps the store origin, model evidence, erasure records,
+tombstones and withdrawals. The following `setup()` uses the selected model and dimensions.
+
+You can repeat 03 this way even after forgetting Alice. Run it from the top with the real clock and
+the fresh Relate files the notebook creates. Earlier deletion records can still appear in a new slice.
+Never reset a local sync cache.
 
 ## Running them as tests
 

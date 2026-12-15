@@ -1,5 +1,5 @@
-"""Plumbing only `03-organisational-memory.ipynb` uses: resetting a Neo4j database, hosting the sync
-server on the notebook's own event loop, searching stored text, and printing refusals. None of it
+"""Plumbing only `03-organisational-memory.ipynb` uses: hosting the sync server
+on the notebook's own event loop, searching stored text, and printing refusals. None of it
 makes the calls the notebook teaches; the notebook makes those in its own cells."""
 
 from __future__ import annotations
@@ -13,18 +13,6 @@ from pathlib import Path
 from typing import Any, Awaitable, Iterable, Iterator, Mapping, Sequence
 
 from neo4j_agent_memory import AgentMemoryError
-
-
-async def reset_neo4j(store: Any) -> None:
-    """Delete every node of the store's Neo4j database and drop every constraint and index, as the
-    library's own test suite does before each test, so that `setup()` then creates the schema for
-    this run's embedding model. There is no supported way to reset a store yet (#505). Use it only
-    on a database you can lose."""
-    await store.write("MATCH (n) DETACH DELETE n", {})
-    for row in await store.read("SHOW CONSTRAINTS YIELD name RETURN name", {}):
-        await store.write(f"DROP CONSTRAINT `{row['name']}`", {})
-    for row in await store.read("SHOW INDEXES YIELD name, type WHERE type <> 'LOOKUP' RETURN name", {}):
-        await store.write(f"DROP INDEX `{row['name']}`", {})
 
 
 class LoopbackServer:
