@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from scripts.python_release import docs_followup as docs
+from scripts.python_release.docs_plan import EditPlan
 from scripts.python_release.evidence import git
 from tests.releases.docs_support import (
     GUIDE,
@@ -598,6 +599,78 @@ def test_report_surviving_edits(release, monkeypatch, initial, replacement, surv
 
 
 @pytest.mark.parametrize(
+    ("parent", "operations", "protected", "deleted", "contributors"),
+    [
+        (
+            "Top\nOne\nTwo\nEnd\n",
+            [
+                ("remove", "One\nTwo\n", ""),
+                ("heading", "Top\n", "Heading\n"),
+                ("restore", "End", "Two\nEnd"),
+            ],
+            [(0, 7)],
+            {"Top", "One"},
+            {"heading", "remove"},
+        ),
+        (
+            "Run old setup\n",
+            [("remove", "Run old setup", "Run setup")],
+            [],
+            {"Run old setup"},
+            {"remove"},
+        ),
+        (
+            "Top\nOne\nEnd\n",
+            [("remove", "One\n", ""), ("copy", "End", "End\nOne")],
+            [(8, 12)],
+            {"One"},
+            {"remove", "copy"},
+        ),
+        (
+            "Top\nOne\nEnd\n",
+            [("copy", "Top", "One")],
+            [(0, 3)],
+            {"Top"},
+            {"copy"},
+        ),
+        (
+            "One\nTwo\nEnd\n",
+            [("rename", "One", "First"), ("move", "First\nTwo", "Two\nFirst")],
+            [(0, 3), (4, 9)],
+            {"One"},
+            {"rename", "move"},
+        ),
+        (
+            "One\nTwo\nEnd\n",
+            [
+                ("move", "One\nTwo", "Two\nOne"),
+                ("heading", "End", "Last"),
+                ("undo", "Two\nOne", "One\nTwo"),
+            ],
+            [(8, 12)],
+            {"End"},
+            {"heading"},
+        ),
+    ],
+    ids=[
+        "shifted-restoration",
+        "inline-deletion",
+        "copy-elsewhere",
+        "duplicate",
+        "move",
+        "move-back",
+    ],
+)
+def test_attribution(tmp_path, parent, operations, protected, deleted, contributors):
+    edits = [edit(key, GUIDE, before, after) for key, before, after in operations]
+    context = {"pins": {GUIDE: parent}, "inherited": edits, "evidence": {"changes": [URL]}}
+    plan = EditPlan(tmp_path, context, edits)
+    for change in edits:
+        plan.accept(plan.resolve(change))
+    assert docs._net_changes(list(plan.replacements())) == (protected, deleted, contributors)
+
+
+@pytest.mark.parametrize(
     ("operations", "survivors"),
     [
         (
@@ -652,6 +725,10 @@ def test_report_surviving_edits(release, monkeypatch, initial, replacement, surv
             ["remove"],
         ),
         (
+            [("remove", "Step\nCall API", "Call API"), ("copy", "Run setup", "Run setup\nStep")],
+            ["remove", "copy"],
+        ),
+        (
             [
                 ("insert", "Call API", "Call API\nTemporary"),
                 ("undo", "Temporary\n", ""),
@@ -669,6 +746,7 @@ def test_report_surviving_edits(release, monkeypatch, initial, replacement, surv
         "deleted-again",
         "duplicate",
         "partial",
+        "copy-elsewhere",
         "temporary",
     ],
 )
