@@ -421,13 +421,12 @@ def _net_changes(pinned, published, owners):
     # When a verified insertion duplicates an existing line, the diff could
     # align the inserted copy with the original. Use the plan's surviving
     # coordinates to disambiguate just those extra occurrences.
+    contributions = [span for ranges in owners.values() for span in ranges]
     repeated = set(before).intersection(Counter(after) - Counter(before))
     aligned = after.copy()
     for index, line in enumerate(after):
         if line in repeated and any(
-            a < offsets[index + 1] and b > offsets[index]
-            for ranges in owners.values()
-            for a, b in ranges
+            a < offsets[index + 1] and b > offsets[index] for a, b in contributions
         ):
             aligned[index] = None
 
@@ -448,8 +447,15 @@ def _net_changes(pinned, published, owners):
         old, new = "".join(before[i:j]), published[offsets[a] : offsets[b]]
         prefix = len(os.path.commonprefix([old, new]))
         suffix = len(os.path.commonprefix([old[prefix:][::-1], new[prefix:][::-1]]))
-        if prefix + suffix < len(new):
-            ranges.append((offsets[a] + prefix, offsets[b] - suffix))
+        # Adjacent edits share a diff hunk. Only protect the portions that
+        # surviving edits actually contributed, leaving untouched gaps editable.
+        start, end = offsets[a] + prefix, offsets[b] - suffix
+        if start < end:
+            ranges.extend(
+                (max(left, start), min(right, end))
+                for left, right in contributions
+                if left < end and right > start
+            )
 
     # A move appears as a deletion and insertion. The lines it crossed also
     # participate in the verified order, even if the diff aligned them as equal.

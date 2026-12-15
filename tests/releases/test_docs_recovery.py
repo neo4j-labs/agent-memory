@@ -177,6 +177,23 @@ def test_refresh_net_changes(release, service, monkeypatch, intermediate, restor
     assert section.count(f"[source]({URL}) · Passed `docs, pins, probe, pytest") == 2
 
 
+def test_refresh_between_adjacent_changes(release, service, monkeypatch):
+    pr = published_draft(
+        release,
+        service,
+        monkeypatch,
+        [
+            edit("first", GUIDE, "Obsolete", "Updated"),
+            edit("second", GUIDE, "Retained", "Important"),
+        ],
+    )
+    _, results = run(release, monkeypatch, [edit("more", GUIDE, "advice", "tips")])
+    assert all(row["status"] == "passed" for row in results.values())
+    assert service.pushes == [service.head] and service.writes == [("PATCH", pr["body"])]
+    assert git("show", f"{service.head}:{GUIDE}") == "= Heading\nUpdated tips\nImportant text\n"
+    assert all(f"Explain {key}" in pr["body"] for key in ("first", "second", "more"))
+
+
 def test_refresh_duplicate_in_prior_draft(release, service, monkeypatch):
     # Only the first of the adjacent copies came from the verified edit.
     pr = published_draft(
