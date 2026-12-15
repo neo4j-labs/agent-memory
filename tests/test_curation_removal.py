@@ -233,9 +233,11 @@ async def test_team_removal_checks_every_destination_before_deleting(store, conf
     ids = [f.id for f in facts.values()]
     east = (Grant("team:east", "read"), Grant("team:east", "forget"))
     before = await dump(store)
-    for grants in (east, (*east, Grant("team:west", "read")), (*east, Grant("team:west", "forget")),
+    with pytest.raises(VisibilityError, match="forget permission required on team space"):
+        await editor(*east, Grant("team:west", "read")).remove(ids)
+    for grants in (east, (*east, Grant("team:west", "forget")),
                    (*east, Grant("org:", "read"), Grant("org:", "forget"))):
-        with pytest.raises(VisibilityError):
+        with pytest.raises(NotFoundError, match="^unknown memory id$"):
             await editor(*grants).remove(ids)
         assert await dump(store) == before
     assert await editor(*east).remove([ids[0], ids[0]], reason="legal") == 1

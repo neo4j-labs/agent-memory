@@ -12,9 +12,10 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._scope_filter import PENDING_SKILL_JOBS
 from neo4j_agent_memory.errors import ConfigError
 from neo4j_agent_memory.models import StageReport
-from neo4j_agent_memory.namespaces.skills import _access, _load_job
+from neo4j_agent_memory.namespaces.skills import _load_job
 from neo4j_agent_memory.schema.erasure_records import erasure_id
 from neo4j_agent_memory.scope import Scope, _SessionScope
+from neo4j_agent_memory.spaces import _access
 from neo4j_agent_memory.stores.base import GuardRefused, write_guarded
 from neo4j_agent_memory.write import learn
 from neo4j_agent_memory.write.families import Family, LearnTrace
@@ -172,8 +173,9 @@ async def pending(memory: Memory, scope: Scope | None, budget: FlushBudget) -> S
     # A shared program scope names the agent for jobs only. Keep session grants intact.
     if scope.shared and agent is not None and not isinstance(scope, _SessionScope):
         scope = Scope.agent(agent)
-    if scope._wide != "workspace" and (agent is None or not _access(memory, scope, "agent:" + agent)):
-        return None
+    if scope._wide != "workspace":
+        if agent is None or not _access(await memory._reader(scope).store.spaces(), "agent:" + agent):
+            return None
     rows = await memory._read(PENDING_SKILL_JOBS, {"agentId": agent})
     if rows:
         return await execute(memory, scope, [row["id"] for row in rows], budget)

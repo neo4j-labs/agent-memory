@@ -17,7 +17,7 @@ from neo4j_agent_memory.namespaces.runs import run_id
 from neo4j_agent_memory.namespaces._run_read import user_reads
 from neo4j_agent_memory.queries import VERDICT_HISTORY, Workbench
 from neo4j_agent_memory.scope import Scope, _SessionScope
-from neo4j_agent_memory.spaces import check
+from neo4j_agent_memory.spaces import _access, check
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -60,13 +60,6 @@ def judge_op(cid: str, request: str, props: dict[str, Any]) -> tuple[str, dict[s
 async def _run(memory: Memory, scope: Scope, cid: str | None, *, action: str) -> dict:
     numbers = action == "state"
     users = user_reads(scope, numbers=numbers)
-    if isinstance(scope, _SessionScope):
-        if action in ("share", "write") and not any(
-            g.permission == action and g.space.startswith("user:") for g in scope._session.grants
-        ):
-            raise VisibilityError(f"{action} permission required on user space")
-    elif scope._wide == "workspace" and action == "write":
-        raise VisibilityError("write permission required on user space")
     if scope._wide == "agent" and numbers:
         cid = required_id(cid, "conversation_id")
     else:
@@ -82,12 +75,14 @@ async def _run(memory: Memory, scope: Scope, cid: str | None, *, action: str) ->
     if not user or (user not in users and "*" not in users) or await memory._forget.hidden(user):
         raise NotFoundError("run not found")
     if numbers and user not in users and users.get("*") == "numbers":
-        if isinstance(scope, _SessionScope):
-            check(scope, "read", "agent:" + (row["agentId"] or ""))
-        elif (row["agentId"] or "") != scope.agent_id:
+        agent = "agent:" + (row["agentId"] or "")
+        spaces = await memory._reader(scope).store.spaces()
+        if _access(spaces, agent) is None:
             raise NotFoundError("run not found")
     if isinstance(scope, _SessionScope) and action in ("share", "write"):
         check(scope, action, "user:" + user)
+    elif scope._wide == "workspace" and action == "write":
+        raise VisibilityError("write permission required on user space")
     return row
 
 

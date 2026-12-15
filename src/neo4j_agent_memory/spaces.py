@@ -22,6 +22,11 @@ class ReadableSpace:
     bound_to: tuple[str, ...] = ()
 
 
+def _access(spaces: tuple[ReadableSpace, ...], space: str):
+    return next((s for s in spaces if s.part is None and
+                 s.space in (space, space.partition(":")[0] + ":*")), None)
+
+
 async def _check_agents(store: GraphStore, agent: str | None, spaces: tuple[ReadableSpace, ...] = ()) -> frozenset[str]:
     """Check the acting agent even without a grant. Wildcards retain review access."""
     from neo4j_agent_memory.queries import RETIRED_AGENTS

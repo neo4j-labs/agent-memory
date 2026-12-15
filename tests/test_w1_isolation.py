@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from neo4j_agent_memory import (
-    Grant, Memory, NotFoundError, Principal, Scope, SessionContext, VisibilityError, queries as Q,
+    Grant, Memory, NotFoundError, Principal, Scope, ScopeError, SessionContext, VisibilityError, queries as Q,
 )
 from neo4j_agent_memory.spaces import (
     grants_agent_wide, grants_org_read, grants_team_writer, grants_user, grants_user_agent, grants_workspace,
@@ -13,7 +13,7 @@ from neo4j_agent_memory.spaces import (
 from neo4j_agent_memory.tools import call_tool
 from neo4j_agent_memory.write.graphrag_extract import schema_text
 from protocol_doubles import UnitEmbedder
-from support.recording import dump
+from support.recording import RecordingStore, dump
 
 W = Scope.workspace()
 # Deliberately independent of readable(), grant expansion, and the Cypher predicates.
@@ -357,10 +357,124 @@ async def test_distill_refuses_retired_holder_on_peer(store, config):
     assert (await exact.skills.distill(agent_id="a")).stage == "selecting"
     await owner.agents.delete(W, "a")
     before = await dump(store)
+    assert not (await peer.flush(Scope.agent("a"))).stages
     with pytest.raises(NotFoundError, match="no such agent"):
         await peer.skills.distill(Scope.agent("a"))
     with pytest.raises(NotFoundError, match="no such agent"):
         await exact.skills.distill(agent_id="a")
     with pytest.raises(VisibilityError):
         await denied.skills.distill(agent_id="a")
+    assert await dump(store) == before
+
+
+def identifier_calls(caller, refs, trace, run_set, entity):
+    """Use the same ids before and after a wipe, including in errors that echo the input."""
+    m, args = caller(Scope("V", "ua", agent_id="B"), grants_user_agent("V", "B"))
+    wide, wide_args = caller(Scope.agent("B"), grants_agent_wide("B"))
+    workspace, workspace_args = caller(W, grants_workspace())
+    personal = refs["tokPersonalU"]
+    yield "runs.get", m.runs.get(*args)
+    yield "verdicts.list", m.verdicts.list(*args)
+    yield "verdicts.effective", m.verdicts.effective(*args)
+    yield "verdicts.record", m.verdicts.record(*args, value="success")
+    yield "verdicts.request_judge", m.verdicts.request_judge(*args)
+    yield "verdicts.state", wide.verdicts.state(*wide_args, conversation_id="ua")
+    yield "run_sets.get", wide.run_sets.get(*wide_args, run_set)
+    yield "agents.get", wide.agents.get(*wide_args, "A")
+    yield "lookup", m.lookup(*args, personal.identifier)
+    yield "forget_memory", m.forget_memory(*args, personal.identifier, reason="error")
+    yield "get_entity", m.long_term.get_entity(*args, entity.id)
+    yield "get_trace_with_steps", m.reasoning.get_trace_with_steps(*args, trace)
+    yield "delete_message", m.short_term.delete_message(*args, refs["tokMessageUA"].id)
+    for name in ("promote", "demote", "remove"):
+        yield "curation." + name, getattr(workspace.curation, name)(*workspace_args, [personal.id], reason="error")
+
+
+@pytest.mark.parametrize("session", [False, True], ids=["scope", "session"])
+async def test_unreadable_identifiers_match_absent(store, config, session):
+    # Entities written before enabling agents remain personal.
+    legacy = Memory(store, config=config)
+    await legacy.setup()
+    entity = await legacy.long_term.add_entity(Scope("U"), "Private", "Place")
+    settings = config.with_values({"agents.enabled": True, "curation.enabled": True})
+    m = Memory(RecordingStore(store), UnitEmbedder(), settings)
+    records = await seed(m)
+
+    def caller(scope, grants):
+        return (m.session(bind(m, scope, grants)), ()) if session else (m, (scope,))
+
+    async def answers():
+        before = await dump(store)
+        m.store.calls.clear()
+        result = {}
+        for name, call in identifier_calls(caller, *records, entity):
+            try:
+                result[name] = await call
+            except (NotFoundError, VisibilityError) as error:
+                result[name] = (type(error), str(error))
+        assert all(call[0] == "read" for call in m.store.calls)
+        assert await dump(store) == before
+        return result
+
+    # A readable message still requires the run's agent.
+    other, args = caller(Scope("U", "ua", agent_id="B"), grants_user_agent("U", "B"))
+    with pytest.raises(ScopeError, match="another agent"):
+        await other.short_term.delete_message(*args, records[0]["tokMessageUA"].id)
+
+    hidden = await answers()
+    await m.wipe(W, keep_workbench=False)
+    assert hidden == await answers()
+    for name in ("list", "effective", "record", "request_judge", "state"):
+        assert hidden["verdicts." + name] == (NotFoundError, "run not found")
+    assert hidden["get_trace_with_steps"] is None
+    assert hidden["delete_message"] is False
+    for name in ("promote", "demote", "remove"):
+        assert hidden["curation." + name] == (NotFoundError, "unknown memory id")
+
+
+@pytest.mark.parametrize("session", [False, True], ids=["scope", "session"])
+async def test_caller_chosen_ids_are_global(store, config, session):
+    m = Memory(RecordingStore(store), config=config.with_values({"agents.enabled": True}))
+    await m.setup()
+
+    def caller(user, conversation):
+        scope = Scope(user, conversation)
+        return (m.session(bind(m, scope, grants_user(user))), ()) if session else (m, (scope,))
+
+    # Supply a free id, then attempt the same write as another user.
+    def writes(user):
+        message = {"role": "user", "content": "hello"}
+        target, args = caller(user, "single-run")
+        yield target.short_term.add_message(*args, **message)
+        target, args = caller(user, "batch-run")
+        yield target.short_term.add_messages(*args, [message])
+        target, args = caller(user, "remember-run")
+        yield target.remember(*args, [message])
+        target, args = caller(user, "trace-run")
+        yield target.reasoning.start_trace(*args, "task")
+        target, args = caller(user, user)
+        yield target.short_term.add_message(*args, "user", "hello", message_id="single")
+        batch = [dict(message, id=user + "-fresh"), dict(message, id="batch")]
+        yield target.short_term.add_messages(*args, batch)
+        yield target.remember(*args, [dict(message, id="remember")])
+        yield target.long_term.add_fact(*args, "a", "likes", "b", statement_id="fact")
+        yield target.long_term.add_preference(*args, "seat", "aisle", statement_id="preference")
+        yield target.reasoning.record_decision(*args, chosen="a", decision_id="decision")
+        yield target.reasoning.start_trace(*args, "task", trace_id="trace")
+        yield target.reasoning.add_step(*args, user + "-trace", action="plan", step_id="step")
+        yield target.reasoning.record_tool_call(*args, user + "-step", "calendar", {}, tool_call_id="call")
+
+    for user in ("U", "V"):
+        scope = Scope(user, user)
+        await m.reasoning.start_trace(scope, "task", trace_id=user + "-trace")
+        await m.reasoning.add_step(scope, user + "-trace", action="plan", step_id=user + "-step")
+    for call in writes("U"):
+        await call
+    before = await dump(store)
+    m.store.calls.clear()
+    for call in writes("V"):
+        with pytest.raises(ScopeError) as exc:
+            await call
+        assert type(exc.value) is ScopeError
+    assert all(call[0] == "read" for call in m.store.calls)
     assert await dump(store) == before

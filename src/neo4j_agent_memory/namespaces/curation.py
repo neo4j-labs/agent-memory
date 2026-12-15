@@ -9,10 +9,13 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Sequence
 
 from neo4j_agent_memory._local_policy import local_unsupported
+from neo4j_agent_memory._lookup import _visible
+from neo4j_agent_memory._scope_filter import SpaceFilter, seek_ids
 from neo4j_agent_memory import forgetting, keys, queries as Q, revisions
 from neo4j_agent_memory.errors import NotFoundError, VisibilityError
 from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.scope import Scope, _SessionScope
+from neo4j_agent_memory.search import _used
 from neo4j_agent_memory.spaces import check
 from neo4j_agent_memory.write.curation import LABELS, WORDING_FIELDS, wordings_differ
 from neo4j_agent_memory.write.distill import speaker_reference
@@ -42,15 +45,24 @@ def _ids(ids: Sequence[str]) -> list[str]:
     return list(dict.fromkeys(required_id(i, "id") for i in ids))
 
 
-async def _items(memory: Memory, ids: Sequence[str]) -> list[dict]:
-    """Require an unambiguous internal id. Only fixed label names enter the queries."""
+def _item_query(label: str, allowed: SpaceFilter | None) -> str:
+    query = seek_ids("n", label)
+    if allowed is not None:
+        query += " WHERE " + _visible(label, allowed, exact=True)
+    return query + " RETURN properties(n) AS props, labels(n) AS labels"
+
+
+async def _items(memory: Memory, ids: Sequence[str], *, scope: Scope | None = None) -> list[dict]:
+    """Resolve caller ids before checking permissions. Internal batches need all affected items."""
     wanted = _ids(ids)
+    allowed = await memory._reader(scope, ("statement",)).store.visibility() if scope is not None else None
     found = {}
     for label in dict.fromkeys(LABELS.values()):
-        rows = await memory._read(
-            f"UNWIND $ids AS id MATCH (n:{label} {{id:id}}) RETURN properties(n) AS props, labels(n) AS labels",
-            {"ids": wanted},
-        )
+        if allowed is not None and not allowed.keys[label]:
+            continue
+        query = _item_query(label, allowed)
+        params = _used(query, allowed.params) if allowed is not None else {}
+        rows = await memory._read(query, {**params, "ids": wanted})
         for row in rows:
             item = row["props"]
             if item["id"] in found:
@@ -429,15 +441,13 @@ class CurationMemory:
         from neo4j_agent_memory.write.curation import team_proposals, commit_many
 
         _workspace(scope)
-        if isinstance(scope, _SessionScope):
-            check(scope, "share", "org:")
         forgetting.actor(scope, by, "error")
         self._m._writable()
         async with self._m._flush_lock():
-            items = await _items(self._m, ids)
+            items = await _items(self._m, ids, scope=scope)
+            if isinstance(scope, _SessionScope):
+                check(scope, "share", "org:")
             for item in items:
-                if isinstance(scope, _SessionScope):
-                    check(scope, "read", item["space"])
                 if (not item["space"].startswith("team:") or not item["itemKind"]
                         or item.get("mergedInto") or item.get("conflictId") or item.get("validUntil")):
                     raise ValueError("promotion requires current team items")
@@ -459,13 +469,13 @@ class CurationMemory:
         _workspace(scope)
         self._m._writable()
         async with self._m._flush_lock():
-            return await self._demote(scope, ids, reason, by)
+            items = await _items(self._m, ids, scope=scope)
+            return await self._demote(scope, items, reason, by)
 
-    async def _demote(self, scope: Scope, ids: Sequence[str], reason: str, by: str | None) -> int:
+    async def _demote(self, scope: Scope, items: list[dict], reason: str, by: str | None) -> int:
         from neo4j_agent_memory.write.curation import commit_many
 
         decision = _decided(scope, by, required_id(reason, "reason"), "demoted", self._m._now())
-        items = await _items(self._m, ids)
         groups, ops = [], []
         for item in items:
             _require(scope, "share", item["space"])
@@ -487,7 +497,9 @@ class CurationMemory:
             for query in Q.CURATION_BY_AGENT.values():
                 rows = await self._m._read(query, {"agentId": params["agent"]})
                 ids.extend(r["id"] for r in rows if r["created"] and r["created"] >= since)
-            return await self._demote(scope, ids, reason, by)
+            # These ids come from the store. Require grants on every affected team.
+            items = await _items(self._m, ids)
+            return await self._demote(scope, items, reason, by)
 
     @local_unsupported
     async def remove(self, scope: Scope, ids: Sequence[str], *, reason: str = "error", by: str | None = None) -> int:
@@ -496,7 +508,7 @@ class CurationMemory:
         self._m._writable()
         context = await forgetting.deletion_context(self._m, scope, reason, by)
         async with self._m._flush_lock():
-            items = await _items(self._m, ids)
+            items = await _items(self._m, ids, scope=scope)
             for item in items:
                 _require(scope, "forget", item["space"])
                 if not item.get("curated") or not item["space"].startswith(("org:", "team:")):

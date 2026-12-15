@@ -7,6 +7,7 @@ from typing import Any, Iterator
 from neo4j_agent_memory import _lookup, queries as Q
 from neo4j_agent_memory._levels import filters, variant
 from neo4j_agent_memory._scope_filter import PENDING_SKILL_JOBS, PERSONAL_ENTITY, SUMMARY_VECTORS, distinct_spaces, vector_label
+from neo4j_agent_memory.namespaces.curation import _item_query
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.spaces import readable
 from support.query_catalog import sample_params, statements
@@ -60,8 +61,9 @@ def space_targets() -> Iterator[tuple[str, str, str, dict[str, Any]]]:
         ("pending", Scope.workspace()),
         ("org", Scope("")),
     ):
-        def visibility():
-            return filters(readable(scope), {"u3"} if shape == "pending" else set(), scope.conversation_id)
+        def visibility(*, curated=False):
+            excluded = {"u3"} if shape == "pending" else set()
+            return filters(readable(scope), excluded, scope.conversation_id, curated=curated)
 
         def emit(name, text, args):
             if text not in seen:
@@ -77,6 +79,10 @@ def space_targets() -> Iterator[tuple[str, str, str, dict[str, Any]]]:
             yield from emit(f"LOOKUP[{label}]", _lookup.match(label, f), f.params)
             if label != "Skill":
                 yield from emit(f"CONTEXT_CONFLICT[{label}]", _lookup.conflicts(label, f), f.params)
+        for label in ("Statement", "Observation", "Reflection"):
+            f = visibility(curated=True)
+            if f.keys[label]:
+                yield from emit(f"CURATION_ITEMS[{label}]", _item_query(label, f), f.params)
         for label in ("Message", "Observation", "Reflection"):
             f = visibility()
             if not f.keys[label]:

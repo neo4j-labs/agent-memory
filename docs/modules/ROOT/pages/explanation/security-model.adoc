@@ -137,7 +137,13 @@ The hosted Neo4j Agent Memory Service is a separate product; xref:explanation/ho
 == Reading by public identifier
 
 A public identifier grants no access by itself.
-Lookup checks the same spaces and user bindings as other reads, including the owning memory's permissions for historical revisions.
+A call naming an existing record by id gives the same result or the same error and message for an unreadable record as for a missing one. It writes nothing in either case.
+For example, an agent checking verdict state for another agent's inaccessible run gets `NotFoundError` with the message `run not found`.
+The library can refuse an entire kind of content with `VisibilityError` before looking up the id. It checks permissions on a particular record only after establishing that the caller can read it.
+Lookup applies the owning memory's permissions to historical revisions too.
+
+include::partial$known-limits/names-shared-across-users.adoc[]
+
 A session supplies its principal on explicit writes and rejects a caller-supplied `by`.
 The stored stage, prompt and model come from the write operation.
 

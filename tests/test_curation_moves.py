@@ -393,3 +393,42 @@ async def test_choose_peer_keeps_representative_and_empties_every_prior_revision
     tombstones = [n["props"] for n in graph["nodes"] if "Tombstone" in n["labels"]]
     assert {t["rev"] for t in tombstones} == {original["rev"], "earlier"}
     assert all(t["identifier"] == original["identifier"] and t["reason"] == "user_request" for t in tombstones)
+
+
+@pytest.mark.parametrize("operation", ["promote", "demote", "remove"])
+async def test_curation_resolves_every_id_before_permissions(store, config, operation):
+    memory = await setup(store, config, **{"curation.direct_writes": True})
+    private = await memory.long_term.add_fact(A, "Pier", "opens", "Monday", level="agent")
+    public = await memory.long_term.add_fact(Scope(""), "Harbor", "opens", "Tuesday")
+    red, blue = [await memory.long_term.add_fact(Scope("sam", team_id=team), "Museum", "opens", team, level="team")
+                 for team in ("red", "blue")]
+    read = Grant("team:red", "read")
+    curator = reviewer(memory, (read, Grant("team:red", "share")))
+    before = await dump(store)
+    for hidden in (private.id, public.id, blue.id, "absent"):
+        for ids in ([hidden], [red.id, hidden], [hidden, red.id]):
+            with pytest.raises(NotFoundError, match="^unknown memory id$"):
+                await getattr(curator.curation, operation)(ids, reason="error")
+    permission = {"promote": "share permission required on org space",
+                  "demote": "share permission required on team space",
+                  "remove": "forget permission required on team space"}[operation]
+    with pytest.raises(VisibilityError, match=permission):
+        await getattr(reviewer(memory, (read,)).curation, operation)([red.id], reason="error")
+    assert await dump(store) == before
+
+
+async def test_curator_cannot_infer_bound_or_retired_agent_items(store, config):
+    memory = await setup(store, config)
+    await memory.agents.create(W, "a", name="Guide")
+    item = await memory.long_term.add_fact(A, "Pier", "opens", "Monday", level="agent")
+    curator = reviewer(memory, (Grant("agent:a", "read"), Grant("team:red", "read")))
+    with pytest.raises(NotFoundError, match="^unknown memory id$"):
+        await curator.curation.demote([item.id], "error")
+    await memory.review.release(W, [item.id])
+    with pytest.raises(VisibilityError, match="share permission required on agent space"):
+        await curator.curation.demote([item.id], "error")
+    await memory.agents.delete(W, "a")
+    before = await dump(store)
+    with pytest.raises(NotFoundError, match="^unknown memory id$"):
+        await curator.curation.demote([item.id], "error")
+    assert await dump(store) == before

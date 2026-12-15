@@ -121,6 +121,11 @@ Add `grants_team_writer("t")` to write to team t, and supply both the end user a
 Workbench members and administrators can erase xref:how-to/forget-and-delete.adoc#team-memory[one team memory at a time].
 Wide scopes cannot write through the direct memory methods.
 
+When a call names an existing record by id, the scope or session determines whether the caller can read it.
+An unreadable id gives the same return value or the same error class and message as a missing id. Neither case writes anything.
+For example, if any id passed to `curation.promote`, `curation.demote` or `curation.remove` is missing or unreadable, the entire batch fails with `NotFoundError` and the message `unknown memory id`.
+A caller who can read every item but lacks the required `share` or `forget` permission gets `VisibilityError`.
+
 include::partial$level-read-costs.adoc[]
 
 include::partial$session-grants.adoc[]

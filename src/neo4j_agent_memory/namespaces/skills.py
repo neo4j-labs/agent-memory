@@ -13,15 +13,10 @@ from neo4j_agent_memory.models import DistillJob, SkillInfo
 from neo4j_agent_memory.namespaces._args import _text_arg
 from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.scope import Scope, _SessionScope
-from neo4j_agent_memory.spaces import ReadableSpace, check, readable
+from neo4j_agent_memory.spaces import ReadableSpace, _access, check, readable
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
-
-
-def _access(spaces: tuple[ReadableSpace, ...], space: str):
-    return next((s for s in spaces if s.part is None and
-                 s.space in (space, space.partition(":")[0] + ":*")), None)
 
 
 def _holder(scope: Scope, agent_id: str | None) -> str:
