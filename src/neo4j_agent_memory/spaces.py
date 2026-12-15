@@ -5,11 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from neo4j_agent_memory.errors import ConfigError, VisibilityError
+from neo4j_agent_memory.errors import ConfigError, ScopeError, VisibilityError
 from neo4j_agent_memory.scope import Grant, Scope, SessionContext, _SessionScope, _string, _validate_space
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.session import MemorySession
+    from neo4j_agent_memory.stores.base import GraphStore
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,6 +20,22 @@ class ReadableSpace:
     space: str
     part: str | None
     bound_to: tuple[str, ...] = ()
+
+
+async def _check_agents(store: GraphStore, agent: str | None, spaces: tuple[ReadableSpace, ...] = ()) -> frozenset[str]:
+    """Check the acting agent even without a grant. Wildcards retain review access."""
+    from neo4j_agent_memory.queries import RETIRED_AGENTS
+
+    ids = {s.space[6:] for s in spaces if s.space.startswith("agent:") and s.space not in ("agent:", "agent:*")}
+    if agent:
+        ids.add(agent)
+    if not ids:
+        return frozenset()
+    rows = await store.read(RETIRED_AGENTS, {"agentIds": sorted(ids)})
+    retired = frozenset(row["id"] for row in rows)
+    if agent in retired:
+        raise ScopeError("the agent is retired")
+    return retired
 
 
 def _key(kind: str, identifier: str) -> str:

@@ -207,3 +207,5 @@ class _SessionScope(Scope):
 
     _session: SessionContext = field(repr=False)
     _agents_enabled: bool = field(repr=False)
+    # Populated on the copy dispatched for one call, never on the session.
+    _retired: frozenset[str] | None = field(default=None, repr=False)

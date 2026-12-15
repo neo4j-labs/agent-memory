@@ -6,7 +6,7 @@ import pytest
 
 from neo4j_agent_memory import (
     Community, Decision, Entity, Fact, Grant, LookupResult, Memory, NotFoundError, Observation,
-    Preference, Principal, Reflection, Rule, Scope, SessionContext, Skill,
+    Preference, Principal, Reflection, Rule, Scope, ScopeError, SessionContext, Skill,
 )
 from neo4j_agent_memory.revisions import revise
 from neo4j_agent_memory.spaces import grants_user_agent, grants_workspace
@@ -169,6 +169,7 @@ async def test_retired_agent_space_is_visible_only_to_the_workspace(store, confi
     current = session(memory, grants_user_agent("u", "a"))
     fact = await current.long_term.add_fact("Lisbon", "is", "beautiful", level="agent")
     await memory.agents.delete(Scope.workspace(), "a")
-    await missing(fact.identifier, current.lookup(fact.identifier))
+    with pytest.raises(ScopeError, match="the agent is retired"):
+        await current.lookup(fact.identifier)
     await missing(fact.identifier, memory.lookup(Scope("u", agent_id="a"), fact.identifier))
     assert (await memory.lookup(Scope.workspace(), fact.identifier))[0].item.id == fact.id

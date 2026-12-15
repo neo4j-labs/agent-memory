@@ -107,6 +107,13 @@ The table uses five program scopes. A session with the corresponding grants has 
 |Workspace |Yes |Yes |Yes |Yes |Yes
 |===
 
+The table assumes agent a is active.
+After xref:how-to/manage-agents.adoc[retirement], neither A nor C can read its private memory.
+An exact `agent:a` grant also loses access.
+D and sessions with an `agent:*` read grant retain review access, subject to the same user bindings.
+A session that names the retired agent as its acting agent cannot make calls, even with a wildcard grant.
+The library checks the acting agent and exact agent spaces together in one indexed read per call, so a deletion in another process takes effect on the next call.
+
 For A and B, use `team_id="t"` to name the team. A session reads the teams its grants name, regardless of its write team.
 An agent's wide session can also hold a team read grant. A program's `Scope.agent()` carries no team.
 None of the standard user, agent or workspace grants permits direct team writes.

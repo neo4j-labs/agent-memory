@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from neo4j_agent_memory import (
-    Memory, NotFoundError, Principal, Scope, SessionContext, VisibilityError,
+    Grant, Memory, NotFoundError, Principal, Scope, SessionContext, VisibilityError, queries as Q,
 )
 from neo4j_agent_memory.spaces import (
     grants_agent_wide, grants_org_read, grants_team_writer, grants_user, grants_user_agent, grants_workspace,
@@ -226,3 +226,59 @@ async def test_isolation(store, config, tmp_path):
     with pytest.raises(VisibilityError):
         await m.session(bind(m, Scope("U", "ua", team_id="T"), grants_user("U"))).long_term.add_fact("a", "is", "b", level="team")
     assert await dump(store) == before
+
+
+async def test_exact_agent_spaces_follow_peer_retirement(store, config, monkeypatch):
+    cfg = config.with_values({"agents.enabled": True, "context.statements": True})
+    owner, peer = Memory(store, config=cfg), Memory(store, config=cfg)
+    await owner.setup()
+    await peer.setup()
+    facts = {}
+    for agent in ("A", "B"):
+        await owner.agents.create(W, agent, name=agent)
+        facts[agent] = await owner.long_term.add_fact(Scope("U", agent_id=agent), "Place", "has",
+                                                      "tokPrivate" + agent, level="agent")
+    scope = Scope("U", agent_id="A")
+    mixed = peer.session(bind(peer, Scope("U"), (*grants_user("U"), Grant("agent:A", "read"),
+                                               Grant("agent:B", "read"))))
+    reviewer = peer.session(bind(peer, W, grants_workspace()))
+    query = "tokPrivateA tokPrivateB"
+
+    read = store.read
+    checked = []
+
+    async def track(statement, params):
+        if statement == Q.RETIRED_AGENTS:
+            checked.append(params["agentIds"])
+        return await read(statement, params)
+
+    monkeypatch.setattr(store, "read", track)
+
+    async def check(target, args, expected, exact=()):
+        checked.clear()
+        ids = {facts[a].id for a in expected}
+        assert {h.id for h in (await target.search(query, *args, kinds=("fact",))).hits} == ids
+        context = await target.context(query, *args)
+        assert set(context.sources) == ids
+        for agent, fact in facts.items():
+            assert ("tokPrivate" + agent in context.text) == (agent in expected)
+            if agent in expected:
+                assert (await target.lookup(*args, fact.identifier))[0].item.id == fact.id
+            else:
+                with pytest.raises(NotFoundError):
+                    await target.lookup(*args, fact.identifier)
+
+        # Search, context (including annotations), then two lookups.
+        assert checked == ([list(exact)] * 4 if exact else [])
+
+    await check(peer, (scope,), "A", "A")
+    await check(mixed, (), "AB", "AB")
+    await owner.agents.delete(W, "A")
+    await check(peer, (scope,), "", "A")
+    await check(mixed, (), "B", "AB")
+    only_a = peer.session(bind(peer, Scope("U"), (Grant("agent:A", "read"),)))
+    with pytest.raises(VisibilityError):
+        await only_a.search(query, kinds=("fact",))
+    await check(peer.session(bind(peer, Scope("U"), grants_user("U"))), (), "")
+    await check(peer, (W,), "AB")
+    await check(reviewer, (), "AB")

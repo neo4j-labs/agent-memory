@@ -85,7 +85,8 @@ async def test_levels_and_cost(levels):
                 if not expected:
                     with pytest.raises(VisibilityError):
                         await target.search("Lisbon", *args, kinds=(kind,))
-                    assert not levels.store.calls
+                    status = [["read", Q.RETIRED_AGENTS, {"agentIds": ["a"]}]] if not args and scope.agent_id else []
+                    assert levels.store.calls == status
                     continue
                 if kind == "decision":
                     result = await target.reasoning.get_precedents(*args, "Lisbon", k=20)

@@ -3263,6 +3263,12 @@ FORGET_DRAWN_USER_REFLECTIONS = scoped(
 )
 
 
+# Resolve the session identity and all exact grants in one seek per distinct id.
+RETIRED_AGENTS = (
+    "UNWIND $agentIds AS id MATCH (a:Agent {id: id}) WITH a WHERE a.status = 'deleted' RETURN a.id AS id"
+)
+
+
 # A whole-user forget is hidden by one small PipelineMeta job before its statements run. The
 # existing (id, workspaceId) uniqueness constraint serves both the lookup and the job write.
 FORGET_ADMISSION = (

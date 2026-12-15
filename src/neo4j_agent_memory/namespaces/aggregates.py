@@ -395,10 +395,11 @@ class RunAggregates:
         from neo4j_agent_memory._levels import filters
 
         agent = target(scope, agent_id)
+        spaces = await self._m._reader(scope).store.spaces()
         runs = {r.id: r for r in await self._runs(scope, agent, text=True)}
         # A free-standing observation has no run through which to check access.
         # Apply the same user bindings and retired-agent policy as search.
-        visibility = filters(self._m._reader(scope).store.spaces, await self._m._forget.excluded_users(), None)
+        visibility = filters(spaces, await self._m._forget.excluded_users(), None)
         query = (
             "MATCH (o:Observation) WHERE " + visibility.visible("o", "Observation") +
             " AND ($agentId IS NULL OR o.agentId = $agentId) "

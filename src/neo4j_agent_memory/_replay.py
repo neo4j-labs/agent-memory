@@ -230,8 +230,8 @@ def _session(memory: Memory, entry: JournalOperation, admission: _Admitted | _Re
         raise Reject("forbidden")
     namespace, _, name = entry.op.rpartition(".")
     target = getattr(memory, namespace) if namespace else memory
-    fn = _bind(getattr(target, name), scope, memory.config, workbench=namespace == "runs")
-    return _ReplaySession(scope, _bind(memory.lookup, scope, memory.config)), fn
+    fn = _bind(getattr(target, name), scope, memory, workbench=namespace == "runs")
+    return _ReplaySession(scope, _bind(memory.lookup, scope, memory)), fn
 
 
 async def _check_times(memory: Memory, entry: JournalOperation, args: dict, now: datetime) -> None:

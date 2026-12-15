@@ -201,7 +201,7 @@ Creates the memory. Nothing is read or written until the first call; call `setup
 def memory.session(context: SessionContext) -> MemorySession
 ----
 
-Binds a user's conversation and a principal to a view of this memory. Call directly, without `await`, after setup. An origin different from `memory.origin` raises `ScopeError`. See xref:reference/scope.adoc[Scope and sessions].
+Binds a user's conversation and a principal to a view of this memory. Call directly, without `await`, after setup. When agents are enabled, each session call checks the acting agent before accessing memory. See xref:reference/scope.adoc[Scope and sessions].
 
 .Parameters of `session()`
 [cols="2,3,2,6",options="header"]
@@ -223,7 +223,7 @@ Binds a user's conversation and a principal to a view of this memory. Call direc
 |Error |When
 
 |xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
-|The session names a retired agent or another store.
+|The session names another store or an agent this memory already knows is retired.
 
 |`TypeError`
 |`context` is not a `SessionContext`.

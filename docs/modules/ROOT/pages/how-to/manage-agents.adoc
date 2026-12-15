@@ -45,6 +45,11 @@ The output shows the original criteria, the assigned run, then its return to Una
 include::example$workbench/manage_agents.out[]
 ----
 
+Deletion takes effect immediately in every process using this store.
+A session naming the retired agent raises `ScopeError` on its next call, even if the session predates deletion.
+The synchronous `memory.session()` factory refuses the agent immediately when this `Memory` already knows about the deletion.
+An explicit write naming the retired agent also raises `ScopeError`.
+
 A deleted agent keeps its id, criteria and private memory.
 Its runs keep the former agent id in the graph.
 Use `agents.list(include_deleted=True)` through a workspace session to include retired agents.
