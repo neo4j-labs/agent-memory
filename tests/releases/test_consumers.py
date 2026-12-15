@@ -107,6 +107,7 @@ def test_release_pins(tmp_path, monkeypatch, version, cap):
         CONSUMER_VERSION_FILE,
         "scripts/python_release/consumers.py",
         "scripts/python_release/evidence.py",
+        "scripts/python_release/rollback.py",
     ):
         write(root / path, (ROOT / path).read_text())
     # Start from the fixture release even when the checkout already pins the target.

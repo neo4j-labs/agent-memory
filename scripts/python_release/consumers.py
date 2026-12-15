@@ -8,6 +8,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from .evidence import MCP_JSON_PIN, recognize_installs, replace_versions, version_tuple
+from .rollback import register_restore
 
 SDK = "neo4j-agent-memory"
 # Match existing source pins more loosely than requested release versions.
@@ -183,10 +184,7 @@ def update_pins(root: Path, version: str, *, check=False) -> list[str]:
     }
     with ExitStack() as rollback:
         for path, original in before.items():
-            if original is None:
-                rollback.callback((root / path).unlink, missing_ok=True)
-            else:
-                rollback.callback((root / path).write_bytes, original)
+            register_restore(rollback, root / path, original)
 
         for path, text in rewrites.items():
             (root / path).write_text(text, newline="")

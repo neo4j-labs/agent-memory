@@ -25,6 +25,7 @@ from .evidence import (
     split_changelog,
     version_tuple,
 )
+from .rollback import register_restore
 
 RECORD = ".github/python-release/record.json"
 NOTES = ".github/python-release/notes.md"
@@ -171,10 +172,8 @@ def install(files: dict[Path, str]) -> None:
                 staged[target] = Path(directory) / target.name
                 staged[target].write_bytes(text.encode("utf-8"))
             for target, source in staged.items():
-                if target.exists():
-                    rollback.callback(target.write_bytes, target.read_bytes())
-                else:
-                    rollback.callback(target.unlink, missing_ok=True)
+                original = target.read_bytes() if target.exists() else None
+                register_restore(rollback, target, original)
                 source.replace(target)
         rollback.pop_all()
 
