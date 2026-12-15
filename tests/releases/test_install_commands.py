@@ -12,6 +12,10 @@ HEADERS = "Name: neo4j-agent-memory\nVersion: 0.9.1\n\n"
 @pytest.mark.parametrize(
     "command",
     [
+        "pip install NEO4J-AGENT-MEMORY{pin}",
+        "pip install neo4j_agent_memory{pin}",
+        "uvx --from Neo4j-Agent-Memory{pin} tool",
+        'uvx --from="Neo4J..Agent_-Memory[mcp]{pin}" tool',
         'pip "install" neo4j-agent-memory{pin}',
         ".venv/bin/pip install neo4j-agent-memory{pin}",
         ".venv/bin/uvx --from neo4j-agent-memory{pin} tool",
@@ -27,6 +31,10 @@ HEADERS = "Name: neo4j-agent-memory\nVersion: 0.9.1\n\n"
         "uvx --from neo4j-'agent-memory''{pin}' tool",
     ],
     ids=[
+        "uppercase",
+        "underscores",
+        "uvx-mixed-case",
+        "uvx-repeated-separators",
         "quoted-install",
         "pip-path",
         "uvx-path",
@@ -58,6 +66,20 @@ def test_current_install(command):
             pin_readme(invalid, "0.9.1")
         with pytest.raises(ValueError, match="exact"):
             check_metadata(HEADERS + invalid, "0.9.1", invalid)
+
+
+def test_normalized_install_text():
+    unchanged = (
+        "pip install neo4j_agent_memory_tools==0.8.0\n"
+        "Previously use `pip install Neo4j.Agent.Memory==0.8.0`.\n"
+    )
+    stale = CURRENT + "pip install neo4j_agent_memory==0.8.0\n" + unchanged
+    with pytest.raises(ValueError, match="current install"):
+        check_metadata(HEADERS + stale, "0.9.1", stale)
+    prepared = pin_readme(stale, "0.9.1")
+    assert prepared == CURRENT + "pip install neo4j_agent_memory==0.9.1\n" + unchanged
+    assert pin_readme(prepared, "0.9.1") == prepared
+    check_metadata(HEADERS + prepared, "0.9.1", prepared)
 
 
 def test_preserve_install_text():
