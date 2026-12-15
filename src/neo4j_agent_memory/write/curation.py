@@ -47,15 +47,16 @@ def _support(items: Sequence[dict]) -> dict:
 async def _owners(memory: Memory, proposal: dict) -> set[str] | None:
     """Resolve the exact support revisions to their users, without copying those users to the queue.
 
-    A released statement may have no binding. A curated fact also depends on
-    its merged members. A period reflection can reach multiple users via
-    conversation summaries or another period reflection.
+    A team statement may record only the user it serves. A curated fact also
+    depends on its merged members. A period reflection can reach multiple
+    users via conversation summaries or another period reflection.
     """
     ids = proposal["supportIds"]
     revs = proposal["supportRevs"]
     if not ids or len(ids) != len(revs):
         return None
     label = LABELS[proposal["kind"]]
+    served = "item.forUserId" if label == "Statement" else "null"
     rows = await memory._read(
         f"UNWIND $ids AS id MATCH (n:{label} {{id:id}})<-[:PROMOTED_FROM*0..1]-(item:{label}) "
         "OPTIONAL MATCH (item)<-[:PROPOSES]-(p:Proposal {status:'promoted'}) "
@@ -63,10 +64,10 @@ async def _owners(memory: Memory, proposal: dict) -> set[str] | None:
         "OPTIONAL MATCH (item)-[:EXTRACTED_FROM|GROUNDED_IN*1..2]->(source) "
         "OPTIONAL MATCH (c:Conversation {id:source.conversationId}) "
         "RETURN n.id AS id, n.rev AS rev, item.boundUserId AS bound, item.userId AS owner, "
-        "direct.userId AS direct, collect(DISTINCT c.userId) AS users", {"ids": ids})
+        f"{served} AS served, direct.userId AS direct, collect(DISTINCT c.userId) AS users", {"ids": ids})
     if {r["id"]: r["rev"] for r in rows} != dict(zip(ids, revs)):
         return None
-    users = {user for r in rows for user in (r["bound"], r["owner"], r["direct"], *r["users"]) if user}
+    users = {user for r in rows for user in (r["bound"], r["owner"], r["served"], r["direct"], *r["users"]) if user}
     return users if users.issuperset(proposal.get("_users", ())) else None
 
 
