@@ -21,7 +21,7 @@ HISTORY = re.compile(
 TOKEN = re.compile(
     r"""
     (?P<boundary> [#][^`]* | [;&|`] )
-    | (?: '[^'`]*' | "(?:\\.|[^"\\`])*" | \\[^\r\n] | [^\s"'\\`;&|] )+
+    | (?: '[^'`]*' | "(?:\\\r?\n|\\.|[^"\\`])*" | \\\r?\n(?=\S) | \\[^\r\n] | [^\s"'\\`;&|] )+
     | ['"]
     """,
     re.VERBOSE,
@@ -63,7 +63,6 @@ UVX_TAKES_VALUE = {
     "--torch-backend",
     "--upgrade-group",
     "--upgrade-package",
-    "--with",
     "--with-editable",
     "--with-requirements",
     "-C",
@@ -102,7 +101,9 @@ def _install_arguments(line: str) -> Iterator[tuple[str, re.Match]]:
             continue
         # Decode adjacent quoted and unquoted segments before comparing any words.
         words = (
-            (shlex.split(token[0])[0], token) for token in tokens if token[0] not in {"'", '"'}
+            (shlex.split(re.sub(r"\\\r?\n", "", token[0]))[0], token)
+            for token in tokens
+            if token[0] not in {"'", '"'}
         )
         # This also covers python -m pip and Markdown prose before a command.
         executables = (basename(word) for word, _ in words)
@@ -115,12 +116,12 @@ def _install_arguments(line: str) -> Iterator[tuple[str, re.Match]]:
             for word, token in words:
                 if word == "--" or not word.startswith("-"):
                     break  # The launched command owns all remaining arguments.
-                if word == "--from":
+                if word in {"--from", "--with"}:
                     value = next(words, None)
                     if value:
                         yield value
-                elif word.startswith("--from="):
-                    yield word.removeprefix("--from="), token
+                elif word.startswith(("--from=", "--with=")):
+                    yield word.partition("=")[2], token
                 elif word in UVX_TAKES_VALUE:
                     next(words, None)
 

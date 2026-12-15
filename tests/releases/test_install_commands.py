@@ -12,6 +12,10 @@ HEADERS = "Name: neo4j-agent-memory\nVersion: 0.9.1\n\n"
 @pytest.mark.parametrize(
     "command",
     [
+        "uvx --with neo4j-agent-memory{pin} tool",
+        "uvx --with=neo4j-agent-memory{pin} tool",
+        "pip install neo4j-agent-\\\nmemory{pin}",
+        'uvx --with other --with="Neo4j_Agent_\\\r\nMemory[mcp]{pin}" tool',
         "pip install NEO4J-AGENT-MEMORY{pin}",
         "pip install neo4j_agent_memory{pin}",
         "uvx --from Neo4j-Agent-Memory{pin} tool",
@@ -31,6 +35,10 @@ HEADERS = "Name: neo4j-agent-memory\nVersion: 0.9.1\n\n"
         "uvx --from neo4j-'agent-memory''{pin}' tool",
     ],
     ids=[
+        "uvx-with",
+        "uvx-with-equals",
+        "continued-name",
+        "continued-quoted-with",
         "uppercase",
         "underscores",
         "uvx-mixed-case",
@@ -101,3 +109,20 @@ def test_uvx_launched_arguments():
         "tool --from neo4j-agent-memory==0.7.0 pip install neo4j-agent-memory\n"
     )
     assert pin_readme(command.format(version="0.7.0"), "0.9.1") == command.format(version="0.9.1")
+
+
+def test_uvx_with_boundaries():
+    unchanged = (
+        "uvx --with-requirements neo4j-agent-memory --python neo4j-agent-memory "
+        "--with neo4j-agent-memory-tools tool --with neo4j-agent-memory\n"
+        "uvx -- --with=neo4j-agent-memory\n"
+        "pip install neo4j-agent-\\\n memory\n"
+        "Previously use uvx --with neo4j-agent-\\\nmemory tool\n"
+    )
+    template = (
+        CURRENT + unchanged + "uvx --with neo4j-agent-memory=={version} "
+        "--with=neo4j-agent-memory=={version}\\\n tool # --with neo4j-agent-memory\n"
+    )
+    prepared = pin_readme(template.format(version="0.7.0"), "0.9.1")
+    assert prepared == template.format(version="0.9.1")
+    check_metadata(HEADERS + prepared, "0.9.1", prepared)
