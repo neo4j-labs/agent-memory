@@ -74,6 +74,7 @@ def merge_service(monkeypatch, tmp_path, sha, tip, head, digest, files):
         refs=[],
         jobs=[],
         runs=[ci(sha)],
+        ci_totals={},
         writes=[],
         files=files,
         event={"number": 12, "action": "closed", "pull_request": copy.deepcopy(pr)},
@@ -100,6 +101,13 @@ def merge_service(monkeypatch, tmp_path, sha, tip, head, digest, files):
                 state.runs.append(ci(sha, event="workflow_dispatch", head_branch=TAG))
                 return {"workflow_run_id": 99}
             return {}
+        prefix = f"actions/workflows/ci-python.yml/runs?head_sha={sha}&per_page=100&page="
+        if path.startswith(prefix):
+            page = int(path.removeprefix(prefix))
+            return {
+                "total_count": state.ci_totals.get(page, len(state.runs)),
+                "workflow_runs": state.runs[(page - 1) * 100 : page * 100],
+            }
         return {
             "pulls/12": pr,
             "pulls/12/files": state.files,
@@ -107,10 +115,6 @@ def merge_service(monkeypatch, tmp_path, sha, tip, head, digest, files):
             "actions/runs/42/attempts/1/jobs": {"jobs": state.jobs},
             "actions/runs/42/attempts/2/jobs": {"jobs": []},
             f"git/matching-refs/tags/{TAG}": state.refs,
-            f"actions/workflows/ci-python.yml/runs?head_sha={sha}&per_page=100&page=1": {
-                "total_count": len(state.runs),
-                "workflow_runs": state.runs,
-            },
         }[path]
 
     monkeypatch.setattr(gate, "api", fake)
@@ -230,16 +234,60 @@ def test_wrong_result_or_reviewed_content(reviewed_remote):
 def test_fallback_only_for_missing_exact_ci(remote):
     created(remote)
     remote.runs = [
-        ci(remote.tip),
-        ci(remote.pr["head"]["sha"], event="pull_request"),
-        ci(remote.sha, head_branch="other"),
-        ci(remote.sha, path=".github/workflows/other.yml"),
-        ci(remote.sha, head_repository={"id": 18}),
+        ci(remote.tip, id=1),
+        ci(remote.pr["head"]["sha"], id=2, event="pull_request"),
+        ci(remote.sha, id=3, head_branch="other"),
+        ci(remote.sha, id=4, path=".github/workflows/other.yml"),
+        ci(remote.sha, id=5, head_repository={"id": 18}),
     ]
     gate.merge("dispatch", remote.event, 17)
     assert remote.writes[1] == ("actions/workflows/ci-python.yml/dispatches", {"ref": TAG})
     assert remote.writes[2][1]["inputs"] == remote.inputs
     assert gate.validate(remote.inputs, 17)["sha"] == remote.sha
+
+
+@pytest.mark.parametrize(
+    "totals, unrelated_ids",
+    [
+        pytest.param({1: 2}, [], id="truncated-success"),
+        pytest.param({1: 0}, [], id="extra-result"),
+        pytest.param({1: 102, 2: 102}, range(100, 200), id="truncated-last-page"),
+        pytest.param({1: 102, 2: 101}, range(100, 200), id="changed-count"),
+        pytest.param({}, [100, 100], id="duplicate-on-page"),
+        pytest.param({}, [*range(100, 199), 100], id="duplicate-across-pages"),
+        pytest.param({}, [None], id="invalid-id"),
+        pytest.param({}, range(100, 1100), id="over-limit"),
+    ],
+)
+def test_invalid_ci_pages_block_dispatch_and_validation(remote, totals, unrelated_ids):
+    created(remote)
+    remote.writes.clear()
+    remote.ci_totals = totals
+    remote.runs.extend(ci(remote.sha, id=i, event="pull_request") for i in unrelated_ids)
+    with pytest.raises(ValueError, match="Python CI"):
+        gate.merge("dispatch", remote.event, 17)
+    with pytest.raises(ValueError, match="Python CI"):
+        gate.validate(remote.inputs, 17)
+    assert not remote.writes
+
+
+def test_incomplete_ci_cannot_trigger_fallback(remote):
+    remote.runs.clear()
+    remote.ci_totals = {1: 1}
+    with pytest.raises(ValueError, match="Python CI"):
+        gate.wait_ci(17, TAG, remote.sha)
+    assert not remote.writes
+
+
+def test_complete_ci_pages_require_one_eligible_run(remote):
+    remote.runs = [ci(remote.sha, id=i, event="pull_request") for i in range(100, 1100)]
+    assert gate.ci_run(17, TAG, remote.sha) is None
+    remote.runs[-1] = ci(remote.sha)
+    assert gate.wait_ci(17, TAG, remote.sha) == remote.runs[-1]
+    remote.runs[0] = ci(remote.sha, id=100)
+    with pytest.raises(ValueError, match="ambiguous"):
+        gate.wait_ci(17, TAG, remote.sha)
+    assert not remote.writes
 
 
 def test_failed_pending_ambiguous_ci_cannot_authorize(remote):
