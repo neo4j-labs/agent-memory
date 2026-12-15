@@ -25,6 +25,7 @@ from neo4j_agent_memory.graph import queries
 from neo4j_agent_memory.memory.long_term import Entity, LongTermMemory, Preference
 from neo4j_agent_memory.memory.reasoning import ReasoningMemory
 from neo4j_agent_memory.memory.short_term import Conversation, Message, ShortTermMemory
+from scripts.python_release.consumers import read_consumer_version
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLES = ROOT / "docs/modules/ROOT/examples"
@@ -453,7 +454,7 @@ def test_python_tutorials_install_published_sdk_and_run_local_files(page, extras
     sdk = [requirement for requirement in installed if requirement.name == "neo4j-agent-memory"]
     assert len(sdk) == 1
     assert sdk[0].extras == extras
-    assert str(sdk[0].specifier) == "==0.8.0"
+    assert str(sdk[0].specifier) == f"=={read_consumer_version(ROOT)}"
     assert sdk[0].url is None
     scripts = {command[1] for command in commands if command[1].endswith(".py")}
     # The Skills seed spans lines; later standalone phases still identify the program.

@@ -34,6 +34,7 @@ pytest.importorskip("respx", reason="respx not installed")
 import httpx  # noqa: E402
 import respx  # noqa: E402
 
+from scripts.python_release.consumers import read_consumer_version  # noqa: E402
 from tests.examples._manifests import _parse_requirement, assert_library_pin  # noqa: E402
 
 REPO_ROOT = Path(__file__).parent.parent.parent
@@ -243,7 +244,8 @@ class TestStructure:
         assert args[0] == "--from"
         requirement = _parse_requirement(args[1], path, "neo4j-agent-memory")
         assert requirement is not None, "uvx must install neo4j-agent-memory"
-        assert requirement.specifiers == (("==", "0.8.0"),), "match the documentation release"
+        version = read_consumer_version(REPO_ROOT)
+        assert requirement.specifiers == (("==", version),), "match the documentation release"
         assert {"mcp", "openai"} <= set(requirement.extras), (
             "the selected server requires both its MCP runtime and OpenAI embedding adapter"
         )
