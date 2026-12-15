@@ -4078,6 +4078,12 @@ CURATION_BY_AGENT = {
     for label in ("Statement", "Observation", "Reflection")
     for level, space in (("workspace", "n.space='org:'"), ("team", "n.space >= 'team:' AND n.space < 'team;'"))
 }
+# Explicit merges keep aliases on the entity even without an Alias node.
+CURATION_ENTITIES = scoped(
+    "MATCH (e:Entity {space:$space}) WHERE e.mergedInto IS NULL "
+    "AND (e.normName IN $norms OR e.normName IS NULL OR size(e.aliases)>0) "
+    "RETURN e.id AS entity, e.name AS name, e.normName AS norm, e.aliases AS aliases", exact=True
+)
 PROPOSAL_TARGET = (
     "MATCH (p:Proposal {id:$id, status:'proposed'}), (t:Statement {id:$target}) "
     "WHERE p.targetId = t.id MERGE (p)-[:TARGETS]->(t)"

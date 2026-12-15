@@ -47,6 +47,19 @@ An entity object uses its identity.
 Text objects use normalized names, so “Bay Trust LLC” and “Bay Trust” can agree.
 An assertion and its negation never support each other.
 
+For an explicitly entered agent fact without a workspace entity link, the stage looks up its subject and object separately.
+Each normalized name or alias must identify exactly one live workspace entity to count as a match.
+When neither name matches uniquely, the fact gets its own review.
+When at least one matches, equivalent explicit facts can share a proposal.
+For example, two agents can agree that Blender B9 uses lid seal S-12 if Blender B9 names one product in the workspace.
+The lookup adds no `ABOUT` relationship and leaves each fact in its original space with its original user binding.
+The stage checks the matches again before approval.
+
+Explicit facts form a separate support set from facts extracted from messages.
+Two agents who enter the same fact count as two agents, even if they serve different end users.
+Without source messages, they contribute zero users, runs and verdicts and no trusted evidence.
+Only a person can approve the proposal.
+
 Agreement on a fact can hide a difference that matters to readers.
 One agent might add a visitor's email address or an instruction to a report of the same opening time.
 The stage compares each fact's `subject`, `predicate`, `object` and `text` after Unicode NFC normalization.
@@ -85,16 +98,62 @@ The test suite uses invented cases to measure precision and recall for both prom
 Those cases cannot establish which threshold is suitable for a particular workspace.
 
 At the default `curation.review_at` of 0.4, both museum examples reach review.
-Below the threshold a comparable fact with matching wordings stays private without a proposal.
+Below the threshold a linked, message-backed fact with matching wordings stays private without a proposal.
 A rejected proposal can return for review if the score changes by more than `curation.reopen_delta`, which defaults to 0.1.
 
 Even at a lower promotion threshold, the stage requires two or more agents, two or more users and trusted sources.
 Only user and assistant messages qualify.
 A tool message in the evidence or a contradiction with a curated fact blocks automatic promotion.
-The stage records blocking conditions in the review row's `inputs`.
+The stage records blocking conditions in `inputs["blocked"]`.
+Each code alone prevents automatic promotion.
+An empty list still requires the score to reach `curation.promote_at` for automatic promotion.
+
+[cols="1,3",options="header"]
+|===
+|Code |Condition
+
+|`structured_fact`
+|The item lacks a complete fact triple. Decisions and eligible summaries also receive this code.
+
+|`about`
+|The structured fact has no linked or uniquely matched workspace entity.
+
+|`sources`
+|The fact has a workspace entity but no source messages.
+
+|`wording`
+|The supporting facts differ in subject, predicate, object or text after Unicode NFC normalization.
+
+|`agents`
+|Fewer than two distinct agents support the claim.
+
+|`users`
+|Source messages establish fewer than two distinct end users.
+
+|`trusted`
+|A member lacks source messages, has a source outside the user and assistant roles, or has a source from another agent.
+
+|`contradicts_curated`
+|The claim contradicts a current curated workspace fact.
+
+|`daily_cap`
+|An otherwise eligible automatic promotion would exceed a supporting agent's daily allowance.
+|===
+
 The daily limit, `curation.max_auto_per_agent_per_day`, defaults to 50 automatic promotions per agent per UTC day.
 Each automatic promotion uses one place in every contributing agent's allowance.
 Excess items go to review. A person's decisions do not spend this allowance.
+
+== How many proposals can enter review
+
+An *unscored review* is a new proposal admitted below `curation.review_at` because of `structured_fact`, `about` or `sources`.
+It still shows a numeric score.
+By default, `curation.max_review_per_agent_per_day` allows 50 such proposals per agent per UTC day.
+Each distinct supporting agent spends one place when the proposal enters the queue.
+If any agent has no places left, the stage spends none, keeps all members private and counts one `review_cap` drop.
+The next flush considers the group again.
+A drop creates no review row, so `review_cap` appears only in the stage report.
+Refreshing a pending review or admitting a proposal at or above the score threshold uses no places.
 
 == Who can read the result
 

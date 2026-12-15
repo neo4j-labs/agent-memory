@@ -2042,7 +2042,7 @@ An entity match or a proposal to publish a memory, with any recorded decision.
 
 |[[api-reviewitem-inputs]]`inputs`
 |`+dict[str, Any]+`
-|Evidence totals and reasons automatic promotion was blocked. The `wording` code in `blocked` requires a reviewer to choose or edit the wording.
+|Evidence totals and a `blocked` list. Each code alone blocks automatic promotion. `structured_fact` means no complete fact triple, `about` no workspace entity and `sources` a matched entity without source messages. `wording` means the supporting fields differ and the reviewer must choose or edit the wording. `agents` and `users` mean fewer than two distinct supporting agents or source users respectively. `trusted` means missing sources, a role other than user or assistant, or a source from another agent. `contradicts_curated` flags a conflict with a curated fact. `daily_cap` means a supporting agent exhausted its automatic promotion allowance.
 
 |[[api-reviewitem-support]]`support`
 |`+tuple[dict[str, Any], ...]+`

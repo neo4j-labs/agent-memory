@@ -1577,6 +1577,7 @@ class CurationConfig:
     direct_writes: bool = False
     max_auto_per_agent_per_day: int = 50
     redact: Callable[[str], str] | None = None
+    max_review_per_agent_per_day: int = 50
 
     def __post_init__(self) -> None:
         _check_bool("curation", "enabled", self.enabled)
@@ -1587,9 +1588,10 @@ class CurationConfig:
         if (isinstance(self.promote_at, bool) or not isinstance(self.promote_at, (int, float))
                 or not math.isfinite(self.promote_at) or self.promote_at < self.review_at):
             raise ConfigError("curation.promote_at must be finite and at least curation.review_at")
-        cap = self.max_auto_per_agent_per_day
-        if type(cap) is not int or cap < 0:
-            raise ConfigError("curation.max_auto_per_agent_per_day must be a non-negative integer")
+        for name in ("max_auto_per_agent_per_day", "max_review_per_agent_per_day"):
+            cap = getattr(self, name)
+            if type(cap) is not int or cap < 0:
+                raise ConfigError(f"curation.{name} must be a non-negative integer")
         if self.redact is not None and not callable(self.redact):
             raise ConfigError("curation.redact must be callable or None")
 

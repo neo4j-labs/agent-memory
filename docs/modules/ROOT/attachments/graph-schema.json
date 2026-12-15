@@ -1077,7 +1077,7 @@
           "type": "INTEGER",
           "present": "on a quota record",
           "always": false,
-          "about": "Items written by the agent on that UTC date, for `quota:<date>:<agent>`."
+          "about": "Per-agent count on a UTC date. The id prefix distinguishes items written (`quota:<date>:<agent>`), automatic promotions (`curation:<date>:<agent>`) and new unscored reviews (`curation-review:<date>:<agent>`)."
         },
         {
           "name": "origin",

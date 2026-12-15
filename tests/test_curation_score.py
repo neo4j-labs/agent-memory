@@ -2,6 +2,7 @@
 
 import pytest
 
+from neo4j_agent_memory import ConfigError, MemoryConfig
 from neo4j_agent_memory.write.curation import _inputs, equivalence, score
 
 
@@ -45,3 +46,23 @@ def test_count_users_runs_and_agents_independently():
     assert counts["agents"] == 2 and counts["users"] == 2 and counts["runs"] == 3
     assert counts["trusted"] == 0 and counts["verdict_balance"] == 0
     assert _inputs([dict(id="forged", agentId="b", sources=[a])], votes)["trusted"] == 0
+
+
+def test_explicit_support_counts_agents_but_no_run_evidence():
+    items = [fact(id=agent, agentId=agent, bound=user, conversationId=agent)
+             for agent, user in (("support", "alice"), ("research", "bob"))]
+    counts = _inputs(items, {"support": "success", "research": "success"})
+    assert counts["agents"] == 2 and score(counts) == pytest.approx(.35 * 2 / 3)
+    assert counts["runs"] == counts["users"] == counts["trusted"] == counts["verdict_balance"] == 0
+    assert all(not s["verdicts"] and not s["runs"] for s in counts["support"])
+
+
+@pytest.mark.parametrize("name", ["max_auto_per_agent_per_day", "max_review_per_agent_per_day"])
+def test_curation_caps_are_nonnegative_integers(name):
+    key = f"curation.{name}"
+    config = MemoryConfig()
+    assert config.to_dict()[key] == 50
+    assert config.with_values({key: 0}).to_dict()[key] == 0
+    for value in (-1, 1.0, True, None):
+        with pytest.raises(ConfigError, match=key):
+            config.with_values({key: value})
