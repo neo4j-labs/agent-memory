@@ -135,6 +135,34 @@ class Command(NamedTuple):
 
 
 NON_INSTALL = Command("non-install")
+Word = tuple[str, re.Match]  # Decoded argument and its original token, including quotes.
+
+PIP_GLOBAL = {"--quiet": "flag", "-q": "flag", "--log": "value", "--timeout": "value"}
+OPTION_RULES = {
+    "pip": PIP_GLOBAL,
+    "install": {
+        **PIP_GLOBAL,
+        "-U": "flag",
+        "--upgrade": "flag",
+        "--target": "value",
+        "-t": "value",
+        "--index-url": "value",
+        "-i": "value",
+        "--extra-index-url": "value",
+    },
+    "uvx": {
+        "--offline": "flag",
+        "--quiet": "flag",
+        "--isolated": "flag",
+        "-q": "flag",
+        "--python": "value",
+        "-p": "value",
+        "--index": "value",
+        "--with-requirements": "value",
+        "--from": "requirement",
+        "--with": "requirement",
+    },
+}
 
 
 def _sdk_requirement(word: str) -> re.Match | None:
@@ -142,13 +170,13 @@ def _sdk_requirement(word: str) -> re.Match | None:
     return match if match and normalize_project_name(match["name"]) == PACKAGE else None
 
 
-def _ambiguous_install(words: list[tuple[str, re.Match]], reason: str) -> Command:
+def _ambiguous_install(words: list[Word], reason: str) -> Command:
     if any(_sdk_requirement(w.partition("=")[2] if w.startswith("-") else w) for w, _ in words):
         return Command("unsupported", diagnostic=f"Unsupported SDK install {reason}")
     return NON_INSTALL
 
 
-def _requirements(arguments: list[tuple[str, re.Match]]) -> Command:
+def _requirements(arguments: list[Word]) -> Command:
     versions = []
     for word, token in arguments:
         match = _sdk_requirement(word)
@@ -167,7 +195,7 @@ def _requirements(arguments: list[tuple[str, re.Match]]) -> Command:
     return Command("install", tuple(versions)) if versions else NON_INSTALL
 
 
-def _python_pip_start(words: list[tuple[str, re.Match]]) -> int | None:
+def _python_pip_start(words: list[Word]) -> int | None:
     """Locate pip arguments without treating a script or another module as an install."""
     i = 1
     while i < len(words):
@@ -195,8 +223,8 @@ def _python_pip_start(words: list[tuple[str, re.Match]]) -> int | None:
     return None
 
 
-def _command_arguments(words: list[tuple[str, re.Match]]) -> Command:
-    """Find actual SDK requirements, excluding options and launched tool arguments."""
+def _launcher(words: list[Word]) -> tuple[str, int, bool] | Command:
+    """Resolve the tool, first option and whether the launcher is unsupported."""
     tool = basename(words[0][0])
     i = 1
     # Parse unsupported launchers only to distinguish installs from other
@@ -225,51 +253,42 @@ def _command_arguments(words: list[tuple[str, re.Match]]) -> Command:
             return _ambiguous_install(words, f"via {tool!r}")
         return NON_INSTALL
 
+    return tool, i, unsupported
+
+
+def _command_arguments(words: list[Word]) -> Command:
+    """Read options once, switching from pip global rules only at the install subcommand."""
+    launcher = _launcher(words)
+    if isinstance(launcher, Command):
+        return launcher
+    phase, i, unsupported = launcher
     arguments = []
-    installing = False
     while i < len(words):
         word, token = words[i]
         i += 1
         if word == "--":
-            if installing:
+            if phase == "install":
                 arguments.extend(words[i:])
             break
         if not word.startswith("-"):
-            if tool == "uvx":
-                break  # The launched tool owns the rest, even its --from and --with.
-            if installing:
+            if phase == "pip" and word == "install":
+                phase = "install"
+            elif phase == "install":
                 arguments.append((word, token))
-            elif word == "install":
-                installing = True
             else:
-                break  # A different pip subcommand.
+                break  # Another pip subcommand or the launched uvx tool owns the rest.
             continue
 
         option, equals, value = word.partition("=")
-        if tool == "uvx":
-            if word in {"--offline", "--quiet", "--isolated", "-q"}:
-                continue
-            requirement = option in {"--from", "--with"}
-            takes_value = requirement or option in {
-                "--python",
-                "-p",
-                "--index",
-                "--with-requirements",
-            }
-        else:
-            if word in {"--quiet", "-q"} or (installing and word in {"-U", "--upgrade"}):
-                continue
-            requirement = False
-            takes_value = option in {"--log", "--timeout"} or (
-                installing
-                and option in {"--target", "-t", "--index-url", "-i", "--extra-index-url"}
-            )
-        if takes_value:
+        rule = OPTION_RULES[phase].get(option)
+        if rule == "flag" and not equals:
+            continue
+        if rule in {"value", "requirement"}:
             if not equals and i < len(words):
                 value, token = words[i]
                 i += 1
             if value and not value.startswith("-"):
-                if requirement:
+                if rule == "requirement":
                     arguments.append((value, token))
                 continue
 

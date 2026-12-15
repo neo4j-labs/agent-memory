@@ -1,12 +1,13 @@
 """README install instructions must agree during preparation and package validation."""
 
+import re
 from pathlib import Path
 
 import pytest
 
 from scripts.python_release.consumers import read_consumer_version, update_pins
 from scripts.python_release.distributions import check_metadata
-from scripts.python_release.evidence import pin_readme
+from scripts.python_release.evidence import pin_readme, recognize_installs
 
 CURRENT = "pip install neo4j-agent-memory==0.9.1\n"
 OPERAND = "neo4j-agent-memory==0.8.0"
@@ -122,6 +123,42 @@ def test_release_pin_with_inline_install():
     check_metadata(HEADERS + prepared, "0.9.1", prepared)
     with pytest.raises(ValueError, match="exact"):
         pin_readme(template.format(pin=""), "0.9.1")
+
+
+def _recognized_commands(text):
+    return [command for span in recognize_installs(text) for command in span.commands]
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        '".venv/bin/python3.12" -m pip -q --log "{operand}" --timeout=30 '
+        "install -U -i={operand} -t {operand} 'neo4j-agent-memory=={version}'",
+        "uv pip --quiet install --upgrade --log={operand} --target {operand} "
+        '--extra-index-url={operand} -- \\\r\n  "Neo4j_Agent.Memory[nams]=={version}" # {operand}',
+        "pip --log install install neo4j-agent-memory=={version} --index-url {operand} "
+        "--timeout 20 --quiet --target=dir neo4j-agent-memory=={version}",
+        ".venv/bin/uvx -q --isolated -p {operand} --index={operand} "
+        '--from="neo4j-agent-memory[mcp]=={version}" \\\r\n  --with neo4j-agent-memory=={version} '
+        "tool --from {operand} --with={operand} --unknown",
+        "uvx --quiet --offline --python={operand} --with-requirements {operand} "
+        "--from 'neo4j-agent-memory=={version}' --with=neo4j-agent-memory=={version} "
+        "-- tool --with {operand} # --from {operand}",
+    ],
+    ids=["python-aliases", "uv-pip-end", "pip-log-install", "uvx-tool", "uvx-end"],
+)
+def test_install_option_ownership(tmp_path, template):
+    stale = template.format(operand=OPERAND, version="0.8.0") + "\r\n"
+    expected = template.format(operand=OPERAND, version="0.9.1") + "\r\n"
+    (command,) = _recognized_commands(stale)
+    assert command.kind == "install"
+    assert command.versions == tuple(match.span() for match in re.finditer(r"0\.9\.1", expected))
+    assert pin_readme(stale, "0.9.1") == expected
+
+    page = tmp_path / "README.md"
+    page.write_bytes(stale.encode())
+    assert update_pins(tmp_path, "0.9.1") == ["README.md"]
+    assert page.read_bytes() == expected.encode()
 
 
 def test_uvx_launched_arguments():
@@ -312,6 +349,9 @@ def test_mcp_json_listing(tmp_path, path, opening, closing):
         "python -Wignore -m other pip install {operand}",
         "python -m pip --log install show {operand}",
         "pip show install {operand}",
+        "pip -- install {operand}",
+        "uvx -- --from {operand}",
+        "uvx --offline tool --unknown --with={operand}",
         "uv --quiet pip show install {operand}",
         "uv --quiet pip install --target {operand} other",
         "pip3 show {operand}",
@@ -330,6 +370,9 @@ def test_mcp_json_listing(tmp_path, path, opening, closing):
         "python-other-module",
         "log",
         "show",
+        "pip-global-end",
+        "uvx-end",
+        "uvx-tool-options",
         "uv-global-show",
         "uv-global-target",
         "pip3-show",
@@ -339,6 +382,9 @@ def test_mcp_json_listing(tmp_path, path, opening, closing):
 )
 def test_not_an_install(tmp_path, path, opening, closing, command):
     text = f"{opening}\n{command.format(operand=OPERAND)}\n{closing}\n"
+    (result,) = _recognized_commands(text)
+    assert result.kind == "non-install"
+    assert result.versions == ()
     with pytest.raises(ValueError, match="Missing current install"):
         pin_readme(text, "0.9.1")
     with pytest.raises(ValueError, match="Missing current install"):
@@ -499,11 +545,37 @@ def test_protected_tutorial_lookalikes(tmp_path):
         f"pip install --unsupported {OPERAND} # test",
         'pip install neo4j-agent-memory=="0.8".0',
         f'pip install "{OPERAND}',
+        f"pip --target dir install {OPERAND}",
+        f"pip install {OPERAND} --index-url",
+        f"pip install --upgrade=yes {OPERAND}",
+        f"uvx --from {OPERAND} --with=",
+        f"uvx --python --with {OPERAND} tool",
+        f"uvx --with={OPERAND} --unknown tool",
+        f"python -Im pip install {OPERAND}",
+        f"pip3 install {OPERAND}",
     ],
-    ids=["wrapper", "option", "commented-option", "nonliteral", "unclosed-quote"],
+    ids=[
+        "wrapper",
+        "option",
+        "commented-option",
+        "nonliteral",
+        "unclosed-quote",
+        "install-only-option",
+        "missing-index",
+        "flag-equals",
+        "empty-with",
+        "missing-python",
+        "unknown-after-with",
+        "python-cluster",
+        "pip3",
+    ],
 )
 def test_unsupported_install_policies(tmp_path, command):
     source = CURRENT + f"Use `{command}`.\n"
+    _, unsupported = _recognized_commands(source)
+    assert unsupported.kind == "unsupported"
+    assert unsupported.diagnostic
+    assert unsupported.versions == ()
     with pytest.raises(ValueError, match="Unsupported|literal"):
         pin_readme(source, "0.9.1")
     with pytest.raises(ValueError, match="Unsupported|literal"):
