@@ -1,10 +1,4 @@
-"""Plumbing only `02-one-agent-neo4j-gds.ipynb` uses: emptying a Neo4j database, and drawing the
-entity graph as a static picture. Neither makes a call the notebook teaches.
-
-- `reset_neo4j(store)`: delete every node and drop every constraint and index (#505).
-- `static_svg(graph)` and `show_static(graph)`: a neo4j-viz `VisualizationGraph` drawn as a plain
-  SVG, for the viewers that cannot run its interactive widget (GitHub's notebook view among them).
-"""
+"""Draw notebook 02's neo4j-viz graph as a static SVG for viewers without interactive widgets."""
 
 from __future__ import annotations
 
@@ -13,18 +7,6 @@ from html import escape
 from typing import Any
 
 from IPython.display import SVG, display
-
-
-async def reset_neo4j(store: Any) -> None:
-    """Delete every node of the store's Neo4j database and drop every constraint and index, as the
-    library's own test suite does before each test, so that `setup()` then creates the schema for
-    this run's embedding model. There is no supported way to reset a store yet (#505). Use it only
-    on a database you can lose."""
-    await store.write("MATCH (n) DETACH DELETE n", {})
-    for row in await store.read("SHOW CONSTRAINTS YIELD name RETURN name", {}):
-        await store.write(f"DROP CONSTRAINT `{row['name']}`", {})
-    for row in await store.read("SHOW INDEXES YIELD name, type WHERE type <> 'LOOKUP' RETURN name", {}):
-        await store.write(f"DROP INDEX `{row['name']}`", {})
 
 
 def _hex(color: Any) -> str:
