@@ -153,6 +153,19 @@ def test_actions_fallback(history, github, monkeypatch, tmp_path, draft):
     assert history["unreleased"] in read(CHANGELOG)
 
 
+def test_unencodable_generated_release_draft_uses_changelog_fallback(
+    history, github, monkeypatch, tmp_path
+):
+    draft = response(history)
+    draft["changelog"][0]["text"] = "Invalid \ud800 generated text."
+    (tmp_path / "draft.json").write_text(json.dumps(draft))
+    run(monkeypatch, "review", tmp_path)
+    record = json.loads(read(RECORD))
+    assert record["draft"] is None
+    assert history["unreleased"] in read(CHANGELOG)
+    assert "Fallback" in (tmp_path / "preview.md").read_text()
+
+
 @pytest.mark.parametrize(
     "retry, edited",
     [

@@ -9,7 +9,7 @@ import zipfile
 from difflib import SequenceMatcher
 from pathlib import Path
 
-from . import candidate, publish, pypi
+from . import candidate, drafts, publish, pypi
 from .consumers import allowed_content, update_pins
 from .distributions import check_record
 from .evidence import PACKAGE, REPO, git
@@ -279,8 +279,8 @@ def render(edit, evidence):
 
 
 def proposals(directory):
+    edits = drafts.load(directory / "draft.json")
     try:
-        edits = json.loads((directory / "draft.json").read_text())
         if not isinstance(edits, list):
             raise ValueError
         ids = {"pins"}
@@ -306,7 +306,7 @@ def proposals(directory):
                 raise ValueError
             ids.add(key)
         return sorted(edits, key=lambda edit: edit["group"])
-    except (OSError, TypeError, ValueError, KeyError):
+    except (TypeError, ValueError, KeyError):
         return None
 
 

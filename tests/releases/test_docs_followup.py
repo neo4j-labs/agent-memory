@@ -550,9 +550,7 @@ def test_asciidoc_listing_execution_evidence(release, monkeypatch, listing, prog
             "after": program,
         }
     )
-    instructions = edit(
-        "instructions", docs.NAV, "Start", "Run demo.py", depends_on=["first"]
-    )
+    instructions = edit("instructions", docs.NAV, "Start", "Run demo.py", depends_on=["first"])
     independent = edit("independent", "README.md", "old API", "Released API")
     prs, results = run(release, monkeypatch, [first, instructions, independent])
     assert results["independent"]["status"] == "passed"
@@ -574,6 +572,16 @@ def test_no_model_keeps_pins(release, monkeypatch):
     prs, _ = run(release, monkeypatch, None)
     assert "Codex unavailable" in prs[0]["body"]
     assert git("log", "-1", "--format=%s").strip() == f"{TAG}: Version updates"
+
+
+def test_unencodable_draft_keeps_only_verified_pins(release, monkeypatch):
+    invalid = edit("invalid", "README.md", "old API", "released \ud800 API")
+    prs, results = run(release, monkeypatch, [invalid])
+    assert "invalid" not in results
+    assert results["pins"]["status"] == "passed"
+    assert "Codex unavailable" in prs[0]["body"]
+    assert "old API" in git("show", "HEAD:README.md")
+    assert "==0.9.0" in git("show", "HEAD:README.md")
 
 
 def test_empty_summary(release, monkeypatch):
