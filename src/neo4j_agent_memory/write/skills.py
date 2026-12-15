@@ -14,7 +14,7 @@ from neo4j_agent_memory.errors import ConfigError
 from neo4j_agent_memory.models import StageReport
 from neo4j_agent_memory.namespaces.skills import _access, _load_job
 from neo4j_agent_memory.schema.erasure_records import erasure_id
-from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.scope import Scope, _SessionScope
 from neo4j_agent_memory.stores.base import GuardRefused, write_guarded
 from neo4j_agent_memory.write import learn
 from neo4j_agent_memory.write.families import Family, LearnTrace
@@ -169,6 +169,9 @@ def checked_stage(memory: Memory) -> SkillsStage:
 async def pending(memory: Memory, scope: Scope | None, budget: FlushBudget) -> StageReport | None:
     scope = scope or Scope.workspace()
     agent = scope.agent_id
+    # A shared program scope names the agent for jobs only. Keep session grants intact.
+    if scope.shared and agent is not None and not isinstance(scope, _SessionScope):
+        scope = Scope.agent(agent)
     if scope._wide != "workspace" and (agent is None or not _access(memory, scope, "agent:" + agent)):
         return None
     rows = await memory._read(PENDING_SKILL_JOBS, {"agentId": agent})
@@ -187,6 +190,11 @@ async def _claim(memory: Memory, job: dict, *, no_model: bool = False) -> bool:
     except GuardRefused:
         return False
     return True
+
+
+async def _fail_job(run: StageRun, job_id: str, code: str) -> None:
+    await run.memory._write_metadata([_progress(job_id, "failed", error=code)])
+    run.failed.append(code)
 
 
 async def execute(memory: Memory, scope: Scope, job_ids: Sequence[str], budget: FlushBudget | None = None) -> StageReport:
@@ -219,19 +227,16 @@ async def execute(memory: Memory, scope: Scope, job_ids: Sequence[str], budget: 
             await memory._write_metadata([_progress(job_id, "grounding", conversationIds=selected)])
             family, users = await _family(memory, selected, job)
             if not family.traces:
-                await memory._write_metadata([_progress(job_id, "failed", error="no_completed_traces")])
-                run.failed.append("no_completed_traces")
+                await _fail_job(run, job_id, "no_completed_traces")
                 continue
             if not family.has_success:
-                await memory._write_metadata([_progress(job_id, "failed", error="no_grounded_skill")])
-                run.failed.append("no_grounded_skill")
+                await _fail_job(run, job_id, "no_grounded_skill")
                 continue
             await memory._write_metadata([_progress(job_id, "deriving")])
             done = await learn._distil(run, learn.Plan(family, None, True), config, Scope.agent(job["agentId"]))
             await memory._write_metadata([_progress(job_id, "linting")])
             if not done.result.usable:
-                await memory._write_metadata([_progress(job_id, "failed", error="no_grounded_skill")])
-                run.failed.append("no_grounded_skill")
+                await _fail_job(run, job_id, "no_grounded_skill")
                 continue
             ops = await _draft(run, job, selected, done)
             # A batch erase runs outside the flush lock. Protect the final
@@ -241,12 +246,10 @@ async def execute(memory: Memory, scope: Scope, job_ids: Sequence[str], budget: 
                     await stack.enter_async_context(memory._serial(erasure_id(user)))
                 if users & await memory._forget.excluded_users():
                     run.written = before
-                    await memory._write_metadata([_progress(job_id, "failed", error="source_erased")])
-                    run.failed.append("source_erased")
+                    await _fail_job(run, job_id, "source_erased")
                     continue
                 await memory._write_metadata(ops)
         except Exception as error:
             run.written = before
-            await memory._write_metadata([_progress(job_id, "failed", error=type(error).__name__)])
-            run.failed.append(type(error).__name__)
+            await _fail_job(run, job_id, type(error).__name__)
     return run.report()

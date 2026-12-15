@@ -20,7 +20,7 @@ async def test_pending_read_without_windows_and_no_read_with_agents_off(store, c
     assert recording.calls == [["read", PENDING_SKILL_JOBS, {"agentId": None}]]
 
 
-@pytest.mark.parametrize("scope", [A, Scope("u", agent_id="a"), "session", W, None])
+@pytest.mark.parametrize("scope", [A, Scope("u", agent_id="a"), Scope("", agent_id="a"), "session", W, None])
 async def test_job_scope_and_reporting(store, config, scope):
     memory = await setup(store, config)
     await memory.agents.create(W, "b", name="B")
