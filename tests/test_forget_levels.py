@@ -200,3 +200,108 @@ async def test_delayed_agent_period_cannot_restore_erased_inputs(store, config, 
     assert not await store.read("MATCH (r:Reflection {space:'agent:a',kind:'period'}) RETURN r.id", {})
     assert await store.read("MATCH (r:Reflection {space:'agent:a'}) RETURN r.id AS id", {}) == (
         [{"id": summaries[1]["id"]}] if second == "v" else [])
+
+
+@pytest.mark.parametrize("bob_agent", ["support", "research"])
+async def test_forget_rechooses_another_users_description_and_embedding(store, config, bob_agent):
+    from test_write_extract import Embedder
+
+    embedder = Embedder()
+    now = datetime.now(timezone.utc)
+    memory = Memory(store, embedder, config.with_values({"agents.enabled": True}), clock=lambda: now)
+    await memory.setup()
+    alice = Scope("alice", agent_id="support")
+    bob = Scope("bob", agent_id=bob_agent)
+    product = await memory.long_term.add_entity(bob, "Seal", "product", description="Spare part")
+    now += timedelta(seconds=1)
+    updated = await memory.long_term.add_entity(alice, "Seal", "product", description="Private note")
+    assert updated.description == "Private note"
+    [lost] = await store.read("MATCH (c:EntityContribution {forUserId:'alice'}) RETURN c.rev AS rev", {})
+    await memory.forget(Scope("alice"), reason="error", by="operator")
+    assert (await memory.long_term.get_entity(bob, product.id)).description == "Spare part"
+    assert embedder.texts[-1] == "Seal: Spare part"
+    assert await references(store) == [
+        dict(id=product.identifier, space="org:", rev=lost["rev"], actor="operator", reason="error")]
+    with pytest.raises(NotFoundError):
+        await memory.lookup(bob, product.identifier, rev=lost["rev"])
+    assert "Private note" not in str(await dump(store))
+
+
+async def test_forget_keeps_another_users_mention_and_unattributed_legacy_data(memory, store):
+    add = memory.long_term.add_entity
+    scope = Scope("u", agent_id="a")
+    product = await add(scope, "Seal", "product", description="First")
+    await store.write("MATCH (m:Message {id:'m-v'}), (e:Entity {id:$id}) CREATE (m)-[:MENTIONS]->(e)",
+                      {"id": product.id})
+    old = await add(scope, "Parts", "product", description="Older")
+    await store.write("MATCH (c:EntityContribution {entityId:$id}) SET c.id='legacy' REMOVE c.forUserId",
+                      {"id": old.id})
+    await add(scope, "Parts", "product", description="New")
+    await memory.forget(Scope("u"))
+    get = memory.long_term.get_entity
+    assert (await get(Scope("v"), product.id)).description is None
+    assert (await get(Scope("v"), old.id)).description == "Older"
+    assert len(await references(store)) == 2
+    assert await store.read("MATCH (c:EntityContribution) RETURN c.id AS id", {}) == [{"id": "legacy"}]
+
+
+async def test_conversation_without_messages_and_deleting_an_unrelated_message(memory, store):
+    add = memory.long_term.add_entity
+    first = await add(Scope("u", "empty", agent_id="a"), "First", "product")
+    other = await add(Scope("v", "empty", agent_id="a"), "Second", "product")
+    unlinked = await add(Scope("u", "run-u", agent_id="a"), "Part", "product", description="Explicit")
+    actor = session(memory, grants_user_agent("u", "a"))
+    assert await actor.short_term.delete_message("m-u")
+    assert await actor.long_term.get_entity(unlinked.id) == unlinked
+    await actor.forget()
+    await memory.forget(Scope("u", "empty"))
+    assert await memory.long_term.get_entity(Scope("v"), other.id) == other
+    assert {r["id"] for r in await references(store) if r["rev"] is None} == {
+        first.identifier, unlinked.identifier}
+    for item in [unlinked, first]:
+        with pytest.raises(NotFoundError):
+            await memory.long_term.get_entity(Scope("v"), item.id)
+
+
+@pytest.mark.parametrize("kind", ["KNOWS", "works with"])
+async def test_shared_relationship_restores_each_property_until_last_support(memory, store, kind):
+    add = memory.long_term.add_entity
+    owner = Scope("w", agent_id="b")
+    first = await add(owner, "First", "person")
+    second = await add(owner, "Second", "person")
+    link = memory.long_term.add_relationship
+    args = (first.id, second.id, kind)
+    bob = Scope("v", agent_id="a")
+    actor = session(memory, grants_user_agent("u", "a"))
+    edge = await link(bob, *args, properties={"color": "red", "year": 2024})
+    await actor.long_term.add_relationship(*args, properties={"color": "blue", "year": None, "note": "private"})
+    await link(bob, *args, properties={"other": [1, 2]})
+    query = "MATCH (:Entity)-[r {id:$id}]->(:Entity) RETURN properties(r) AS p"
+    assert (await store.read(query, {"id": edge.id}))[0]["p"]["color"] == "blue"
+    [removed] = await store.read("MATCH (c:EntityContribution {forUserId:'u'}) RETURN c.rev AS rev", {})
+    await memory.forget(Scope("u"), reason="legal", by="operator")
+    [row] = await store.read(query, {"id": edge.id})
+    assert (row["p"]["color"], row["p"]["year"], row["p"]["other"]) == ("red", 2024, [1, 2])
+    assert "note" not in row["p"] and "private" not in str(await dump(store))
+    assert await references(store) == [dict(id=edge.id, rev=removed["rev"], space="org:",
+                                            reason="legal", actor="operator")]
+    await memory.forget(Scope("v"))
+    assert not await store.read(query, {"id": edge.id})
+    assert await memory.long_term.get_entity(owner, first.id) == first
+    assert await memory.long_term.get_entity(owner, second.id) == second
+
+
+async def test_relationship_support_survives_a_merge_and_conversation_forget(memory, store):
+    add = memory.long_term.add_entity
+    owner = Scope("w", agent_id="b")
+    first = await add(owner, "First", "person")
+    second = await add(owner, "Second", "person")
+    survivor = await add(owner, "Survivor", "person")
+    user = session(memory, grants_user_agent("u", "a"))
+    await user.long_term.add_relationship(first.id, second.id, "KNOWS", properties={"note": "lost"})
+    await memory.long_term.add_relationship(owner, first.id, second.id, "KNOWS", properties={"other": True})
+    await memory.long_term.merge_duplicate_entities(owner, first.id, survivor.id)
+    await user.forget()
+    assert "lost" not in str(await dump(store))
+    assert await store.read("MATCH (:Entity)-[r:KNOWS]->(:Entity) RETURN r.other AS other", {}) == [
+        {"other": True}, {"other": True}]

@@ -555,7 +555,7 @@ async def memory.long_term.add_entity(
 ) -> Entity
 ----
 
-Stores an entity, or updates the one of the same type whose name normalises to the same text (lower case, without punctuation, a leading article or a company suffix). A different spelling of the name is kept as an alias. With agents off, a new description replaces the old one. With agents on, each agent can contribute a description.
+Stores an entity, or updates the one of the same type whose name normalises to the same text (lower case, without punctuation, a leading article or a company suffix). A different spelling of the name is kept as an alias. With agents off, a new description replaces the old one. With agents on, the store keeps one contribution per agent and served user. The chosen description is shared across the workspace. Forgetting the user removes their contribution.
 
 A coroutine: call it with `await`.
 
@@ -810,7 +810,7 @@ async def memory.long_term.add_relationship(
 ) -> Relationship
 ----
 
-Stores a relationship from one entity to another. A type listed in `long_term.allowed_relations` becomes the relationship's type in the graph; any other is stored as `RELATED_TO`, with the name given in lower case in its `predicate`. Storing the same relationship again adds or replaces the properties given.
+Stores a relationship from one entity to another. A type listed in `long_term.allowed_relations` becomes the relationship's type in the graph; any other is stored as `RELATED_TO`, with the name given in lower case in its `predicate`. Storing the same relationship again adds or replaces the properties given. With agents on, forgetting a user removes their support and restores surviving property values.
 
 A coroutine: call it with `await`.
 

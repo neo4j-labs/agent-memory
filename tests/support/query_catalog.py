@@ -93,6 +93,7 @@ def execution(cypher: str) -> Execution:
 
 
 SAMPLES = {
+    "unsupported": False,
     "counterId": "outbox-counter",
     "entry": {"id": "test-entry", "op": "remember", "args": "{}", "state": "pending"},
     "target": "st-f",

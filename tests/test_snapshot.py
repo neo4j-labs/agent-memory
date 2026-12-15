@@ -567,3 +567,26 @@ async def test_recovery_does_not_restore_an_erased_private_conversation(store, c
     for database in (store, recovery_store):
         assert await database.read("MATCH (s:Statement) RETURN s.id AS id", {}) == [{"id": fact.id}]
         assert not await database.read("MATCH (p:Proposal) WHERE p.previousConversation IS NOT NULL RETURN p", {})
+
+
+async def test_restore_rechecks_entity_and_relationship_support(store, config, tmp_path, recovery_store):
+    memory = Memory(store, config=config.with_values({"agents.enabled": True}))
+    await memory.setup()
+    alice, bob = Scope("alice", agent_id="a"), Scope("bob", agent_id="a")
+    first = await memory.long_term.add_entity(bob, "First", "person", description="Shared")
+    second = await memory.long_term.add_entity(bob, "Second", "person")
+    await memory.long_term.add_entity(alice, "First", "person", description="Private")
+    link = memory.long_term.add_relationship
+    await link(bob, first.id, second.id, "KNOWS", properties={"note": "Retain"})
+    await link(alice, first.id, second.id, "KNOWS", properties={"note": "Private"})
+    await link(alice, first.id, second.id, "met", properties={"extra": "Private"})
+    before = tmp_path / "before.jsonl"
+    await snapshot_graph(store, before)
+    await memory.forget(Scope("alice"))
+    await restore_graph(recovery_store, before, forgotten=store)
+    assert "Private" not in str(await dump(recovery_store))
+    assert await recovery_store.read(
+        "MATCH (:Entity)-[r]->(:Entity) RETURN type(r) AS kind, r.note AS note", {}) == [
+            {"kind": "KNOWS", "note": "Retain"}]
+    assert await recovery_store.read("MATCH (e:Entity {id:$id}) RETURN e.description AS d",
+                                     {"id": first.id}) == [{"d": "Shared"}]

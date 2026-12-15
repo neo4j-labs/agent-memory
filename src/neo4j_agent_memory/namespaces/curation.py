@@ -374,7 +374,7 @@ async def remove_by_agent(memory: Memory, scope: Scope, agent_id: str, since: da
     context = await forgetting.deletion_context(memory, scope, reason, by)
     async with memory._flush_lock():
         rows = await memory._read(
-            "MATCH (c:EntityContribution {agentId:$agent}) WHERE c.source <> 'admin' "
+            "MATCH (c:EntityContribution {agentId:$agent})-[:CONTRIBUTES_TO]->(:Entity) WHERE c.source <> 'admin' "
             "RETURN properties(c) AS props", params)
         # Compare instants in Python. Cypher also orders equal instants
         # by zone representation, which may change on a driver round trip.

@@ -453,7 +453,7 @@ MemoryRevision key serves history deletion with a non-null revision predicate.
 **Upgrade and cost to NAMS.** Stop writers, take a native backup and call
 `migrate(store, config)` on an existing version 2 store. The upgrade pages
 through proposal ids, merging links to live supporters and skipping missing
-endpoints. It installs the 17 indexes after the links so a retry repeats the
+endpoints. It installs the indexes after the links so a retry repeats the
 backfill safely. Repeat with the same options after an interruption and run
 `setup()` before resuming writes. A current store needs no further migration.
 Fresh stores and upgrades from version 1 include the indexes. Graph restoration
@@ -464,3 +464,22 @@ representations.
 ### Pending skill jobs (ADR 0454, proposed)
 
 New version 2 stores and upgrades from version 1 include `idx_distillationrun_stage`, a range index on `DistillationRun(stage)`. Both engines can find jobs at `selecting` with one indexed read. The existing `status` index covers a different property. Earlier version 2 stores remain usable without this index. An operator can add it to improve discovery without rewriting any job. No migration, NAMS change or new property is required.
+
+### Served users of workspace contributions (ADR 0457, proposed)
+
+Version 2 adds optional `EntityContribution.forUserId` and the range index
+`idx_entitycontribution_foruserid` to the erasure indexes. Without it the
+Neo4j plan scans the contribution label. The existing erasure upgrade installs
+it. No missing user id is inferred or backfilled. Older records stay unless
+existing evidence ties them to the erasure. Use `forget_memory` with the
+entity identifier and contribution revision for a known legacy description.
+
+Writers key entity contributions by entity, agent and served user. Explicit
+writes use `runIds` for their source conversation when present. The
+`relationship` variant records an edge id in `entityId` and separates
+contributors by conversation. Its `SUPPORTED_BY` link to the source entity
+holds the write order for each caller property. Its `TARGETS` link to the
+destination holds the values. These private records and links cost additional
+storage. NAMS writers must retain this support when editing or copying an
+edge. Readers and slice exporters omit the attribution. See
+[ADR 0457](../../../docs/adr/ADR/0457.md).

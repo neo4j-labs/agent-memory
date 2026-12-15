@@ -92,17 +92,25 @@ def _drop(label: str, props: dict, context: dict) -> list[Op]:
     return [*remove_ops(label, props["identifier"]), record_op([props], **context)]
 
 
-async def _entities(memory: Memory, params: dict, context: dict, *, whole: bool, agent: str | None = None):
+async def _entities(memory: Memory, params: dict, context: dict, *, whole: bool, agent: str | None = None,
+                    user: str | None = None, conversation: str | None = None):
     batches = []
     keys = set()
     if agent is not None:
         keys.update(row["key"] for row in await memory._read(Q.CONTRIBUTION_ENTITIES, {"agentId": agent}))
     else:
+        if user and not params["message"]:
+            keys.update(row["key"] for row in await memory._read(
+                Q.ERASE_USER_CONTRIBUTIONS, {"user": user, "run": conversation}))
         shape = "message" if params["message"] else "run"
         for run in params["runs"]:
             source = {"run": run, "message": params["message"]}
             keys.update(row["key"] for row in await memory._read(Q.ERASE_ENTITY_KEYS[shape], source))
             batches.append([(Q.ERASE_RELATION_SOURCES[shape], source)])
+        if user and not params["message"]:
+            from neo4j_agent_memory._relationships import erase_support
+
+            batches.extend(await erase_support(memory, user, conversation, context))
     for key in sorted(keys):
         rows = await memory._read(Q.ERASE_ENTITY, {**params, "key": key})
         if not rows:
@@ -116,22 +124,25 @@ async def _entities(memory: Memory, params: dict, context: dict, *, whole: bool,
             remaining = [r for r in runs if r not in params["runs"] or (params["message"] and row["sameRunKept"])]
             # An administrator and Unassigned both have the empty agent id.
             owned = item["source"] != "admin" and item["agentId"] == agent
-            if owned or (item["source"] == "extract" and runs and not remaining):
+            served = (user and item.get("forUserId") == user and
+                      (whole or (not params["message"] and item["source"] == "explicit" and conversation in runs)))
+            if owned or served or (item["source"] == "extract" and runs and not remaining):
                 removed.append(item)
                 ops.append((Q.CONTRIBUTIONS_DELETE, {"ids": [item["id"]]}))
             else:
-                if remaining != runs:
+                if remaining != runs and item["source"] == "extract":
                     ops.append((Q.ERASE_CONTRIBUTION_RUNS, {"id": item["id"], "runs": remaining}))
                     item["runIds"] = remaining
                 keep.append(item)
         if not ops and not row["gone"]:
             continue
         left = row["kept"]
-        if whole and not left and not keep:
-            batches.append(_drop("Entity", row, context))
-            continue
         if removed:
             ops.append(record_op([{**row, "revision": c["rev"]} for c in removed], **context))
+        if (not left and not keep and (whole or any(c["source"] == "explicit" for c in removed))
+                and not await memory._read(Q.ERASE_OTHER_RELATIONS, {"key": key, "user": user, "run": conversation})):
+            batches.append([*ops, *_drop("Entity", row, context)])
+            continue
         if row["gone"]:
             ops.append((Q.ERASE_MENTIONS, {"key": row["key"], "count": left}))
         if row["contributions"]:
@@ -210,9 +221,10 @@ async def across_levels(memory: Memory, scope: Scope, context: dict, message: st
     drops = {}
     binding_only = []
     whole = scope.conversation_id is None and message is None
+    batches = await _entities(memory, {"runs": runs, "message": message}, context, whole=whole,
+                              user=scope.user_id, conversation=scope.conversation_id)
     if not runs and not whole:
-        return []
-    batches = await _entities(memory, {"runs": runs, "message": message}, context, whole=whole)
+        return batches
     candidates = await _candidates(memory, runs, scope.user_id, message, summaries, whole)
     for label, ids in candidates.items():
         for key in sorted(ids):

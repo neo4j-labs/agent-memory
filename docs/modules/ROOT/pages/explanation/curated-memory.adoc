@@ -31,6 +31,8 @@ An explicitly entered fact lacks the source messages needed for automatic promot
 
 Workspace entities and relationships are shared immediately under the xref:explanation/memory-model.adoc[memory model].
 This includes names and descriptions of people.
+Every agent with workspace access can read the chosen description, even when the writer served just one user.
+The store keeps the user id for erasure. If that user is forgotten, the other contributions determine what remains.
 Skills follow their own xref:how-to/distill-skills.adoc[publication process].
 
 include::partial$known-limits/promotion-publishes-text.adoc[]

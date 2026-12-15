@@ -340,8 +340,14 @@ async def _load(store: GraphStore, source: Path, ledger: _Ledger) -> tuple[int, 
             ledger.links += 1
             continue
         group = (record["sourceLabel"], record["targetLabel"])
+        props = _decode(record["props"])
+        if group[0] != "EntityContribution":
+            ledger.clean_sources(props)
+        if group == ("Entity", "Entity") and not ledger.restore_relationship(props):
+            ledger.links += 1
+            continue
         pending[group].append({"source": record["source"], "target": record["target"], "type": record["type"],
-                               "props": ledger.clean_sources(_decode(record["props"]))})
+                               "props": props})
         relationships += 1
         if relationships % BATCH == 0:
             await _flush(store, pending, Q.snapshot_relationships_write)
@@ -464,6 +470,7 @@ class _Ledger:
         self.skip: set[tuple[str, str]] = set()
         self.empty: set[tuple[str, str]] = set()
         self.rechoose: set[tuple[str, str]] = set()
+        self.relations: dict[str, tuple[dict, bool]] = {}
         self.archive: set[tuple[str, str]] = set()
         self.updates: dict[_NodeKey, dict] = defaultdict(dict)
         self.links = 0
@@ -515,6 +522,7 @@ class _Ledger:
         # Do not leave owned child nodes (such as an alias or a skill step) orphaned.
         children = defaultdict(list)
         owners, versions, parent = {}, {}, {}
+        support = defaultdict(dict)
         proposals: dict[_NodeKey, set[str]] = {}
         grounding = _Grounding() if self.erased else None
         for row in _records(source):
@@ -526,6 +534,10 @@ class _Ledger:
                     parent[b] = a
                 elif row["type"] == "CONTRIBUTES_TO":
                     parent[a] = b
+                elif a[0] == "EntityContribution" and row["type"] in ("SUPPORTED_BY", "TARGETS"):
+                    field = "positions" if row["type"] == "SUPPORTED_BY" else "values"
+                    support[a][field] = _decode(row["props"])
+                    children[b].append(a)
                 if row["type"] in ("HAS_VERSION", "HAS_STEP", "HAS_COMPONENT", "HAS_VERDICT", "HAS_MESSAGE",
                                    "HAS_TRACE", "HAS_OBSERVATION", "HAS_REFLECTION", "USED_TOOL", "EARLIER_REVISION"):
                     children[a].append(b)
@@ -559,6 +571,14 @@ class _Ledger:
                 owners[key] = identifier, p.get("latestVersionId")
             elif label in ("SkillVersion", "EntityContribution"):
                 versions[key] = rev
+                if p.get("source") == "relationship":
+                    support[key]["item"] = p
+                    if (p["entityId"], rev) in retired:
+                        self.skip.add(key)
+                if p.get("forUserId") in self.erased:
+                    written = p.get("updatedAt") or p.get("createdAt")
+                    if not written or written < self.erased[p["forUserId"]]["erasedAt"]:
+                        self.skip.add(key)
             if (identifier, None) in retired:
                 self.skip.add(key)
             elif (identifier, rev) in retired:
@@ -591,7 +611,7 @@ class _Ledger:
             if owner not in owners or owner in self.skip:
                 continue
             identifier, latest = owners[owner]
-            if (child not in self.empty and (identifier, rev) not in retired
+            if (child not in self.skip and child not in self.empty and (identifier, rev) not in retired
                     and not (owner in self.archive and child[1] == latest)):
                 continue
             if child[0] == "EntityContribution":
@@ -615,6 +635,30 @@ class _Ledger:
             if grounding:
                 changed.update(grounding.changed)
             self.skip.update(key for key, ids in proposals.items() if not ids.isdisjoint(changed))
+        if support:
+            from neo4j_agent_memory._relationships import surviving_properties
+
+            by_edge = defaultdict(list)
+            for c in support.values():
+                by_edge[c["item"]["entityId"]].append(c)
+            for edge, entries in by_edge.items():
+                lost = {c["item"]["id"] for c in entries if ("EntityContribution", c["item"]["id"]) in self.skip}
+                if lost:
+                    self.relations[edge] = surviving_properties(entries, lost), len(lost) == len(entries)
+
+    def restore_relationship(self, props: dict) -> bool:
+        """Repair a shared edge before importing any of its erased properties."""
+        changes, unsupported = self.relations.get(props.get("id"), ({}, False))
+        if unsupported:
+            if not props.get("sourceMessages"):
+                return False
+            props["method"] = "llm"
+        for name, value in changes.items():
+            if value is None:
+                props.pop(name, None)
+            else:
+                props[name] = value
+        return True
 
     def clean_sources(self, props: dict) -> dict:
         for field, labels in (("sourceMessages", ("Message",)), ("sourceMsgIds", ("Message",)),

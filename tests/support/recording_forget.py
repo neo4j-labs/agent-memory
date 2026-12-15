@@ -90,7 +90,10 @@ def erasure_calls(items: list[Any]) -> list[Any]:
         [run] = entities[2]["runs"]
         user = entities[2]["user"]
         source = {"run": run, "message": None}
+        attribution = {"user": user, "run": None if entities[2]["whole"] else run}
+        out.append(["read", Q.ERASE_USER_CONTRIBUTIONS, attribution])
         out.append(["read", Q.ERASE_ENTITY_KEYS["run"], source])
+        out.append(["read", Q.ERASE_USER_RELATIONS, attribution])
         for query in (*Q.ERASE_STATEMENTS.values(), Q.ERASE_REFLECTIONS, Q.ERASE_SKILLS):
             out.append(["read", query, {**source, "ids": []}])
         out.append(["read", Q.ERASE_DIRECT, {"run": run}])

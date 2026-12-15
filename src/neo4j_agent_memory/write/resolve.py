@@ -43,7 +43,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._quote import collapse, quote_block, quote_line
-from neo4j_agent_memory._relationships import copied_properties
+from neo4j_agent_memory._relationships import copied_properties, support_ops
 from neo4j_agent_memory.context import excerpt, query_terms
 from neo4j_agent_memory.keys import alias_id, derived_id, key_parts, normalise_name, mint, relationship_id
 from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
@@ -725,6 +725,8 @@ async def merge_ops(memory: Memory, scope: Scope, source: Mapping[str, Any], tar
     ]
     if sources:
         ops.append((Q.MERGED_RELATION_SOURCES_WRITE, {**params, "relationships": sources}))
+    if memory.config.agents.enabled:
+        ops.extend(await support_ops(memory, [*typed, *fallback], now, merged=(source["id"], target["id"])))
     merge = {**params, **identity, "sourceId": source["id"], "targetId": target["id"], "canonicalName": None, "now": now}
     ops += [(Q.ENTITY_MERGE, merge), (Q.ENTITY_MERGE_REPOINT, merge)]
     target_norm = _norm_name(target)

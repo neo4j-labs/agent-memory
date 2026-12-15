@@ -21,7 +21,7 @@ from neo4j_agent_memory.namespaces._conversations import ensure_conversation
 from neo4j_agent_memory.namespaces._ids import FACT, PREFERENCE, IdRule, RecordIO, Values, caller_id, write_once
 from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
 from neo4j_agent_memory.scope import Scope
-from neo4j_agent_memory._relationships import copied_properties, relationship_batch, relationship_row
+from neo4j_agent_memory._relationships import copied_properties, relationship_batch, relationship_row, support_ops
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory, _Commit
@@ -57,7 +57,7 @@ class LongTermMemory:
     @local_write(check=check_entity)
     async def add_entity(self, scope: Scope, name: str, entity_type: str, *,
                          description: str | None = None, by: str | None = None) -> Entity:
-        """With agents enabled, create or replace the calling agent's contribution.
+        """With agents enabled, create or replace this agent's contribution for the served user.
         The returned entity shows the chosen description, possibly another agent's.
 
         By default create the entity, or update the one with the same type and
@@ -99,7 +99,8 @@ class LongTermMemory:
                     from neo4j_agent_memory.write.contributions import prepare
 
                     now = self._m._now()
-                    contributions = await prepare(self._m, [row], agent or "", now, admin=admin)
+                    contributions = await prepare(self._m, [row], agent or "", now, admin=admin, explicit=True,
+                                                  user=writer.user_id, run_id=writer.conversation_id)
                     canonical = row.pop("canonical", name)
                     text = f"{canonical}: {row['description']}" if row["description"] else canonical
                 row["embedding"] = (await self._m._embed([text]))[0]
@@ -183,6 +184,7 @@ class LongTermMemory:
             raise ValueError(f"relationship properties {reserved} are set by the core")
         async with self._m._scoped_write(scope) as commit:
             agent = scope.agent_id
+            writer = scope
             if self._m.config.agents.enabled:
                 scope = Scope("", workspace_id=scope.workspace_id, agent_id=agent)
             kind, predicate = relation_type(relationship_type, self._allowed)
@@ -191,7 +193,8 @@ class LongTermMemory:
                 merged_into = (await self._get_entity(scope, entity_id)).merged_into
                 if merged_into:
                     raise ValueError(f"entity {entity_id} was merged into {merged_into}; relate {merged_into} instead")
-            await self._write_relationships(scope, commit, [(source_id, target_id, kind, predicate, "explicit", props)])
+            await self._write_relationships(scope, commit, [(source_id, target_id, kind, predicate, "explicit", props)],
+                                            writer=writer)
             rows = await self._m._read(
                 Q.RELATIONSHIP_GET,
                 {**scope.params(), "sourceId": source_id, "targetId": target_id, "type": kind, "predicate": predicate},
@@ -272,7 +275,8 @@ class LongTermMemory:
                     "now": self._m._now(),
                 },
             )
-            await self._write_relationships(scope, commit, copies, extra=[merge, (Q.ENTITY_MERGE_REPOINT, merge[1])])
+            await self._write_relationships(scope, commit, copies, merged=(source_id, target_id),
+                                            extra=[merge, (Q.ENTITY_MERGE_REPOINT, merge[1])])
             return await self._get_entity(scope, target_id)
 
     async def _write_relationships(
@@ -281,6 +285,8 @@ class LongTermMemory:
         commit: _Commit,
         edges: Sequence[tuple[str, str, str, str | None, str, dict[str, Any]]],
         *,
+        writer: Scope | None = None,
+        merged: tuple[str, str] | None = None,
         extra: Sequence[tuple[str, Mapping[str, Any]]] = (),
     ) -> None:
         rows = []
@@ -289,8 +295,14 @@ class LongTermMemory:
             if kind != NAMS_FALLBACK_RELATION and kind not in self._allowed:
                 raise ValueError(f"relationship type {kind!r} is not on long_term.allowed_relations")
             rows.append(relationship_row(source, target, kind, predicate, method, props, agent=agent))
-        ops = relationship_batch(scope, self._m._now(), rows)
-        await commit([*ops, *extra], effects=WriteEffects(marks={"relationship": [row["id"] for row in rows]}))
+        now = self._m._now()
+        ops = relationship_batch(scope, now, rows)
+        marks = {"relationship": [row["id"] for row in rows]}
+        if self._m.config.agents.enabled:
+            support = await support_ops(self._m, rows, now, writer=writer, merged=merged)
+            ops.extend(support)
+            marks["EntityContribution"] = [r["item"]["id"] for _, data in support for r in data["rows"]]
+        await commit([*ops, *extra], effects=WriteEffects(marks=marks))
 
     @local_write(target=ArgumentTarget("Statement", "statement_id"), defaults=GeneratedFields(id="statement_id"))
     async def add_fact(

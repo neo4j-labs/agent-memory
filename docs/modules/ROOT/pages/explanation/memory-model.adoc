@@ -177,10 +177,10 @@ See xref:how-to/manage-agents.adoc[] for the lifecycle.
 With `agents.enabled` on, the graph has one shared workspace.
 Extraction stores entities and relations in `org:` immediately, even when their source is one user's personal message.
 Resolution considers entities from every agent together but keeps different types apart.
-Each agent contributes its own description of an entity.
+Each agent contributes a separate description for each user it serves.
 An administrative description takes precedence, then the description grounded in the most successful runs, then in the most runs, then the one most recently updated.
 A new verdict can change which description and embedding readers see.
-Relationships have one shared set of properties and keep their source messages.
+Relationships show one shared set of properties. The store keeps each contributor's values and the source messages so that erasure can restore surviving values.
 
 Distillation keeps preferences, standing instructions and statements about the speaker in that user's space.
 Other facts and decisions belong to the agent, initially bound to their source user.

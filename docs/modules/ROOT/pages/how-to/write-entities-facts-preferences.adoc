@@ -133,11 +133,11 @@ See xref:explanation/changing-facts.adoc[].
 
 == Contribute to a shared entity
 
-With `agents.enabled`, `add_entity()` stores a description for the calling agent.
-A later description by that agent replaces just its own version.
+With `agents.enabled`, `add_entity()` stores one contribution for each agent and served user.
+A later description from that agent for the same user replaces their version.
 The returned entity shows the chosen description, which can come from another agent.
 Run support, effective verdicts and time determine that choice, as described in xref:explanation/memory-model.adoc[].
-An explicit description has no supporting runs.
+An explicit description records its source conversation for erasure. The conversation adds no weight to its ranking.
 A change to the chosen text updates the entity embedding.
 
 == Limit daily writes

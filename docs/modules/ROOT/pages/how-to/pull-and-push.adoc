@@ -54,6 +54,9 @@ A cache cannot authorize writes on the server.
 Use the agent and users in the slice.
 Appending messages to a pulled conversation is allowed.
 Use `long_term.add_entity` to create a new entity as the agent's contribution.
+After a push, every agent with workspace access can read the chosen description.
+The server records the user from the journal entry for erasure. Slices omit this attribution.
+After forgetting the user on the server, refresh every cache to replace or remove the entity.
 Leave updates to a pulled entity, relationship or message to the server.
 The cache refuses team and workspace statements, human verdicts, review decisions and whole-user erasure.
 
