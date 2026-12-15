@@ -859,7 +859,7 @@ A coroutine: call it with `await`.
 async def memory.counts(scope: Scope) -> Counts
 ----
 
-Counts nodes by label in one scan, counts relationships separately and lists indexes. The scan groups by the complete label set on both engines.
+Counts library nodes by label, relationships with library nodes at both ends and library indexes. Excludes unrelated database totals.
 
 A coroutine: call it with `await`.
 
@@ -877,7 +877,7 @@ A coroutine: call it with `await`.
 
 |===
 
-*Returns* `+Counts+`. The store inventory.
+*Returns* `+Counts+`. The workspace inventory, including records a wipe preserves.
 
 .Errors `counts()` raises
 [cols="2,7",options="header"]
@@ -903,7 +903,7 @@ A coroutine: call it with `await`.
 async def memory.wipe(scope: Scope, *, keep_workbench: bool = True) -> int
 ----
 
-Deletes memory in bounded transactions while holding the flush lock. Repeat an interrupted wipe to finish. Preserves the store origin, schema, evidence and erasure records, tombstones and withdrawals.
+Deletes nodes carrying any library label, including nodes with additional labels, and all their incident relationships. Preserves the store origin, schema, evidence and erasure records, tombstones and withdrawals. Holds the flush lock during bounded transactions. Repeat an interrupted wipe to finish.
 
 A coroutine: call it with `await`.
 

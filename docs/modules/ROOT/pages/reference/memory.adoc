@@ -146,6 +146,9 @@ include::partial$generated/api-memory.adoc[tag=Memory.recall_traces]
 
 include::partial$generated/api-memory.adoc[tag=Memory.counts]
 
+See the xref:reference/graph-schema.adoc#labels[library labels] before using these calls in a shared database.
+An `Entity:Customer` node contributes only to the `Entity` label count and is eligible for a xref:how-to/forget-and-delete.adoc#wipe[workspace wipe].
+
 include::partial$generated/api-memory.adoc[tag=Memory.wipe]
 
 include::partial$generated/api-memory.adoc[tag=Memory.forget_memory]

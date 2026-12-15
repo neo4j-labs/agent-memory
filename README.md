@@ -269,8 +269,8 @@ Everything here is exported from `neo4j_agent_memory` unless a module is named.
 | `recall_traces(task, scope, k=3, char_budget=None)` | `Context` | The user's past runs most similar to `task`, successful ones first. An embedder adds vector matching to keyword search. |
 | `forget_memory(scope, identifier, *, reason, rev=None, by=None)` | `None` | Forgets a memory or a single revision. The store retains a content-free tombstone. |
 | `forget(scope, *, reason="user_request", by=None)` | `None` | Deletes a conversation in one transaction. Forgetting a whole user runs as a bounded, resumable job by default. With agents enabled, a program can also erase an agent's private memory with `Scope.agent(id)`. |
-| `counts(scope)` | `Counts` | Inventories the workspace. Requires agents and a workspace scope or a session with `share` on `org:`. |
-| `wipe(scope, *, keep_workbench=True)` | `int` | Deletes workspace data in batches and returns the number of nodes removed. Requires agents and a workspace scope or a session with both `read` and `forget` on `org:`. Keeps agents, criteria and ontologies by default. |
+| `counts(scope)` | `Counts` | Counts library nodes excluding `PipelineMeta`, relationships between library nodes and library indexes. Requires agents and a workspace scope or a session with `share` on `org:`. |
+| `wipe(scope, *, keep_workbench=True)` | `int` | Deletes nodes with any [library label](docs/modules/ROOT/pages/reference/graph-schema.adoc#labels) and their relationships in batches. Returns the number of nodes removed. Requires agents and a workspace scope or a session with both `read` and `forget` on `org:`. Keeps agents, criteria and ontologies by default. |
 | `close()` | `None` | Closes the store. |
 
 After `setup()`, `memory.origin` identifies the store. Facts, preferences, decisions and entities expose a public `identifier` alongside their original `id`, and a `rev` for the current content. An edit keeps the identifier and changes the revision.

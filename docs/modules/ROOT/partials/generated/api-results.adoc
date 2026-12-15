@@ -2418,19 +2418,19 @@ A workspace inventory, including tombstones and withdrawals.
 
 |[[api-counts-nodes]]`nodes`
 |`+int+`
-|All nodes excluding `PipelineMeta`.
+|Nodes with at least one library label, counted once each, excluding `PipelineMeta`.
 
 |[[api-counts-relationships]]`relationships`
 |`+int+`
-|All relationships.
+|Relationships whose two endpoints each carry a library label.
 
 |[[api-counts-indexes]]`indexes`
 |`+int+`
-|Index count including constraint-backed indexes.
+|Library indexes present, including indexes backing library constraints. Excludes database lookup indexes.
 
 |[[api-counts-by-label]]`by_label`
 |`+dict[str, int]+`
-|Node count for each label. A node with multiple labels contributes once to each.
+|Node count for each library label. A node contributes once to each library label it carries.
 
 |===
 
