@@ -20,6 +20,7 @@ Salience where available, otherwise mention count, and then recency order the ca
 An entity travels with its aliases, the curated claims about it and their grounding.
 Relations travel when both ends are selected.
 The selection then considers remaining curated items and workspace-published skills.
+For a remote pull, the reference server caps the workspace node count at `slices.max_items` and the encoded bytes at `slices.max_bytes`, honoring smaller client limits independently.
 When the next group exceeds either limit, selection stops before that group.
 
 The agent's own items and published skills are outside this budget.
