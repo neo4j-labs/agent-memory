@@ -178,6 +178,7 @@ _VECTOR = re.compile(
 )
 _DIRECT = re.compile(r"(\w+)\.userId (?:= \$userId|IS NULL)")
 # Catch spacing changes even when the exact fragment patterns no longer match.
+_DIRECT_TARGET = re.compile(r"\.\s*userId(?:\s*=\s*\$userId|\s+(?i:IS\s+NULL))\b")
 _USER_TAIL = re.compile(r"\$userId\s+IS\s+NULL\s+AND\b")
 _USER_EQUALITY = re.compile(r"\buserId\s*=\s*\$userId\b")
 _USER_MAP = re.compile(r"\{\s*userId\s*:\s*\$userId\s*\}")
@@ -282,8 +283,9 @@ class SpaceFilter:
             text = _rewrite(text, USER_FRAGMENT, lambda m: self.visible(m[_VARIABLE], labels[m[_VARIABLE]]), at_least=1)
         # Check before _DIRECT can mistake the two halves of a leftover fragment for direct predicates.
         _rewrite(text, _USER_TAIL, "", count=0)
-        if _DIRECT.search(text):
-            text = _rewrite(text, _DIRECT, lambda m: self.visible(m[1], labels[m[1]]), at_least=1)
+        # Count before binding. Observation and reflection guards can themselves add userId IS NULL.
+        expected = len(_DIRECT_TARGET.findall(text))
+        text = _rewrite(text, _DIRECT, lambda m: self.visible(m[1], labels[m[1]]), count=expected)
         _rewrite(text, _USER_EQUALITY, "", count=0)
         if CONVERSATION_FRAGMENT.search(text):
             shape = ConversationHalf.ONE if self.conversation is not None else ConversationHalf.ANY

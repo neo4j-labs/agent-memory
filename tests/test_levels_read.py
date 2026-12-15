@@ -379,3 +379,9 @@ async def test_projection_and_pagerank_guard_both_ends(levels):
         expected = {f"{label}-{key}" for label in ("Fact", "Decision", "Preference") for key in ("a", "au", "av")}
         assert {r["source"] for r in rows} == (expected if agent else {"e-org"})
         assert {r["target"] for r in rows if r["target"]} == ({"e-org"} if agent else set())
+
+
+async def test_shared_recency_uses_only_readable_messages(levels):
+    await levels.store.inner.write(
+        "CREATE (:Message {id:'hidden', space:'user:v', createdAt:$later})", {"later": T0 + timedelta(days=2)})
+    assert await _guarded(levels, Q.RECENCY_REFERENCE_SHARED) == [{"reference": T0}]

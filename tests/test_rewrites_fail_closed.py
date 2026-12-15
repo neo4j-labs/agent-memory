@@ -54,6 +54,7 @@ def test_broken_import_target_fails_even_with_optimizations(tmp_path):
 
 @pytest.mark.parametrize(("name", "target"), [
     ("STATEMENT_SOURCE_MESSAGES", " RETURN "),
+    ("RECENCY_REFERENCE_SHARED", "IS NULL"),
     ("TRACE_FULLTEXT_PAGED", "hit.score AS score WHERE "),
     ("TRACE_STEPS", "(s:AgentStep) WHERE "),
     ("STATEMENT_SUPERSESSION", "[x:SUPERSEDED_BY]->(:Statement) WHERE x.closed"),
@@ -61,7 +62,7 @@ def test_broken_import_target_fails_even_with_optimizations(tmp_path):
 ])
 async def test_broken_first_read_never_reaches_store(monkeypatch, name, target):
     query = getattr(Q, name)
-    broken = query.replace(target, target.rstrip() + "\n" if target.endswith(" ") else "broken")
+    broken = query.replace(target, target.rstrip() + "\n" if target.endswith(" ") else target.replace(" ", "  "))
     monkeypatch.setattr(Q, name, broken)
     store = SimpleNamespace(read=AsyncMock(return_value=[]))
     forget = SimpleNamespace(excluded_users=AsyncMock(return_value=set()))
@@ -78,6 +79,8 @@ def test_drift_in_predicates_and_variable_names_is_refused():
             bind(Q.MESSAGES_BY_ID.replace("m.userId = ", "m.userId= "))
         with pytest.raises(RuntimeError):
             bind("MATCH (m:Message) WHERE m.userId= $userId RETURN m")
+    with pytest.raises(RuntimeError, match="userId"):
+        f.bind("MATCH (m:Message), (s:Statement) WHERE m.userId = $userId AND s.userId IS  NULL RETURN m")
     with pytest.raises(RuntimeError, match="missing"):
         f.bind(Q.MESSAGES_BY_ID.replace("m.userId", "missing.userId"))
     with pytest.raises(RuntimeError):
