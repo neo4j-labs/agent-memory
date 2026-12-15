@@ -288,7 +288,7 @@ async def classify_for_refresh(memory: Memory, erased: Mapping[str, datetime]) -
         "MATCH (j:JournalEntry) RETURN j.id AS id, j.op AS op, j.scope AS scope, "
         "j.createdAt AS at, j.state AS state, j.identifier AS identifier", {},
     )
-    discard, accepted, failed = set(), set(), set()
+    discard, accepted, failed, pending = set(), set(), set(), set()
     for row in rows:
         scope = json.loads(row["scope"])
         user = scope.get("user_id") or scope.get("userId")
@@ -298,8 +298,9 @@ async def classify_for_refresh(memory: Memory, erased: Mapping[str, datetime]) -
             accepted.add(row["id"])
         elif row["state"] in ("rejected", "blocked") and row["identifier"]:
             failed.add(row["id"])
-    return RefreshJournal(discard | accepted, accepted, failed,
-                          {r["id"] for r in rows if r["op"] == "long_term.add_relationship" and r["state"] == "pending"})
+        elif row["state"] == "pending" and row["op"] == "long_term.add_relationship":
+            pending.add(row["id"])
+    return RefreshJournal(discard | accepted, accepted, failed, pending)
 
 
 async def pending_relationship_endpoints(memory: Memory) -> set[str]:
