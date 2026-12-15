@@ -7,6 +7,7 @@ from scripts.python_release.distributions import check_metadata
 from scripts.python_release.evidence import pin_readme
 
 CURRENT = "pip install neo4j-agent-memory==0.9.1\n"
+OPERAND = "neo4j-agent-memory==0.8.0"
 HEADERS = "Name: neo4j-agent-memory\nVersion: 0.9.1\n\n"
 
 
@@ -207,5 +208,98 @@ def test_shared_install_rewrite(tmp_path, path):
     assert update_pins(tmp_path, "0.9.1") == [path]
     assert page.read_bytes() == (expected + unpinned + prose.format(version="0.9.1")).encode()
     assert untouched.read_bytes() == protected.encode()
+    assert not update_pins(tmp_path, "0.9.1", check=True)
+    assert not update_pins(tmp_path, "0.9.1")
+
+
+LISTINGS = pytest.mark.parametrize(
+    ("path", "opening", "closing"),
+    [
+        ("README.md", "```sh", "```"),
+        ("docs/modules/ROOT/pages/setup.adoc", "[source,bash]\n----", "----"),
+    ],
+    ids=["markdown", "asciidoc"],
+)
+
+
+@LISTINGS
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo pip install {operand}",
+        "echo uvx --from {operand} tool",
+        "pip install --target {operand} other",
+        "pip install --target={operand} other",
+        "python -m pip --log install show {operand}",
+        "pip show install {operand}",
+        "uvx --python {operand} tool --with {operand}",
+        "uvx --python={operand} tool --from {operand}",
+    ],
+    ids=["echo", "echo-uvx", "target", "target-equals", "log", "show", "python", "python-equals"],
+)
+def test_not_an_install(tmp_path, path, opening, closing, command):
+    text = f"{opening}\n{command.format(operand=OPERAND)}\n{closing}\n"
+    with pytest.raises(ValueError, match="Missing current install"):
+        pin_readme(text, "0.9.1")
+    with pytest.raises(ValueError, match="Missing current install"):
+        check_metadata(HEADERS + text, "0.9.1", text)
+    assert pin_readme(CURRENT + text, "0.9.1") == CURRENT + text
+    check_metadata(HEADERS + CURRENT + text, "0.9.1", CURRENT + text)
+
+    page = tmp_path / path
+    page.parent.mkdir(parents=True, exist_ok=True)
+    page.write_bytes((CURRENT + text).encode())
+    assert not update_pins(tmp_path, "0.9.1", check=True)
+    assert not update_pins(tmp_path, "0.9.1")
+    assert page.read_bytes() == (CURRENT + text).encode()
+
+
+@LISTINGS
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo pip install {operand} && pip install {sdk}",
+        "pip install --target {operand} {sdk}",
+        "pip install --target={operand} {sdk}",
+        "pip show install {operand}; .venv/bin/python -m pip install {sdk}",
+        "uvx --python={operand} --with {sdk} tool --from {operand}",
+        "uvx --python {operand} --from={sdk} tool --with {operand}",
+        "uv pip install {sdk}",
+        "pip install --unknown {operand}",
+        "uvx --unknown other --from {operand} tool",
+    ],
+    ids=[
+        "separator",
+        "target",
+        "target-equals",
+        "show",
+        "with",
+        "from",
+        "uv-pip",
+        "unknown-pip",
+        "unknown-uvx",
+    ],
+)
+def test_install_listing(tmp_path, path, opening, closing, command):
+    template = f"{opening}\n{command}\n{closing}\n"
+    stale = template.format(operand=OPERAND, sdk=OPERAND)
+    expected = template.format(operand=OPERAND, sdk="neo4j-agent-memory==0.9.1")
+    if stale == expected:
+        with pytest.raises(ValueError, match="Unsupported"):
+            check_metadata(HEADERS + CURRENT + stale, "0.9.1", CURRENT + stale)
+    else:
+        with pytest.raises(ValueError, match="current install"):
+            check_metadata(HEADERS + CURRENT + stale, "0.9.1", CURRENT + stale)
+        assert pin_readme(stale, "0.9.1") == expected
+        check_metadata(HEADERS + expected, "0.9.1", expected)
+
+    page = tmp_path / path
+    page.parent.mkdir(parents=True, exist_ok=True)
+    page.write_bytes(stale.encode())
+    changes = [path] if stale != expected else []
+    assert update_pins(tmp_path, "0.9.1", check=True) == changes
+    assert page.read_bytes() == stale.encode()
+    assert update_pins(tmp_path, "0.9.1") == changes
+    assert page.read_bytes() == expected.encode()
     assert not update_pins(tmp_path, "0.9.1", check=True)
     assert not update_pins(tmp_path, "0.9.1")
