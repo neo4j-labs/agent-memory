@@ -57,6 +57,34 @@ def _reject_ambiguous_install(words: list[tuple[str, re.Match]], reason: str) ->
         raise ValueError(f"Unsupported SDK install {reason} in README-pypi.md")
 
 
+def _python_pip_start(words: list[tuple[str, re.Match]]) -> int | None:
+    """Locate pip arguments without treating a script or another module as an install."""
+    i = 1
+    while i < len(words):
+        flag = words[i][0]
+        i += 1
+        if not flag.startswith("-") or flag in {"-", "--"}:
+            return None
+        if flag.startswith("--"):
+            if flag == "--check-hash-based-pycs":
+                i += 1
+            continue
+        # The first value-taking short option owns the rest of the cluster
+        # or the next word. Only -m selects a module (-Im pip, -mpip).
+        option = re.search(r"[cmWX]", flag)
+        if option is None:
+            continue
+        value = flag[option.end() :]
+        if not value and i < len(words):
+            value = words[i][0]
+            i += 1
+        if option[0] == "m":
+            return i if value == "pip" else None
+        if option[0] == "c":
+            return None
+    return None
+
+
 def _command_arguments(
     words: list[tuple[str, re.Match]], strict: bool, listing: bool
 ) -> list[tuple[str, re.Match]] | None:
@@ -76,15 +104,11 @@ def _command_arguments(
         unsupported = True
         tool = "pip"
     elif re.fullmatch(r"python(?:3(?:\.\d+)?)?", tool):
-        while i < len(words):
-            flag = words[i][0]
-            if not flag.startswith("-") or flag in {"-m", "-c", "-", "--"}:
-                break
-            i += 2 if flag in {"-W", "-X", "--check-hash-based-pycs"} else 1
-        if [word for word, _ in words[i : i + 2]] != ["-m", "pip"]:
+        pip_start = _python_pip_start(words)
+        if pip_start is None:
             return []
-        unsupported = i > 1
-        tool, i = "pip", i + 2
+        unsupported = words[1][0] != "-m"
+        tool, i = "pip", pip_start
 
     if tool not in {"pip", "uvx"}:
         if tool in {"echo", "printf"}:
