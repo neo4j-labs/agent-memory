@@ -40,6 +40,8 @@ NAM_TEST_NEO4J_URI=bolt://127.0.0.1:1 uv run pytest -q tests/test_memory.py
 NAM_TEST_NEO4J_URI=bolt://127.0.0.1:1 uv run pytest -q tests/test_readme_examples.py
 ```
 
+The hostile suite in `tests/test_hostile_*.py` and `tests/test_w1_isolation.py` checks access across users, agents, teams and sync clients on both engines. Add cases there for every new read or write path. Show what an authorized caller can see, check that other callers get no private text or source IDs, and compare store dumps before and after each refused call.
+
 ### Neo4j tests
 
 Store-level tests are parameterized over embedded Relate and Neo4j. To run the Neo4j half, use a disposable **Neo4j 2026.x database with Graph Data Science** and set:
