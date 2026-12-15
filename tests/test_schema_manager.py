@@ -391,7 +391,10 @@ async def test_setup_refuses_legacy_wildcard_identities(store, config):
         "Agent {id:'a*'}", "Conversation {id:'c', userId:'x*'}", "Conversation {id:'c', agentId:'a*b'}",
         "Statement {id:'s', identifier:'i', space:'user:*'}", "Statement {id:'s', identifier:'i', space:'agent:a*'}",
         "Statement {id:'s', identifier:'i', space:'team:*'}", "Statement {id:'s', identifier:'i', teamId:'x*'}",
+        "Statement {id:'s', identifier:'i', space:'team:t', forUserId:'u*'}",
+        "Statement {id:'s', identifier:'i', space:'org:', promotedFrom:'a*'}",
         "Tombstone {id:'t', space:'user:*'}", "PipelineMeta {id:'forget:bad*', workspaceId:''}",
+        "PipelineMeta {id:'curation-review:2026-12-14:a*', workspaceId:''}",
         "PipelineMeta {id:'slice:desk', workspaceId:'', users:['u*']}",
         """JournalEntry {id:'j', scope:'{"team_id":"*"}'}""",
     ):
@@ -412,3 +415,28 @@ async def test_setup_refuses_legacy_wildcard_identities(store, config):
         await setup(store, config)
     await store.write("MATCH ()-[r:RELATED_TO]->() DELETE r", {})
     assert (await setup(store, config)).action == "verified"
+
+
+async def test_setup_checks_typed_agent_attribution_without_an_agent_record(store, config):
+    from support.recording import dump
+
+    await setup(store, config)
+    await store.write(
+        "CREATE (:CriteriaRevision {id:'rev', agentId:'a', createdBy:'a*', createdByKind:'agent'})", {})
+    before = await dump(store)
+    with pytest.raises(SchemaError, match="move or erase"):
+        await setup(store, config)
+    assert await dump(store) == before
+
+    # Human IDs and free-form program attribution are not space identifiers.
+    await store.write("MATCH (r:CriteriaRevision) SET r.createdByKind = 'human'", {})
+    await store.write("CREATE (:OntologyRevision {id:'schema-rev', createdBy:'*'})", {})
+    assert (await setup(store, config)).action == "verified"
+
+    await store.write(
+        "CREATE (:Entity {id:'a', key:'a', identifier:'a'})-[:SAME_AS {reviewedBy:'a*', reviewedByKind:'agent'}]->"
+        "(:Entity {id:'b', key:'b', identifier:'b'})", {})
+    before = await dump(store)
+    with pytest.raises(SchemaError, match="move or erase"):
+        await setup(store, config, read_only=True)
+    assert await dump(store) == before

@@ -57,7 +57,10 @@ On a store already set up, `setup()` reads the schema record, the indexes and th
 . that every index and constraint of that schema version exists, by name, and that no such index failed to build; on Neo4j it waits for one still being built, as it does after creating them.
 
 It checks stored user, agent and team ids for asterisks, even when agents are disabled or the store is read-only.
-It also scans each keyed label for nodes missing any key property.
+When locating affected records, check which agents created revisions or reviewed matches, even if the agents no longer have registry entries.
+A human name or a free-form attribution can still contain an asterisk.
+
+`setup()` also scans each keyed label for nodes missing any key property.
 Uniqueness constraints alone permit missing properties. If `setup()` raises `SchemaError` with a label and count, check the original source of those records and restore the missing keys before you retry.
 On a writable store it records an unrecorded embedding model and adds missing constraints for additional types in `long_term.allowed_relations`.
 
