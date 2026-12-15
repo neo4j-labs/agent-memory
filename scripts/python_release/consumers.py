@@ -12,12 +12,7 @@ SDK = "neo4j-agent-memory"
 VERSION = r"\d+\.\d+\.\d+"
 GOOGLE = Path("examples/financial-services-advisor/google-cloud-financial-advisor")
 DOCKER = GOOGLE / "backend/requirements-docker.txt"
-EXPECTATIONS = {
-    "tests/docs/test_core_python_tutorials.py": r'str\(sdk\[0\]\.specifier\) == "==',
-    "tests/examples/test_claude_code_team_memory_example.py": r'requirement.specifiers == \(\("==", "',
-    "tests/examples/test_support_desk_agent_example.py": r'assert_library_pin\(.+minimum="',
-    "tests/examples/_manifests.py": r'MIN_EXAMPLE_PIN = "',
-}
+CONSUMER_VERSION_FILE = Path("scripts/python_release/consumer-version.txt")
 PIN = re.compile(
     rf"(?<![\w.-])({SDK}(?:\[[\w., -]+\])?[ \t]*)(==|>=)[ \t]*{VERSION}"
     r"(?:[ \t]*,[ \t]*<[ \t]*\d+\.\d+(?:\.\d+)?)?"
@@ -40,8 +35,21 @@ def allowed_content(path: str) -> bool:
     }
 
 
+def read_consumer_version(root: Path) -> str:
+    """Read the published version expected by consumer tests in this checkout."""
+    return (root / CONSUMER_VERSION_FILE).read_text(encoding="utf-8").strip()
+
+
+def next_minor(version: str) -> str:
+    """Return the exclusive major.minor cap for a released version."""
+    if not re.fullmatch(VERSION, version):
+        raise ValueError("expected X.Y.Z")
+    major, minor, _ = version.split(".")
+    return f"{major}.{int(minor) + 1}"
+
+
 def _targets(root):
-    for path in ["README.md", "docs/MAINTAINING.md", *EXPECTATIONS]:
+    for path in ("README.md", "docs/MAINTAINING.md", CONSUMER_VERSION_FILE):
         if (root / path).is_file():
             yield Path(path)
     for folder in ("examples", "docs/modules/ROOT"):
@@ -60,12 +68,8 @@ def _targets(root):
 
 
 def _rewrite(path, text, version, cap):
-    if str(path) in EXPECTATIONS:
-        text = re.sub(
-            rf"{SDK}\[\.\.\.\]>={VERSION},<\d+\.\d+", f"{SDK}[...]>={version},<{cap}", text
-        )
-        text = re.sub(f"({EXPECTATIONS[str(path)]}){VERSION}", rf"\g<1>{version}", text)
-        return re.sub(r'EXPECTED_CAP_HINT = "<\d+\.\d+"', f'EXPECTED_CAP_HINT = "<{cap}"', text)
+    if path == CONSUMER_VERSION_FILE:
+        return f"{version}\n"
 
     def pin(match):
         return match[1] + ("==" + version if match[2] == "==" else f">={version},<{cap}")
@@ -97,10 +101,7 @@ def _locked(path, version):
 
 def update_pins(root: Path, version: str, *, check=False) -> list[str]:
     """Return changed paths. In check mode report stale files without writing."""
-    if not re.fullmatch(VERSION, version):
-        raise ValueError("expected X.Y.Z")
-    major, minor, _ = version.split(".")
-    cap = f"{major}.{int(minor) + 1}"
+    cap = next_minor(version)
     changed = []
     locks = set()
     for path in _targets(root):

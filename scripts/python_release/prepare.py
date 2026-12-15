@@ -65,7 +65,7 @@ def remote_state() -> dict:
     return {"head": head, "number": None, "body": ""}
 
 
-def restore(state: dict, data: dict) -> None:
+def restore(state: dict, data: dict) -> dict[str, str] | None:
     head = state["head"]
     if not head:
         return
@@ -73,34 +73,37 @@ def restore(state: dict, data: dict) -> None:
     changed = git("diff", "--no-renames", "--name-only", f"HEAD...{head}").splitlines()
     if set(changed) - set(PATHS):
         raise ValueError("unexpected release branch paths")
+    candidate.ensure_paths()
     record = git("show", f"{head}:{RECORD}")
     if not state["number"] and Path(RECORD).exists() and record == read(RECORD):
         return
     if json.loads(record)["previous_tag"] != data["previous_tag"]:
         raise ValueError("stale release branch")
-    candidate.ensure_paths()
-    Path(RECORD).parent.mkdir(parents=True, exist_ok=True)
-    for path in (RECORD, CHANGELOG, NOTES):
-        Path(path).write_text(git("show", f"{head}:{path}"), encoding="utf-8")
+    return {
+        RECORD: record,
+        CHANGELOG: git("show", f"{head}:{CHANGELOG}"),
+        NOTES: git("show", f"{head}:{NOTES}"),
+    }
 
 
 def review(directory: Path, version: str | None) -> str:
     data = evidence()
     state = remote_state()
     saved = directory / "state.json"
+    overlay = None
     if saved.exists():
         if state != json.loads(saved.read_text()):
             raise ValueError("release PR changed during review")
     else:
         if git("status", "--porcelain"):
             raise ValueError("use a clean checkout")
-        restore(state, data)
+        overlay = restore(state, data)
     draft = drafts.load(directory / "draft.json")
-    candidate.prepare(data, draft, version)
-    record = candidate.check(data["base_sha"], version)
-    saved.write_text(json.dumps(state))
-    preview = editorial.preview(record, read(NOTES))
-    (directory / "preview.md").write_text(preview)
+    record, files = candidate.proposal(data, draft, version, overlay)
+    preview = editorial.preview(record, files[Path(NOTES)])
+    files[directory / "preview.md"] = preview
+    files[saved] = json.dumps(state)
+    candidate.install(files)
     return preview
 
 

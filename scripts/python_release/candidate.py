@@ -5,8 +5,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from contextlib import ExitStack
 from datetime import UTC, date, datetime
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from . import editorial
 from .evidence import (
@@ -67,8 +69,8 @@ def changelog(base: str, version: str, day: str, body: str) -> str:
     return f"{prefix}\n## [{version}] - {day}\n\n{body}\n\n{history}"
 
 
-def current_body(record: dict) -> str:
-    _, unreleased, released = split_changelog(read(CHANGELOG))
+def current_body(record: dict, text: str) -> str:
+    _, unreleased, released = split_changelog(text)
     heading = f"## [{record['version']}] - {record['date']}\n"
     body, marker, _ = released.removeprefix(heading).partition("\n## [")
     if unreleased or not marker or not released.startswith(heading):
@@ -90,11 +92,21 @@ def validate_version(version: str, tag: str, published: list[str]) -> None:
 
 def prepare(evidence: dict, draft: dict | None = None, version: str | None = None) -> dict:
     """Run on a disposable checkout at the reviewed base, or refresh its release PR."""
+    record, files = proposal(evidence, draft, version)
+    install(files)
+    return record
+
+
+def proposal(
+    evidence: dict, draft: dict | None, version: str | None, overlay: dict[str, str] | None = None
+) -> tuple[dict, dict[Path, str]]:
+    """Render and validate the entire candidate without changing the checkout."""
     ensure_paths()
     base, tag = evidence["base_sha"], evidence["previous_tag"]
     if previous_tag(base, evidence["published"]) != tag:
         raise ValueError("stale previous tag")
-    old = json.loads(read(RECORD)) if Path(RECORD).exists() else {}
+    previous = overlay.__getitem__ if overlay else read
+    old = json.loads(previous(RECORD)) if overlay or Path(RECORD).exists() else {}
     refresh = old.get("previous_tag") == tag
     version = version or (old["version"] if refresh else evidence["recommendation"]["version"])
     validate_version(version, tag, evidence["published"])
@@ -108,13 +120,14 @@ def prepare(evidence: dict, draft: dict | None = None, version: str | None = Non
     manual_changelog = manual_notes = False
     body, highlights = editorial.render(evidence["unreleased"], draft)
     if refresh:
-        old_body = current_body(old)
-        old_notes = read(NOTES)
+        old_changelog = previous(CHANGELOG)
+        old_body = current_body(old, old_changelog)
+        old_notes = previous(NOTES)
         old_tail = editorial.notes_tail(old["version"], old["changes"])
         if old_notes.count(old_tail) != 1:
             raise ValueError("restore the generated installation links and credits before refresh")
         manual_changelog = (
-            old["manual_changelog"] or digest(read(CHANGELOG)) != old["sha256"][CHANGELOG]
+            old["manual_changelog"] or digest(old_changelog) != old["sha256"][CHANGELOG]
         )
         manual_notes = old["manual_notes"] or digest(old_notes) != old["sha256"][NOTES]
         if manual_changelog:
@@ -140,17 +153,38 @@ def prepare(evidence: dict, draft: dict | None = None, version: str | None = Non
     }
     record["preview_sha256"] = digest(editorial.preview(record, files[NOTES]))
     files[RECORD] = json.dumps(record, indent=2, sort_keys=True) + "\n"
-    for path, text in files.items():
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-        Path(path).write_text(text, encoding="utf-8")
-    return record
+    checked = check(base, version, proposed=files)
+    return checked, {Path(path): files[path] for path in PATHS}
 
 
-def check(main: str, version: str | None = None) -> dict:
-    """Compare the candidate checkout with pre-merge main, including unstaged changes."""
+def install(files: dict[Path, str]) -> None:
+    """Stage beside each target and unwind handled failures in the disposable checkout."""
+    with ExitStack() as rollback:
+        with ExitStack() as staging:
+            staged = {}
+            for target, text in files.items():
+                for parent in reversed(target.parents):
+                    if not parent.exists():
+                        parent.mkdir()
+                        rollback.callback(parent.rmdir)
+                directory = staging.enter_context(TemporaryDirectory(dir=target.parent))
+                staged[target] = Path(directory) / target.name
+                staged[target].write_bytes(text.encode("utf-8"))
+            for target, source in staged.items():
+                if target.exists():
+                    rollback.callback(target.write_bytes, target.read_bytes())
+                else:
+                    rollback.callback(target.unlink, missing_ok=True)
+                source.replace(target)
+        rollback.pop_all()
+
+
+def check(main: str, version: str | None = None, *, proposed: dict[str, str] | None = None) -> dict:
+    """Compare the proposed or checked-out candidate with pre-merge main."""
     ensure_paths()
     require_sha(main)
-    record = json.loads(read(RECORD))
+    content = read if proposed is None else proposed.__getitem__
+    record = json.loads(content(RECORD))
     base, tag, approved = record["base_sha"], record["previous_tag"], record["version"]
     require_sha(base)
     if version is not None and version != approved:
@@ -170,12 +204,13 @@ def check(main: str, version: str | None = None) -> dict:
     if changed - set(PATHS) or record["notes_path"] != NOTES:
         raise ValueError("unexpected candidate paths")
     for path, expected in metadata(base, approved).items():
-        if read(path) != expected:
+        if content(path) != expected:
             raise ValueError(f"stale version metadata in {path}")
     date.fromisoformat(record["date"])
-    if changelog(base, approved, record["date"], current_body(record)) != read(CHANGELOG):
+    text = content(CHANGELOG)
+    if changelog(base, approved, record["date"], current_body(record, text)) != text:
         raise ValueError("changelog history or footer mismatch")
-    notes = read(NOTES)
+    notes = content(NOTES)
     if not notes.endswith(editorial.notes_tail(approved, record["changes"])):
         raise ValueError("stale notes install, links or credits")
     reviewed = set(git("rev-list", "--first-parent", f"{tag}..{base}", "--", *PYTHON).splitlines())
@@ -187,7 +222,11 @@ def check(main: str, version: str | None = None) -> dict:
     if record["draft"] is not None:
         editorial.validate(record["draft"], {c["url"] for c in record["changes"]})
     if record["sha256"] != {
-        p: hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in PATHS if p != RECORD
+        p: digest(proposed[p])
+        if proposed is not None
+        else hashlib.sha256(Path(p).read_bytes()).hexdigest()
+        for p in PATHS
+        if p != RECORD
     }:
         raise ValueError("file digest mismatch, refresh reviewed edits")
     if digest(editorial.preview(record, notes)) != record["preview_sha256"]:

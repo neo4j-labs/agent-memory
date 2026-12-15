@@ -11,7 +11,13 @@ from pathlib import Path
 import pytest
 
 from scripts.python_release import docs_followup, verification
-from scripts.python_release.consumers import DOCKER, GOOGLE, allowed_content, update_pins
+from scripts.python_release.consumers import (
+    CONSUMER_VERSION_FILE,
+    DOCKER,
+    GOOGLE,
+    allowed_content,
+    update_pins,
+)
 from scripts.python_release.verification import released_package, verify_changes
 
 ROOT = Path(__file__).parents[2]
@@ -75,29 +81,37 @@ def test_release_pins(tmp_path, monkeypatch, version, cap):
         "examples/demo/package.json",
     ):
         write(root / path, "neo4j-agent-memory==0.8.0")
-    expectations = {
-        "tests/docs/test_core_python_tutorials.py",
-        "tests/examples/_manifests.py",
-        "tests/examples/test_claude_code_team_memory_example.py",
-        "tests/examples/test_support_desk_agent_example.py",
+    claude = "tests/examples/test_claude_code_team_memory_example.py"
+    samples = "tests/examples/test_manifest_pins.py"
+    test_sources = {
+        path: (ROOT / path).read_bytes()
+        for path in (
+            "tests/docs/test_core_python_tutorials.py",
+            "tests/examples/_manifests.py",
+            claude,
+            "tests/examples/test_support_desk_agent_example.py",
+            samples,
+        )
     }
-    for path in expectations:
-        write(root / path, (ROOT / path).read_text())
-    # The manifest helper imports the release code's shared PEP 503 normalizer.
-    # Keep that dependency available to the nested sweep without treating it as
-    # one of the release-pinned fixture files above.
-    write(
-        root / "scripts/python_release/evidence.py",
-        (ROOT / "scripts/python_release/evidence.py").read_text(),
+    reformatted = test_sources[claude].replace(
+        b"assert requirement.specifiers",
+        b"assert (\n            requirement.specifiers\n        )",
     )
+    assert reformatted != test_sources[claude]
+    test_sources[claude] = reformatted
+    for path, content in test_sources.items():
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_bytes(content)
+
+    # The nested sweep imports these files from its own checkout.
+    for path in (
+        CONSUMER_VERSION_FILE,
+        "scripts/python_release/consumers.py",
+        "scripts/python_release/evidence.py",
+    ):
+        write(root / path, (ROOT / path).read_text())
     # Start from the fixture release even when the checkout already pins the target.
     update_pins(root, "0.8.0")
-
-    samples = "tests/examples/test_manifest_pins.py"
-    original = (ROOT / samples).read_bytes()
-    renamed = original.replace(b"test_rejects_a_stale_floor", b"test_rejects_an_old_pin")
-    assert renamed != original
-    (root / samples).write_bytes(renamed)
     for advisor in (AWS, GOOGLE):
         backend = root / advisor / "backend"
         write(
@@ -119,9 +133,11 @@ neo4j-agent-memory={path="../../../..",editable=true}
         f"docker-requirements:\n\tprintf 'other==0.8.0\\nneo4j-agent-memory=={version}\\n# from export\\n' > backend/requirements-docker.txt\n",
     )
 
+    before = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
     stale = update_pins(root, version, check=True)
+    assert {path: path.read_bytes() for path in root.rglob("*") if path.is_file()} == before
     assert set(stale) == {
-        *expectations,
+        str(CONSUMER_VERSION_FILE),
         "README.md",
         "examples/demo/main.py",
         "docs/modules/ROOT/pages/tutorials/demo.adoc",
@@ -132,10 +148,10 @@ neo4j-agent-memory={path="../../../..",editable=true}
             for name in ("pyproject.toml", "uv.lock")
         ),
     }
-    assert "0.8.0" in example.read_text()
-    assert (root / samples).read_bytes() == renamed
     assert update_pins(root, version) == stale
-    assert (root / samples).read_bytes() == renamed
+    assert {path: (root / path).read_bytes() for path in test_sources} == test_sources
+    assert (root / CONSUMER_VERSION_FILE).read_text() == f"{version}\n"
+    assert (root / "pyproject.toml").read_text() == header + f'version="{version}"\n'
     assert (root / "README.md").read_text() == f"pip install neo4j-agent-memory=={version}\n"
     assert (
         guide.read_text()
@@ -143,9 +159,6 @@ neo4j-agent-memory={path="../../../..",editable=true}
         + f"assert version('neo4j-agent-memory') == '{version}'\nSDK {version} import verified\n"
     )
     assert f">={version},<{cap}" in example.read_text()
-    helper = (root / "tests/examples/_manifests.py").read_text()
-    assert f'MIN_EXAMPLE_PIN = "{version}"' in helper
-    assert f'EXPECTED_CAP_HINT = "<{cap}"' in helper
     for advisor in (AWS, GOOGLE):
         lock = (root / advisor / "backend/uv.lock").read_text()
         assert f'name = "neo4j-agent-memory"\nversion = "{version}"' in lock
@@ -153,6 +166,7 @@ neo4j-agent-memory={path="../../../..",editable=true}
     assert (
         root / DOCKER
     ).read_text() == f"other==0.8.0\nneo4j-agent-memory=={version}\n# from export\n"
+    assert not update_pins(root, version, check=True)
     assert not update_pins(root, version)
     for path in ("tests/__init__.py", "tests/examples/__init__.py"):
         write(root / path, "")
@@ -167,6 +181,7 @@ neo4j-agent-memory={path="../../../..",editable=true}
     assert rejected.returncode == 1, rejected.stdout + rejected.stderr
     assert "examples/nams-quickstart/requirements.txt" in rejected.stdout
     assert f"below the current floor {version}" in rejected.stdout
+    assert f"Bump the manifest to >={version},<{cap}" in rejected.stdout
     assert update_pins(root, version) == ["examples/nams-quickstart/requirements.txt"]
     write(example, "neo4j-agent-memory>=0.8.0,<0.9")
     assert update_pins(root, version, check=True) == ["examples/demo/main.py"]
@@ -342,6 +357,52 @@ def test_staging_restores_original_bytes_and_removes_new_file(package, monkeypat
         assert verify()[0]["status"] == "failed"
     assert page.read_bytes() == original
     assert not program.exists()
+
+
+def test_final_failure_rechecks_survivors_in_order(package):
+    root = package.root
+    page = root / "README.md"
+    write(page, "neo4j-agent-memory==0.8.0")
+    pins = update_pins(root, package.version)
+    # A fails only once C is present. B would pass a combined recheck with C,
+    # but must also work at its own position after A has been removed.
+    setup = 'from pathlib import Path\na = Path(__file__).with_name("a.py").exists()\n'
+    programs = {
+        "a": setup + 'assert not Path(__file__).with_name("c.py").exists(), "C present"',
+        "b": setup + 'assert a or Path(__file__).with_name("c.py").exists(), "need A or C"',
+        "c": setup + 'print("A present", a)',
+    }
+    changes = [
+        {"id": key, "group": "new", "files": {f"examples/{key}.py": program}}
+        for key, program in programs.items()
+    ]
+    changes.append(
+        {"id": "d", "group": "new", "depends_on": ["b"], "files": {"examples/d.py": "print(4)"}}
+    )
+    rows = verify_changes(package, changes, render=lambda change: change["files"], pins=pins)
+    assert [(row["id"], row["status"]) for row in rows] == [
+        ("pins", "passed"),
+        ("a", "failed"),
+        ("b", "failed"),
+        ("c", "passed"),
+        ("d", "unavailable"),
+    ]
+    _, a, b, c, d = rows
+    assert "AssertionError: C present" in a["checks"][-1]["detail"]
+    assert "AssertionError: need A or C" in b["checks"][-1]["detail"]
+    assert [check["check"].split()[0] for check in b["checks"]] == ["probe", "run"]
+    assert d["paths"] == []
+    assert d["checks"][1:] == [{"check": "prerequisites", "status": "unavailable", "detail": "b"}]
+    assert c["paths"] == ["examples/c.py"]
+    assert [check["check"].split()[0] for check in c["checks"]] == [
+        "probe",
+        *(["run", "pins", "pytest", "docs"] * 2),
+    ]
+    assert all("A present False" in c["checks"][i]["detail"] for i in (1, 5))
+    assert (root / "checks").read_text().splitlines() == ["checked"] * 6
+    assert page.read_bytes() == b"neo4j-agent-memory==0.9.0"
+    assert list((root / "examples").iterdir()) == [root / "examples/c.py"]
+    assert (root / "examples/c.py").read_text() == programs["c"]
 
 
 def test_final_recheck_and_stale_pins(package, verify):
