@@ -282,7 +282,7 @@ def _resolve(package, change, row, accepted, render):
         return files, original
 
 
-def _stage(package, change, row, accepted, render, batch, programs, *, replay):
+def _stage(package, change, row, accepted, render, batch, programs):
     resolved = _resolve(package, change, row, accepted, render)
     if not resolved:
         return
@@ -299,21 +299,20 @@ def _stage(package, change, row, accepted, render, batch, programs, *, replay):
                 rollback.callback(file.write_bytes, before)
             file.write_text(files[path])
 
-        if not replay:
-            runs = {}
-            checks.extend(_runtime(package, change, original, runs))
-            if _status(checks) != "passed":
-                return
-            staged = {key: (change, original)}
-            checks.extend(
-                check for _, check in _listing_failures(package.root, staged, programs | runs)
-            )
-            if _status(checks) != "passed":
-                return
-            checks.extend(package.gates())
-            if _status(checks) != "passed":
-                return
-            programs.update(runs)
+        runs = {}
+        checks.extend(_runtime(package, change, original, runs))
+        if _status(checks) != "passed":
+            return
+        staged = {key: (change, original)}
+        checks.extend(
+            check for _, check in _listing_failures(package.root, staged, programs | runs)
+        )
+        if _status(checks) != "passed":
+            return
+        checks.extend(package.gates())
+        if _status(checks) != "passed":
+            return
+        programs.update(runs)
 
         # Accept this edit provisionally. The batch can still unwind it in reverse order.
         batch.callback(rollback.pop_all().close)
@@ -367,21 +366,23 @@ def verify_changes(package: ReleasedPackage, changes: list[dict], *, render, pin
             "paths": list(pins),
             "checks": [probe],
         }
+    ids = {"pins"}
     for change in changes:
         key = change["id"]
-        if key == "pins" or key in results or change["group"] not in {"existing", "new"}:
+        if key in ids or change["group"] not in {"existing", "new"}:
             raise ValueError(f"invalid or duplicate change: {key}")
-        row = {"id": key, "group": change["group"], "paths": [], "checks": [probe]}
-        results[key] = row
+        ids.add(key)
 
-    replay = False
     while pins or changes:
         accepted = {}
         programs = {}
         with ExitStack() as batch:
             for change in changes:
-                row = results[change["id"]]
-                _stage(package, change, row, accepted, render, batch, programs, replay=replay)
+                # Replace only retried rows, preserving proposal order and omission reasons.
+                key = change["id"]
+                row = {"id": key, "group": change["group"], "paths": [], "checks": [probe]}
+                results[key] = row
+                _stage(package, change, row, accepted, render, batch, programs)
             if probe["status"] != "passed" or not (pins or accepted):
                 break
             outcome = _final_pass(package, accepted, results)
@@ -393,6 +394,5 @@ def verify_changes(package: ReleasedPackage, changes: list[dict], *, render, pin
 
         # Back at the pinned baseline. Re-render only survivors in proposal order.
         changes = [change for key, (change, _) in accepted.items() if key not in outcome]
-        replay = True
 
     return [dict(row, status=_status(row["checks"])) for row in results.values()]

@@ -21,9 +21,8 @@ requirement for the library by name, and checks:
 
 * the requirement exists at all (not a bare name, not a floating VCS ref);
 * its lower bound is at least :data:`MIN_EXAMPLE_PIN`;
-* for Python manifests, an upper bound exists — the repo convention is
-  ``neo4j-agent-memory[...]>=0.7.0,<0.8`` so an example cannot silently be
-  resolved against a future breaking release.
+* for Python manifests, an upper bound exists. The repo convention uses the
+  next minor release as the cap.
 
 Usage
 -----
@@ -40,10 +39,7 @@ actionable without opening the file.
 
 Maintenance
 -----------
-When a new library release is out, bump :data:`MIN_EXAMPLE_PIN` here — one
-constant, not five string literals. Manifests whose floor has not been bumped
-yet are marked ``xfail(strict=False)`` at the call site, so they report as
-expected-failures until the pin lands and flip to ``XPASS`` the moment it does.
+The release pin sweep updates the published version read by this helper.
 """
 
 from __future__ import annotations
@@ -54,6 +50,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+from scripts.python_release.consumers import next_minor, read_consumer_version
 from scripts.python_release.evidence import normalize_project_name
 
 REPO_ROOT = Path(__file__).parent.parent.parent
@@ -61,10 +58,10 @@ EXAMPLES_DIR = REPO_ROOT / "examples"
 
 #: Minimum acceptable lower bound for the library in any example manifest.
 #: Keep in step with the released version the examples are verified against.
-MIN_EXAMPLE_PIN = "0.5.0"
+MIN_EXAMPLE_PIN = read_consumer_version(REPO_ROOT)
 
 #: Upper bound the repo convention uses. Only its presence is asserted.
-EXPECTED_CAP_HINT = "<0.8"
+EXPECTED_CAP_HINT = f"<{next_minor(MIN_EXAMPLE_PIN)}"
 
 PYTHON_PACKAGE = "neo4j-agent-memory"
 NPM_PACKAGE = "@neo4j-labs/agent-memory"
