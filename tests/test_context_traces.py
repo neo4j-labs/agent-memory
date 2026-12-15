@@ -107,6 +107,33 @@ async def test_successful_first_then_not_recorded_then_a_warning(store):
     assert len(lines(await two.context(QUERY, Scope("u1")))) == 4
 
 
+@pytest.mark.parametrize("success", [True, None])
+async def test_a_cut_run_stops_the_section_before_a_shorter_warning(store, success):
+    memory = await make(store)
+    scope = Scope("u1")
+    failed = await trace(memory, "u1", "c1", "booking", [], success=False, outcome="Failed.")
+    alone = await memory.context(QUERY, scope, token_budget=120)
+    assert [line.sources[0] for line in lines(alone)] == [failed] and alone.tokens <= 120
+    run = await trace(memory, "u1", "c2", "booking", ["find_booking", "move_booking"], success=success)
+    tight = await memory.context(QUERY, scope, token_budget=120)
+    assert tight.section("traces") is None and tight.tokens <= 120
+    # The same cut from the remaining global budget, with room in the Traces share.
+    reserved = await make(store, ON.with_values({"context.traces_share": 1.0, "context.excerpts_share": 0.7}))
+    tight = await reserved.context(QUERY, scope, token_budget=120)
+    assert tight.section("traces") is None and tight.tokens <= 120
+    roomy = await memory.context(QUERY, scope, token_budget=2000)
+    assert [line.sources[0] for line in lines(roomy)] == [run, failed] and roomy.tokens <= 2000
+
+
+async def test_a_trace_count_limit_still_allows_a_warning(store):
+    memory = await make(store, ON.with_values({"context.traces_max": 1}))
+    run = await trace(memory, "u1", "c1", "booking", ["find"])
+    await trace(memory, "u1", "c2", "booking", ["move"], success=None)
+    failed = await trace(memory, "u1", "c3", "booking", [], success=False)
+    context = await memory.context(QUERY, Scope("u1"), token_budget=2000)
+    assert [line.sources[0] for line in lines(context)] == [run, failed] and context.tokens <= 2000
+
+
 async def test_a_trace_with_the_same_tool_chain_is_skipped_with_dedupe(store):
     memory = await make(store)
     first = await trace(memory, "u1", "c1", "booking", ["a", "b"])

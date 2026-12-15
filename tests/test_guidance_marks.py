@@ -5,9 +5,13 @@ from __future__ import annotations
 
 import re
 
+import pytest
+
 from graph_seed import CONFIG
 from neo4j_agent_memory import context as C
 from neo4j_agent_memory import retention as R
+from neo4j_agent_memory.model_calls import estimate_tokens
+from test_context_sections import ALL_QUERY, every_section, lines, reader
 from test_retention import days, message, statement, supersede
 from test_retention_read import U, mem, set_state
 
@@ -26,17 +30,49 @@ def test_the_sentences_are_general_and_placed_before_the_rules():
                              C.DISAGREEMENT])
     assert C.composed_note({"statements", "excerpts"}, config) == " ".join(
         [C.NOTE_STATEMENTS, C.NOTE_MESSAGES, C.REPLACES, C.DISAGREEMENT])
-    # A context of Excerpts alone keeps the existing note, its fixed wording, whatever the marks.
-    assert C.composed_note({"excerpts"}, config, {C.ARCHIVED_MARK}) == C.GUIDANCE
+    assert C.NOTE_ARCHIVED in C.composed_note({"excerpts"}, config, {C.ARCHIVED_MARK})
 
 
-def test_the_reserve_covers_each_mark_while_it_is_possible():
-    for values, marks in (({}, set()), ({"context.statements_superseded": "mark"}, {C.REPLACED_MARK}),
-                          ({"context.instructions_superseded": "mark"}, {C.REPLACED_MARK}),
-                          ({"context.entities_superseded": "mark"}, {C.REPLACED_MARK}),
-                          ({"context.retention": "include"}, {C.ARCHIVED_MARK}),
-                          ({"context.retention": "apply"}, set())):
-        assert C._possible_marks(CONFIG.with_values({**COMPOSE, **values}).context) == marks, values
+@pytest.mark.parametrize("compose", [False, True])
+def test_the_first_mark_pays_for_its_sentence_or_is_left_out(compose):
+    config = CONFIG.with_values({**COMPOSE, "context.guidance_compose": compose,
+                                 "context.retention": "include"}).context
+    first, second = "A message", "Another message" + R.MARK
+    note = C.composed_note({"excerpts"}, config, {C.ARCHIVED_MARK})
+    tokens = estimate_tokens("\n\n".join((note, first, second)))
+    for limit in (tokens - 1, tokens):
+        budget = C._Budget(limit, config)
+        assert budget.admit("excerpts", first) and budget.note == C.GUIDANCE
+        assert budget.admit("excerpts", second, archived=True) == (limit == tokens)
+        assert budget.note == (note if limit == tokens else C.GUIDANCE)
+
+
+async def test_only_rendered_guidance_is_charged_while_sections_fill(store, monkeypatch):
+    memory, scope = await every_section(store)
+    guided = reader(memory, {"context.guidance": True, "context.guidance_compose": True})
+    admit = C._Budget.admit
+    charges = []
+
+    def measure(self, section, line, share=None, **marks):
+        taken = admit(self, section, line, share, **marks)
+        if self.guidance:
+            charges.append(estimate_tokens(self.note))
+            assert self.reserved == 0  # excerpts_share is off
+            if taken:
+                assert self.note == C.composed_note(self.kinds, self.guidance, self.marks)
+            assert estimate_tokens(" " * (self.chars + len(self.note) + 2)) <= self.tokens
+        return taken
+
+    monkeypatch.setattr(C._Budget, "admit", measure)
+    for limit in (600, 800, 3000):
+        charges.clear()
+        context = await guided.context(ALL_QUERY, scope, token_budget=limit)
+        note = context.section("guidance").text
+        assert context.tokens == estimate_tokens(context.text) <= limit
+        assert max(charges) == charges[-1] == estimate_tokens(note)
+        assert note == C.composed_note({s.name for s in context.sections[1:]}, guided.config.context)
+        comparison = await memory.context(ALL_QUERY, scope, token_budget=limit - estimate_tokens(note))
+        assert len(lines(context, "statements")) >= len(lines(comparison, "statements")) > 0
 
 
 async def note_of(memory, query):

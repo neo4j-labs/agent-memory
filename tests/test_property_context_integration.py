@@ -11,7 +11,7 @@ import pytest
 from conftest import axis
 from neo4j_agent_memory import Memory, Scope
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory.context import GUIDANCE, GUIDANCE_WITHOUT_DISAGREEMENT
+from neo4j_agent_memory import context as C
 from neo4j_agent_memory.write import runner
 from test_context_sections import ALICE, build, reader
 from test_context_sections import ON as SECTIONS
@@ -123,7 +123,10 @@ async def test_the_guidance_note_heads_the_new_sections_within_the_budget(store,
     context = await reader(memory, values).context("Where does Ana live?", ALICE)
     assert [s.name for s in context.sections] == ["guidance", "instructions", "statements", "entities", "excerpts"]
     (note,) = context.section("guidance").lines
-    assert note.text == (GUIDANCE if disagreement else GUIDANCE_WITHOUT_DISAGREEMENT) and note.sources == ()
+    sentences = [C.NOTE_INSTRUCTIONS, C.NOTE_STATEMENTS, C.NOTE_ENTITIES, C.NOTE_MESSAGES, C.REPLACES]
+    if disagreement:
+        sentences.append(C.DISAGREEMENT)
+    assert note.text == " ".join(sentences) and note.sources == ()
     assert context.tokens <= 2000
     # The sections' lines are the same with the note as without it, but for what the budget gives the excerpts.
     without = await reader(memory, {**values, "context.guidance": False}).context("Where does Ana live?", ALICE)

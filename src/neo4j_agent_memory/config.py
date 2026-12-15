@@ -172,16 +172,12 @@ class ContextConfig:
     # Label each excerpt with its conversation's ordinal and its place in it, as the
     # timeline's lines are: `[YYYY-MM-DD, session N, turn M] role: content`.
     session_labels: bool = False
-    # The Guidance section (ADR 0065): a fixed note on how to
-    # read the context, at its head.
+    # The Guidance section (ADR 0065) describes the admitted lines at the head of the context.
     guidance: bool = False
-    # With the guidance on: whether the note keeps its third sentence, on memories that
-    # disagree (`context.GUIDANCE`), or ends after the second
-    # (`context.GUIDANCE_WITHOUT_DISAGREEMENT`). Read only when `guidance` is on.
+    # Keep the sentence on memories that disagree.
     guidance_disagreement: bool = True
-    # With the guidance on: compose the note from one fixed sentence per kind of section present
-    # (`context.composed_note`); a context of Excerpts alone keeps the note above. Under
-    # ADR 0065. Read only when `guidance` is on.
+    # Explain session labels even for an otherwise unmarked message-only Timeline.
+    # Contexts with other kinds or marks always get a composed note.
     guidance_compose: bool = False
     # The Instructions section: the
     # user's standing instructions and preferences, whatever the query. Kinds in priority order.

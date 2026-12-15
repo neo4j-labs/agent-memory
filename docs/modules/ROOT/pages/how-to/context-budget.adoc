@@ -141,6 +141,15 @@ Each takes lines in the order the sections appear, up to its own share of the bu
 `context.excerpts_share` keeps a share of the budget for the excerpts while the other sections fill.
 xref:reference/context-sections.adoc[] gives each section's share and the order they fill in.
 
+If a past run is too long for the remaining budget or the Traces share, the section stops there.
+A shorter warning about a failed run cannot take its place.
+Warnings can still appear when only failed runs match or `context.traces_max` ends the list of past runs.
+
+With `context.guidance` on, allow room for the note as well as the memories.
+For example, the first statement has to fit together with the sentence explaining statements.
+Later statements share that sentence.
+If no statement fits, its explanation costs nothing.
+
 == Related
 
 * xref:how-to/context-sections.adoc[]: switch on the sections that are off by default.

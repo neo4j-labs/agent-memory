@@ -149,10 +149,8 @@ def section(ranked: Sequence[_Summary], config: ContextConfig, budget: Any, shar
         if s.id in covered:
             continue
         line = s.render()
-        if not (budget.fits(line) and share.fits(line)):
+        if not budget.admit(OUTLINE, line, share):
             break
-        budget.take(line)
-        share.take(line)
         chosen.append(s)
         if s.kind in ("conversation", "period"):
             covered |= set(s.sources)

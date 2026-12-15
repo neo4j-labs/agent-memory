@@ -47,8 +47,8 @@ With no budget, there are no shares: each section takes every line it selects, u
 
 With a budget:
 
-. The sections are filled in the order above, guidance first and excerpts last.
-. The guidance note is taken first, when it fits. With `context.guidance_compose` on, the longest note the configuration can need is held, then replaced by the note for the sections present, which is never longer. The note is dropped when no other section has a line.
+. The memory sections fill in the order above, with excerpts last.
+. With `context.guidance` on, each line must fit together with the note for all the lines selected so far, including that line. The first line pays for the general rules. Each new kind of line or mark adds its explanation only when it appears, including in the excerpts. The note counts against the whole budget only. It appears first in the text and is absent if no memory fits.
 . Each section from `instructions` to `outline` takes its lines in its own order of priority, while each line fits both what is left of the budget and the section's *share*: its value `context.<section>_share` times the budget, in tokens, counting only that section's lines. The share is of the whole budget, not of what is left, and each is checked on its own, so the shares can add up to more than the budget (the defaults add up to {context-share-sum}). For the Outline section the share is `context.outline_share` for a query judged broad and `context.outline_detail_share` (0, so no section) otherwise.
 . While those sections fill, `context.excerpts_share` times the budget is held back for the excerpts (0 by default: nothing is held back).
 . The excerpts take what is left, in rank order, at most `context.max_items` messages, leaving out the messages the Timeline section shows (and, with `context.statements_replace_excerpts` on, the source messages of the statements the Statements section shows).

@@ -53,7 +53,7 @@ Sections that need only what you write, with no model:
 
 |Guidance
 |`context.guidance`
-|Nothing: a fixed note on how to read the context, at its head. It is left out when no other section has a line.
+|No additional data. The note explains the lines shown. It is left out when no other section has a line.
 
 |Instructions
 |`context.instructions`

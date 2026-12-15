@@ -211,7 +211,7 @@ Entities and their relationships, written by `memory.long_term`.
 |`context.guidance`
 |`False`
 |true or false
-|Turns on the Guidance section: a fixed note at the head of the context on how to read it.
+|Adds a note at the head of the context explaining the lines and marks shown.
 
 |`context.guidance_disagreement`
 |`True`
@@ -221,7 +221,7 @@ Entities and their relationships, written by `memory.long_term`.
 |`context.guidance_compose`
 |`False`
 |true or false
-|With the guidance on, the note is made of one fixed sentence for each kind of section present. Read only with `guidance` on.
+|Explains session and turn labels even when the Timeline and any excerpts contain only unmarked messages. With other kinds of lines or marks, guidance always describes what appears. Read only with `guidance` on.
 
 |`context.instructions`
 |`False`
