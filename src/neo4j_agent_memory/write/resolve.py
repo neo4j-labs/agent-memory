@@ -43,7 +43,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._quote import collapse, quote_block, quote_line
-from neo4j_agent_memory._relationships import copied_properties, relationship_batch, support_ops, undo_support
+from neo4j_agent_memory._relationships import copied_properties, merge_copies, relationship_batch, support_ops
 from neo4j_agent_memory.context import excerpt, query_terms
 from neo4j_agent_memory.keys import alias_id, derived_id, key_parts, normalise_name, mint, relationship_id
 from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
@@ -772,43 +772,29 @@ async def unmerge(memory: Memory, scope: Scope, source_id: str, *, review: dict[
         if not found or found[0]["mergedInto"]:
             raise ValueError(f"entity {source_id} was merged into {source['mergedInto']}, which is not a live entity")
         target = found[0]
-        others = [t for t in await memory._read(Q.RESOLVE_TOMBSTONES, {**params, "entityId": target["id"]})
-                  if t["id"] != source_id]
-        kept_names = {n for t in others for n in [t["name"], *(t["aliases"] or ())] if isinstance(n, str)}
-        removed = [n for n in dict.fromkeys([source["name"], *(source["aliases"] or ())])
-                   if isinstance(n, str) and n != target["name"] and n not in kept_names]
-        aliases = [a for a in target["aliases"] or () if a not in removed]
-        norms = sorted({normalise_name(n) for n in removed} - {""})
-        relation_types = [*memory.config.long_term.allowed_relations, NAMS_FALLBACK_RELATION]
-
-        async def own(entity_id: str):
-            rels = await memory._read(Q.ENTITY_RELATIONSHIPS, {**params, "entityId": entity_id, "relationTypes": relation_types})
-            for r in sorted(rels, key=lambda r: repr((r["type"], r["predicate"], r["otherId"], r["outgoing"]))):
-                other = r["otherId"]
-                if other == target["id"]:
-                    continue
-                a, b = (target["id"], other) if r["outgoing"] else (other, target["id"])
-                key = relationship_id(a, r["type"], r["predicate"], b)
-                copy = dict(sourceId=a, targetId=b, type=r["type"], predicate=r["predicate"])
-                yield key, copy, set(r["properties"].get("sourceMessages") or ())
-
-        others_rels = {}
-        for t in others:
-            async for key, _, messages in own(t["id"]):
-                others_rels.setdefault(key, set()).update(messages)
-        copies = {key: (copy, messages) async for key, copy, messages in own(source_id)}
         now = memory._now()
-        ops: list[tuple[str, dict[str, Any]]] = [(Q.UNMERGE_TARGET_ALIASES, {**(identity or mint("review", scope=scope)), **params, "targetId": target["id"],
-                                                                             "aliases": aliases, "now": now})]
-        if norms:
-            ops.append((Q.DELETE_UNMERGED_ALIASES, {**params, "targetId": target["id"], "norms": norms}))
+        identity = identity or mint("review", scope=scope)
         if memory.config.agents.enabled:
             from neo4j_agent_memory.forgetting import deletion_context
+            from neo4j_agent_memory.write.remove_contributions import read_entities, separate_member
 
             context = await deletion_context(memory, scope, "error", (review or {}).get("reviewedBy"))
             context["by_kind"] = (review or {}).get("reviewedByKind")
-            ops.extend(await undo_support(memory, copies, others_rels, source_id, target["id"], context))
+            entities = await read_entities(memory, {source_id, target["id"]})
+            ops = await separate_member(memory, entities, source_id, context, review=identity)
         else:
+            others = [t for t in await memory._read(Q.RESOLVE_TOMBSTONES, {**params, "entityId": target["id"]})
+                      if t["id"] != source_id]
+            kept_names = {n for t in others for n in [t["name"], *(t["aliases"] or ())] if isinstance(n, str)}
+            removed = [n for n in dict.fromkeys([source["name"], *(source["aliases"] or ())])
+                       if isinstance(n, str) and n != target["name"] and n not in kept_names]
+            aliases = [a for a in target["aliases"] or () if a not in removed]
+            norms = sorted({normalise_name(n) for n in removed} - {""})
+            ops = [(Q.UNMERGE_TARGET_ALIASES, {**identity, **params, "targetId": target["id"],
+                                               "aliases": aliases, "now": now})]
+            if norms:
+                ops.append((Q.DELETE_UNMERGED_ALIASES, {**params, "targetId": target["id"], "norms": norms}))
+            copies, others_rels = await merge_copies(memory, scope, source_id, target["id"], [t["id"] for t in others])
             unshared = [copy for key, (copy, _) in copies.items() if key not in others_rels]
             if unshared:
                 ops.append((Q.DELETE_MERGED_RELATIONS, {**params, "relationships": unshared}))

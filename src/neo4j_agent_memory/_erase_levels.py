@@ -96,7 +96,6 @@ def _drop(label: str, props: dict, context: dict) -> list[Op]:
 async def _entities(memory: Memory, params: dict, context: dict, *, whole: bool, agent: str | None = None,
                     user: str | None = None, conversation: str | None = None):
     from neo4j_agent_memory._relationships import erase_support, has_other_relationship
-    from neo4j_agent_memory.write.remove_contributions import read_entities, retire_entities
 
     batches = []
     ids = set()
@@ -117,6 +116,11 @@ async def _entities(memory: Memory, params: dict, context: dict, *, whole: bool,
             relationships = await erase_support(memory, user, conversation, context)
             endpoints = {i for ends, _ in relationships for i in ends if i}
             ids.update(endpoints)
+    if not ids and not relationships:
+        return batches
+
+    from neo4j_agent_memory.write.remove_contributions import read_entities, retire_entities
+
     entities = await read_entities(memory, ids)
     survivors, lost_messages = {}, set()
     for row in entities.values():
