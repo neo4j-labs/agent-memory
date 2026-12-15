@@ -156,8 +156,6 @@ class Memory:
     @property
     def review(self):
         """Review entity matches and release bound statements."""
-        if not self.config.agents.enabled:
-            raise ConfigError("review requires agents.enabled")
         from neo4j_agent_memory.namespaces.review import ReviewMemory
 
         return self._workbench("review", ReviewMemory(self))
@@ -242,6 +240,19 @@ class Memory:
             retired = await self._read(Q.RETIRED_AGENTS, {"agentIds": sorted(self._retired_agents)})
             self._retired_agents = {row["id"] for row in retired}
         return status
+
+    @local_unsupported
+    async def reset(self) -> None:
+        """Clear library data and schema for a new setup. Requires exclusive application access."""
+        from neo4j_agent_memory import _workspace
+
+        self._writable()
+        async with self._flush_lock():
+            if not await _schema.reset_pending(self.store):
+                await _schema.require_schema_record(self.store)
+                await _workspace.clear(self, keep_workbench=False)
+            await _schema.reset(self.store)
+            self.origin = None
 
     @local_messages
     async def remember(self, scope: Scope, messages: Sequence[Mapping[str, Any]]) -> list[Message]:

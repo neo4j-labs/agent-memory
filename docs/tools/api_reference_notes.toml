@@ -87,6 +87,14 @@ EmbeddingMismatchError = "`embedding.dimensions` differs from the store's vector
 ValueError = "Setup never runs migration backfills, which call keys.mint without a stage, session or by."
 TypeError = "Setup never runs migration backfills, which call keys.mint without a stage, session or by."
 
+["Memory.reset"]
+text = "Only trusted application code with exclusive access may call this. Sessions and local caches cannot reset the store. Deletes all eligible library data, including the workbench, then drops library indexes and constraints. Keeps the origin, model evidence, whole-user erasure records, tombstones and withdrawals. Stop other writers first. See xref:how-to/choose-embedding-dimensions.adoc#reset[Change the embedding model]."
+returns = "Call `setup()` with the new embedding configuration before using the database again."
+["Memory.reset".raises]
+ReadOnlyError = "The memory or its store is read-only."
+SchemaError = "The store lacks a valid schema record."
+UpgradeRequiredError = "The store has an incompatible schema version or draft."
+
 ["Memory.remember"]
 text = "Stores messages in the scope's conversation, in order, in one write, and creates the conversation on first use. Nothing is extracted or summarised; that is the work of `flush()`, when a write stage is on."
 scope = "The conversation belongs to the user or, with agents off, to the shared partition. New conversations record `workspace_id`. With agents on, a conversation is also a run. A session needs write permission on the user space."
@@ -2870,7 +2878,7 @@ created_by = "Who created it, when supplied."
 created_by_kind = "The kind of the session principal, when present."
 
 [ReviewMemory]
-text = "Review entity pairs, release statements and manage promotion proposals. Promotion and removal by agent require `curation.enabled`."
+text = "With agents disabled, use only `pending` and `decide` for entity pairs belonging to one user. Enable agents for workspace review, history, bulk decisions, undo and release. Promotion and removal by agent also require `curation.enabled`."
 
 [OntologiesMemory]
 text = "Store extraction schemas and assign them to agents. Requires `agents.enabled`."
@@ -2882,13 +2890,14 @@ returns = "The counts keyed by `pending`, `confirmed`, `rejected` and `auto_merg
 ["ReviewMemory.counts".params]
 scope = "The caller's scope. Omit it through a session."
 ["ReviewMemory.counts".raises]
+ConfigError = "Agents are disabled."
 TypeError = "An argument has the wrong type."
 ValueError = "An id, schema, decision or argument value is invalid."
 VisibilityError = "The caller lacks the required read or share permission."
 
 ["ReviewMemory.decide"]
 text = "Confirms an entity pair, promotes a proposed memory or records a rejection. Approval requires read access to every supporting record. If `wordings_differ` is true, supply exactly one of `wording` and `text`."
-scope = "Use a workspace scope or a session with read and share permission on `org:`."
+scope = "With agents off, use a nonempty user scope. A session needs write permission for that user. With agents on, use a workspace scope or a session with read and share permission on `org:`."
 returns = "The newly decided item."
 ["ReviewMemory.decide".params]
 level = "Destination level for a promotion. The default is `workspace`."
@@ -2901,8 +2910,8 @@ reason = "Optional explanation for the decision."
 by = "Actor id for a trusted program. A session supplies its own principal and refuses this argument."
 ["ReviewMemory.decide".raises]
 LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
-ScopeError = "The selected destination needs a team on the session."
-ConfigError = "Promotion review requires curation to be enabled."
+ScopeError = "The selected destination needs a team on the session or the user is being forgotten."
+ConfigError = "Promotion review requires curation. Agent, team and wide scopes require agents."
 EmbeddingLengthError = "An embedding produced during the merge has the wrong length."
 NotFoundError = "The requested id is missing or inaccessible."
 ReadOnlyError = "The memory or its store is read-only."
@@ -2910,7 +2919,10 @@ SchemaError = "The store has no schema record."
 TypeError = "An argument has the wrong type."
 UpgradeRequiredError = "The store has an incompatible schema version or draft."
 ValueError = "The item or evidence changed, the decision is invalid, or the wording choice or edit is missing or invalid."
-VisibilityError = "The caller lacks the required read or share permission."
+VisibilityError = "The scope is shared or the caller lacks the required permissions."
+
+["ReviewMemory.decide".ignore]
+QuotaError = "A personal rejection checks write admission but writes no chargeable statements or contributions."
 
 ["ReviewMemory.decide_many"]
 text = "Applies a decision in descending order of confidence, skipping pairs invalidated by a previous merge."
@@ -2922,6 +2934,7 @@ min_similarity = "Inclusive confidence threshold from zero to one."
 decision = "Either `confirm` or `reject`."
 by = "Actor id for a trusted program. A session supplies its own principal and refuses this argument."
 ["ReviewMemory.decide_many".raises]
+ConfigError = "Agents are disabled."
 LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 EmbeddingLengthError = "An embedding produced during the merge has the wrong length."
 ReadOnlyError = "The memory or its store is read-only."
@@ -2931,6 +2944,10 @@ UpgradeRequiredError = "The store has an incompatible schema version or draft."
 ValueError = "An id, schema, decision or argument value is invalid."
 VisibilityError = "The caller lacks the required read or share permission."
 
+["ReviewMemory.decide_many".ignore]
+QuotaError = "Bulk decisions only apply to workspace entities."
+ScopeError = "Only personal rejections need user write admission. Bulk decisions apply to the workspace."
+
 ["ReviewMemory.history"]
 text = "Lists decisions, including automatic merges and rejections."
 scope = "Use a workspace scope or a session with read and share permission on `org:`."
@@ -2939,13 +2956,14 @@ returns = "The newest decisions first."
 scope = "The caller's scope. Omit it through a session."
 limit = "Maximum number of items to return. Zero returns an empty list."
 ["ReviewMemory.history".raises]
+ConfigError = "Agents are disabled."
 TypeError = "An argument has the wrong type."
 ValueError = "An id, schema, decision or argument value is invalid."
 VisibilityError = "The caller lacks the required read or share permission."
 
 ["ReviewMemory.pending"]
 text = "Lists undecided entity pairs or promotion proposals, newest first."
-scope = "Use a workspace scope or a session with read and share permission on `org:`."
+scope = "With agents off, use a nonempty user scope. A session needs full read permission for that user. With agents on, use a workspace scope or a session with read and share permission on `org:`."
 returns = "The filtered review items."
 ["ReviewMemory.pending".params]
 scope = "The caller's scope. Omit it through a session."
@@ -2953,10 +2971,10 @@ kind = "Use `entity_pair` for resolver matches or `promotion` with curation enab
 min_similarity = "Inclusive confidence threshold from zero to one."
 limit = "Maximum number of pairs to return. Zero returns an empty list."
 ["ReviewMemory.pending".raises]
-ConfigError = "Promotion review requires curation to be enabled."
+ConfigError = "Promotion review requires curation. Agent, team and wide scopes require agents."
 TypeError = "An argument has the wrong type."
 ValueError = "An id, schema, decision or argument value is invalid."
-VisibilityError = "The caller lacks the required read or share permission."
+VisibilityError = "The scope is shared or the caller lacks the required permissions."
 
 ["ReviewMemory.release"]
 text = "Clears the binding to a single user on selected agent statements, making them visible across that agent's users."
@@ -2967,6 +2985,7 @@ scope = "The caller's scope. Omit it through a session."
 ids = "Statement ids to release, in request order."
 by = "Actor id for a trusted program. A session supplies its own principal and refuses this argument."
 ["ReviewMemory.release".raises]
+ConfigError = "Agents are disabled."
 LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 ReadOnlyError = "The memory or its store is read-only."
 SchemaError = "The store has no schema record."
@@ -2975,7 +2994,6 @@ UpgradeRequiredError = "The store has an incompatible schema version or draft."
 ValueError = "An id, schema, decision or argument value is invalid."
 VisibilityError = "The caller lacks the required read or share permission."
 ["ReviewMemory.release".ignore]
-ConfigError = "The namespace is only constructed with agents enabled. This method does not call a model."
 EmbeddingLengthError = "The shared write guard receives no embeddings in this call."
 
 ["ReviewMemory.unmerge"]
@@ -2986,6 +3004,7 @@ scope = "The caller's scope. Omit it through a session."
 entity_id = "The merged-away entity's id."
 by = "Actor id for a trusted program. A session supplies its own principal and refuses this argument."
 ["ReviewMemory.unmerge".raises]
+ConfigError = "Agents are disabled."
 ReadOnlyError = "The memory or its store is read-only."
 TypeError = "An argument has the wrong type."
 ValueError = "The entity has no merge into a live survivor."

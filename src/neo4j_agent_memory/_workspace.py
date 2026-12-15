@@ -43,9 +43,8 @@ async def counts(memory: Memory, scope: Scope) -> Counts:
                 labels[name] = labels.get(name, 0) + row["total"]
     [edges] = await memory._read(
         f"MATCH (a)-[r]->(b) WHERE {_owned('a')} AND {_owned('b')} RETURN count(r) AS n", params)
-    indexes = await memory._read(
-        "SHOW INDEXES YIELD name, entityType, labelsOrTypes, properties, owningConstraint RETURN *", {})
-    return Counts(sum(r["total"] for r in rows), edges["n"], sum(map(v2.is_library_index, indexes)), labels)
+    indexes = await v2.library_objects(memory.store)
+    return Counts(sum(r["total"] for r in rows), edges["n"], len(indexes), labels)
 
 
 async def wipe(memory: Memory, scope: Scope, keep_workbench: bool) -> int:
@@ -53,6 +52,12 @@ async def wipe(memory: Memory, scope: Scope, keep_workbench: bool) -> int:
     memory._writable()
     if type(keep_workbench) is not bool:
         raise TypeError("keep_workbench must be a bool")
+    async with memory._flush_lock():
+        return await clear(memory, keep_workbench)
+
+
+async def clear(memory: Memory, keep_workbench: bool) -> int:
+    """Common bounded deletion for wipe and reset. The caller holds the flush lock."""
     keep = ["Tombstone", "Withdrawal"]
     if keep_workbench:
         keep.extend(("Agent", "CriteriaRevision", "Ontology", "OntologyRevision"))
@@ -62,14 +67,13 @@ async def wipe(memory: Memory, scope: Scope, keep_workbench: bool) -> int:
         "OR n.id STARTS WITH 'evidence:')) WITH n LIMIT $size "
     )
     params = {"owned": list(v2.LIBRARY_LABELS), "keep": keep, "size": memory.config.forget.batch_nodes or 10000}
-    async with memory._flush_lock():
-        deleted = 0
-        while (batch := (await memory._read(match + "RETURN count(n) AS total", params))[0]["total"]):
-            await memory._write_metadata([(match + "DETACH DELETE n", params)])
-            deleted += batch
-        await memory._write_metadata([(Q.WIPE_FINISH_ERASURES, {"now": memory._now()})])
-        if memory._retrievals is not None:
-            memory._retrievals.clear()
-        if not keep_workbench:
-            memory._retired_agents.clear()
-        return deleted
+    deleted = 0
+    while (batch := (await memory._read(match + "RETURN count(n) AS total", params))[0]["total"]):
+        await memory._write_metadata([(match + "DETACH DELETE n", params)])
+        deleted += batch
+    await memory._write_metadata([(Q.WIPE_FINISH_ERASURES, {"now": memory._now()})])
+    if memory._retrievals is not None:
+        memory._retrievals.clear()
+    if not keep_workbench:
+        memory._retired_agents.clear()
+    return deleted

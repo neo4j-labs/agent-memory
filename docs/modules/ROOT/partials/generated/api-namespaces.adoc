@@ -2934,7 +2934,7 @@ A coroutine: call it with `await`.
 
 Class `ReviewMemory`, reached as `memory.review`.
 
-Review entity pairs, release statements and manage promotion proposals. Promotion and removal by agent require `curation.enabled`.
+With agents disabled, use only `pending` and `decide` for entity pairs belonging to one user. Enable agents for workspace review, history, bulk decisions, undo and release. Promotion and removal by agent also require `curation.enabled`.
 
 // end::ReviewMemory.head[]
 
@@ -3034,7 +3034,7 @@ Lists undecided entity pairs or promotion proposals, newest first.
 
 A coroutine: call it with `await`.
 
-*Scope.* Use a workspace scope or a session with read and share permission on `org:`.
+*Scope.* With agents off, use a nonempty user scope. A session needs full read permission for that user. With agents on, use a workspace scope or a session with read and share permission on `org:`.
 
 .Parameters of `pending()`
 [cols="2,3,2,6",options="header"]
@@ -3071,7 +3071,7 @@ A coroutine: call it with `await`.
 |Error |When
 
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
-|Promotion review requires curation to be enabled.
+|Promotion review requires curation. Agent, team and wide scopes require agents.
 
 |`TypeError`
 |An argument has the wrong type.
@@ -3080,7 +3080,7 @@ A coroutine: call it with `await`.
 |An id, schema, decision or argument value is invalid.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
-|The caller lacks the required read or share permission.
+|The scope is shared or the caller lacks the required permissions.
 
 |===
 
@@ -3124,6 +3124,9 @@ A coroutine: call it with `await`.
 [cols="2,7",options="header"]
 |===
 |Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|Agents are disabled.
 
 |`TypeError`
 |An argument has the wrong type.
@@ -3172,6 +3175,9 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|Agents are disabled.
+
 |`TypeError`
 |An argument has the wrong type.
 
@@ -3208,7 +3214,7 @@ Confirms an entity pair, promotes a proposed memory or records a rejection. Appr
 
 A coroutine: call it with `await`.
 
-*Scope.* Use a workspace scope or a session with read and share permission on `org:`.
+*Scope.* With agents off, use a nonempty user scope. A session needs write permission for that user. With agents on, use a workspace scope or a session with read and share permission on `org:`.
 
 .Parameters of `decide()`
 [cols="2,3,2,6",options="header"]
@@ -3265,7 +3271,7 @@ A coroutine: call it with `await`.
 |Error |When
 
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
-|Promotion review requires curation to be enabled.
+|Promotion review requires curation. Agent, team and wide scopes require agents.
 
 |xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
 |An embedding produced during the merge has the wrong length.
@@ -3283,7 +3289,7 @@ A coroutine: call it with `await`.
 |The store has no schema record.
 
 |xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
-|The selected destination needs a team on the session.
+|The selected destination needs a team on the session or the user is being forgotten.
 
 |`TypeError`
 |An argument has the wrong type.
@@ -3295,7 +3301,7 @@ A coroutine: call it with `await`.
 |The item or evidence changed, the decision is invalid, or the wording choice or edit is missing or invalid.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
-|The caller lacks the required read or share permission.
+|The scope is shared or the caller lacks the required permissions.
 
 |===
 
@@ -3355,6 +3361,9 @@ A coroutine: call it with `await`.
 [cols="2,7",options="header"]
 |===
 |Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|Agents are disabled.
 
 |xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
 |An embedding produced during the merge has the wrong length.
@@ -3431,6 +3440,9 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|Agents are disabled.
+
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The memory or its store is read-only.
 
@@ -3495,6 +3507,9 @@ A coroutine: call it with `await`.
 [cols="2,7",options="header"]
 |===
 |Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|Agents are disabled.
 
 |xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
 |A local cache cannot perform this operation or the write is outside its slice.

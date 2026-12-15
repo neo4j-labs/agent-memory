@@ -18,18 +18,12 @@ from neo4j_agent_memory.namespaces._args import _text_arg
 from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.namespaces.agents import workspace
 from neo4j_agent_memory.scope import Scope, _SessionScope
-from neo4j_agent_memory.spaces import check
+from neo4j_agent_memory.spaces import check, readable
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
 
 
-_PAIRS = (
-    "MATCH (a:Entity)-[r:SAME_AS]->(b:Entity) WHERE a.space = 'org:' AND b.space = 'org:' "
-    "AND (r.status <> 'pending' OR (a.mergedInto IS NULL AND b.mergedInto IS NULL)) "
-    "RETURN a.id AS aid, a.name AS aname, a.type AS atype, b.id AS bid, b.name AS bname, b.type AS btype, "
-    "properties(r) AS pair"
-)
 _RELEASE = (
     "UNWIND $ids AS id MATCH (s:Statement {id:id}) WHERE s.space STARTS WITH 'agent:' AND s.boundUserId IS NOT NULL "
     "REMOVE s.boundUserId SET s.releasedBy = $by, s.releasedByKind = $kind, s.releasedAt = $at"
@@ -155,14 +149,35 @@ class ReviewMemory:
 
         return await remove_by_agent(self._m, scope, agent_id, since, reason=reason, by=by)
 
-    async def _pairs(self, scope: Scope) -> list[ReviewItem]:
+    def _workspace(self, scope: Scope) -> None:
+        if not self._m.config.agents.enabled:
+            raise ConfigError("this review operation requires agents.enabled")
         _access(scope)
-        return [_item(row) for row in await self._m._read(_PAIRS, {})]
+
+    def _pair_access(self, scope: Scope, *, write: bool = False) -> None:
+        if self._m.config.agents.enabled:
+            _access(scope)
+            return
+        scope._check_enabled(self._m.config)
+        if not scope.user_id:
+            raise VisibilityError("entity pair review requires a user scope")
+        if isinstance(scope, _SessionScope):
+            if write:
+                check(scope, "write", "user:" + scope.user_id)
+            elif not any(space.part is None for space in readable(scope)):
+                raise VisibilityError("full user read required to review entity pairs")
+
+    async def _pairs(self, scope: Scope) -> list[ReviewItem]:
+        if self._m.config.agents.enabled:
+            rows = await self._m._read(Q.REVIEW_WORKSPACE_PAIRS, {})
+        else:
+            rows = await self._m._read_scoped(scope, Q.REVIEW_USER_PAIRS, scope.params())
+        return [_item(row) for row in rows]
 
     @local_read
     async def pending(self, scope: Scope, *, kind: str = "entity_pair", min_similarity: float | None = None,
                       limit: int = 100) -> list[ReviewItem]:
-        _access(scope)
+        self._pair_access(scope)
         check_count(limit, "limit", minimum=0)
         if kind == "promotion":
             if not self._m.config.curation.enabled:
@@ -187,7 +202,7 @@ class ReviewMemory:
 
     @local_read
     async def history(self, scope: Scope, *, limit: int = 100) -> list[ReviewItem]:
-        _access(scope)
+        self._workspace(scope)
         check_count(limit, "limit", minimum=0)
         pairs = [p for p in await self._pairs(scope) if p.status in ("confirmed", "rejected")]
         pairs.sort(key=lambda p: p.id)
@@ -195,6 +210,7 @@ class ReviewMemory:
 
     @local_read
     async def counts(self, scope: Scope) -> dict[str, int]:
+        self._workspace(scope)
         totals = dict(pending=0, confirmed=0, rejected=0, auto_merged=0)
         for p in await self._pairs(scope):
             if p.status != "pending" and p.decided_by_kind is None and p.decided_by in ("resolver", "judge"):
@@ -276,28 +292,38 @@ class ReviewMemory:
                     return await self._decide_promotion(scope, proposal, decision, target, reason, by, wording, text)
                 if decision == "promote":
                     raise NotFoundError("unknown review item")
-        _access(scope)
+        self._pair_access(scope, write=True)
         if level != "workspace":
             raise ValueError("level is only available for promotion decisions")
         _validate(decision)
         self._m._writable()
+        if not self._m.config.agents.enabled:
+            await self._m._refuse_forgetting(scope)
         async with self._m._flush_lock():
             item = next((p for p in await self._pairs(scope) if p.id == item_id), None)
             if item is None:
                 raise NotFoundError("unknown review item")
             if item.status != "pending" or not await self._apply(scope, item, decision, by, reason):
                 raise ValueError("review item is no longer pending")
-            return next(p for p in await self._pairs(scope) if p.id == item_id)
+            result = next((p for p in await self._pairs(scope) if p.id == item_id), None)
+            if result is None:
+                raise NotFoundError("unknown review item")
+            return result
 
     async def _apply(self, scope: Scope, item: ReviewItem, decision: str, by: str | None, reason: str | None) -> bool:
         review = _decision(scope, by, reason)
-        shared = Scope("")
-        params = shared.params()
+        owner = Scope("") if self._m.config.agents.enabled else scope
+        params = owner.params()
         if decision == "reject":
             now = self._m._now()
             props = {**review, "status": "rejected", "reviewedAt": now}
-            await self._m._write_metadata([(Q.SAME_AS_UPDATE, {**params, "now": now, "sameAs": props,
-                                            "fromId": item.source_id, "toId": item.target_id})])
+            ops = [(Q.SAME_AS_UPDATE, {**params, "now": now, "sameAs": props,
+                                       "fromId": item.source_id, "toId": item.target_id})]
+            if owner.shared:
+                await self._m._write_metadata(ops)
+            else:
+                async with self._m._scoped_write(owner) as commit:
+                    await commit(ops)
             return True
         from neo4j_agent_memory.write.resolve import ResolveStage, Scored
         from neo4j_agent_memory.write.stage_run import StageRun
@@ -309,12 +335,12 @@ class ReviewMemory:
         stage.calls_model = False
         run = StageRun(self._m, stage, asyncio.Semaphore(1))
         best = Scored(rows[1], item.similarity, item.method or "review")
-        return await stage._merge(run, shared, rows[0], best, reviewed_by=review["reviewedBy"], review=review,
+        return await stage._merge(run, owner, rows[0], best, reviewed_by=review["reviewedBy"], review=review,
                                   identity=keys.mint("review", scope=scope, by=by))
 
     @local_unsupported
     async def decide_many(self, scope: Scope, *, min_similarity: float, decision: str, by: str | None = None) -> int:
-        _access(scope)
+        self._workspace(scope)
         _validate(decision, min_similarity)
         self._m._writable()
         async with self._m._flush_lock():
@@ -326,7 +352,7 @@ class ReviewMemory:
 
     @local_unsupported
     async def unmerge(self, scope: Scope, entity_id: str, *, by: str | None = None) -> None:
-        _access(scope)
+        self._workspace(scope)
         self._m._writable()
         from neo4j_agent_memory.write.resolve import unmerge
 
@@ -336,7 +362,7 @@ class ReviewMemory:
 
     @local_unsupported
     async def release(self, scope: Scope, ids: Sequence[str], *, by: str | None = None) -> ReleaseResult:
-        _access(scope)
+        self._workspace(scope)
         self._m._writable()
         if isinstance(ids, (str, bytes)):
             raise TypeError("ids must be a sequence of ids")

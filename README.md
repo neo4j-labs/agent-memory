@@ -201,7 +201,7 @@ The default configuration stores explicit writes. Enable processing, optional co
 | Fulltext search, and vector search when an embedder is given (`search.fulltext`, `search.vector`) | `learn.enabled`: skills distilled from traces |
 | `context()` with one section, `excerpts`: the top 20 messages of the search, oldest first | The other context sections: `context.instructions`, `skills` (on with agents), `statements`, `entities`, `timeline`, `traces`, `contradictions`, `outline`, `communities`, `paths`, `guidance` |
 | `forget`, `delete_message`, read-only mode, schema setup and checks | Graph legs and steps, most of them needing GDS: `context.pagerank_leg`, `context.spread_leg`, `communities.enabled`, `salience.enabled`, `structural.enabled`, `path_embeddings.enabled`, `link_prediction.enabled`, `betweenness.enabled` |
-| | Workbench spaces, runs, review, ontologies and skill jobs require `agents.enabled`. |
+| | Workbench spaces, runs, workspace review, ontologies and skill jobs require `agents.enabled`. |
 | | Publication review uses `curation.enabled`. Direct workspace writes require `curation.direct_writes`. Both require `agents.enabled`. |
 | | Embedded caches use `local.enabled` with `agents.enabled`. Sending offline writes also requires `outbox.enabled`. |
 | | Retention, which demotes and archives old or covered memory without deleting it: `retention.enabled` |
@@ -261,6 +261,7 @@ Everything here is exported from `neo4j_agent_memory` unless a module is named.
 | Call | Returns | What it does |
 |---|---|---|
 | `setup()` | `SchemaStatus` | Creates the current schema (version 2) in an empty store, or verifies one. On a writable store it also records an unrecorded embedding model and creates constraints for additional types in `long_term.allowed_relations`. Raises `UpgradeRequiredError` (a store at another version or draft, or one NAMS provisioned), `EmbeddingMismatchError`, `SchemaError` (a stored user, agent or team id containing `*`, a missing node key or a missing or failed schema object) or `ReadOnlyError` (a read-only `Memory` over an empty store). |
+| `reset()` | `None` | Drops the library's schema and deletes its data, including workbench records, to [start over with new embedding settings](docs/modules/ROOT/pages/how-to/choose-embedding-dimensions.adoc#reset). Keeps the store origin, model evidence, erasure records, tombstones and withdrawals. Requires exclusive application access. Sessions cannot reset the store. |
 | `session(context)` | `neo4j_agent_memory.session.MemorySession` | Bind the scoped operations to a `SessionContext`. The factory is synchronous. |
 | `remember(scope, messages)` | `list[Message]` | Stores messages in the scope's conversation, creating it on first use. Each is a mapping with `role` (`user`, `assistant`, `system` or `tool`) and `content`, and optionally `metadata`, `created_at` (timezone-aware), `id`, `after_step_id` and `token_count`. |
 | `flush(scope=None)` | `FlushResult` | Runs enabled write stages in the selected user, conversation or shared scope until drained or deferred by a ceiling or another worker’s lease. `None` selects the whole store. A conversation scope only reports per-user after-pass analyses. With agents enabled, also runs pending skill jobs as described above. Raises `ProcessingError`, carrying the result, after doing what it can. |
@@ -331,7 +332,7 @@ A relationship type on `long_term.allowed_relations` (by default NAMS's eight: `
 
 ### Workbench namespaces
 
-Set `agents.enabled` to use the workbench. With the default of `False`, accessing any of these namespaces raises `ConfigError`.
+Set `agents.enabled` to use the workbench. With agents off, only personal entity-pair review is available here. Use `await memory.review.pending(Scope("alice"))` and `await memory.review.decide(Scope("alice"), item.id, "confirm")` or `"reject"`. Both entities must belong to Alice. A session needs full user read access to list pairs and user write permission to decide.
 A program can pass a scope directly. For sessions the same methods use the bound identity and grants and omit the scope argument.
 
 | Namespace | Methods | Access |

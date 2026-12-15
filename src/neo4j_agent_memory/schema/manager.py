@@ -71,6 +71,10 @@ class _Registry:
         if self._holdable(store):
             self._stores.add(store)
 
+    def discard(self, store: GraphStore) -> None:
+        if self._holdable(store):
+            self._stores.discard(store)
+
     def __contains__(self, store: GraphStore) -> bool:
         return self._holdable(store) and store in self._stores
 
@@ -108,6 +112,24 @@ async def uses_level_keys(store: GraphStore) -> bool:
     enabled = bool(rows and rows[0].get("prefixed"))
     remember_key_format(store, enabled)
     return enabled
+
+
+async def reset_pending(store: GraphStore) -> bool:
+    """Only an explicit reset permits fresh setup alongside surviving data."""
+    return bool(await store.read(
+        "MATCH (m:PipelineMeta {id:'schema:reset', workspaceId:''}) WHERE m.schemaVersion = $version "
+        "RETURN 1 AS found", {"version": CURRENT_VERSION}))
+
+
+async def reset(store: GraphStore) -> None:
+    """Invalidate write admission before the first drop. An interrupted reset can be repeated."""
+    _SET_UP.discard(store)
+    _BATCH_GUARDS.discard(store)
+    await store.write(
+        "MATCH (m:PipelineMeta {id:'schema', workspaceId:''}) SET m.id = 'schema:reset' "
+        "REMOVE m.embeddingDimensions, m.embeddingModel", {})
+    for obj in await current.library_objects(store):
+        await store.write(obj.drop_statement(), {})
 
 
 _ERASURE_INDEXES = frozenset(o.name for o in current.ERASURE_INDEXES)
@@ -294,6 +316,7 @@ class _StoreState:
     record: _SchemaRecord | None  # None when the store has no schema record
     vector_indexes: dict[str, tuple[tuple[str, ...], int | None]]  # name -> (filterable properties, dimensions)
     has_data: bool
+    reset: bool
     index_states: dict[str, _IndexState]  # every index, by name
     constraint_names: frozenset[str]
 
@@ -355,8 +378,15 @@ async def setup(
         await current.ensure_relationship_keys(store, config.long_term.allowed_relations)
         await _await_indexes(store, index_timeout)
         await current.create_origin(store)
-        remember_key_format(store, False)
-        await _write_record(store, CURRENT_VERSION, config.embedding.model, config.embedding.dimensions)
+        if state.reset:
+            # Reuse the original store identity and its entity key format.
+            await store.write(
+                "MATCH (m:PipelineMeta {id:'schema:reset', workspaceId:''}) SET m.id = 'schema', "
+                "m.embeddingModel = $model, m.embeddingDimensions = $dimensions",
+                {"model": config.embedding.model, "dimensions": config.embedding.dimensions})
+        else:
+            remember_key_format(store, False)
+            await _write_record(store, CURRENT_VERSION, config.embedding.model, config.embedding.dimensions)
         applied = await _run(store, config, CURRENT_VERSION, target, migrations, config.embedding.model, index_timeout)
         _BATCH_GUARDS.add(store)
         _SET_UP.add(store)
@@ -502,6 +532,7 @@ async def _inspect(store: GraphStore) -> _StoreState:
         record=record,
         vector_indexes=vectors,
         has_data=has_data,
+        reset=record is None and await reset_pending(store),
         index_states={row["name"]: _IndexState.of(row["state"]) for row in indexes},
         constraint_names=constraints,
     )
@@ -514,7 +545,7 @@ def _classify(state: _StoreState) -> int | None:
         return version
     if state.stale_vector_indexes():
         return PRE_VERSION
-    if state.has_data:
+    if state.has_data and not state.reset:
         if state.index_names & _NAMS_INDEX_NAMES:
             return PRE_VERSION
         raise SchemaError(

@@ -1508,6 +1508,20 @@ NAME_EMBEDDINGS_WRITE = scoped(
     "SET x.nameEmbedding = row.nameEmbedding"
 )
 
+# A reviewer can see a pair only when both endpoints belong to the selected partition.
+_pair_fields = (
+    "AND (r.status <> 'pending' OR (a.mergedInto IS NULL AND b.mergedInto IS NULL)) "
+    "RETURN a.id AS aid, a.name AS aname, a.type AS atype, b.id AS bid, b.name AS bname, b.type AS btype, "
+    "properties(r) AS pair"
+)
+REVIEW_WORKSPACE_PAIRS = (
+    "MATCH (a:Entity)-[r:SAME_AS]->(b:Entity) WHERE a.space = 'org:' AND b.space = 'org:' " + _pair_fields
+)
+REVIEW_USER_PAIRS = scoped(
+    "MATCH (a:Entity)-[r:SAME_AS]->(b:Entity) WHERE a.userId = $userId AND b.userId = $userId "
+    "AND a.space = 'user:' + $userId AND b.space = a.space " + _pair_fields, exact=True
+)
+
 # Decisions already recorded between an entity and its candidates, either direction.
 SAME_AS_BETWEEN = scoped(
     f"MATCH (a:Entity {{id: $entityId}})-[r:SAME_AS]-(b:Entity) WHERE b.id IN $candidateIds AND {_in_user('a')} "

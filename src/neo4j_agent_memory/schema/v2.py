@@ -322,16 +322,30 @@ FULLTEXT_PROPERTIES: dict[str, tuple[str, ...]] = {
 }
 
 
-def is_library_index(row: dict) -> bool:
-    """Include indexes backing keys installed by an allowlist or ontology, even after it changes."""
-    if row["name"] in DECLARED_INDEXES or row["name"] in DECLARED_CONSTRAINTS:
-        return True
-    if row["entityType"] != "RELATIONSHIP" or not row["owningConstraint"] or row["properties"] != ["id"]:
-        return False
-    try:
-        return row["name"] == _relationship_key(row["labelsOrTypes"][0]).name
-    except SchemaError:  # Other applications can use types outside the library's vocabulary.
-        return False
+async def library_objects(store: GraphStore) -> list[SchemaObject]:
+    """Match the catalog against declarations, including keys installed by earlier ontologies."""
+    declared = {obj.name: obj for obj in SCHEMA_OBJECTS}
+    rows = await store.read(
+        "SHOW INDEXES YIELD name, type, entityType, labelsOrTypes, properties, owningConstraint "
+        "WHERE owningConstraint IS NULL RETURN *", {})
+    rows += await store.read("SHOW CONSTRAINTS YIELD name, type, entityType, labelsOrTypes, properties RETURN *", {})
+    owned = []
+    for row in rows:
+        obj = declared.get(row["name"])
+        if obj is None:
+            if row["type"] != "RELATIONSHIP_PROPERTY_UNIQUENESS" or row["properties"] != ["id"]:
+                continue
+            try:
+                obj = _relationship_key(row["labelsOrTypes"][0])
+            except SchemaError:  # Other applications can use types outside the library's vocabulary.
+                continue
+        # Names alone could select another application's schema after an index was replaced.
+        entity = "RELATIONSHIP" if obj.relationship else "NODE"
+        kind = entity + "_PROPERTY_UNIQUENESS" if obj.constraint else obj.kind.upper()
+        if (row["name"] == obj.name and row["type"] == kind and row["entityType"] == entity
+                and row["labelsOrTypes"] == [obj.label] and row["properties"] == [*obj.properties, *obj.filters]):
+            owned.append(obj)
+    return owned
 
 
 async def backfill_support(store: GraphStore) -> None:
