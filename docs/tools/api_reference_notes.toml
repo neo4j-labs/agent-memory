@@ -282,7 +282,7 @@ returns = "A context with one section, `traces`, or no section when nothing is f
 task = "The task to find similar runs for."
 scope = "Whose traces to read."
 k = "Traces returned at most, not counting the warnings."
-char_budget = "Characters of each line at most. `None`: `context.traces_chars`."
+char_budget = "Maximum characters per line. `None` uses `context.traces_chars`. When a line omits steps, it keeps their original numbering and reports how many steps it shows."
 ["Memory.recall_traces".raises]
 StoreError = "The store's own `fulltext_limits()` raised or did not return a pair of positive integers (a store of your own; the two shipped stores always do)."
 TypeError = "`task` is not a string."

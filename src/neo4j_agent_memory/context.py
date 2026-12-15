@@ -102,7 +102,7 @@ import json
 import re
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Iterable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping, Sequence
 
 from neo4j_agent_memory import _leg_gates
 from neo4j_agent_memory._trace_search import TRACE, ranked_traces
@@ -1173,30 +1173,33 @@ def _end(text: str) -> str:
     return text if not text or text.endswith((".", "!", "?", ELLIPSIS)) else text + "."
 
 
-def steps_that_mattered(steps: Sequence[Mapping[str, Any]], limit: int) -> list[Mapping[str, Any]]:
-    """Steps with a call or an action; beyond `limit`, the last step and, for
-    each tool, the last step that called it; then the last `limit` of those."""
-    kept = [s for s in steps if s.get("toolCalls") or collapse(s.get("actionTaken"))]
-    if len(kept) <= limit:
-        return kept
-    last = kept[-1]
+def steps_that_mattered(steps: Sequence[Mapping[str, Any]], limit: int) -> tuple[int, list[tuple[int, Mapping[str, Any]]]]:
+    """Count and number steps with a call or an action before selecting any.
+    Beyond `limit`, keep the last step and each tool's last earlier step, then
+    the last `limit` of those."""
+    actionable = (s for s in steps if s.get("toolCalls") or collapse(s.get("actionTaken")))
+    numbered = list(enumerate(actionable, start=1))
+    total = len(numbered)
+    if total <= limit:
+        return total, numbered
     latest: dict[str, int] = {}
-    for n, step in enumerate(kept[:-1]):
+    for n, step in numbered[:-1]:
         for call in step.get("toolCalls") or ():
             latest[str(call.get("toolName"))] = n
-    chosen = [kept[n] for n in sorted(set(latest.values()))] + [last]
-    return chosen[-limit:]
+    chosen = [numbered[n - 1] for n in sorted(set(latest.values()))] + [numbered[-1]]
+    return total, chosen[-limit:]
 
 
-def _call_text(call: Mapping[str, Any]) -> str:
+def _call_text(call: Mapping[str, Any], shorten: Callable[[str, int], str]) -> str:
     """`[tool(input) -> status: result]`; the tool name ("unknown" when the call has none) and the
     status one line each, the input and the result collapsed."""
-    head = f"{quote_line(str(call.get('toolName') or 'unknown'))}({clip(collapse(compact(call.get('input'), call.get('payloadFormat'))), 80)})"
+    arguments = collapse(compact(call.get("input"), call.get("payloadFormat")))
+    head = f"{quote_line(str(call.get('toolName') or 'unknown'))}({shorten(arguments, 80)})"
     status = quote_line(str(call.get("status") or "unknown"))
     if call.get("error"):
-        result = clip(collapse(call.get("error")), 120)
+        result = shorten(collapse(call.get("error")), 120)
     else:
-        result = clip(collapse(compact(call.get("output"), call.get("payloadFormat"))), 120)
+        result = shorten(collapse(compact(call.get("output"), call.get("payloadFormat"))), 120)
     return f"[{head} -> {status}{': ' + result if result else ''}]"
 
 
@@ -1224,9 +1227,9 @@ def trace_verdict(trace: Mapping[str, Any], judged: bool) -> tuple[str, str | No
     return "unknown", None
 
 
-def _judged_reason(trace: Mapping[str, Any], limit: int) -> str:
+def _judged_reason(trace: Mapping[str, Any], limit: int, shorten: Callable[[str, int], str] = clip) -> str:
     reason = collapse(trace.get("judgedReason"))
-    return f"Judged: {_end(clip(reason, limit))}" if reason else ""
+    return f"Judged: {_end(shorten(reason, limit))}" if reason else ""
 
 
 def render_trace(trace: Mapping[str, Any], steps: Sequence[Mapping[str, Any]], config: ContextConfig,
@@ -1240,51 +1243,64 @@ def render_trace(trace: Mapping[str, Any], steps: Sequence[Mapping[str, Any]], c
     else:
         status = "succeeded" if trace.get("success") is True else "outcome not recorded"
     chain = tool_chain_of(steps)
-    shown = steps_that_mattered(steps, config.traces_steps)
-    whole = True
+    total, shown = steps_that_mattered(steps, config.traces_steps)
+    task = collapse(trace.get("task"))
+    whole = len(shown) == total
 
-    def render(task_limit: int, outcome_limit: int, shown: Sequence[Mapping[str, Any]]) -> str:
-        parts = [f"Past run ({status}): {_end(clip(collapse(trace.get('task')), task_limit))}"]
+    def shorten(text: str, limit: int) -> str:
+        # A field may be cut even when the entire rendered line fits.
+        nonlocal whole
+        if len(text) > limit:
+            whole = False
+        return clip(text, limit)
+
+    def step_ids() -> tuple[str, ...]:
+        return tuple(str(step["id"]) for _, step in shown)
+
+    def render(limit: int) -> str:
+        parts = [f"Past run ({status}): {_end(shorten(task, limit))}"]
         rendered = []
-        for n, step in enumerate(shown, start=1):
-            action = clip(collapse(step.get("actionTaken")), 140)
-            calls = " ".join(_call_text(c) for c in step.get("toolCalls") or ())
+        for n, step in shown:
+            action = shorten(collapse(step.get("actionTaken")), 140)
+            calls = " ".join(_call_text(c, shorten) for c in step.get("toolCalls") or ())
             rendered.append(f"{n}. " + " ".join(p for p in (action, calls) if p))
         if rendered:
-            parts.append("Steps: " + "; ".join(rendered) + ".")
-        return " ".join(parts + _trace_tail(chain, trace, outcome_limit))
+            head = "Steps" if len(shown) == total else f"Steps ({len(shown)} of {total} shown)"
+            parts.append(head + ": " + "; ".join(rendered) + ".")
+        return " ".join(parts + _trace_tail(chain, trace, limit, shorten))
 
-    line = render(200, 200, shown)
+    line = render(200)
     if whose == "judged":
         # The judged reason ends the line and gives way first (ADR 0144): whole when the line has
         # room for it, else cut to the room left, else left out, before any step is dropped.
         room = config.traces_chars - len(line) - 1
-        reason = _judged_reason(trace, 200)
+        reason = _judged_reason(trace, 200, shorten)
         if reason and len(reason) <= room:
-            return line + " " + reason, tuple(str(s["id"]) for s in shown), whole
+            return line + " " + reason, step_ids(), whole
         if reason and room >= len("Judged: ") + 40:
             cut = _judged_reason(trace, room - len("Judged: ") - 1)
             if len(cut) <= room:
-                return line + " " + cut, tuple(str(s["id"]) for s in shown), False
+                return line + " " + cut, step_ids(), False
         whole = whole and not reason
     while len(line) > config.traces_chars and len(shown) > 1:
         shown, whole = shown[1:], False
-        line = render(200, 200, shown)
+        line = render(200)
     if len(line) > config.traces_chars:
-        line, whole = render(100, 100, shown), False
+        line, whole = render(100), False
     if len(line) > config.traces_chars:
         line, whole = clip(line, config.traces_chars), False
-    return line, tuple(str(s["id"]) for s in shown), whole
+    return line, step_ids(), whole
 
 
-def _trace_tail(chain: Sequence[str], trace: Mapping[str, Any], outcome_limit: int) -> list[str]:
+def _trace_tail(chain: Sequence[str], trace: Mapping[str, Any], outcome_limit: int,
+                shorten: Callable[[str, int], str] = clip) -> list[str]:
     """What ends a trace line: the tools used, each name one line, and the outcome cut to `outcome_limit`."""
     parts = []
     if chain:
         parts.append("Tools used: " + ", ".join(quote_line(tool) for tool in chain) + ".")
     outcome = collapse(trace.get("outcome"))
     if outcome:
-        parts.append(f"Outcome: {_end(clip(outcome, outcome_limit))}")
+        parts.append(f"Outcome: {_end(shorten(outcome, outcome_limit))}")
     return parts
 
 

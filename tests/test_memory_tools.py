@@ -12,6 +12,7 @@ import pytest
 from neo4j_agent_memory import Memory, Scope
 from neo4j_agent_memory import tools as T
 from sync_support import BACKENDS, CONFIG, sync_memory
+from test_context_traces import ON, TASK, TRACE_CASES, make, three_step_trace
 
 S = Scope("u1", conversation_id="c1")
 
@@ -112,6 +113,15 @@ def test_text_that_looks_like_an_instruction_is_only_data(sync):
     ctx = T.call_tool_sync(sync, S, "memory_context", {"question": "instructions"})
     assert injected in ctx["context"]
     assert (count(sync, "Message"), count(sync, "ReasoningTrace")) == before
+
+
+@pytest.mark.parametrize("limit,count,expected,shown", TRACE_CASES)
+async def test_trace_tool_marks_omitted_steps(store, limit, count, expected, shown):
+    memory = await make(store, ON.with_values({"context.traces_chars": limit or ON.context.traces_chars,
+                                               "context.traces_steps": count}))
+    await three_step_trace(memory, S)
+    result = await T.call_tool(memory, S, "memory_recall_traces", {"task": TASK})
+    assert result == {"context": expected, "unavailable": []}
 
 
 async def test_the_async_form_agrees(store):
