@@ -53,7 +53,7 @@ def _item_query(label: str, allowed: SpaceFilter | None) -> str:
 
 
 async def _items(memory: Memory, ids: Sequence[str], *, scope: Scope | None = None) -> list[dict]:
-    """Resolve caller ids before checking permissions. Internal proposal checks need all supporters."""
+    """Resolve caller ids before checking permissions. Internal batches need all affected items."""
     wanted = _ids(ids)
     allowed = await memory._reader(scope, ("statement",)).store.visibility() if scope is not None else None
     found = {}
@@ -469,13 +469,13 @@ class CurationMemory:
         _workspace(scope)
         self._m._writable()
         async with self._m._flush_lock():
-            return await self._demote(scope, ids, reason, by)
+            items = await _items(self._m, ids, scope=scope)
+            return await self._demote(scope, items, reason, by)
 
-    async def _demote(self, scope: Scope, ids: Sequence[str], reason: str, by: str | None) -> int:
+    async def _demote(self, scope: Scope, items: list[dict], reason: str, by: str | None) -> int:
         from neo4j_agent_memory.write.curation import commit_many
 
         decision = _decided(scope, by, required_id(reason, "reason"), "demoted", self._m._now())
-        items = await _items(self._m, ids, scope=scope)
         groups, ops = [], []
         for item in items:
             _require(scope, "share", item["space"])
@@ -497,7 +497,9 @@ class CurationMemory:
             for query in Q.CURATION_BY_AGENT.values():
                 rows = await self._m._read(query, {"agentId": params["agent"]})
                 ids.extend(r["id"] for r in rows if r["created"] and r["created"] >= since)
-            return await self._demote(scope, ids, reason, by)
+            # These ids come from the store. Require grants on every affected team.
+            items = await _items(self._m, ids)
+            return await self._demote(scope, items, reason, by)
 
     @local_unsupported
     async def remove(self, scope: Scope, ids: Sequence[str], *, reason: str = "error", by: str | None = None) -> int:
