@@ -172,8 +172,9 @@ async def pending(memory: Memory, scope: Scope | None, budget: FlushBudget) -> S
     # A shared program scope names the agent for jobs only. Keep session grants intact.
     if scope.shared and agent is not None and not isinstance(scope, _SessionScope):
         scope = Scope.agent(agent)
-    if scope._wide != "workspace" and (agent is None or not _access(memory, scope, "agent:" + agent)):
-        return None
+    if scope._wide != "workspace":
+        if agent is None or not _access(await memory._reader(scope).store.spaces(), "agent:" + agent):
+            return None
     rows = await memory._read(PENDING_SKILL_JOBS, {"agentId": agent})
     if rows:
         return await execute(memory, scope, [row["id"] for row in rows], budget)

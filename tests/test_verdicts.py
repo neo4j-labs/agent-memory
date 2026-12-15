@@ -6,9 +6,11 @@ from pathlib import Path
 import pytest
 
 from neo4j_agent_memory import (
-    ConfigError, IdConflictError, Memory, NotFoundError, Principal, ProcessingError, Scope, SessionContext, VisibilityError,
+    ConfigError, Grant, IdConflictError, Memory, NotFoundError, Principal, ProcessingError, Scope, SessionContext,
+    VisibilityError, queries as Q,
 )
 from neo4j_agent_memory.spaces import grants_agent_wide, grants_user_agent, grants_workspace
+from support.recording import RecordingStore, dump
 from write_fakes import ScriptedLLM
 
 W = Scope.workspace()
@@ -119,3 +121,29 @@ def test_config(config):
     for extra in ({}, {"agents.enabled": True, "outcome.conversations": True}):
         with pytest.raises(ConfigError):
             config.with_values({"outcome.runs": True, **extra})
+
+
+async def test_state_hides_other_agents_runs(store, config):
+    m = Memory(RecordingStore(store), config=config.with_values({"agents.enabled": True}))
+    await m.setup()
+    await m.runs.start(Scope("u", "own", agent_id="A"))
+    await m.runs.start(Scope("u", "other", agent_id="B"))
+    wide = session(m, grants_agent_wide("A"))
+    before = await dump(store)
+    for target, args in ((m, (Scope.agent("A"),)), (wide, ())):
+        assert await target.verdicts.state(*args, conversation_id="own") == "none"
+        for cid in ("other", "absent"):
+            with pytest.raises(NotFoundError, match="^run not found$"):
+                await target.verdicts.state(*args, conversation_id=cid)
+            m.store.calls.clear()
+            with pytest.raises(VisibilityError, match="read permission required on user run content"):
+                await target.verdicts.list(*args, conversation_id=cid)
+            assert all(row[1] == Q.RETIRED_AGENTS for row in m.store.calls)
+    # An exact run read still covers every agent serving that user.
+    mixed = session(m, (*grants_agent_wide("A"), Grant("user:u", "read", "runs")))
+    assert await mixed.verdicts.state(conversation_id="other") == "none"
+    with pytest.raises(VisibilityError, match="share permission required on user space"):
+        await mixed.verdicts.record(conversation_id="other", value="success")
+    with pytest.raises(VisibilityError, match="write permission required on user space"):
+        await mixed.verdicts.request_judge(conversation_id="other")
+    assert await dump(store) == before

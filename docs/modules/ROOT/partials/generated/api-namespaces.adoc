@@ -452,7 +452,7 @@ A coroutine: call it with `await`.
 |The store has no schema record, because `setup()` has not run on it. Nothing is written.
 
 |xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
-|The user's whole-user forget job is pending; write again after `forget()` returns.
+|A whole-user forget job is pending, the acting agent is retired or a readable message belongs to a conversation assigned to another agent.
 
 |`TypeError`
 |A scope or permission input has the wrong type.
@@ -2668,7 +2668,7 @@ A coroutine: call it with `await`.
 |Error |When
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
-|A requested item is missing.
+|A requested item is missing or unreadable. The entire batch is unchanged.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The store is read-only.
@@ -2742,7 +2742,7 @@ A coroutine: call it with `await`.
 |Error |When
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
-|A requested item is missing.
+|A requested item is missing or unreadable. The entire batch is unchanged.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The store is read-only.
@@ -2902,7 +2902,7 @@ A coroutine: call it with `await`.
 |A local cache cannot remove curated memories.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
-|A requested item is missing.
+|A requested item is missing or unreadable. The entire batch is unchanged.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The store is read-only.
@@ -4942,7 +4942,7 @@ A coroutine: call it with `await`.
 |The requested feature is disabled.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
-|The referenced agent or run is missing or inaccessible.
+|The run is missing or unreadable. A numbers-only wide grant covers runs in readable agent spaces.
 
 |`TypeError`
 |An argument has the wrong type.
