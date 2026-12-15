@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.errors import ConfigError, VisibilityError
 from neo4j_agent_memory.models import Counts
+from neo4j_agent_memory.schema import v2
 from neo4j_agent_memory.schema.erasure_records import ERASURE_PREFIX
 from neo4j_agent_memory.scope import Scope, _SessionScope
 from neo4j_agent_memory.spaces import check
@@ -25,16 +26,26 @@ def _require(memory: Memory, scope: Scope, *permissions: str) -> None:
         raise VisibilityError("workspace scope required")
 
 
+def _owned(node: str) -> str:
+    return f"any(label IN labels({node}) WHERE label IN $owned)"
+
+
 async def counts(memory: Memory, scope: Scope) -> Counts:
     _require(memory, scope, "share")
+    params = {"owned": list(v2.LIBRARY_LABELS)}
     rows = await memory._read(
-        "MATCH (n) WHERE NOT n:PipelineMeta RETURN labels(n) AS labels, count(*) AS total", {})
+        f"MATCH (n) WHERE NOT n:PipelineMeta AND {_owned('n')} "
+        "RETURN labels(n) AS labels, count(*) AS total", params)
     labels: dict[str, int] = {}
     for row in rows:
         for name in row["labels"]:
-            labels[name] = labels.get(name, 0) + row["total"]
-    relationships = (await memory._read(Q.SNAPSHOT_COUNT_RELATIONSHIPS, {}))[0]["n"]
-    return Counts(sum(r["total"] for r in rows), relationships, len(await memory._read(Q.SHOW_INDEXES, {})), labels)
+            if name in v2.LIBRARY_LABELS:
+                labels[name] = labels.get(name, 0) + row["total"]
+    [edges] = await memory._read(
+        f"MATCH (a)-[r]->(b) WHERE {_owned('a')} AND {_owned('b')} RETURN count(r) AS n", params)
+    indexes = await memory._read(
+        "SHOW INDEXES YIELD name, entityType, labelsOrTypes, properties, owningConstraint RETURN *", {})
+    return Counts(sum(r["total"] for r in rows), edges["n"], sum(map(v2.is_library_index, indexes)), labels)
 
 
 async def wipe(memory: Memory, scope: Scope, keep_workbench: bool) -> int:
@@ -46,11 +57,11 @@ async def wipe(memory: Memory, scope: Scope, keep_workbench: bool) -> int:
     if keep_workbench:
         keep.extend(("Agent", "CriteriaRevision", "Ontology", "OntologyRevision"))
     match = (
-        "MATCH (n) WHERE NOT any(label IN labels(n) WHERE label IN $keep) AND NOT "
+        f"MATCH (n) WHERE {_owned('n')} AND NOT any(label IN labels(n) WHERE label IN $keep) AND NOT "
         f"(n:PipelineMeta AND (n.id IN ['schema','store'] OR n.id STARTS WITH '{ERASURE_PREFIX}' "
         "OR n.id STARTS WITH 'evidence:')) WITH n LIMIT $size "
     )
-    params = {"keep": keep, "size": memory.config.forget.batch_nodes or 10000}
+    params = {"owned": list(v2.LIBRARY_LABELS), "keep": keep, "size": memory.config.forget.batch_nodes or 10000}
     async with memory._flush_lock():
         deleted = 0
         while (batch := (await memory._read(match + "RETURN count(n) AS total", params))[0]["total"]):

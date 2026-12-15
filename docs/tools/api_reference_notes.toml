@@ -3115,20 +3115,21 @@ ConfigError = "The namespace is only constructed with agents enabled."
 EmbeddingLengthError = "The shared write guard receives no embeddings in this call."
 
 ["Memory.counts"]
-text = "Counts nodes by label in one scan, counts relationships separately and lists indexes. The scan groups by the complete label set on both engines."
+text = "Counts library nodes by label, relationships with library nodes at both ends and library indexes. Excludes unrelated database totals."
 scope = "Enable agents and use `Scope.workspace()` or a session with `share` on `org:`."
-returns = "The store inventory."
+returns = "The workspace inventory, including records a wipe preserves."
 ["Memory.counts".params]
 scope = "The workspace scope."
 ["Memory.counts".raises]
 ConfigError = "Agents are disabled."
 VisibilityError = "The caller lacks workspace access."
 ["Memory.counts".ignore]
+SchemaError = "Index identification catches invalid relationship types from other applications."
 TypeError = "The internal permission and space are fixed strings."
 ValueError = "Both the permission and the workspace key are constants."
 
 ["Memory.wipe"]
-text = "Deletes memory in bounded transactions while holding the flush lock. Repeat an interrupted wipe to finish. Preserves the store origin, schema, evidence and erasure records, tombstones and withdrawals."
+text = "Deletes nodes carrying any library label, including nodes with additional labels, and all their incident relationships. Preserves the store origin, schema, evidence and erasure records, tombstones and withdrawals. Holds the flush lock during bounded transactions. Repeat an interrupted wipe to finish."
 scope = "Enable agents and use `Scope.workspace()` or a session with both `read` and `forget` on `org:`. A write grant includes read. Sharing alone permits inventory only."
 returns = "The number of nodes removed."
 ["Memory.wipe".params]
@@ -3163,10 +3164,10 @@ VisibilityError = "The caller may read the memory but lacks forget on its space.
 ["Counts"]
 text = "A workspace inventory, including tombstones and withdrawals."
 ["Counts".fields]
-nodes = "All nodes excluding `PipelineMeta`."
-relationships = "All relationships."
-indexes = "Index count including constraint-backed indexes."
-by_label = "Node count for each label. A node with multiple labels contributes once to each."
+nodes = "Nodes with at least one library label, counted once each, excluding `PipelineMeta`."
+relationships = "Relationships whose two endpoints each carry a library label."
+indexes = "Library indexes present, including indexes backing library constraints. Excludes database lookup indexes."
+by_label = "Node count for each library label. A node contributes once to each library label it carries."
 
 [Outbox]
 text = "Manage the journal on a local store with `outbox.enabled`. See xref:how-to/pull-and-push.adoc[] for delivery, retries and discarding failed writes."

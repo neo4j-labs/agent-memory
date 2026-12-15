@@ -31,7 +31,7 @@ from neo4j_agent_memory._forget_queries import ForgetStep, RevisionOwner, delete
 from neo4j_agent_memory._write_batch import WRITE_GUARD_REASONS
 from neo4j_agent_memory.stores.base import abort_on_refusal
 from neo4j_agent_memory._scope_filter import RUN_SPACE as _RUN_SPACE, _rewrite, in_conversation, in_user, scoped
-from neo4j_agent_memory.schema import v1
+from neo4j_agent_memory.schema import v1, v2
 from neo4j_agent_memory.schema.erasure_records import ERASURE_PREFIX as _ERASURE_PREFIX
 from neo4j_agent_memory.schema.sync_records import SYNC_RECORDS
 from neo4j_agent_memory.schema.shared import grounding_id, through_id
@@ -935,8 +935,7 @@ USER_EDGE_QUERIES = (USER_EDGES_FROM_STATEMENT, USER_EDGES_FROM_ENTITY, USER_EDG
 # outgoing relationships. A node is identified by `id`, or `toolName` for Tool.
 
 SNAPSHOT_KEYS = {"Tool": "toolName"}  # every other label is keyed on `id`
-SNAPSHOT_LABELS = (*(label for label in v1.NAMS_LABELS if label != v1.META_LABEL), *v1.CORE_LABELS, v1.RULE_LABEL,
-                   v1.COMMUNITY_LABEL, v1.ENTITY_PATH_LABEL, "Ontology", "OntologyRevision", "MemoryRevision", "Agent", "CriteriaRevision", "Marker", "EntityContribution", "Tombstone", "Withdrawal", "Verdict", "RunSet", "Proposal", "JournalEntry")
+SNAPSHOT_LABELS = tuple(label for label in v2.LIBRARY_LABELS if label not in (v1.META_LABEL, v2.GUARD_ABORT_LABEL))
 
 SNAPSHOT_COUNT_NODES = "MATCH (n) WHERE NOT n:PipelineMeta RETURN count(n) AS n"
 SNAPSHOT_COUNT_RELATIONSHIPS = "MATCH ()-[r]->() RETURN count(r) AS n"

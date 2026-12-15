@@ -230,8 +230,13 @@ include::partial$known-limits/forget-one-transaction.adoc[]
 == Wipe a workspace
 
 With agents enabled, use `counts` to inspect the workspace before emptying it.
-It counts nodes other than `PipelineMeta` and counts each label on a node separately.
-It includes relationships and all indexes, including the ones that enforce constraints.
+It counts each library node once, excluding `PipelineMeta`, and reports each library label on it separately.
+It includes relationships with two library endpoints and the library's indexes, including those that enforce constraints.
+
+Check the xref:reference/graph-schema.adoc#labels[labels the library writes] before sharing a database.
+Any one of these labels makes a node eligible for deletion, even if another application created it.
+For example, a wipe removes an `Entity:Customer` node and all its relationships.
+A node labeled only `Customer` survives, as do its relationships to other surviving nodes.
 
 Use `Scope.workspace()` in a trusted program.
 For sessions, `counts()` requires `share` on `org:` and `wipe()` requires both `read` and `forget` on `org:`.
@@ -239,6 +244,8 @@ The workbench member grants allow counting. The administrator grants in `grants_
 Stop other writers first.
 The operation deletes nodes in batches while holding this memory's flush lock.
 Repeat it after an interruption to finish.
+
+This example checks that a customer's order survives in the same database.
 
 [source,python]
 ----

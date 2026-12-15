@@ -91,6 +91,16 @@ ADDED_PROPERTIES["EntityContribution"] = (
 )
 WORKBENCH_LABELS = ("Ontology", "OntologyRevision", "Agent", "CriteriaRevision", "Marker", "EntityContribution", "Tombstone", "Withdrawal")
 WORKBENCH_LABELS += ("Verdict", "RunSet", "JournalEntry", "Proposal")
+
+# Labels the library writes, in snapshot primary-label order (ADR 0450).
+# PipelineMeta is handled separately in snapshots. WriteGuardAbort rolls back.
+LIBRARY_LABELS = (
+    *v1.NAMS_LABELS, *v1.CORE_LABELS, v1.RULE_LABEL, v1.COMMUNITY_LABEL, v1.ENTITY_PATH_LABEL,
+    "Ontology", "OntologyRevision", MEMORY_REVISION_LABEL, "Agent", "CriteriaRevision", "Marker",
+    "EntityContribution", "Tombstone", "Withdrawal", "Verdict", "RunSet", "Proposal", "JournalEntry",
+    GUARD_ABORT_LABEL,
+)
+
 ADDED_PROPERTIES["JournalEntry"] = (
     "id", "seq", "op", "scope", "args", "createdAt", "state", "ackedAt", "ackResult", "error",
     "conversationId", "identifier", "createdHere", "deliveryUncertain", "stepId", "traceId", "runProjection",
@@ -284,6 +294,18 @@ DECLARED_CONSTRAINTS = constraint_names(SCHEMA_OBJECTS)
 FULLTEXT_PROPERTIES: dict[str, tuple[str, ...]] = {
     o.name: o.properties for o in SCHEMA_OBJECTS if o.kind == SchemaKind.FULLTEXT
 }
+
+
+def is_library_index(row: dict) -> bool:
+    """Include indexes backing keys installed by an allowlist or ontology, even after it changes."""
+    if row["name"] in DECLARED_INDEXES or row["name"] in DECLARED_CONSTRAINTS:
+        return True
+    if row["entityType"] != "RELATIONSHIP" or not row["owningConstraint"] or row["properties"] != ["id"]:
+        return False
+    try:
+        return row["name"] == _relationship_key(row["labelsOrTypes"][0]).name
+    except SchemaError:  # Other applications can use types outside the library's vocabulary.
+        return False
 
 
 def fresh_store_statements(dimensions: int) -> tuple[str, ...]:

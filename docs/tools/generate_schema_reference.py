@@ -327,6 +327,8 @@ def build() -> dict:
     labels = schema_labels()
     rel_types = schema_relationship_types()
 
+    for label in sorted(found["labels"] ^ set(current.LIBRARY_LABELS)):
+        problems.append(f"workspace ownership of {label} disagrees with the labels the queries write")
     for extra in sorted(set(label_notes) - set(labels)):
         problems.append(f"[label.{extra}]: the schema has no such label")
     for extra in sorted(set(rel_notes) - set(rel_types) - {"_entity_relation"}):

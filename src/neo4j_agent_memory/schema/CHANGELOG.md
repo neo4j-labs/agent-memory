@@ -386,3 +386,10 @@ for a store using the batch protocol. Pending erase jobs carry `erasePage`
 to guard the selected page and write its progress with deletion evidence.
 Observations and conversation reflections carry an internal
 `summaryInputVersion` to detect changed text under an existing source ID.
+
+The version 2 inventory `v2.LIBRARY_LABELS` identifies the labels the library
+writes for workspace counts and wipes. Snapshots retain their primary label
+order, handle `PipelineMeta` separately and exclude the transaction guard
+label. No labels, properties, indexes or constraints change. No migration or
+NAMS change is required. See [ADR 0450](../../../docs/adr/ADR/0450.md) and
+[the shared database tests](../../../tests/test_workspace.py).
