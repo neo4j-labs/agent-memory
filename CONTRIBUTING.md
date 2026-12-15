@@ -62,6 +62,7 @@ Run `NAM_TEST_NEO4J_URI=bolt://127.0.0.1:1 uv run pytest -q -m w0_exit` on Relat
 ## Python contribution rules
 
 - Keep Neo4j and Relate behavior aligned. Use their common Cypher subset and route scope-filtered statements through `src/neo4j_agent_memory/_scope_filter.py`.
+- Use `_rewrite` for canned Cypher substitutions. An edit that breaks a rewrite fails at import or on first use, before the statement runs.
 - Run `tests/test_query_plans.py` when changing store queries and keep `tests/plan_allowlist.toml` current only where a plan legitimately changes.
 - Optional behavior is off by default. Preserve existing results and the `tests/test_off_means_unchanged*.py` recordings when its switch is off.
 - Preserve the public `Memory` API, result types, errors and resource-ownership rules documented in `README.md`.

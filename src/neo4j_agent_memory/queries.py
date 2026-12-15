@@ -30,7 +30,7 @@ from neo4j_agent_memory import _identity as identity
 from neo4j_agent_memory._forget_queries import ForgetStep, RevisionOwner, delete_with_revisions
 from neo4j_agent_memory._write_batch import WRITE_GUARD_REASONS
 from neo4j_agent_memory.stores.base import abort_on_refusal
-from neo4j_agent_memory._scope_filter import RUN_SPACE as _RUN_SPACE, in_conversation, in_user, scoped
+from neo4j_agent_memory._scope_filter import RUN_SPACE as _RUN_SPACE, _rewrite, in_conversation, in_user, scoped
 from neo4j_agent_memory.schema import v1
 from neo4j_agent_memory.schema.erasure_records import ERASURE_PREFIX as _ERASURE_PREFIX
 from neo4j_agent_memory.schema.sync_records import SYNC_RECORDS
@@ -64,8 +64,8 @@ _LOCAL_PREDICATES = {
 
 
 def _stage(text: str, *, bound: bool = False, write: bool = False) -> str:
-    base = _STAGE_SLOT.sub(lambda slot: _STEPS if slot[1] == "steps" else "", text)
-    local = _STAGE_SLOT.sub(lambda slot: _LOCAL_PREDICATES[slot[1]], text)
+    base = _rewrite(text, _STAGE_SLOT, lambda slot: _STEPS if slot[1] == "steps" else "", at_least=1)
+    local = _rewrite(text, _STAGE_SLOT, lambda slot: _LOCAL_PREDICATES[slot[1]], at_least=1)
     if bound:
         base, local = scoped(base), scoped(local)
     (_local_writes if write else _local_reads)[base] = local
@@ -413,7 +413,7 @@ _ENTITIES_WRITE = (
     "ELSE coalesce(live.aliases, []) + row.name END"
 )
 
-ENTITIES_WRITE = scoped(_STAGE_SLOT.sub("", _ENTITIES_WRITE))
+ENTITIES_WRITE = scoped(_rewrite(_ENTITIES_WRITE, _STAGE_SLOT, "", at_least=1))
 
 # Sent by add_entity after ENTITIES_WRITE, only while a write stage is enabled (ADR 0084):
 # an entity a caller stores is explicit, so the extract stage's origin marker is cleared on
@@ -589,9 +589,9 @@ TRACE_CREATE = _trace_write(create_only=True)
 # Agent-aware creation also guards the write itself against an agent taking the conversation
 # after the preflight. An agentless writer joins the conversation's recorded run.
 def _with_agent(statement: str) -> str:
-    new = statement.replace("ON CREATE SET c.userId", "ON CREATE SET c.agentId = $agentId, c.userId", 1)
+    new = _rewrite(statement, "ON CREATE SET c.userId", "ON CREATE SET c.agentId = $agentId, c.userId")
     guard = f"WITH c WHERE {_in_user('c')}"
-    return scoped(new.replace(guard, guard + " AND ($agentId = '' OR c.agentId = $agentId)", 1))
+    return scoped(_rewrite(new, guard, guard + " AND ($agentId = '' OR c.agentId = $agentId)"))
 
 
 MESSAGES_WRITE_AGENT = _with_agent(MESSAGES_WRITE)
@@ -1659,11 +1659,11 @@ _LIVE_ENTITY = (
 )
 MESSAGE_ENTITIES = scoped(
     f"MATCH (m:Message)-[:MENTIONS]->(x:Entity) WHERE m.id IN $messageIds AND {_in_user('x')} "
-    + _LIVE_ENTITY.replace("{source}", "m") + "RETURN DISTINCT m.id AS sourceId, e.id AS entityId"
+    + _rewrite(_LIVE_ENTITY, "{source}", "m") + "RETURN DISTINCT m.id AS sourceId, e.id AS entityId"
 )
 STATEMENT_ENTITIES = scoped(
     f"MATCH (s:Statement)-[:ABOUT]->(x:Entity) WHERE s.id IN $ids AND {_in_user('x')} "
-    + _LIVE_ENTITY.replace("{source}", "s") + "RETURN DISTINCT s.id AS sourceId, e.id AS entityId"
+    + _rewrite(_LIVE_ENTITY, "{source}", "s") + "RETURN DISTINCT s.id AS sourceId, e.id AS entityId"
 )
 
 # The entities the Entities section shows.
@@ -1827,7 +1827,7 @@ _RECONCILE_WORK = (
     "m.conversationId AS sourceConversationId, m.index AS sourceIndex ORDER BY sourceIndex, sourceId, id"
 )
 
-RECONCILE_WORK = _STAGE_SLOT.sub("", _RECONCILE_WORK)
+RECONCILE_WORK = _rewrite(_RECONCILE_WORK, _STAGE_SLOT, "", at_least=1)
 
 # The statements derived from these messages, as RECONCILE_WORK returns them (`run_stage`).
 RECONCILE_WORK_OF_MESSAGES = scoped(
@@ -1954,8 +1954,8 @@ _STATEMENT_VECTOR_SEARCH_CURRENT = (
     "SEARCH s IN (VECTOR INDEX idx_statement_embedding FOR $embedding WHERE <where> LIMIT $fetch) SCORE AS score "
     f"WHERE {_STATEMENT_FILTER} {_CURRENT}RETURN {_STATEMENT_ROW}, score ORDER BY {_by_score('s')} LIMIT $k"
 )
-STATEMENT_VECTOR_SEARCH_CURRENT_USER = _STATEMENT_VECTOR_SEARCH_CURRENT.replace("<where>", "s.userId = $userId")
-STATEMENT_VECTOR_SEARCH_CURRENT_SHARED = _STATEMENT_VECTOR_SEARCH_CURRENT.replace("<where>", "s.userId IS NULL")
+STATEMENT_VECTOR_SEARCH_CURRENT_USER = _rewrite(_STATEMENT_VECTOR_SEARCH_CURRENT, "<where>", "s.userId = $userId")
+STATEMENT_VECTOR_SEARCH_CURRENT_SHARED = _rewrite(_STATEMENT_VECTOR_SEARCH_CURRENT, "<where>", "s.userId IS NULL")
 CURRENT_STATEMENT_FULLTEXT_PAGED = scoped(_fulltext_paged(
     "s", "Statement", "idx_statement_fulltext", f"{_in_user('s')} AND {_STATEMENT_FILTER} {_CURRENT.strip()}",
     _STATEMENT_FIELDS, _by_score("s"),
@@ -2799,13 +2799,13 @@ TRACES_STEPS = _stage(
 
 # The same vector read with the verdict the outcome stage judged (ADR 0144), sent in its place only
 # while `outcome.enabled` is on, so that with it off the statement is the one above, unchanged.
-_CONTEXT_TRACES_JUDGED = _CONTEXT_TRACES.replace(
+_CONTEXT_TRACES_JUDGED = _rewrite(
+    _CONTEXT_TRACES,
     "rt.completedAt AS completedAt, score",
     f"rt.completedAt AS completedAt, CASE WHEN {_JUDGED_CURRENT} THEN rt.judgedVerdict ELSE null END AS judgedVerdict, "
     f"CASE WHEN {_JUDGED_CURRENT} THEN rt.judgedScore ELSE null END AS judgedScore, "
     f"CASE WHEN {_JUDGED_CURRENT} THEN rt.judgedReason ELSE null END AS judgedReason, score",
 )
-assert _CONTEXT_TRACES_JUDGED != _CONTEXT_TRACES
 CONTEXT_TRACES_JUDGED_USER = _CONTEXT_TRACES_JUDGED.format(where="rt.userId = $userId")
 CONTEXT_TRACES_JUDGED_SHARED = _CONTEXT_TRACES_JUDGED.format(where="rt.userId IS NULL")
 
@@ -2954,12 +2954,12 @@ LEARN_TRACES_SHARED = _LEARN_TRACES.format(where="rt.userId IS NULL", steps=_STE
 # trace has no verdict here, whatever was judged before it was recorded. The one statement every
 # judged decision of one learn() is computed from.
 _LEARN_JUDGED = f"rt.success IS NULL AND {_JUDGED_CURRENT}"
-_LEARN_TRACES_JUDGED = _LEARN_TRACES.replace(
+_LEARN_TRACES_JUDGED = _rewrite(
+    _LEARN_TRACES,
     "rt.completedAt AS completedAt, ",
     f"rt.completedAt AS completedAt, CASE WHEN {_LEARN_JUDGED} THEN rt.judgedVerdict ELSE null END AS judgedVerdict, "
     f"CASE WHEN {_LEARN_JUDGED} THEN rt.judgedReason ELSE null END AS judgedReason, ",
 )
-assert _LEARN_TRACES_JUDGED != _LEARN_TRACES
 LEARN_TRACES_JUDGED_USER = _stage(_LEARN_TRACES_JUDGED.format(where="<<trace_owner>>rt.userId = $userId", steps="<<steps>>"))
 LEARN_TRACES_JUDGED_SHARED = _LEARN_TRACES_JUDGED.format(where="rt.userId IS NULL", steps=_STEPS)
 
@@ -3197,7 +3197,7 @@ _DELETE_SCOPE_SKILLS = ForgetStep(
     "OPTIONAL MATCH (sk)-[:HAS_VERSION]->(sv:SkillVersion) "
     "WITH collect(DISTINCT sk) + collect(DISTINCT sv) AS doomed UNWIND doomed AS n",
     "n", "DETACH DELETE n", scoped_match=True,
-    owners=(RevisionOwner("Skill", _FORGET_SKILL.replace("sk.", "owner.").replace("(sk)", "(owner)"), versions=True),
+    owners=(RevisionOwner("Skill", _rewrite(_rewrite(_FORGET_SKILL, "sk.", "owner.", count=3), "(sk)", "(owner)"), versions=True),
             RevisionOwner("SkillVersion", f"EXISTS {{ MATCH (sk:Skill)-[:HAS_VERSION]->(owner) WHERE {_FORGET_SKILL} }}")),
 )
 DELETE_SCOPE_SKILLS = _DELETE_SCOPE_SKILLS.statement
@@ -3546,12 +3546,12 @@ DECISION_LINKS = scoped(
 # through the range indexes on Entity.normName and Alias.norm (schema version 1, no change).
 ANCHOR_NORM_ENTITIES = scoped(
     f"MATCH (x:Entity) WHERE x.normName IN $norms AND {_in_user('x')} "
-    + _LIVE_ENTITY.replace("{source}", "x.normName AS norm")
+    + _rewrite(_LIVE_ENTITY, "{source}", "x.normName AS norm")
     + "RETURN DISTINCT norm, e.id AS id, e.name AS name, e.type AS type"
 )
 ANCHOR_ALIAS_ENTITIES = scoped(
     f"MATCH (a:Alias)-[:ALIAS_OF]->(x:Entity) WHERE a.norm IN $norms AND {_in_user('x')} "
-    + _LIVE_ENTITY.replace("{source}", "a.norm AS norm")
+    + _rewrite(_LIVE_ENTITY, "{source}", "a.norm AS norm")
     + "RETURN DISTINCT norm, e.id AS id, e.name AS name, e.type AS type"
 )
 # `context.instructions_complete`: the always-on block's further pages, one kind at a
@@ -4087,14 +4087,15 @@ CORROBORATE_STATEMENTS = _stage(
 
 # Workspace entities use the same aliases, descriptive fields and revision
 # checks as explicit writes. Keep the extraction marker for later resolution.
-ENTITIES_CONTRIBUTED = _stage(_ENTITIES_WRITE.replace(
-    "ON CREATE SET e.id", f"ON CREATE SET e.{v1.ENTITY_ORIGIN_PROPERTY} = '{v1.ENTITY_ORIGIN_EXTRACT}', e.id", 1,
-).replace(
-    "SET live.updatedAt = $now", "SET live.updatedAt = CASE WHEN mint THEN $now ELSE live.updatedAt END"
-).replace(
-    "row.description IS NULL AND live.embedding IS NOT NULL",
-    "row.embedding IS NULL AND live.embedding IS NOT NULL"
-) + " SET live.ontologyRevision = row.ontologyRevision", bound=True, write=True)
+_contributed = _rewrite(
+    _ENTITIES_WRITE, "ON CREATE SET e.id",
+    f"ON CREATE SET e.{v1.ENTITY_ORIGIN_PROPERTY} = '{v1.ENTITY_ORIGIN_EXTRACT}', e.id",
+)
+_contributed = _rewrite(_contributed, "SET live.updatedAt = $now",
+                        "SET live.updatedAt = CASE WHEN mint THEN $now ELSE live.updatedAt END")
+_contributed = _rewrite(_contributed, "row.description IS NULL AND live.embedding IS NOT NULL",
+                        "row.embedding IS NULL AND live.embedding IS NOT NULL")
+ENTITIES_CONTRIBUTED = _stage(_contributed + " SET live.ontologyRevision = row.ontologyRevision", bound=True, write=True)
 ENTITY_CONTRIBUTIONS = (
     "MATCH (n:Entity {key:$key}) WHERE n.space = 'org:' "
     "OPTIONAL MATCH (target:Entity {id:n.mergedInto}) WITH coalesce(target, n) AS e "
@@ -4145,7 +4146,7 @@ class PlacedDecision:
     rolls back before it can replace links or a different space's content.
     """
 
-    EXISTING = DECISION_EXISTING.replace("RETURN labels(s)", "RETURN s.identifier AS identifier, labels(s)")
+    EXISTING = _rewrite(DECISION_EXISTING, "RETURN labels(s)", "RETURN s.identifier AS identifier, labels(s)")
     RECORD = scoped(
         "MERGE (d:Statement {id:$id, identifier:$identifier, space:$space}) "
         "ON CREATE SET d:Decision, d.userId = $userId, d.saidAt = $now "
@@ -4231,10 +4232,11 @@ CONTRIBUTION_REFRESH = (
 
 # A unit can contain both personal statements and agent statements. The
 # candidate lanes, repair and writes run once for each exact source space.
-RECONCILE_SPACE_WORK = _stage(_RECONCILE_WORK.replace("RETURN ", "RETURN s.space AS space, ", 1))
-RECONCILE_SPACE_MESSAGES = scoped(RECONCILE_WORK_OF_MESSAGES.replace(
-    "MATCH (m:Message) WHERE m.id IN $messageIds", "UNWIND $messageIds AS id MATCH (m:Message {id:id})"
-).replace(_in_user("s"), _in_user("m")).replace("RETURN ", "RETURN s.space AS space, ", 1))
+RECONCILE_SPACE_WORK = _stage(_rewrite(_RECONCILE_WORK, "RETURN ", "RETURN s.space AS space, "))
+_space_messages = _rewrite(RECONCILE_WORK_OF_MESSAGES, "MATCH (m:Message) WHERE m.id IN $messageIds",
+                           "UNWIND $messageIds AS id MATCH (m:Message {id:id})")
+_space_messages = _rewrite(_space_messages, _in_user("s"), _in_user("m"))
+RECONCILE_SPACE_MESSAGES = scoped(_rewrite(_space_messages, "RETURN ", "RETURN s.space AS space, "))
 ANALYSIS_AGENT_SIZES = (
     "MATCH (s:Statement) WHERE s.space STARTS WITH 'agent:' "
     "RETURN s.space AS space, count(s) + sum(COUNT { (s)-[:ABOUT]->(:Entity) }) AS size ORDER BY space"
@@ -4243,9 +4245,9 @@ AGENT_REFLECTIONS = (
     "MATCH (r:Reflection {space:$space}) WHERE r.conversationId IS NULL "
     f"RETURN {_USER_REFLECTION_FIELDS} ORDER BY id"
 )
-AGENT_SUMMARIES = _SUMMARY_NODES.format(where="coalesce(c.agentId,'') = $agentId").replace(
-    "WHERE x.supersededById", "WHERE x.space = $space AND x.supersededById"
-).replace("RETURN c.id", "RETURN c.userId AS userId, c.id")
+_agent_summaries = _rewrite(_SUMMARY_NODES.format(where="coalesce(c.agentId,'') = $agentId"),
+                            "WHERE x.supersededById", "WHERE x.space = $space AND x.supersededById")
+AGENT_SUMMARIES = _rewrite(_agent_summaries, "RETURN c.id", "RETURN c.userId AS userId, c.id")
 AGENT_CONVERSATION_STARTS = _stage(_CONVERSATION_STARTS.format(
     where="<<run_owner>><<message_in_run>>coalesce(c.agentId,'') = $agentId", fields="c.userId AS userId, ",
 ))
@@ -4282,8 +4284,8 @@ class WorkbenchSkills:
         "rt.success AS success, rt.outcome AS outcome, rt.startedAt AS startedAt, rt.completedAt AS completedAt "
         "ORDER BY startedAt, conversationId, id"
     )
-    DRAFT = scoped(SKILL_WRITE.replace(_LEARN_ORIGIN, "'skills'"))
-    VERSION = scoped(SKILL_VERSION_WRITE.replace(_LEARN_ORIGIN, "'skills'"))
+    DRAFT = scoped(_rewrite(SKILL_WRITE, _LEARN_ORIGIN, "'skills'", count=2))
+    VERSION = scoped(_rewrite(SKILL_VERSION_WRITE, _LEARN_ORIGIN, "'skills'"))
     MEMBERS = (
         "UNWIND $traceIds AS id MATCH (sv:SkillVersion {id:$versionId}), (rt:ReasoningTrace {id:id}) "
         "MERGE (sv)-[:DISTILLED_FROM]->(rt)"
