@@ -24,6 +24,8 @@ The stage never proposes messages, traces, steps or tool calls.
 
 Observations and reflections require a `curation.redact` hook.
 The reviewer sees the redacted summary.
+If the hook raises during review preparation, the curation stage counts one `redaction failed` drop and continues with other items.
+The next flush retries the summary.
 An eligible summary, decision or free-text fact always needs a person to approve it.
 An explicitly entered fact lacks the source messages needed for automatic promotion.
 
@@ -89,13 +91,25 @@ That decision records who acted without assigning a score.
 Equivalent facts join an existing workspace fact when one is available.
 In a move, the memory keeps its public `identifier` and internal `id` and gets a new `rev`.
 The previous user binding no longer restricts the shared item.
+The private proposal retains the source conversation id and message index, keeping them out of shared reads and slices.
+These fields let the library check ownership and erase an explicitly entered fact even after a reviewer releases its user binding.
+A demotion restores the source fields when the item returns to its original space, unless the source was erased.
 An agent whose sessions lack read access to the target team can lose access to the item it contributed.
 
 When equivalent agent facts are combined in the workspace, one fact appears in recall.
 Other contributors' facts remain in their original spaces as merged members.
 An exact `lookup()` by a member's own identifier still checks its original permissions.
 A demotion restores the previous space and records the revision that left it.
-Removal instead erases the item and its merged members permanently.
+The new revision on either move records the `curation` stage and the caller, if supplied.
+Automatic promotions have no principal.
+Bulk demotion by agent includes both team and workspace publications.
+It requires read and share access to the workspace and every affected team before any withdrawal.
+
+Removal erases the item and its merged members permanently.
+The proposal records who approved, demoted, removed or erased the item and when each action occurred.
+A demotion retains the approval reason.
+Removal and erasure clear earlier reasons along with the review text and private source details.
+The removal record keeps its deletion reason.
 
 Forgetting source material treats the publication and each merged member as separate memories.
 A member can corroborate the claim without providing evidence for the published wording.

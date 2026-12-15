@@ -2776,11 +2776,11 @@ async def memory.curation.demote_by_agent(
 ) -> int
 ----
 
-Withdraw workspace items supported by a particular agent. The cutoff applies to the creation time of the contributing item, including merged members.
+Withdraw workspace and team items supported by a particular agent. The cutoff applies to the creation time of the contributing item, including merged members.
 
 A coroutine: call it with `await`.
 
-*Scope.* Use a workspace scope or a session with read and share on the workspace.
+*Scope.* Use a workspace scope or a session with read and share on the workspace and every affected team. A missing grant prevents all withdrawals.
 
 .Parameters of `demote_by_agent()`
 [cols="2,3,2,6",options="header"]

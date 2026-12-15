@@ -4,10 +4,12 @@ from datetime import timedelta
 
 import pytest
 
-from neo4j_agent_memory import Grant, Memory, NotFoundError, Scope, VisibilityError
+from neo4j_agent_memory import Grant, Memory, NotFoundError, Principal, Scope, SessionContext, VisibilityError
+from neo4j_agent_memory._slice_format import read
+from neo4j_agent_memory.spaces import grants_user_agent
 from support.recording import dump
 from test_caller_ids import CountingEmbedder
-from test_curation_exit import reviewer
+from test_curation_exit import pending_fact, reviewer
 from test_curation_proposals import W, evidence, pair, scripted
 
 
@@ -53,6 +55,9 @@ async def test_team_move_is_solo_and_each_demotion_restores_one_binding(store, c
     [record] = await store.read(
         "MATCH (p:Proposal {sourceSpace:'team:red'}) RETURN properties(p) AS p", {})
     assert record["p"]["decidedBy"] == "curator" and "score" not in record["p"]
+    original.update(stage="curation", principalId="curator", principalKind="human")
+    original.pop("model")
+    original.pop("prompt")
     withdrawn = {}
     for expected in (team, original):
         current = await props(store, first)
@@ -257,3 +262,87 @@ async def test_changed_summary_hook_cannot_publish_unreviewed_text(store, config
     with pytest.raises(ValueError, match="redaction changed"):
         await worker.review.decide(W, row.id, "promote")
     assert not await store.read("MATCH (n:Observation {space:'org:'}) RETURN n", {})
+
+
+@pytest.mark.parametrize("level", ["workspace", "team"])
+async def test_published_source_stays_private_until_demotion(store, config, tmp_path, level):
+    memory, proposal, original = await pending_fact(store, config)
+    assert original["conversationId"] == "run-0" and original["messageIndex"] is not None
+    reader = memory.session(SessionContext(
+        "visit", "w", "c", memory.origin, Principal("c", "agent"),
+        grants_user_agent("w", "c", "t"), team_id="t"))
+    identifier = original["identifier"]
+    for phase in ("private", "published", "withdrawn"):
+        if phase == "published":
+            await reviewer(memory, team="t").review.decide(proposal.id, "promote", level=level)
+        elif phase == "withdrawn":
+            await memory.curation.demote(W, [original["id"]], reason="Changed hours")
+        path = tmp_path / phase
+        await reader.slices.export(path=path, users=["w"])
+        _, records = read(path)
+        published = [r["props"] for r in records if r["t"] == "node" and "Fact" in r["labels"]]
+        hits = (await reader.search("Harbor", kinds=["fact"])).items()
+        current = await props(store, original["id"])
+        if phase == "published":
+            [result] = await reader.lookup(identifier)
+            [hit] = hits
+            [copy] = published
+            assert hit.identifier == result.identifier == copy["identifier"] == identifier
+            assert hit.conversation_id is None and result.item.conversation_id is None
+            assert not {"conversationId", "messageIndex"} & (copy.keys() | current.keys())
+            assert "run-0" not in path.read_text()
+            [saved] = await store.read(
+                "MATCH (p:Proposal {id:$id}) RETURN p.previousConversation AS run, p.previousMessageIndex AS idx",
+                {"id": proposal.id})
+            assert saved == {"run": "run-0", "idx": original["messageIndex"]}
+        else:
+            assert not hits and not published
+            with pytest.raises(NotFoundError):
+                await reader.lookup(identifier)
+            assert all(current[k] == original[k] for k in ("conversationId", "messageIndex"))
+            [own] = await memory.lookup(Scope("u", agent_id="a"), identifier)
+            assert own.item.conversation_id == "run-0"
+
+
+async def test_move_revisions_record_the_actor_and_clear_model_fields(store, config):
+    memory, proposal, original = await pending_fact(store, config)
+    await reviewer(memory).review.decide(proposal.id, "promote")
+    [published] = await memory.lookup(W, original["identifier"])
+    assert published.provenance.principal == Principal("curator", "human")
+    await memory.curation.demote(W, [original["id"]], reason="New opening time", by="bob")
+    [returned] = await memory.lookup(W, original["identifier"])
+    assert returned.provenance.principal is None and returned.provenance.principal_id == "bob"
+    [archived] = await memory.lookup(W, original["identifier"], rev=published.rev)
+    assert archived.provenance.principal == published.provenance.principal
+    for result in (published, returned, archived):
+        stamp = result.provenance
+        assert stamp.stage == "curation" and stamp.model is stamp.prompt is None
+
+
+async def test_bulk_demotion_checks_all_teams_before_withdrawing(store, config):
+    memory = await setup(store, config)
+    source = Scope("u", "run", agent_id="b")
+    items = {}
+    for name in ("org", "east", "west"):
+        item = await memory.long_term.add_fact(source, "Museum", "opens", name, level="agent")
+        items[name] = item
+        await memory.flush()
+        [row] = await memory.review.pending(W, kind="promotion")
+        await reviewer(memory, team=name).review.decide(
+            row.id, "promote", level="workspace" if name == "org" else "team")
+    grants = tuple(Grant(space, action) for space in ("org:", "team:east", "team:west")
+                   for action in ("share", "read"))
+    before = await dump(store)
+    since = items["org"].said_at
+    for missing in grants:
+        restricted = reviewer(memory, tuple(g for g in grants if g != missing))
+        with pytest.raises(VisibilityError):
+            await restricted.curation.demote_by_agent("b", since)
+        assert await dump(store) == before
+    assert await memory.curation.demote_by_agent(W, "b", items["west"].said_at + timedelta(seconds=1)) == 0
+    assert await reviewer(memory, grants).curation.demote_by_agent("b", since) == 3
+    rows = await store.read("MATCH (w:Withdrawal) RETURN w.space AS space, w.identifier AS id", {})
+    assert len(rows) == 3
+    assert {r["space"]: r["id"] for r in rows} == {
+        "org:": items["org"].identifier, "team:east": items["east"].identifier,
+        "team:west": items["west"].identifier}

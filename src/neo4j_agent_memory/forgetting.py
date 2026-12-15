@@ -197,6 +197,18 @@ async def _revision_ops(memory: Memory, label: str, props: dict, rev: str) -> li
     raise ValueError("rev is not held or a parent of a held revision")
 
 
+def retire_proposal(context: dict, *, removal: bool = False) -> dict:
+    """Forget review material while preserving who took each action and when."""
+    fields = dict(inputs="{}", supportIds=[], supportRevs=[], comparisonRevs=[], score=None,
+                  reviewText=None, previousBinding=None, priorPromotion=None, previousConversation=None,
+                  previousMessageIndex=None, reason=None, demotionReason=None)
+    if removal:
+        return dict(fields, status="removed", removedAt=context["at"], removedBy=context["by"],
+                    removedByKind=context["by_kind"], removalReason=context["reason"])
+    return dict(fields, status="erased", erasedAt=context["at"], erasedBy=context["by"],
+                erasedByKind=context["by_kind"])
+
+
 async def _forget_published_head(memory: Memory, label: str, props: dict, context: dict, ops: list[Op]) -> None:
     """Erase just this revision. Retain older revisions and independent members."""
     from neo4j_agent_memory.namespaces.curation import _ABORT
@@ -208,10 +220,7 @@ async def _forget_published_head(memory: Memory, label: str, props: dict, contex
     before = [
         (Q._FORGET_LOCK + owner + _ABORT, params),
         (owner + "MATCH (p:Proposal)-[:PROPOSES|TARGETS]->(n) "
-         "SET p.status='erased', p.inputs='{}', p.supportIds=[], p.supportRevs=[], "
-         "p.decidedAt=$at, p.decidedBy=$by, p.decidedByKind=$kind "
-         "REMOVE p.reviewText, p.previousBinding, p.priorPromotion, p.score, p.reason" + Q._PRUNE_SUPPORT,
-         {**params, "at": context["at"], "by": context["by"], "kind": context["by_kind"]}),
+         "SET p += $changes" + Q._PRUNE_SUPPORT, {**params, "changes": retire_proposal(context)}),
     ]
     if label == "Statement":
         # These members have their own identifiers. Deleting the owner will

@@ -120,6 +120,10 @@ ADDED_PROPERTIES["Proposal"] = (
     "id", "kind", "itemId", "agentId", "score", "inputs", "band", "status", "rule", "stage",
     "targetSpace", "createdAt", "decidedAt", "decidedBy", "reason", "supportIds", "targetId",
     "supportRevs", "comparisonRevs", "closeEarlier", "decidedByKind", "autoAgents", "autoAt", "supersedesId", "reviewText", "sourceSpace", "promotedRev", "previousBinding", "priorPromotion",
+    "previousConversation", "previousMessageIndex",
+    "demotedAt", "demotedBy", "demotedByKind", "demotionReason",
+    "removedAt", "removedBy", "removedByKind", "removalReason",
+    "erasedAt", "erasedBy", "erasedByKind",
 )
 for _label in ("Statement", "Observation", "Reflection"):
     ADDED_PROPERTIES[_label] += ("curated", "promotedAt", "promotedFrom")

@@ -368,6 +368,27 @@ space gets a revision tombstone. These are existing fields and records.
 No backfill, DDL, workspace migration or NAMS change is required.
 See [ADR 0449](../../../docs/adr/ADR/0449.md).
 
+### Publication history and private sources (2026-12-15, schema version 2)
+
+`Proposal.previousConversation` and `previousMessageIndex` hold source fields
+removed from a shared memory. A private `SUPPORTED_BY` link to its conversation
+lets erasure find a published statement even after release. Links to statements
+continue to track `supportIds`. Demotion restores the source fields and removes
+the conversation link.
+
+A proposal keeps its original decision. Demotion adds `demotedAt`, `demotedBy`,
+`demotedByKind` and `demotionReason`. Removal adds `removedAt`, `removedBy`,
+`removedByKind` and `removalReason`. Erasure adds `erasedAt`, `erasedBy` and
+`erasedByKind`. Removal and erasure clear private content and earlier reasons.
+Promotion and demotion stamp the new revision with `curation`.
+
+No new label, relationship type, index, constraint or migration is required.
+NAMS writers supporting curation must preserve the optional audit fields and
+maintain the private source link. Existing publications may still expose source
+fields. Earlier demotions, removals and erasures can have overwritten the
+approver. There is no backfill. See [ADR 0456](../../../docs/adr/ADR/0456.md)
+and [the move tests](../../../tests/test_curation_moves.py).
+
 ### Additive sync and processing fields (2026-12-13)
 
 Local journal entries retain `stepId` and `traceId` for dependency checks and

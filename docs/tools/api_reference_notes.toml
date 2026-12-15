@@ -1152,7 +1152,7 @@ text = "A summary of part of a conversation."
 [Observation.fields]
 id = "The observation's local id."
 content = "The summary text."
-conversation_id = "The conversation it summarizes."
+conversation_id = "The conversation it summarizes, or `None` on a promoted observation."
 start_time = "The start of the summarized period."
 end_time = "The end of the summarized period."
 created_at = "When the observation was created."
@@ -1162,7 +1162,7 @@ text = "A summary across observations or periods."
 [Reflection.fields]
 id = "The reflection's local id."
 content = "The summary text."
-conversation_id = "The conversation, or `None` for a user-level reflection."
+conversation_id = "The conversation, or `None` for a user-level or promoted reflection."
 kind = "The reflection kind, when present."
 superseded_by_id = "The id of the reflection replacing this one, when known."
 created_at = "When the reflection was created."
@@ -3402,8 +3402,8 @@ ValueError = "The item is ineligible, its revision changed or an argument is inv
 VisibilityError = "The caller lacks the necessary permissions."
 
 ["CurationMemory.demote_by_agent"]
-text = "Withdraw workspace items supported by a particular agent. The cutoff applies to the creation time of the contributing item, including merged members."
-scope = "Use a workspace scope or a session with read and share on the workspace."
+text = "Withdraw workspace and team items supported by a particular agent. The cutoff applies to the creation time of the contributing item, including merged members."
+scope = "Use a workspace scope or a session with read and share on the workspace and every affected team. A missing grant prevents all withdrawals."
 returns = "Number of distinct items processed."
 ["CurationMemory.demote_by_agent".params]
 scope = "Workspace scope. Omit through a session."

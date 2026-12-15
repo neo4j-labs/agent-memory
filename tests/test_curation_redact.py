@@ -35,3 +35,31 @@ async def test_skill_hook_covers_draft_steps_and_markdown(store, config, redact)
     assert len(rows) == 2 and all(row["flag"] is redact for row in rows)
     assert ("book" in str(rows)) != redact
     assert ("reserve" in str(rows)) == redact
+
+
+async def test_failing_summary_drops_only_that_proposal_and_retries(store, config):
+    from support.curation_scenarios import evidence, scripted
+    from support.recording import dump
+
+    reject = True
+
+    def redact(text):
+        if reject and text == "one":
+            raise RuntimeError("sensitive exception")
+        return text
+
+    memory = await scripted(store, config, extra={"summarize.enabled": True, "curation.redact": redact})
+    memory.llm.by_format["Summary"] = lambda text: (
+        '{"summary":"one"}' if "a confidential" in text else '{"summary":"two"}')
+    await evidence(memory, "sam", "a")
+    await evidence(memory, "lee", "b")
+    report = await memory.flush()
+    assert report.complete and report.stage("curation").dropped == {"redaction failed": 1}
+    assert "sensitive exception" not in repr(report) + repr(await dump(store))
+    pending = await memory.review.pending(W, kind="promotion")
+    assert [p.inputs["agents"] for p in pending if p.item_kind == "fact"] == [2]
+    assert [p.text for p in pending if p.item_kind == "observation"] == ["two"]
+    reject = False
+    assert not (await memory.flush()).stage("curation").dropped
+    retried = await memory.review.pending(W, kind="promotion")
+    assert sorted(p.text for p in retried if p.item_kind == "observation") == ["one", "two"]

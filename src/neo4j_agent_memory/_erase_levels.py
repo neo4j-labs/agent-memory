@@ -6,7 +6,9 @@ import json
 from typing import TYPE_CHECKING
 
 from neo4j_agent_memory import keys, queries as Q
-from neo4j_agent_memory.forgetting import Op, archived_skill, emptied, record_op, record_targets, remove_ops
+from neo4j_agent_memory.forgetting import (
+    Op, archived_skill, emptied, record_op, record_targets, remove_ops, retire_proposal,
+)
 from neo4j_agent_memory.scope import Scope
 
 if TYPE_CHECKING:
@@ -176,9 +178,7 @@ async def _proposals(memory: Memory, touched: set[str], gone: set[str], bindings
             if p["status"] in ("proposed", "rejected"):
                 ops.append((Q.ERASE_PROPOSAL, {"id": p["id"]}))
                 continue
-            changes = dict(status="erased", inputs="{}", supportIds=[], supportRevs=[], score=None,
-                           reviewText=None, previousBinding=None, priorPromotion=None, reason=None,
-                           decidedAt=context["at"], decidedBy=context["by"], decidedByKind=context["by_kind"])
+            changes = retire_proposal(context)
         else:
             revisions = dict(zip(p["supportIds"], p.get("supportRevs", ())))
             ids, inputs = await recount(memory, [i for i in p["supportIds"] if i not in gone],
@@ -189,6 +189,8 @@ async def _proposals(memory: Memory, touched: set[str], gone: set[str], bindings
             if p["status"] == "proposed" and (ids != p["supportIds"] or changes["inputs"] != p["inputs"]):
                 # An approval of the old evidence cannot publish the smaller group.
                 changes.update(id=keys.new_id(), band="review")
+            if not message and p.get("previousConversation") in runs:
+                changes.update(previousConversation=None, previousMessageIndex=None)
             if p.get("previousBinding") == user and p["itemId"] in bindings:
                 changes["previousBinding"] = bindings[p["itemId"]]
         ops.append((Q.ERASE_RECOUNT, {"id": p["id"], "changes": changes}))
@@ -225,7 +227,8 @@ async def across_levels(memory: Memory, scope: Scope, context: dict, message: st
                     or (label == "Reflection" and source["id"] in summaries))
                 (removed if lost else left).append(source)
             binding = row["bound"] == scope.user_id or scope.user_id in row["bindings"]
-            direct = not message and row["direct"] in runs
+            private = not message and row["privateRun"] in runs
+            direct = private or (not message and row["direct"] in runs)
             if not removed and not (whole and binding) and not direct:
                 continue
             users = {s["user"] for s in left}
@@ -244,9 +247,9 @@ async def across_levels(memory: Memory, scope: Scope, context: dict, message: st
                 ops = await _retain_skill(memory, row, left, removed, context)
             else:
                 ops = await _retained(memory, label, row, survivor, removed, runs, context, message=message)
-            if not removed and not direct and scope.user_id in row["bindings"]:
-                # The private binding may be the last way to find this item on
-                # restart. Finish its erasure in the batch that clears the binding.
+            if not removed and (private or (not direct and scope.user_id in row["bindings"])):
+                # The private binding or source run may be the last way to find
+                # this item. Finish its erasure in the batch that clears it.
                 binding_only.append(ops)
             elif ops:
                 batches.append(ops)

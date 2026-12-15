@@ -544,3 +544,26 @@ async def test_recovery_accounts_for_merged_support(store, config, tmp_path, rec
     expected = [] if remove_group else [{"id": member.id, "owner": None, "user": "v"}]
     assert await store.read(query, {}) == expected
     assert await recovery_store.read(query, {}) == expected
+
+
+async def test_recovery_does_not_restore_an_erased_private_conversation(store, config, tmp_path, recovery_store):
+    from test_curation_proposals import W, evidence
+
+    memory = Memory(store, config=config.with_values({"agents.enabled": True, "curation.enabled": True}))
+    await memory.setup()
+    fact = await memory.long_term.add_fact(Scope("u", "private-run", agent_id="a"), "Pier", "opens", "Monday",
+                                           level="agent")
+    await memory.review.release(W, [fact.id])
+    await memory.flush()
+    [proposal] = await memory.review.pending(W, kind="promotion")
+    await memory.review.decide(W, proposal.id, "promote")
+    await evidence(memory, "v", "a", run="remaining")
+    await store.write("MATCH (s:Statement {id:$id}), (m:Message {id:'m-remaining'}) "
+                      "CREATE (s)-[:EXTRACTED_FROM]->(m)", {"id": fact.id})
+    before = tmp_path / "before.jsonl"
+    await snapshot_graph(store, before)
+    await memory.forget(Scope("u"))
+    await restore_graph(recovery_store, before, forgotten=store)
+    for database in (store, recovery_store):
+        assert await database.read("MATCH (s:Statement) RETURN s.id AS id", {}) == [{"id": fact.id}]
+        assert not await database.read("MATCH (p:Proposal) WHERE p.previousConversation IS NOT NULL RETURN p", {})
