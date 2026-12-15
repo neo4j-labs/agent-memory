@@ -6,9 +6,10 @@ import subprocess
 import tomllib
 from pathlib import Path
 
-from .evidence import MCP_JSON_PIN, recognize_installs, replace_versions
+from .evidence import MCP_JSON_PIN, recognize_installs, replace_versions, version_tuple
 
 SDK = "neo4j-agent-memory"
+# Match existing source pins more loosely than requested release versions.
 VERSION = r"\d+\.\d+\.\d+"
 GOOGLE = Path("examples/financial-services-advisor/google-cloud-financial-advisor")
 DOCKER = GOOGLE / "backend/requirements-docker.txt"
@@ -53,10 +54,8 @@ def read_consumer_version(root: Path) -> str:
 
 def next_minor(version: str) -> str:
     """Return the exclusive major.minor cap for a released version."""
-    if not re.fullmatch(VERSION, version):
-        raise ValueError("expected X.Y.Z")
-    major, minor, _ = version.split(".")
-    return f"{major}.{int(minor) + 1}"
+    major, minor, _ = version_tuple(version)
+    return f"{major}.{minor + 1}"
 
 
 def _targets(root):

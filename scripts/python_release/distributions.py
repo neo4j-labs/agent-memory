@@ -10,7 +10,7 @@ import zipfile
 from email.parser import Parser
 from pathlib import Path
 
-from .evidence import pin_readme
+from .evidence import pin_readme, version_tuple
 
 ROOT = Path(__file__).resolve().parents[2]
 PROJECT = "neo4j-agent-memory"
@@ -18,8 +18,7 @@ SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
 def filenames(version: str) -> set[str]:
-    if not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", version):
-        raise ValueError(f"Invalid release version {version!r}")
+    version_tuple(version)
     stem = f"neo4j_agent_memory-{version}"
     return {f"{stem}-py3-none-any.whl", f"{stem}.tar.gz"}
 

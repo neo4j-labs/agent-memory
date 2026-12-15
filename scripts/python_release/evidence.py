@@ -12,7 +12,7 @@ from typing import Literal, NamedTuple
 
 REPO = "https://github.com/neo4j-labs/agent-memory"
 PACKAGE = "neo4j-agent-memory"
-VERSION = r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)"
+VERSION = r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}"
 HISTORY = re.compile(
     r"^\s*[>*_-]*\s*(?:since|formerly|previous(?:ly)?|historical(?:ly)?|before|"
     r"verified against|in (?:python )?v?\d+\.\d+)\b",

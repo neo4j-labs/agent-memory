@@ -10,6 +10,8 @@ import pytest
 
 from scripts.python_release import distributions as dist
 from scripts.python_release import pypi
+from scripts.python_release.candidate import validate_version
+from scripts.python_release.consumers import next_minor
 from scripts.python_release.evidence import pin_readme
 
 VERSION = "1.2.3"
@@ -25,6 +27,30 @@ FILES = {name: hashlib.sha256(name.encode()).hexdigest() for name in dist.filena
 PARTIAL = dict(list(FILES.items())[:1])
 RECORD = dict(IDENTITY, files=FILES)
 ABSENT = (404, b'{"message": "Not Found"}')
+
+
+@pytest.mark.parametrize(
+    "version", ["01.2.3", "1.02.3", "1.2.03", "1.2.3\u0664", "1", "1.2", "1.2.3rc1"]
+)
+def test_invalid_release_version(version):
+    with pytest.raises(ValueError):
+        validate_version(version, "python-v0.0.0", [])
+    with pytest.raises(ValueError):
+        next_minor(version)
+    with pytest.raises(ValueError):
+        dist.filenames(version)
+
+
+@pytest.mark.parametrize(
+    ("version", "cap"), [("0.0.1", "0.1"), ("0.9.0", "0.10"), ("1.0.0", "1.1")]
+)
+def test_release_version(version, cap):
+    validate_version(version, "python-v0.0.0", [])
+    assert next_minor(version) == cap
+    assert dist.filenames(version) == {
+        f"neo4j_agent_memory-{version}-py3-none-any.whl",
+        f"neo4j_agent_memory-{version}.tar.gz",
+    }
 
 
 def index(files=FILES, *, project=dist.PROJECT, version=VERSION):
