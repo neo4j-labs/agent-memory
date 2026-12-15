@@ -148,8 +148,15 @@ async def seeded(store: Any) -> Memory:
 
 async def test_statements_entities_relations_retention_and_cursors(store):
     memory = await seeded(store)
+    await store.write(
+        "MATCH (s:Statement) WHERE s.id IN ['st-both', 'st-only'] "
+        "SET s.identifier=s.id, s.space='user:u1', s.rev='current' "
+        "CREATE (s)-[:EARLIER_REVISION]->(:MemoryRevision {id:s.id+'-old', identifier:s.id, rev:'old'})", {})
     before_u2 = await dump(store)
     assert await memory.short_term.delete_message(Scope("u1", conversation_id="c1"), "c1-1") is True
+    assert await store.read("MATCH (t:Tombstone) RETURN t.identifier AS id, t.rev AS rev ORDER BY id", {}) == [
+        {"id": "st-both", "rev": "old"}, {"id": "st-only", "rev": None}]
+
     statements = await ids_of(store, "MATCH (s:Statement) RETURN s.id AS id")
     assert "st-only" not in statements and "pf-only" not in statements  # drawn only from the message
     assert set(statements) == {"st-both", "st-explicit", "st-early", "st-u2", "rule-only", "rule-two", memory.fact_id}

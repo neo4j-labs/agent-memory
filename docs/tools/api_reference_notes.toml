@@ -299,7 +299,7 @@ EmbeddingLengthError = "The embedder returned a vector whose length is not `embe
 ["Memory.forget"]
 text = "Deletes one conversation transactionally, or by default hides a whole user’s memory and erases it in bounded, resumable transactions. Whole-user erasure waits for other flushers’ live leases for the user. Erasure checks the evidence for each published fact, merged member and skill version separately. See xref:how-to/forget-and-delete.adoc[deletion and recovery]."
 scope = "A session erases its own conversation with a read covering run text and forget permission on the user space. To erase a whole user, pass `Scope(user_id)` without an agent or team. With agents disabled, `Scope(\"\")` deletes shared data. With agents enabled, use `Scope.agent(id)` to erase an agent’s private memory and return its runs to Unassigned. Whole-team erasure is unavailable. Use `forget_memory()` for individual team memories."
-returns = "Completes after deletion. Shared tool names and memories with surviving support can remain. Deleting a conversation leaves no tombstone for that conversation."
+returns = "Completes after deletion. Shared tool names and memories with surviving support can remain. Deleting a conversation records removed revisions and cleared community summaries. The conversation itself has no tombstone."
 ["Memory.forget".params]
 reason = "One of `user_request` (the default), `legal`, `retention_expiry` or `error`."
 by = "The requester id, if known. A session uses its own principal."
@@ -418,7 +418,7 @@ ConfigError = "A model caller with a cache and an embedder were given to `Memory
 EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
 
 ["ShortTermMemory.delete_message"]
-text = "Deletes one message and what was derived only from it: statements, rules and summaries a stage drew from it and from no other message. Items that also rest on another message stay and lose their link to it."
+text = "Deletes one message and the statements, rules and summaries derived solely from it. Items supported by another message stay and lose their link to the deleted message. Each earlier revision removed from a retained statement leaves a tombstone."
 scope = "Deletes one message of the selected user and, when specified, conversation. A session needs a read covering run text and forget permission on the user space."
 returns = "`True` when the message existed in the scope and is deleted; `False`, with nothing written, otherwise."
 ["ShortTermMemory.delete_message".params]

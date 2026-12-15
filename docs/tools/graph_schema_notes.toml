@@ -570,7 +570,7 @@ principalKind = { type = "STRING", present = "on a write attributed to a session
 agentId = { type = "STRING", present = "on agent-owned results", about = "The agent owning this result, empty for Unassigned." }
 space = { type = "STRING", present = "always", about = "The stored space key for this item." }
 conflictId = { type = "STRING", present = "while several revisions are current", about = "An opaque id shared by the concurrent heads of this memory." }
-rev = { type = "STRING", present = "always", about = "The current opaque revision id." }
+rev = { type = "STRING", present = "always", about = "The current opaque revision id. Clearing the summary when a conversation is forgotten creates a new revision." }
 parentRevs = { type = "LIST<STRING>", present = "when a revision was replaced", about = "The ids of the revisions this revision replaces." }
 identifier = { type = "STRING", present = "always", about = "Public memory id, a random UUID kept through edits." }
 revAt = { type = "ZONED DATETIME", present = "when a write time is known", about = "The time of the content write that created this revision." }
@@ -1169,7 +1169,7 @@ written = "When a workspace member assigns the revision to the agent."
 
 [label.Tombstone]
 about = "A record that the identifier or revision is retired."
-written = "When a memory is forgotten."
+written = "When a memory or revision is forgotten, including revisions removed from a retained memory."
 default = true
 
 [label.Tombstone.properties]
@@ -1177,7 +1177,7 @@ provisionalEntry = { type = "STRING", present = "on a pending local deletion", a
 id = { type = "STRING", present = "always", about = "Unique key derived from the store and the affected memory." }
 identifier = { type = "STRING", present = "always", about = "Public memory id." }
 origin = { type = "STRING", present = "always", about = "Store origin." }
-space = { type = "STRING", present = "always", about = "Space affected." }
+space = { type = "STRING", present = "on the original store", about = "Space affected. A slice omits the space and requester." }
 rev = { type = "STRING", present = "when specific to a revision", about = "The affected revision." }
 forgottenAt = { type = "ZONED DATETIME", present = "always", about = "Time of the operation." }
 forgottenBy = { type = "STRING", present = "if known", about = "Requester id." }

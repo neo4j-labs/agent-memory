@@ -335,7 +335,12 @@ def transaction_target_queries(ops: list):
         targets[query] = (query.split("OPTIONAL MATCH")[0], var)
     for query in (Q.FORGET_CONVERSATION_RULES, Q.DELETE_MESSAGE_RULES, Q.DELETE_MESSAGE_STATEMENTS):
         targets[query] = (query.replace(Q._CUT_HISTORY, "WITH DISTINCT s ").removesuffix("DETACH DELETE s"), "s")
+    history = {Q.FORGET_CONVERSATION_RULES: Q.FORGET_CONVERSATION_HISTORY,
+               Q.DELETE_MESSAGE_RULES: Q.DELETE_MESSAGE_HISTORY,
+               Q.CLEAR_SCOPE_COMMUNITY_SUMMARIES: Q.CLEAR_SCOPE_COMMUNITY_TARGETS}
     for query, params in ops:
+        if query in history:
+            yield history[query], params
         if query not in targets:
             continue
         match, var = targets[query]
@@ -348,7 +353,16 @@ async def record_targets(memory: Memory, targets: Iterable[tuple[str, Mapping[st
     records = []
     for query, params in targets:
         refs = await memory._read(query, params)
+        if query == Q.CLEAR_SCOPE_COMMUNITY_TARGETS:
+            # One candidate per community, even with multiple earlier revisions.
+            # The clearing statement shares this list with its target read.
+            for row in refs:
+                params["rows"].append({"id": row["id"], "at": context["at"], **keys.mint("communities")})
+                records.extend({**row, "revision": rev} for rev in row["history"])
+            refs = [r for r in refs if r["revision"]]
         records.extend(r for r in refs if r["identifier"])
+    whole = {r["identifier"] for r in records if not r.get("revision")}
+    records = [r for r in records if not r.get("revision") or r["identifier"] not in whole]
     return [record_op(records, **context)] if records else []
 
 
