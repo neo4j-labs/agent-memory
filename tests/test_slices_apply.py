@@ -242,3 +242,163 @@ async def test_refresh_does_not_replace_a_slice_during_an_admitted_write(cache, 
         assert await cache.store.read("MATCH (m:Message) RETURN m.content AS content", {}) == [{"content": "local"}]
     finally:
         await memory.close()
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(("label", "count"), [("Entity", 5000), ("Statement", 2000)])
+async def test_large_vector_refresh_and_expiry(label, count, tmp_path):
+    from random import Random
+    from uuid import UUID
+
+    from neo4j_agent_memory import MemoryConfig, queries as Q
+    from support.sync_cases import A, local_cache
+
+    config = MemoryConfig()
+    now = NOW
+    source = await server(await RelateStore.open(tmp_path / "source.rl"), config)
+    cache = await local_cache(config, tmp_path / "cache.rl", clock=lambda: now)
+    try:
+        rng = Random(483)
+        vector = [rng.uniform(-0.1, 0.1) for _ in range(1536)]
+        entity = label == "Entity"
+        query = Q.snapshot_nodes_write(label, () if entity else ("Fact",))
+        expected = {}
+        for start in range(0, count, 100):
+            rows = []
+            for i in range(start, start + 100):
+                key = str(UUID(int=i))
+                props = dict(id=key, identifier=str(UUID(int=i + count)), rev=key, parentRevs=[],
+                             revAt=NOW, embedding=vector)
+                if entity:
+                    props.update(key=key, space="org:", type="PERSON", name=f"Person {i}", createdAt=NOW)
+                else:
+                    props.update(space="agent:desk", agentId="desk", text=f"Visit {i}",
+                                 subject="Sam", predicate="visits", object=str(i), saidAt=NOW)
+                expected[key] = props
+                rows.append(dict(key=key, props=props))
+            await source.store.write_batch([(query, {"rows": rows})])
+
+        path = tmp_path / "large"
+        info = await session(source).slices.export(path=path)
+        assert info.nodes == count
+        assert await cache.slices.apply(path) == info
+        assert not path.exists()
+        rows = await cache.store.read(
+            "MATCH (n) WHERE n.syncState IS NOT NULL RETURN labels(n) AS labels, properties(n) AS props", {})
+        assert len(rows) == count
+        for row in rows:
+            assert set(row["labels"]) == ({"Entity"} if entity else {"Statement", "Fact"})
+            props = row["props"]
+            assert props == dict(expected.pop(props["id"]), syncState="pulled", sliceId=info.slice_id, pulledAt=NOW)
+        assert not expected
+        del rows
+        now = info.expires_at
+        with pytest.raises(LocalStoreError, match="expired"):
+            await cache.counts(A)
+        assert (await record(cache))["expired"]
+        assert not await cache.store.read("MATCH (n) WHERE n.syncState IS NOT NULL RETURN n.id", {})
+    finally:
+        await source.close()
+        await cache.close()
+
+
+async def test_oversize_node_is_refused_before_any_write(cache, config, tmp_path, monkeypatch):
+    from neo4j_agent_memory import _slice_batches as batch
+    from support.recording import dump
+    from support.sync_cases import A
+
+    source = await server(await RelateStore.open(tmp_path / "source.rl"), config)
+    try:
+        path = tmp_path / "slice"
+        await session(source).slices.export(path=path, users=["sam"])
+        await cache.slices.apply(path)
+        source._clock = lambda: NOW + timedelta(minutes=1)
+        await source.long_term.add_fact(A, "Museum", "opens", "x" * 4096, level="agent")
+        await session(source).slices.export(path=path, users=["sam"])
+        before = await dump(cache.store)
+        monkeypatch.setattr(batch, "MAX_BYTES", 2048)
+        with pytest.raises(LocalStoreError, match="byte limit"):
+            await cache.slices.apply(path)
+        assert path.exists() and await dump(cache.store) == before
+    finally:
+        await source.close()
+
+
+async def test_first_refresh_restarts_only_with_same_or_newer_file(cache, config, tmp_path, monkeypatch):
+    from neo4j_agent_memory import StoreError
+    from neo4j_agent_memory._slice_format import read, write
+    from support.recording import dump
+    from support.sync_cases import A
+
+    source = await server(await RelateStore.open(tmp_path / "source.rl"), config)
+    try:
+        original = tmp_path / "original"
+        await seed(source)
+        await session(source).slices.export(path=original, users=["sam"])
+        commit = cache.store.write_batch
+
+        async def stop(ops):
+            await commit(ops)
+            raise StoreError("interrupted", committed=True)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(cache.store, "write_batch", stop)
+            with pytest.raises(StoreError):
+                await cache.slices.apply(original)
+        assert "sliceId" not in await record(cache)
+        with pytest.raises(LocalStoreError, match="unfinished"):
+            await cache.counts(A)
+        before = await dump(cache.store)
+        path = tmp_path / "replacement"
+        header, rows = read(original)
+        write(path, dict(header, personalVectors=True), rows)
+        with pytest.raises(LocalStoreError, match="same or a newer"):
+            await cache.slices.apply(path)
+        source._clock = lambda: NOW - timedelta(seconds=1)
+        await session(source).slices.export(path=path)
+        with pytest.raises(LocalStoreError, match="same or a newer"):
+            await cache.slices.apply(path)
+        assert await dump(cache.store) == before
+        source._clock = lambda: NOW + timedelta(seconds=1)
+        newer = await session(source).slices.export(path=path)
+        assert await cache.slices.apply(path) == newer
+        assert "applying" not in await record(cache)
+    finally:
+        await source.close()
+
+
+async def test_refresh_waits_for_an_admitted_read(cache, config, tmp_path, monkeypatch):
+    import asyncio
+
+    from neo4j_agent_memory import Scope, _workspace
+
+    workspace = Scope.workspace()
+
+    source = await server(await RelateStore.open(tmp_path / "source.rl"), config)
+    try:
+        path = tmp_path / "slice"
+        await session(source).slices.export(path=path, users=["sam"])
+        await cache.slices.apply(path)
+        before = await cache.counts(workspace)
+        source._clock = lambda: NOW + timedelta(minutes=1)
+        await seed(source)
+        await session(source).slices.export(path=path, users=["sam"])
+        started, release = asyncio.Event(), asyncio.Event()
+        counts = _workspace.counts
+
+        async def paused(memory, scope):
+            started.set()
+            await release.wait()
+            return await counts(memory, scope)
+
+        monkeypatch.setattr(_workspace, "counts", paused)
+        reading = asyncio.create_task(cache.counts(workspace))
+        await asyncio.wait_for(started.wait(), timeout=5)
+        applying = asyncio.create_task(cache.slices.apply(path))
+        await asyncio.sleep(0)
+        release.set()
+        assert await asyncio.wait_for(reading, timeout=5) == before
+        await asyncio.wait_for(applying, timeout=5)
+        assert await cache.counts(workspace) != before
+    finally:
+        await source.close()

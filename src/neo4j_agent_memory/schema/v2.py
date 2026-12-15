@@ -106,7 +106,7 @@ ADDED_PROPERTIES["JournalEntry"] = (
     "conversationId", "identifier", "createdHere", "deliveryUncertain", "stepId", "traceId", "runProjection",
 )
 ADDED_PROPERTIES["PipelineMeta"] += (
-    "seq", "digest", "sliceId", "issuedAt", "expiresAt", "agent", "users", "spaces", "expired", "unitState",
+    "seq", "digest", "sliceId", "issuedAt", "expiresAt", "agent", "users", "spaces", "expired", "applying", "unitState",
     "eraseGeneration", "erasePage", "eraseRequestedAt", "eraseRequestedReason", "eraseRequestedBy", "eraseRequestedByKind",
 )
 WORKBENCH_RELATIONSHIPS = ("HAS_REVISION", "USES_ONTOLOGY", "INFLUENCED", "HAS_CRITERIA", "CONTRIBUTES_TO", "HAS_VERDICT", "INCLUDES")

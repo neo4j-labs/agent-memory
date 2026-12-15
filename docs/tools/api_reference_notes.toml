@@ -3188,7 +3188,7 @@ ScopeError = "The remote has a different origin or agent, or returned invalid ac
 text = "Read operations still in the rejected or blocked state."
 returns = "Entries in sequence order, including their arguments and failure reason."
 ["Outbox.rejected".raises]
-LocalStoreError = "The cache has expired or contains conflicting slice records."
+LocalStoreError = "The cache has expired, has an unfinished refresh or contains conflicting slice records."
 
 ["Outbox.retry"]
 text = "Queue the selected failed operations at their original sequence positions for the next push."
@@ -3297,7 +3297,7 @@ TypeError = "An argument has the wrong type."
 ValueError = "An identifier or grant is invalid."
 
 ["Slices.apply"]
-text = "Validate a file before replacing cached nodes and derived results in one transaction. A successful apply deletes the file."
+text = "Validate a file before replacing cached nodes and derived results in bounded transactions. A successful apply deletes the file. After interruption, apply the same valid file or a newer one."
 returns = "The slice's scope and counts."
 ["Slices.apply".params]
 path = "Path of a completed slice."
@@ -3306,7 +3306,7 @@ pinned = "Exact ids requested outside the workspace budget. Omit to allow only p
 SchemaError = "Set up the receiving store before applying a slice."
 UpgradeRequiredError = "The receiving store uses an incompatible schema version or draft."
 ConfigError = "Local mode is off."
-LocalStoreError = "The slice is invalid, expired, for another server or agent, or no newer than the held one."
+LocalStoreError = "The slice is invalid, expired, for another server or agent, too old, or contains a record too large for a local transaction."
 ValueError = "The clock returned a timestamp without a time zone."
 
 ["Slices.pull"]

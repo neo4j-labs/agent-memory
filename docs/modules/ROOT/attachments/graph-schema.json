@@ -898,6 +898,13 @@
       "extends": null,
       "properties": [
         {
+          "name": "applying",
+          "type": "STRING",
+          "present": "during an unfinished local refresh",
+          "always": false,
+          "about": "JSON identifying the refresh on the slice record, or a saved local link on a temporary refresh record."
+        },
+        {
           "name": "unitState",
           "type": "STRING",
           "present": "during a resumable summary unit",

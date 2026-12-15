@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+from contextlib import nullcontext
 from contextvars import ContextVar
 from dataclasses import replace
 from functools import wraps
@@ -19,7 +20,7 @@ if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
 
 
-_writing = ContextVar("admitted_local_writer", default=None)
+_admitted = ContextVar("admitted_local_call", default=None)
 
 
 def _outbox(memory: Memory) -> bool:
@@ -99,24 +100,24 @@ def _guard(memory, operation, fn, *, agent_metadata: bool):
     async def guarded(self, *args, **kwargs):
         bound = signature.bind(*args, **kwargs)
         scope = bound.arguments.get("scope")
-        if operation.mode in ("read", "maintenance"):
-            await check(memory)
-            if isinstance(scope, _SessionScope):
-                bound.arguments["scope"] = await _limit_session(memory, scope, agent_metadata=agent_metadata)
-            return await fn(*bound.args, **bound.kwargs)
-        writer = (memory, asyncio.current_task())
-        if _writing.get() == writer:
+        actor = (memory, asyncio.current_task())
+        reading = operation.mode in ("read", "maintenance")
+        nested = _admitted.get() == actor
+        if nested and not reading:
             raise LocalStoreError("a local write cannot start another public write")
-        # A refresh must not replace the slice after authorization and before commit.
-        async with memory._serial("local-write"):
+        # Keep refresh out for the whole call. A read admitted just before
+        # the first commit can otherwise observe a partial graph mid-call.
+        async with nullcontext() if nested else memory._serial("local-write"):
             await check(memory)
             if isinstance(scope, _SessionScope):
-                bound.arguments["scope"] = await _limit_session(memory, scope)
-            token = _writing.set(writer)
+                bound.arguments["scope"] = await _limit_session(memory, scope, agent_metadata=reading and agent_metadata)
+            token = _admitted.set(actor)
             try:
+                if reading:
+                    return await fn(*bound.args, **bound.kwargs)
                 return await dispatch(memory, operation, bound.arguments, fn)
             finally:
-                _writing.reset(token)
+                _admitted.reset(token)
 
     return MethodType(guarded, fn.__self__)
 

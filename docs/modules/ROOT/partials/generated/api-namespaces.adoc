@@ -6958,7 +6958,7 @@ async def memory.slices.apply(
 ) -> SliceInfo
 ----
 
-Validate a file before replacing cached nodes and derived results in one transaction. A successful apply deletes the file.
+Validate a file before replacing cached nodes and derived results in bounded transactions. A successful apply deletes the file. After interruption, apply the same valid file or a newer one.
 
 A coroutine: call it with `await`.
 
@@ -6990,7 +6990,7 @@ A coroutine: call it with `await`.
 |Local mode is off.
 
 |xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
-|The slice is invalid, expired, for another server or agent, or no newer than the held one.
+|The slice is invalid, expired, for another server or agent, too old, or contains a record too large for a local transaction.
 
 |xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
 |Set up the receiving store before applying a slice.
@@ -7119,7 +7119,7 @@ A coroutine: call it with `await`.
 |Error |When
 
 |xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
-|The cache has expired or contains conflicting slice records.
+|The cache has expired, has an unfinished refresh or contains conflicting slice records.
 
 |===
 

@@ -53,6 +53,20 @@ A small budget alone must never quarantine a local write.
 A complete refresh replaces the pulled graph, discards locally derived results and resets processing cursors.
 Local processing protects content the server supplied, including descriptions and summaries.
 
+The cache validates the complete file before the first write.
+It then replaces the graph in transactions of at most 4 MiB of encoded parameters and 1,024 rows.
+The byte limit includes embeddings and the metadata added by the cache.
+These limits keep individual commits below the embedded engine's log limit for large vector transfers.
+Expiry and refresh both remove incident relationships in batches before removing their endpoints.
+
+A durable marker identifies an unfinished refresh.
+The cache records deletions and saves the local links it needs to reconnect before evicting old copies.
+It writes all nodes before their relationships, reconnects local work, then advances the slice identity and clears the marker in the final commit.
+Until then, ordinary reads and writes raise `LocalStoreError` so a caller cannot see a partial graph.
+Queued operations can still reach the server.
+Applying the same valid file or a newer one restarts replacement from eviction after repeating the checks and preparation.
+See xref:how-to/pull-and-push.adoc[] for recovery steps.
+
 A rejected write can also invalidate earlier processing.
 If a local flush used a message before the server rejected it, the cache clears derived data for the affected run.
 Later flushes omit rejected input and can rebuild results from the remaining messages.

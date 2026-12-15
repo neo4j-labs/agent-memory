@@ -626,6 +626,7 @@ written = "The store and schema records by `setup()`; cursors by `flush()` while
 default = true
 
 [label.PipelineMeta.properties]
+applying = { type = "STRING", present = "during an unfinished local refresh", about = "JSON identifying the refresh on the slice record, or a saved local link on a temporary refresh record." }
 unitState = { type = "STRING", present = "during a resumable summary unit", about = "Internal state for resuming observation reconciliation or conversation reflection." }
 eraseGeneration = { type = "INTEGER", present = "after a whole-partition erasure starts", about = "Generation that fences erasure recovery and writes admitted before erasure." }
 erasePage = { type = "INTEGER", present = "while batched erasure is pending", about = "Version that binds page selection to its guarded deletion, audit evidence, and progress update." }

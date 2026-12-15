@@ -401,3 +401,10 @@ order, handle `PipelineMeta` separately and exclude the transaction guard
 label. No labels, properties, indexes or constraints change. No migration or
 NAMS change is required. See [ADR 0450](../../../docs/adr/ADR/0450.md) and
 [the shared database tests](../../../tests/test_workspace.py).
+
+Local Relate caches use optional `PipelineMeta.applying` on `slice:<agent>`
+for the identity, digest, pins and time of an unfinished refresh. Temporary
+`refresh-link:` metadata records use this field for local links awaiting
+reconnection. See [ADR 0453](../../../docs/adr/ADR/0453.md) and the
+[interruption tests](../../../tests/test_slice_refresh.py). No labels, DDL,
+workspace migration or NAMS changes are required.

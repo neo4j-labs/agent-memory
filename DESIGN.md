@@ -48,7 +48,7 @@ The private proposal preserves the previous binding. A demotion reverses one ste
 
 ## Local copies and delivery
 
-The server selects a slice using the authenticated agent’s grants. Each refresh checks the originating store, agent, selection, schema, embedding settings, expiry and deletion records before replacing cached data in a single transaction. Offline authorization cannot grant access on the server. Local reads also exclude rejected children of otherwise accessible runs.
+The server selects a slice using the authenticated agent’s grants. Each refresh checks the originating store, agent, selection, schema, embedding settings, expiry and deletion records before replacing cached data in bounded transactions. A durable marker blocks ordinary reads and writes during an unfinished refresh. Journal delivery remains available, and applying the same or a newer valid file restarts the refresh. Offline authorization cannot grant access on the server. Local reads also exclude rejected children of otherwise accessible runs.
 
 With the outbox enabled, one local transaction writes the graph changes, ownership metadata and an ordered journal entry. The client verifies the remote identity before sending a batch. The server rechecks the agent and current grants at delivery and records a receipt in the write transaction. A client may retry an interrupted delivery without replacing later content. The cache retains failures for explicit handling. See [ADR 0352](docs/adr/ADR/0352.md) and [ADR 0354](docs/adr/ADR/0354.md).
 

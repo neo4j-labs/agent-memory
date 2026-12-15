@@ -229,3 +229,154 @@ async def test_team_wildcard_keeps_ledger_only_spaces_and_applies_a_demotion(sto
     assert await cache.store.read(
         "MATCH (w:Withdrawal) RETURN w.identifier AS id, w.rev AS rev, w.space AS space", {}) == [
             {"id": item["identifier"], "rev": promoted.rev, "space": "team:red"}]
+
+
+async def test_interrupted_refresh_recovers_every_batch(tmp_path, config, monkeypatch):
+    """Restart from disk after each committed transaction, including link cleanup."""
+    import shutil
+
+    from neo4j_agent_memory import SessionContext, StoreError, _slice_batches as batch
+    from neo4j_agent_memory._slice_format import encoded
+    from neo4j_agent_memory.slices import record
+    from neo4j_agent_memory.stores import RelateStore
+    from support.sync_cases import AGENT, GRANTS, RUN, local_cache
+
+    monkeypatch.setattr(batch, "MAX_ROWS", 2)
+    monkeypatch.setattr(batch, "MAX_BYTES", 2048)
+    base = tmp_path / "base.rl"
+    path = tmp_path / "slice"
+    source = await server(await RelateStore.open(tmp_path / "source.rl"), config)
+    local = await local_cache(config, base, outbox=True)
+    try:
+        a = await seed(source)
+        b = await source.long_term.add_entity(A, "Venice", "location")
+        export = session(source).slices.export
+        old = await export(path=path, users=["sam"])
+        await local.slices.apply(path)
+        decision = await local.reasoning.record_decision(RUN, chosen="visit", entities=[a.id], level="agent")
+        await local.long_term.add_relationship(RUN, a.id, b.id, "LOCATED_IN")
+        await local.short_term.add_message(A, "user", "Offline")
+        pending = await entries(local, ["pending"])
+        assert len(pending) == 3
+        pins = await pinned(local)
+        initial = await dump(local.store)
+        source._clock = lambda: NOW + timedelta(minutes=1)
+        retired = [keys.new_identifier() for _ in range(3)]
+        await source._write_metadata([forgetting.record_op(
+            [dict(identifier=i, space="org:") for i in retired],
+            at=source._now(), origin=source.origin, reason="legal", by=None, by_kind=None)])
+        latest = await export(path=path, users=["sam"], pinned=pins)
+        data = path.read_bytes()
+    finally:
+        await local.close()
+        await source.close()
+
+    async def attempt(stop):
+        file = tmp_path / f"copy-{stop}.rl"
+        shutil.copyfile(base, file)
+        path.write_bytes(data)
+        cache = await local_cache(config, file, outbox=True)
+        commit = cache.store.write_batch
+        calls = 0
+
+        async def wrapped(ops):
+            nonlocal calls
+            assert sum(len(encoded(p)) for _, p in ops) <= batch.MAX_BYTES
+            assert sum(len(p["rows"]) if "rows" in p else p.get("limit", 1) for _, p in ops) <= batch.MAX_ROWS
+            await commit(ops)
+            calls += 1
+            if calls == stop:
+                raise StoreError("interrupted", committed=True)
+
+        try:
+            with monkeypatch.context() as patch:
+                patch.setattr(cache.store, "write_batch", wrapped)
+                if stop is None:
+                    assert await cache.slices.apply(path) == latest
+                    assert not path.exists()
+                    return calls, await dump(cache.store)
+                with pytest.raises(StoreError, match="interrupted"):
+                    await cache.slices.apply(path)
+        finally:
+            await cache.close()
+
+        cache = await local_cache(config, file, outbox=True, clock=lambda: NOW + timedelta(minutes=2))
+        try:
+            assert path.read_bytes() == data
+            assert await entries(cache, ["pending"]) == pending
+            current = await record(cache)
+            if stop == total:
+                # Even a lost reply from the last commit leaves a complete cache.
+                assert "applying" not in current and current["sliceId"] == latest.slice_id
+            else:
+                assert current["applying"] and current["sliceId"] == old.slice_id
+                state = await dump(cache.store)
+                # Every ledger page precedes eviction. Previously committed
+                # tombstones stay durable across the reopen.
+                tombstones = [n for n in state["nodes"] if "Tombstone" in n["labels"]]
+                assert len(tombstones) == min(2 * stop - 1, len(retired))
+                for n in initial["nodes"]:
+                    if n["props"].get("syncState") == "local":
+                        assert n in state["nodes"]
+                assert set(pins) <= set(await pinned(cache))
+                for scope in (RUN, Scope("lee", "other", agent_id="desk")):
+                    with pytest.raises(LocalStoreError, match="unfinished"):
+                        await cache.counts(scope)
+                    with pytest.raises(LocalStoreError, match="unfinished"):
+                        await cache.long_term.add_fact(scope, "a", "b", "c")
+                for grants in (GRANTS, ()):
+                    scoped = cache.session(SessionContext("visit", "sam", "desk", cache.origin, AGENT, grants))
+                    with pytest.raises(LocalStoreError, match="unfinished"):
+                        await scoped.counts()
+                    if grants:
+                        with pytest.raises(LocalStoreError, match="unfinished"):
+                            await scoped.long_term.add_fact("a", "b", "c")
+                assert await cache.slices.apply(path) == latest
+                assert not path.exists()
+            assert await dump(cache.store) == uninterrupted
+            assert await forgetting.forgotten(cache, [(i, None) for i in retired]) == {(i, None) for i in retired}
+            assert await cache.store.read(
+                "MATCH (:Statement {id:$id})-[:ABOUT]->(a:Entity)-[:LOCATED_IN]->(b:Entity) "
+                "RETURN a.id AS a,b.id AS b", {"id": decision.id}) == [{"a": a.id, "b": b.id}]
+        finally:
+            await cache.close()
+
+    total, uninterrupted = await attempt(None)
+    assert total > 10
+    for stop in range(1, total + 1):
+        await attempt(stop)
+
+
+async def test_push_and_pull_after_interruption(tmp_path, config, monkeypatch):
+    from neo4j_agent_memory import StoreError
+    from neo4j_agent_memory.slices import record
+    from neo4j_agent_memory.stores import RelateStore
+    from support.sync_cases import RUN, local_cache
+
+    source = await server(await RelateStore.open(tmp_path / "source.rl"), config)
+    cache = await local_cache(config, tmp_path / "local.rl", outbox=True)
+    try:
+        peer = Loopback(source)
+        await cache.slices.pull(peer, users=["sam"])
+        await cache.short_term.add_message(RUN, "user", "offline")
+        path = tmp_path / "slice"
+        source._clock = lambda: NOW + timedelta(minutes=1)
+        await session(source).slices.export(path=path, users=["sam"])
+        commit = cache.store.write_batch
+
+        async def stop(ops):
+            await commit(ops)
+            raise StoreError("stopped", committed=True)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(cache.store, "write_batch", stop)
+            with pytest.raises(StoreError):
+                await cache.slices.apply(path)
+        assert (await cache.outbox.push(peer)).applied == 1
+        source._clock = lambda: NOW + timedelta(minutes=2)
+        await cache.slices.pull(peer, users=["sam"])
+        assert "applying" not in await record(cache)
+        assert (await cache.short_term.get_conversation(RUN)).messages[0].content == "offline"
+    finally:
+        await cache.close()
+        await source.close()

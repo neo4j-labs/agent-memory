@@ -126,6 +126,12 @@ def info(header: dict, records: list[dict]) -> SliceInfo:
 
 
 def read(path: Path) -> tuple[dict, list[dict]]:
+    header, records, _ = read_verified(path)
+    return header, records
+
+
+def read_verified(path: Path) -> tuple[dict, list[dict], str]:
+    """Bind a restart to the verified record bytes and the complete header."""
     try:
         with path.open("rb") as f:
             def decode(line: bytes) -> dict:
@@ -169,7 +175,7 @@ def read(path: Path) -> tuple[dict, list[dict]]:
             require(type(count) is int and counts[tag] == count, f"wrong {name} count")
         require(all(set(r) == {"id", "t"} and pin_id(r["id"]) for r in records if r["t"] == "withdrawn"),
                 "invalid withdrawn id")
-        return header, records
+        return header, records, sha256(encoded(header) + digest.digest()).hexdigest()
     except (ValueError, TypeError, KeyError, RecursionError, OverflowError) as exc:
         raise LocalStoreError("invalid slice data") from exc
 

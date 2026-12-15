@@ -8,10 +8,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Sequence
 
-from neo4j_agent_memory._slice_format import read_info
+from neo4j_agent_memory._slice_format import _object, read_info
 from neo4j_agent_memory.outbox import PushReport
 from neo4j_agent_memory.errors import ConfigError, LocalStoreError, ScopeError
-from neo4j_agent_memory.schema.sync_records import SLICE
+from neo4j_agent_memory.schema.sync_records import REFRESH_LINK, SLICE
 from neo4j_agent_memory.scope import Grant, Principal, SessionContext
 
 if TYPE_CHECKING:
@@ -64,11 +64,21 @@ async def record(memory: Memory) -> dict | None:
     return rows[0]["slice"] if rows else None
 
 
+REFRESH_LINKS = f"MATCH (n:PipelineMeta {{workspaceId:''}}) WHERE {REFRESH_LINK.predicate('n')}"
+
+
+async def saved_links(memory: Memory) -> list[dict]:
+    """Links staged before a refresh removed their pulled endpoints."""
+    rows = await memory.store.read(REFRESH_LINKS + " RETURN n.applying AS link", {})
+    return [json.loads(r["link"], object_pairs_hook=_object) for r in rows]
+
+
 async def pinned(memory: Memory) -> tuple[str, ...]:
     """Ids of pulled nodes referenced by surviving local and quarantined work."""
     rows = await memory.store.read(
         "MATCH (n {syncState:'local'})--(p {syncState:'pulled'}) RETURN DISTINCT p.id AS id", {})
     ids = {r["id"] for r in rows if r["id"]}
+    ids.update(link["pid"] for link in await saved_links(memory) if "pid" in link)
     pending = await memory.store.read(
         "MATCH (n {syncState:'local'}) WHERE n.pendingLinks IS NOT NULL RETURN n.pendingLinks AS links", {})
     for row in pending:
@@ -87,7 +97,7 @@ async def pinned(memory: Memory) -> tuple[str, ...]:
 
 
 async def apply(memory: Memory, path: str | Path, *, pinned: Sequence[str] | None = None) -> SliceInfo:
-    """Validate a complete slice before replacing the cached graph in one transaction."""
+    """Validate a complete slice before replacing the cached graph in recoverable batches."""
     return await _apply(memory, path, None, pinned=pinned)
 
 

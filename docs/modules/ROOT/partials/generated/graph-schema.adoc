@@ -837,6 +837,11 @@ Written: The store and schema records by `setup()`; cursors by `flush()` while a
 |===
 |Property |Type |Present |What it holds
 
+|`applying`
+|STRING
+|during an unfinished local refresh
+|JSON identifying the refresh on the slice record, or a saved local link on a temporary refresh record.
+
 |`unitState`
 |STRING
 |during a resumable summary unit

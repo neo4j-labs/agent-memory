@@ -50,5 +50,6 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = [
+    "slow: large datasets and longer running regression checks",
     "w0_exit: the W0 exit test across recordings, crowding, replay safety and query plans",
 ]
