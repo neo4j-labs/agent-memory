@@ -1,7 +1,10 @@
 """Verify first-run docs drafting and listing checks with simulated services."""
 
 import json
+import subprocess
+import sys
 from pathlib import Path
+from textwrap import dedent
 
 import pytest
 import yaml
@@ -13,6 +16,39 @@ from tests.releases.docs_support import package as package
 from tests.releases.docs_support import release as release
 from tests.releases.docs_support import service as service
 from tests.releases.test_consumers import URL, edit, write
+
+
+def test_import_without_tests():
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            dedent("""
+                import sys
+
+                class BlockTests:
+                    def find_spec(self, fullname, path=None, target=None):
+                        if fullname == "tests" or fullname.startswith("tests."):
+                            raise ImportError(f"Unexpected test import: {fullname}")
+
+                sys.meta_path.insert(0, BlockTests())
+                from scripts import docs_listings
+                from scripts.python_release import docs_followup, verification
+
+                assert verification.code_blocks is docs_listings.code_blocks
+                assert verification.expand_example_includes is docs_listings.expand_example_includes
+                assert verification.ExampleIncludes is docs_listings.ExampleIncludes
+                sys.meta_path.pop(0)
+
+                from tests.docs.utils import extract_code
+
+                assert extract_code.code_blocks is docs_listings.code_blocks
+                assert extract_code.expand_example_includes is docs_listings.expand_example_includes
+                """),
+        ],
+        cwd=Path(__file__).resolve().parents[2],
+        check=True,
+    )
 
 
 def test_created_draft_response(release, service):
