@@ -92,8 +92,8 @@ async def _excluded(memory: Memory) -> set[str]:
 # back the edits without storing a new record for any of the source users.
 _CHECK_JOBS = Q._FORGET_LOCK + (
     "UNWIND $jobs AS row OPTIONAL MATCH (j:PipelineMeta {id:row.id, workspaceId:''}) "
-    "FOREACH (_ IN CASE WHEN j.nextStatement IS NOT NULL OR NOT "
-    "coalesce(j.erasedAt=row.erasedAt, j.erasedAt IS NULL AND row.erasedAt IS NULL) THEN [1] ELSE [] END | "
+    "FOREACH (_ IN CASE WHEN j.nextStatement IS NOT NULL OR coalesce(j.eraseGeneration,0)<>row.generation "
+    f"OR NOT coalesce({Q._erasure_unchanged('row.erasedAt')},false) THEN [1] ELSE [] END | "
     "CREATE (:PipelineMeta {id:'store', workspaceId:''}))"
 )
 
@@ -101,8 +101,8 @@ _CHECK_JOBS = Q._FORGET_LOCK + (
 async def _jobs(memory: Memory, users: set[str]) -> list[dict] | None:
     rows = await memory._read(
         "UNWIND $ids AS key OPTIONAL MATCH (j:PipelineMeta {id:key, workspaceId:''}) "
-        "RETURN key AS id, j.erasedAt AS erasedAt, j.nextStatement AS pending "
-        "ORDER BY id", {"ids": [erasure_id(u) for u in sorted(users)]})
+        "RETURN key AS id, j.erasedAt AS erasedAt, j.nextStatement AS pending, "
+        "coalesce(j.eraseGeneration,0) AS generation ORDER BY id", {"ids": [erasure_id(u) for u in sorted(users)]})
     if any(r["pending"] is not None for r in rows) or any(memory._forget.interrupted(u) for u in users):
         return None
     return rows

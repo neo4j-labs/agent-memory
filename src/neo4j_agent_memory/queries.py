@@ -1167,6 +1167,17 @@ FLUSH_CLAIM_READ = (
 )
 FLUSH_UNIT_CLAIM = FLUSH_CLAIM + ", p.unitState AS unitState"
 FLUSH_UNIT_CLAIM_READ = FLUSH_CLAIM_READ + ", p.unitState AS unitState"
+
+
+def _erasure_unchanged(prior: str) -> str:
+    # An offset read back through Bolt may now carry a zone name. Compare
+    # the instant at full precision, including the no-erasure case.
+    return (
+        f"((j.erasedAt.epochSeconds = {prior}.epochSeconds AND "
+        f"j.erasedAt.nanosecond = {prior}.nanosecond) OR (j.erasedAt IS NULL AND {prior} IS NULL))"
+    )
+
+
 # Lock the same job key as whole-user forget, then the claimed cursor. A
 # failed predicate must abort *all* subsequent statements in write_batch.
 # The existing PipelineMeta unique key provides the same transaction abort
@@ -1177,10 +1188,7 @@ _FLUSH_GUARD_LOCKS = (
     "FOREACH (_ IN CASE WHEN p IS NULL THEN [] ELSE [1] END | SET p.id = p.id) "
     "WITH j, p "
 )
-_FLUSH_ERASURE_UNCHANGED = (
-    "((j.erasedAt.epochSeconds = $priorErasure.epochSeconds AND "
-    "j.erasedAt.nanosecond = $priorErasure.nanosecond) OR (j.erasedAt IS NULL AND $priorErasure IS NULL))"
-)
+_FLUSH_ERASURE_UNCHANGED = _erasure_unchanged("$priorErasure")
 _FLUSH_GUARD_CLEANUP = (
     "FOREACH (_ IN CASE WHEN j.erasedAt IS NULL AND j.nextStatement IS NULL THEN [1] ELSE [] END | DELETE j)"
 )
