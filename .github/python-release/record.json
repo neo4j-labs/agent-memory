@@ -1,0 +1,574 @@
+{
+  "base_sha": "6fc29b5a2f5625c239c491340e4491270e0e120b",
+  "changes": [
+    {
+      "author": "johnymontana",
+      "pr": 378,
+      "sha": "cba89e01c7aed168a87982b1c98f27f24dbb8d2e",
+      "url": "https://github.com/neo4j-labs/agent-memory/pull/378"
+    },
+    {
+      "author": "johnymontana",
+      "pr": 395,
+      "sha": "324348fc4b51f61ba720ff9401e79a993ff61c03",
+      "url": "https://github.com/neo4j-labs/agent-memory/pull/395"
+    },
+    {
+      "author": "JennyMa11",
+      "pr": 398,
+      "sha": "22c6a36fb406a7a033f404ed1ed4c31af872a163",
+      "url": "https://github.com/neo4j-labs/agent-memory/pull/398"
+    },
+    {
+      "author": "steveonjava",
+      "pr": 175,
+      "sha": "642996884ef53e834fe20aedf6eae408cf6d9d84",
+      "url": "https://github.com/neo4j-labs/agent-memory/pull/175"
+    },
+    {
+      "author": "steveonjava",
+      "pr": 154,
+      "sha": "428f902c8d11ecaf5c6d71db5b1b5a6615fccb5f",
+      "url": "https://github.com/neo4j-labs/agent-memory/pull/154"
+    },
+    {
+      "author": "danieltsai0423",
+      "pr": 171,
+      "sha": "ee64edf82050d41af41ee1c0e0b491df37c4112b",
+      "url": "https://github.com/neo4j-labs/agent-memory/pull/171"
+    },
+    {
+      "author": "johnymontana",
+      "pr": 397,
+      "sha": "12631f86621187241b626f9add156ce953302807",
+      "url": "https://github.com/neo4j-labs/agent-memory/pull/397"
+    },
+    {
+      "author": "JennyMa11",
+      "pr": 399,
+      "sha": "3ebd7ee21784fafe36459a668c070990d2109500",
+      "url": "https://github.com/neo4j-labs/agent-memory/pull/399"
+    },
+    {
+      "author": "johnymontana",
+      "pr": 450,
+      "sha": "7632a1abab6e1e3a0fef218a4842ff393fcac5f9",
+      "url": "https://github.com/neo4j-labs/agent-memory/pull/450"
+    },
+    {
+      "author": "Lucien-rose",
+      "pr": 389,
+      "sha": "0a570fc15ef3fa7ea87a4c9be3595a6d608cc6db",
+      "url": "https://github.com/neo4j-labs/agent-memory/pull/389"
+    },
+    {
+      "author": "Navaneethp007",
+      "pr": 166,
+      "sha": "80c9c80d8339d9e565d52875cb5ba24013ad1ef0",
+      "url": "https://github.com/neo4j-labs/agent-memory/pull/166"
+    },
+    {
+      "author": "AhmedHamadto",
+      "pr": 112,
+      "sha": "98d2e43f0e195d7a2d39a3abc50ba85d0621776a",
+      "url": "https://github.com/neo4j-labs/agent-memory/pull/112"
+    },
+    {
+      "author": "johnymontana",
+      "pr": 567,
+      "sha": "0077adacbae4a560597419c893c4d4170556df11",
+      "url": "https://github.com/neo4j-labs/agent-memory/pull/567"
+    },
+    {
+      "author": "johnymontana",
+      "pr": 585,
+      "sha": "707e62152370743b55f00642af30513b3ea5aff3",
+      "url": "https://github.com/neo4j-labs/agent-memory/pull/585"
+    },
+    {
+      "author": "johnymontana",
+      "pr": 587,
+      "sha": "b2b2dd3fa188b393b0c2a93d7b618a9769a394c6",
+      "url": "https://github.com/neo4j-labs/agent-memory/pull/587"
+    },
+    {
+      "author": "johnymontana",
+      "pr": 586,
+      "sha": "6fc29b5a2f5625c239c491340e4491270e0e120b",
+      "url": "https://github.com/neo4j-labs/agent-memory/pull/586"
+    }
+  ],
+  "date": "2026-12-15",
+  "draft": {
+    "breaking_changes": [
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/395"
+        ],
+        "text": "`MemoryClient` rejects directly supplied ontologies with reserved node labels such as `Fact`, `Preference` and `Tool`, raising `ValueError` during construction."
+      }
+    ],
+    "changelog": [
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/395"
+        ],
+        "section": "Changed",
+        "text": "`MemoryClient` now raises `ValueError` when a supplied ontology uses reserved node labels. Check `document.reserved_labels()` on your `OntologyDocument` instance before upgrading."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/395"
+        ],
+        "section": "Changed",
+        "text": "Structured extraction now selects labels directly from custom ontologies. `ShortTermMemory.extraction_drops` counts rejected entities and relationships."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/397"
+        ],
+        "section": "Changed",
+        "text": "`SchemaManager.drop_all()` now also removes schema objects matching `summary_*`, `decision_*` and `community_*`."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/395"
+        ],
+        "section": "Added",
+        "text": "On Bolt, `client.distillation.distill_session(session_id)` extracts facts, preferences and standing instructions from stored user messages, links them to their sources and summarizes the session. Configure `MemorySettings.llm` to opt in."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/395"
+        ],
+        "section": "Added",
+        "text": "Use `decisions=True` to record choices, alternatives, reasons and effective dates, and `reply_context=True` to interpret replies in context."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/395"
+        ],
+        "section": "Added",
+        "text": "Run `extract_statements()`, `reconcile()`, `summarize_session()` and `link_statements_to_entities()` separately to track replacements, restatements, contradictions and related entities."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/395"
+        ],
+        "section": "Added",
+        "text": "On Bolt, `get_context(strategy=\"hybrid\", session_id=...)` combines ranked excerpts, entities, outlines, statements, decisions, timelines and contradictions within an estimated `token_budget` of 16,000 by default. The existing `sections` strategy remains the default."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/395",
+          "https://github.com/neo4j-labs/agent-memory/pull/397"
+        ],
+        "section": "Added",
+        "text": "`client.assemble_context()` returns the assembled context and details of how retrieval selected its contents."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/395"
+        ],
+        "section": "Added",
+        "text": "Configure `MemorySettings.judge` with `LLMJudge`, `TypeSafeJudge` or a custom `Judge` to verify statements, recover missing dates and numbers, score reconciliation links and rank relevant exchanges on Bolt."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/395"
+        ],
+        "section": "Added",
+        "text": "Judges can select relevant instructions, decisions and contradictions and identify dated events for elapsed-time calculations. `JudgeUnavailable` stops distillation, while context assembly logs the failure and continues without a judge."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/395"
+        ],
+        "section": "Added",
+        "text": "The optional `TypeSafeJudge` requires the `typesafe` extra and `TYPESAFE_API_KEY` and sends conversation content to TypeSafe's Jev service."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/397"
+        ],
+        "section": "Added",
+        "text": "`summarize_session(detail=\"exchange\")` records both sides of each exchange. `distill_session(exchange_outline=True)` stores this outline alongside the shorter session outline."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/397"
+        ],
+        "section": "Added",
+        "text": "Hybrid context uses `outline_detail=\"auto\"` to select exchange outlines for summary queries when available. Set `outline_detail` and `outline_share` to control detail and budget allocation. Truncated outlines end at bullet boundaries."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/397"
+        ],
+        "section": "Added",
+        "text": "`client.distillation.detect_communities(session_id)` and `distill_session(communities=True)` group related entities into hierarchical conversation threads and summarize their exchanges. Detection requires Neo4j Graph Data Science and replaces existing session communities on rerun."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/397"
+        ],
+        "section": "Added",
+        "text": "Choose shared exchanges, entity relationships or both with `detect_communities(links=...)`. Missing Graph Data Science support raises `GraphDataScienceUnavailable` before writing communities."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/397"
+        ],
+        "section": "Added",
+        "text": "Enable `communities=N` in hybrid context to retrieve matching threads for summary queries. Use `thread_scope` to include more queries or `entity_communities=N` to retrieve threads through the query's entities."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/397"
+        ],
+        "section": "Added",
+        "text": "Hybrid retrieval can combine keyword and vector rankings with `keyword=True`, search embedded outlines with `summary_search=N` and retrieve source messages for preferences and instructions with `preference_search=N`."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/397"
+        ],
+        "section": "Added",
+        "text": "New summaries receive embeddings when an embedder is configured. Use `client.distillation.embed_summaries(session_id)` to backfill older summaries."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/397"
+        ],
+        "section": "Added",
+        "text": "Explore relationships around retrieved exchanges with `chunk_entities=N`, find neighbours of query entities with `entity_neighbours=N` and retrieve additional messages through shared entities with `feedback_entities=N`. All three options default to off."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/395"
+        ],
+        "section": "Added",
+        "text": "`ContextAssembler.assemble()` adds opt-in graph retrieval controls through `graph_walk=\"walk\"`, `entity_statements`, `enumerate_entities` and `judge_entities`."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/395",
+          "https://github.com/neo4j-labs/agent-memory/pull/397"
+        ],
+        "section": "Added",
+        "text": "Schema setup adds uniqueness constraints and vector indexes for `Decision`, `Summary` and `Community`, plus full-text indexes for messages, facts and community summaries. Missing optional indexes produce warnings and skip the affected searches."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/395"
+        ],
+        "section": "Added",
+        "text": "`Message.index` records append order independently of timestamps. Pass `timestamp` to `add_message()` to preserve historical message times."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/395"
+        ],
+        "section": "Added",
+        "text": "Set `max_concurrency` on `add_messages_batch()` or `extract_entities_from_session()` to extract entities concurrently while preserving write order."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/154"
+        ],
+        "section": "Added",
+        "text": "On Bolt, defer entity embeddings with `extract_entities_from_session(generate_embeddings=False)` and backfill missing vectors with `client.long_term.generate_entity_embeddings_batch()`. The helper supports progress callbacks and reports `embedded`, `failed` and `remaining` counts."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/395"
+        ],
+        "section": "Added",
+        "text": "`OpenAIProvider` supports GPT-5 and o-series reasoning models by omitting temperature, reserving reasoning tokens in `max_completion_tokens` and allowing ten-minute requests."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/395"
+        ],
+        "section": "Added",
+        "text": "`neo4j_agent_memory.llm.usage.snapshot()` and `since()` report process-wide request and token counts by model for OpenAI chat and embedding calls."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/395"
+        ],
+        "section": "Fixed",
+        "text": "`search_messages()` now respects `session_id`, and `ShortTermMemory.get_context()` restricts message searches to the requested session."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/395"
+        ],
+        "section": "Fixed",
+        "text": "Bolt `get_conversation(limit=N)` returns the newest N messages in chronological order, correcting recent context, framework history and MCP `memory_get_conversation` results. NAMS already behaved this way."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/397"
+        ],
+        "section": "Fixed",
+        "text": "Context assembly skips entity search when `max_entities=0`, avoiding an invalid vector query."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/175"
+        ],
+        "section": "Fixed",
+        "text": "`OpenAIEmbedder.embed()` and `embed_batch()` warn and truncate oversized inputs to 8,000 tokens with `tiktoken`, or approximately 32,000 characters without it."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/175"
+        ],
+        "section": "Fixed",
+        "text": "`add_message()` and `add_messages_batch()` preserve messages without vectors and continue extraction when message embedding fails. Entity-name embedding can still raise after storage."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/171"
+        ],
+        "section": "Fixed",
+        "text": "The MCP CLI preloads Sentence Transformers before starting the event loop to prevent first-embedding hangs on Windows. Single and batch embedding now load models on worker threads."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/398"
+        ],
+        "section": "Fixed",
+        "text": "Pydantic AI's `search_memory` accepts `episodic` and `semantic` as aliases for `short_term` and `long_term`, preserving existing filters and avoiding duplicate searches."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/399"
+        ],
+        "section": "Fixed",
+        "text": "Pydantic AI's `get_entity_provenance` reads NAMS `provenance` and legacy `steps` responses, reports the total and displays up to ten steps while preserving Bolt formatting."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/389"
+        ],
+        "section": "Fixed",
+        "text": "`MemoryIntegration.add_entity()` accepts a single `Entity` from NAMS and preserves deduplication metadata from Bolt tuple responses."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/166"
+        ],
+        "section": "Fixed",
+        "text": "`NamsConfig` and `MEMORY_ENDPOINT` append `/v1` to unversioned `memory.neo4jlabs.com` endpoints so hosted requests use REST. Explicit versions and other hosts remain unchanged."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/112"
+        ],
+        "section": "Fixed",
+        "text": "POSIX MCP stdio servers now shut down when their direct parent exits and they are reparented to PID 0 or 1. Configure the five-second check with `--parent-death-poll-interval` or disable it with `--no-parent-death-check`. Windows and HTTP transports are unchanged."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/450"
+        ],
+        "section": "Fixed",
+        "text": "Importing memory models no longer emits `PydanticDeprecatedSince20` warnings. `MemoryEntry` retains attribute-based validation through `ConfigDict(from_attributes=True)`."
+      }
+    ],
+    "highlights": [
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/395"
+        ],
+        "text": "Turn stored Bolt conversations into source-linked facts, preferences, instructions and decisions with opt-in session distillation."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/395",
+          "https://github.com/neo4j-labs/agent-memory/pull/397"
+        ],
+        "text": "Build token-budgeted hybrid context from conversations, distilled memory, entity relationships and optional conversation threads."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/175",
+          "https://github.com/neo4j-labs/agent-memory/pull/154"
+        ],
+        "text": "Preserve messages when embedding fails and backfill missing entity vectors after bulk imports."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/395"
+        ],
+        "text": "Retrieve recent conversation history correctly and keep message searches within the requested session."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/395"
+        ],
+        "text": "Use OpenAI reasoning models and track request and token usage by model."
+      }
+    ],
+    "major_features": [
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/395"
+        ],
+        "text": "Document Bolt session distillation, LLM configuration, resumable extraction, reconciliation, decision tracking, source links and per-session scope."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/395",
+          "https://github.com/neo4j-labs/agent-memory/pull/397"
+        ],
+        "text": "Document hybrid context assembly with `session_id`, token budgets, retrieval details, outline selection and optional keyword, graph and preference searches."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/395"
+        ],
+        "text": "Explain judge selection, confidence scores, additional model calls, TypeSafe data sharing and the different failure behavior of distillation and retrieval."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/397"
+        ],
+        "text": "Provide a conversation-thread walkthrough covering Graph Data Science setup, community replacement on rerun, thread retrieval and summary embedding backfills."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/395",
+          "https://github.com/neo4j-labs/agent-memory/pull/154"
+        ],
+        "text": "Show how to import historical messages concurrently, defer entity embeddings and monitor backfill progress and failures."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/395"
+        ],
+        "text": "Document OpenAI reasoning-model request settings and process-wide usage measurement with `snapshot()` and `since()`."
+      }
+    ],
+    "migration": [
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/395"
+        ],
+        "text": "Call `document.reserved_labels()` on your `OntologyDocument` instance and rename conflicting ontology labels before constructing `MemoryClient`. Check the built-in `scientific` template's `tool` label in particular."
+      }
+    ],
+    "omissions": [
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/378"
+        ],
+        "text": "Excluded previously published `0.8.0` changes, version bumps, installation pins and cross-language documentation updates."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/567",
+          "https://github.com/neo4j-labs/agent-memory/pull/585"
+        ],
+        "text": "Excluded maintainer-only release automation, publishing checks, prompt batching and documentation verification tooling."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/154"
+        ],
+        "text": "Excluded inline entity-name embedding as a new feature because it already existed before the backfill helper was added."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/175"
+        ],
+        "text": "Excluded development-only `tiktoken` dependency changes and test-suite bookkeeping."
+      }
+    ],
+    "uncertainties": [
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/395",
+          "https://github.com/neo4j-labs/agent-memory/pull/397",
+          "https://github.com/neo4j-labs/agent-memory/pull/398"
+        ],
+        "text": "Coverage relies on the supplied Unreleased entries, PR descriptions and batch summaries. Some fragments contain only tests, so the complete implementation was not independently verified."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/395"
+        ],
+        "text": "The built-in `scientific` ontology reportedly retains a reserved `tool` label. The supplied evidence does not establish whether every template-loading path rejects it."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/395"
+        ],
+        "text": "Distillation and hybrid retrieval are Bolt-only and session-scoped. Reconciliation without a judge can incorrectly classify updates and contradictions."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/397"
+        ],
+        "text": "Graph Data Science integration tests passed locally, but the reported CI configuration skips plugin-dependent cases. Entity extraction quality can also affect thread and graph results."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/399",
+          "https://github.com/neo4j-labs/agent-memory/pull/395"
+        ],
+        "text": "Hosted provenance tests used mocked HTTP responses, and a separate live NAMS integration run reported authentication failures. End-to-end hosted coverage remains incomplete."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/166"
+        ],
+        "text": "Automatic REST endpoint normalization covers only `memory.neo4jlabs.com`. Other unversioned REST deployments can still fall back to the bridge protocol."
+      },
+      {
+        "evidence": [
+          "https://github.com/neo4j-labs/agent-memory/pull/112"
+        ],
+        "text": "The MCP watchdog observes only the direct parent, so a surviving wrapper process can prevent detection of the original client's exit."
+      }
+    ]
+  },
+  "manual_changelog": false,
+  "manual_notes": false,
+  "notes_path": ".github/python-release/notes.md",
+  "preview_sha256": "f2b9ee2045b6616e2ca3a4260fc93cad16ba2b2f56f63e627b4e11eb58dda229",
+  "previous_tag": "python-v0.8.0",
+  "published": [
+    "0.0.1",
+    "0.0.2",
+    "0.0.3",
+    "0.0.3a1",
+    "0.0.4",
+    "0.0.5",
+    "0.1.0",
+    "0.1.1",
+    "0.1.2",
+    "0.2.0",
+    "0.2.1",
+    "0.4.0",
+    "0.5.0",
+    "0.6.0",
+    "0.7.0",
+    "0.8.0"
+  ],
+  "recommendation": {
+    "reason": "Unreleased or the Python change titles indicate new features.",
+    "version": "0.9.0"
+  },
+  "sha256": {
+    ".github/python-release/notes.md": "f7e3f4f8cfb84e5cb95b2a03c4d1d13404814587bbbbb5cf9aae2560eb8da29f",
+    "CHANGELOG.md": "db31dc75c5771a057d761f04180ed43c0513a680b897df19baf543cccc3a05a5",
+    "README-pypi.md": "a32259fc46ef3d14662c9ac8d9128d20aa3ab8a203f7ebd09e8235196a014e6e",
+    "pyproject.toml": "cb9745a1209a2eab2a98cc2a17503ff0ca94bfedb0c4b3504051b59b786d21c3",
+    "src/neo4j_agent_memory/__init__.py": "71cb56c3782d30627bcd411dc45bb2a6aa686d3d9dc113f508f5f7d86739a3f9",
+    "uv.lock": "88962f70d97b092202f35c0c3dc5a3acabde9b50a9e5ef0066f199b96177129d"
+  },
+  "version": "0.9.0"
+}
