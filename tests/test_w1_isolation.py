@@ -40,11 +40,11 @@ QUERY = " ".join(sorted(ALL))
 def matrix(moved):
     # After UA moves to B and A is retired, A's remaining private data is workspace-only.
     yield Scope("U", "ua", agent_id="B"), grants_user_agent("U", "B"), U | B | ORG | (UA | A if moved else set())
-    yield Scope("V", "vb", agent_id="B"), grants_user_agent("V", "B"), V | B | VB | ORG | (A if moved else set())
+    yield Scope("V", "vb", agent_id="B"), grants_user_agent("V", "B"), V | B | VB | ORG
     yield Scope("U", "ua"), grants_user("U"), U | ORG
     yield Scope("V", "vb"), grants_user("V"), V | ORG
     yield Scope("U", "ua", team_id="T"), grants_user("U", "T"), U | ORG | TEAM
-    yield Scope.agent("B"), grants_agent_wide("B"), B | ORG | ADMIN_B | (A if moved else set())
+    yield Scope.agent("B"), grants_agent_wide("B"), B | ORG | ADMIN_B
     yield Scope.agent(""), grants_agent_wide(""), ORG
     yield W, grants_workspace(), WORKSPACE
     yield Scope(""), grants_org_read(), ORG

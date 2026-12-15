@@ -37,6 +37,7 @@ from neo4j_agent_memory.schema import manager, v1
 from neo4j_agent_memory.schema.erasure_records import ERASURE_PREFIX
 from neo4j_agent_memory.schema.sync_records import SYNC_RECORDS
 from neo4j_agent_memory.schema.manager import META_WORKSPACE
+from neo4j_agent_memory.spaces import sole_supporting_user
 from neo4j_agent_memory.stores.base import GraphStore, is_read_only
 
 FORMAT = "neo4j-agent-memory-snapshot"
@@ -452,9 +453,8 @@ class _Grounding:
             if lost_direct:
                 ledger.updates[key]["conversationId"] = None
             if space.startswith("agent:"):
-                owners = {self.users.get(run) for run in remaining}
                 field = "userId" if label == "Reflection" else "boundUserId"
-                ledger.updates[key][field] = next(iter(owners)) if len(owners) == 1 else None
+                ledger.updates[key][field] = sole_supporting_user({self.users.get(run) for run in remaining})
             if label == "Statement":
                 # Live erasure prunes historical text with no independent provenance.
                 ledger.skip.update(self.history.intersection(children.get(key, ())))

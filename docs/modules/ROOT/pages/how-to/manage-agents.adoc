@@ -45,6 +45,17 @@ The output shows the original criteria, the assigned run, then its return to Una
 include::example$workbench/manage_agents.out[]
 ----
 
+Agent memories follow the runs only when the selected runs supply all their evidence.
+The previous agent keeps memories supported by other runs and records a withdrawal for each memory that moves.
+Check which users supply the evidence in each agent after the move.
+A fact or decision with one supporting user becomes bound to that user, even after a release in the previous agent.
+Another user's matching message in the destination counts immediately, including one that moves in the same batch.
+To share a bound statement with other users of the destination agent, use `review.release()` there.
+
+Observations and reflections follow the users of the supporting runs.
+A period or recurring reflection based on one user's runs stays bound to that user.
+A draft skill stays a draft, with text and grounding available only to reviewers of the new agent.
+
 Deletion takes effect immediately in every process using this store.
 A session naming the retired agent raises `ScopeError` on its next call, even if the session predates deletion.
 The `Memory` that deleted the agent also refuses it immediately in the synchronous `memory.session()` factory.

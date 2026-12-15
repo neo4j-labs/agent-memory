@@ -10,6 +10,7 @@ from neo4j_agent_memory.forgetting import (
     Op, archived_skill, emptied, record_op, record_targets, remove_ops, retire_proposal,
 )
 from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.spaces import sole_supporting_user
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -247,8 +248,7 @@ async def across_levels(memory: Memory, scope: Scope, context: dict, message: st
             # Independent evidence can retain a derived statement. A team
             # write made for this user goes with them even after publication.
             drop = served or not left
-            users = {s["user"] for s in left}
-            survivor = next(iter(users)) if len(users) == 1 else None
+            survivor = sole_supporting_user({s["user"] for s in left})
             if label == "Statement" or row["proposed"]:
                 touched.add(row["id"])
                 if drop:

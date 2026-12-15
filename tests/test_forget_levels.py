@@ -330,3 +330,17 @@ async def test_relationship_support_survives_a_merge_and_conversation_forget(mem
     assert "lost" not in str(await dump(store))
     assert await store.read("MATCH (:Entity)-[r:KNOWS]->(:Entity) RETURN r.other AS other", {}) == [
         {"other": True}, {"other": True}]
+
+
+async def test_forget_erases_reassigned_statement_despite_cross_agent_restatement(store, config):
+    from test_runs_assign import matching_runs
+
+    memory = await matching_runs(store, config)
+    await memory.runs.assign(Scope.workspace(), ["r2"], "b")
+    [moved] = await store.read("MATCH (s:Fact {space:'agent:b'}) RETURN s.identifier AS id", {})
+    await memory.forget(Scope("u2"))
+    assert any(r["id"] == moved["id"] and r["space"] == "agent:b" for r in await references(store))
+    with pytest.raises(NotFoundError):
+        await memory.lookup(Scope.workspace(), moved["id"])
+    assert await store.read("MATCH (s:Statement) RETURN s.space AS space, s.boundUserId AS user, count(*) AS n",
+                            {}) == [{"space": "agent:a", "user": "u1", "n": 2}]

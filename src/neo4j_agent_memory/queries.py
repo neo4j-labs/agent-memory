@@ -4109,6 +4109,18 @@ CORROBORATE_STATEMENTS = _stage(
     "MERGE (s)-[:RESTATES]->(p) REMOVE s.boundUserId, p.boundUserId", write=True
 )
 
+# Revisit only the affected statements and their peers after the move. Count
+# evidence still in the old agent, including direct writes without a message.
+ASSIGN_REBIND = scoped(
+    "UNWIND $ids AS id MATCH (:Statement {id:id})-[:RESTATES*0..1]-(s:Statement) WHERE s.space=$space "
+    "WITH DISTINCT s MATCH (s)-[:RESTATES*0..1]-(p:Statement) WHERE p.space=s.space "
+    "OPTIONAL MATCH (p)-[:EXTRACTED_FROM|GROUNDED_IN]->(source) "
+    "UNWIND [p.conversationId, source.conversationId] AS run "
+    "MATCH (c:Conversation {id:run}) WHERE coalesce(c.agentId,'')=$agentId "
+    "WITH s, collect(DISTINCT c.userId) AS users WHERE size(users)=1 SET s.boundUserId=users[0]",
+    exact=True,
+)
+
 # Workspace entities use the same aliases, descriptive fields and revision
 # checks as explicit writes. Keep the extraction marker for later resolution.
 _contributed = _rewrite(

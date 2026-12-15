@@ -852,7 +852,7 @@ stage = { type = "STRING", present = "always", about = "`reconcile`." }
 decidedAt = { type = "ZONED DATETIME", present = "always", about = "When it was decided." }
 
 [relationship.RESTATES]
-about = "Two statements of one agent express the same fact or decision."
+about = "Two statements express the same fact or decision. A link across agents after reassignment preserves history but does not count as corroboration."
 written = "When different users supply corroborating messages for an agent statement."
 
 [relationship.CONTRADICTS]

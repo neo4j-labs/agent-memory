@@ -343,3 +343,26 @@ async def test_shared_content_only_names_readable_source_runs(store, config, tmp
         assert all(fact.get("conversationId") == (private.conversation_id if users else None)
                    for fact in facts.values())
         assert (private.conversation_id in path.read_text()) == bool(users)
+
+
+async def test_reassigned_statement_requires_named_user_on_export_and_apply(store, config, tmp_path):
+    from support.sync_cases import local_cache
+    from test_runs_assign import matching_runs
+
+    memory = await matching_runs(store, config)
+    await memory.runs.assign(Scope.workspace(), ["r2"], "b")
+    path = tmp_path / "slice"
+    cache = await local_cache(config, tmp_path / "moved.rl", clock=memory._now)
+    try:
+        for user in ("u2", "u3"):
+            grants = grants_user_agent(user, "b")
+            await memory.slices.export("b", principal=Principal("b", "agent"), grants=grants,
+                                       users=[user], path=path)
+            statements = [r["props"] for r in read(path)[1] if "Statement" in r.get("labels", ())]
+            assert {s["text"] for s in statements} == ({"Delta is open", "Build now"} if user == "u2" else set())
+            assert all(s["boundUserId"] == user for s in statements)
+            await cache.slices.apply(path)
+            facts = await cache.long_term.search_facts(Scope(user, agent_id="b"), "Delta")
+            assert [h.item.text for h in facts.hits] == (["Delta is open"] if user == "u2" else [])
+    finally:
+        await cache.close()
