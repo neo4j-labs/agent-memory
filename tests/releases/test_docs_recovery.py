@@ -627,6 +627,24 @@ def test_report_surviving_edits(release, monkeypatch, initial, replacement, surv
             {"heading", "remove"},
         ),
         (
+            "Top\nOne\nEnd\n",
+            [("remove", "One\n", ""), ("extend", "Top\nEnd", "Top\nOne\nEnd\nLast")],
+            [(11, 16)],
+            set(),
+            {"extend"},
+        ),
+        (
+            "Top\nOne\nEnd\n",
+            [
+                ("remove", "One\n", ""),
+                ("extend", "Top\nEnd", "Top\nOne\nEnd\nLast"),
+                ("delete", "One\n", ""),
+            ],
+            [(7, 12)],
+            {"One"},
+            {"extend", "delete"},
+        ),
+        (
             "Run old setup\n",
             [("remove", "Run old setup", "Run setup")],
             [],
@@ -693,6 +711,8 @@ def test_report_surviving_edits(release, monkeypatch, initial, replacement, surv
         "shifted-restoration",
         "trailing-restoration",
         "partial-trailing-restoration",
+        "restore-before-match",
+        "delete-again-before-match",
         "inline-deletion",
         "copy-elsewhere",
         "duplicate",

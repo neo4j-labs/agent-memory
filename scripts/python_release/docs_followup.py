@@ -494,6 +494,10 @@ def _apply(parts, span):
         ):
             continue
         chunk, block = _split(block, base + line.start() - cursor)
+        # Deletions before a matched line belong to the preceding stretch,
+        # where they can be restored. A rename's uncredited gap stays with it.
+        while block and block[0].gap and block[0].key:
+            chunk.append(block.pop(0))
         chunks.append(chunk)
         pieces, block = _split(block, len(line[0]))
         # A renamed line keeps its parent position through the gap. Inserted
