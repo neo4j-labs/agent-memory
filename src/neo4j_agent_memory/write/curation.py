@@ -88,14 +88,17 @@ async def _excluded(memory: Memory) -> set[str]:
     return await memory._forget.excluded_users()
 
 
-# The check runs in the same transaction as the proposal or move. A stale
-# batch deliberately violates uniqueness, as QUOTA_CHARGE does, rolling
-# back the edits without storing a new record for any of the source users.
-_CHECK_JOBS = Q._FORGET_LOCK + (
+# Lock against erasure starts and check every source in the write transaction.
+# Skill drafts consume the guard result directly. A stale curation batch
+# deliberately violates uniqueness, as QUOTA_CHARGE does, to roll back.
+_JOB_VERSIONS = Q._FORGET_LOCK + (
     "UNWIND $jobs AS row OPTIONAL MATCH (j:PipelineMeta {id:row.id, workspaceId:''}) "
-    "FOREACH (_ IN CASE WHEN j.nextStatement IS NOT NULL OR coalesce(j.eraseGeneration,0)<>row.generation "
-    f"OR NOT coalesce({Q._erasure_unchanged('row.erasedAt')},false) THEN [1] ELSE [] END | "
-    "CREATE (:PipelineMeta {id:'store', workspaceId:''}))"
+    "WITH count(CASE WHEN j.nextStatement IS NOT NULL OR coalesce(j.eraseGeneration,0)<>row.generation "
+    f"OR NOT coalesce({Q._erasure_unchanged('row.erasedAt')},false) THEN 1 END) AS changed "
+)
+_GUARD_JOBS = _JOB_VERSIONS + "WITH CASE WHEN changed=0 THEN 'committed' ELSE 'erased' END AS outcome RETURN outcome"
+_CHECK_JOBS = _JOB_VERSIONS + (
+    "FOREACH (_ IN CASE WHEN changed>0 THEN [1] ELSE [] END | CREATE (:PipelineMeta {id:'store', workspaceId:''}))"
 )
 
 

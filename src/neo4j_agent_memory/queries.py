@@ -4702,16 +4702,22 @@ class WorkbenchSkills:
     _ELIGIBLE = "NOT EXISTS { MATCH (:RunSet {heldOut:true})-[:INCLUDES]->(c) } "
     SELECT = (
         "MATCH (c:Conversation) WHERE coalesce(c.agentId,'') = $agentId AND c.completedAt IS NOT NULL AND "
-        + _ELIGIBLE + "RETURN c.id AS id, c.completedAt AS at ORDER BY at DESC, id LIMIT $limit"
+        + _ELIGIBLE + "RETURN c.id AS id, c.userId AS userId, c.completedAt AS at ORDER BY at DESC, id LIMIT $limit"
     )
     _REQUEST = "($workspace OR coalesce(c.agentId, '') = $agentId) AND " + _ELIGIBLE
     SELECT_IDS = (
         "UNWIND $ids AS id MATCH (c:Conversation {id:id}) WHERE " + _REQUEST +
-        "RETURN c.id AS id"
+        "RETURN c.id AS id, c.userId AS userId"
+    )
+    _TRACE = _REQUEST + "AND rt.completedAt IS NOT NULL AND EXISTS { MATCH (rt)-[:HAS_STEP]->(:AgentStep) } "
+    CHECK_TRACES = (
+        "UNWIND $sources AS src MATCH (c:Conversation {id:src.conversationId})-[:HAS_TRACE]->"
+        "(rt:ReasoningTrace {id:src.id}) WHERE " + _TRACE +
+        "AND rt.conversationId=c.id AND coalesce(c.userId,'')=src.userId AND coalesce(rt.userId,'')=src.userId "
+        "SET rt.id=rt.id WITH CASE WHEN count(DISTINCT rt)=size($sources) THEN 'committed' ELSE 'erased' END AS outcome RETURN outcome"
     )
     TRACES = (
-        "UNWIND $ids AS id MATCH (c:Conversation {id:id})-[:HAS_TRACE]->(rt:ReasoningTrace) WHERE " + _REQUEST +
-        "AND rt.completedAt IS NOT NULL AND EXISTS { MATCH (rt)-[:HAS_STEP]->(:AgentStep) } "
+        "UNWIND $ids AS id MATCH (c:Conversation {id:id})-[:HAS_TRACE]->(rt:ReasoningTrace) WHERE " + _TRACE +
         "RETURN rt.id AS id, rt.conversationId AS conversationId, rt.task AS task, rt.userId AS userId, "
         "rt.success AS success, rt.outcome AS outcome, rt.startedAt AS startedAt, rt.completedAt AS completedAt, "
         f"CASE WHEN $judged AND {_LEARN_JUDGED} THEN rt.judgedVerdict ELSE null END AS judgedVerdict "
