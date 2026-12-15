@@ -222,6 +222,79 @@ LISTINGS = pytest.mark.parametrize(
 )
 
 
+@pytest.mark.parametrize(
+    ("path", "opening", "short", "closing", "shell", "end"),
+    [
+        ("README.md", "````PyThOn title", "```", "````", "~~~Sh", "~~~"),
+        ("README.md", "~~~~ text", "~~~", "~~~~~", "```BASH", "```"),
+        (
+            "docs/modules/ROOT/pages/setup.adoc",
+            "[source, PyThOn,linenums]\r\n------",
+            "----",
+            "------",
+            "[source,BaSh]\n----",
+            "----",
+        ),
+    ],
+    ids=["markdown-python", "markdown-text", "asciidoc-python"],
+)
+def test_literal_listing(tmp_path, path, opening, short, closing, shell, end):
+    command = f"pip install {OPERAND}\r\n"
+    literal = (
+        f'{opening}\r\nmessage = """\r\n{short}\n{command}'
+        f"uvx --from {OPERAND} tool\n"
+        "pip install neo4j-agent-memory>=0.8.0\n"
+        f"sudo pip install {OPERAND}\n"
+        f"# Use `{OPERAND}`\nInstall Python 0.8.0\n"
+        f'"""\r\nPreviously \\\r\n{closing}\r\n'
+    )
+    with pytest.raises(ValueError, match="Missing current install"):
+        pin_readme(literal, "0.9.1")
+    with pytest.raises(ValueError, match="Missing current install"):
+        check_metadata(HEADERS + literal, "0.9.1", literal)
+
+    page = tmp_path / path
+    page.parent.mkdir(parents=True, exist_ok=True)
+    page.write_bytes(literal.encode())
+    assert not update_pins(tmp_path, "0.9.1", check=True)
+    assert not update_pins(tmp_path, "0.9.1")
+    assert page.read_bytes() == literal.encode()
+
+    prefix = "Previously \\\n" + literal
+    active = f"{shell}\n{command}uvx --from {OPERAND} tool\n{end}\n{command}"
+    stale = prefix + active
+    expected = prefix + active.replace("0.8.0", "0.9.1")
+    with pytest.raises(ValueError, match="current install"):
+        check_metadata(HEADERS + stale, "0.9.1", stale)
+    assert pin_readme(stale, "0.9.1") == expected
+    check_metadata(HEADERS + expected, "0.9.1", expected)
+
+    page.write_bytes(stale.encode())
+    assert update_pins(tmp_path, "0.9.1", check=True) == [path]
+    assert page.read_bytes() == stale.encode()
+    assert update_pins(tmp_path, "0.9.1") == [path]
+    assert not update_pins(tmp_path, "0.9.1", check=True)
+    assert not update_pins(tmp_path, "0.9.1")
+    assert page.read_bytes() == expected.encode()
+
+
+@LISTINGS
+def test_mcp_json_listing(tmp_path, path, opening, closing):
+    opening = opening.replace("bash", "json").replace("sh", "json")
+    template = (
+        f'{opening}\n{{\n  "command": "uvx",\n'
+        '  "args": ["--from", "neo4j-agent-memory[mcp]==VERSION", "tool"],\n'
+        f'  "description": "pip install {OPERAND}"\n}}\n{closing}\n'
+    )
+    text = template.replace("VERSION", "0.8.0")
+    assert pin_readme(CURRENT + text, "0.9.1") == CURRENT + text
+    page = tmp_path / path
+    page.parent.mkdir(parents=True, exist_ok=True)
+    page.write_bytes(text.encode())
+    assert update_pins(tmp_path, "0.9.1") == [path]
+    assert page.read_bytes() == template.replace("VERSION", "0.9.1").encode()
+
+
 @LISTINGS
 @pytest.mark.parametrize(
     "command",
