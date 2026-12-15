@@ -626,7 +626,7 @@ third = { type = "STRING", present = "during a refused transaction", about = "Re
 invalid = { type = "STRING", present = "during a refused transaction", about = "Reserved uniqueness key for an invalid guard result." }
 
 [label.PipelineMeta]
-about = "Bookkeeping: the store identity (`id` `store`), the schema record (`id` `schema`), one cursor per write stage and conversation (`id` `stage:<stage>:<conversation id>`), one record per analysis step and user (`id` `analysis:<step>:<user id>`), one pending forget job per user (`id` `forget:<user id>`), and two evidence records per write stage, for its model (`id` `evidence:<stage>`) and its embedder (`id` `evidence:<stage>:embedder`), saying when each last answered."
+about = "Bookkeeping: the store identity (`id` `store`), the schema record (`id` `schema`, temporarily `schema:reset` between reset and setup), one cursor per write stage and conversation (`id` `stage:<stage>:<conversation id>`), one record per analysis step and user (`id` `analysis:<step>:<user id>`), one pending forget job per user (`id` `forget:<user id>`), and two evidence records per write stage, for its model (`id` `evidence:<stage>`) and its embedder (`id` `evidence:<stage>:embedder`), saying when each last answered."
 written = "The store and schema records by `setup()`; cursors by `flush()` while a write stage is on, and evidence records when a stage's model or the embedder answered a call of it; analysis records while a graph analysis step or retention is on; forget jobs by whole-user `forget()` while deletion is pending."
 default = true
 
@@ -660,7 +660,7 @@ origin = { type = "STRING", present = "on the store and local slice records", ab
 id = { type = "STRING", present = "always", about = "Which record: `schema`, `store`, `stage:...`, `analysis:...`, `forget:...` or `evidence:...`. The shared scope's forget job is `forget:`." }
 workspaceId = { type = "STRING", present = "always", about = "Always the empty string." }
 nextStatement = { type = "INTEGER", present = "on a pending forget job", about = "The index of the next statement of the whole-user forget list to run; the job is found by the existing `(id, workspaceId)` uniqueness constraint and becomes an erasure record when the deletion finishes." }
-schemaVersion = { type = "INTEGER", present = "on the schema record", about = "The store's schema version." }
+schemaVersion = { type = "INTEGER", present = "on the schema record, including during reset", about = "The store's schema version." }
 levelEntityKeys = { type = "BOOLEAN", present = "on the store record after upgrading from version 1", about = "Keeps entity keys prefixed by level across reopen and recovery." }
 embeddingModel = { type = "STRING", present = "on the schema record, once a model is configured", about = "The embedding model the store was set up with (`embedding.model`)." }
 embeddingDimensions = { type = "INTEGER", present = "on the schema record", about = "The embedding size the vector indexes were created with." }

@@ -527,6 +527,17 @@ When curation admits a new unscored review, each supporting agent's
 No new label, property, index, constraint or migration is required.
 See [ADR 0466](../../../docs/adr/ADR/0466.md).
 
+### In-place reset (ADR 0467, proposed)
+
+`Memory.reset()` temporarily changes the version record's `PipelineMeta.id`
+from `schema` to `schema:reset` and removes its embedding settings. This marks
+a deliberate rebuild even when unrelated data and erasure evidence remain.
+Reset drops the library's declared indexes and constraints, including keys
+for additional relationship types. The next `setup()` restores the schema
+record with the new embedding settings and keeps the origin and key format.
+No new labels, properties, schema version, migration or NAMS changes are required.
+See [ADR 0467](../../../docs/adr/ADR/0467.md).
+
 ### Erased history (2026-12-14, ADR 0468, proposed)
 
 Deleting a message or conversation records each revision cut from a retained

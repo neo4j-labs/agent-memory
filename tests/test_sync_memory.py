@@ -109,7 +109,7 @@ _WORKBENCH_NAMES = {"agents", "curation", "ontologies", "review", "run_sets", "r
 
 
 @pytest.mark.parametrize("enabled, curation, local, outbox, disabled", (
-    (False, False, False, False, _WORKBENCH_NAMES | {"outbox"}),
+    (False, False, False, False, (_WORKBENCH_NAMES - {"review"}) | {"outbox"}),
     (True, False, False, False, {"curation", "outbox"}),
     (True, True, False, False, {"outbox"}),
     (True, False, True, False, {"curation", "outbox"}),

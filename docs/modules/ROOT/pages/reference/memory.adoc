@@ -83,6 +83,8 @@ Use `migrate()` for supported earlier versions. An earlier draft of the same ver
 The library reads the schema record once per store object in a process, before the first write through any `Memory` over it, unless `setup()` or `migrate()` has already completed on that store object.
 On a store at the current schema version, `setup()` also raises `SchemaError` when an index or constraint of that version is missing or failed to build, and on Neo4j it waits, up to 300 seconds, for one still being built.
 
+include::partial$generated/api-memory.adoc[tag=Memory.reset]
+
 include::partial$generated/api-memory.adoc[tag=Memory.session]
 
 include::partial$generated/api-memory.adoc[tag=Memory.remember]

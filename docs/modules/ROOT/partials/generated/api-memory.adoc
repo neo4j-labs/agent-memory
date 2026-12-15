@@ -274,6 +274,39 @@ A coroutine: call it with `await`.
 
 // end::Memory.setup[]
 
+// tag::Memory.reset[]
+[#api-memory-reset]
+=== `reset()`
+
+[source,python]
+----
+async def memory.reset() -> None
+----
+
+Only trusted application code with exclusive access may call this. Sessions and local caches cannot reset the store. Deletes all eligible library data, including the workbench, then drops library indexes and constraints. Keeps the origin, model evidence, whole-user erasure records, tombstones and withdrawals. Stop other writers first. See xref:how-to/choose-embedding-dimensions.adoc#reset[Change the embedding model].
+
+A coroutine: call it with `await`.
+
+*Returns* nothing. Call `setup()` with the new embedding configuration before using the database again.
+
+.Errors `reset()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The memory or its store is read-only.
+
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The store lacks a valid schema record.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The store has an incompatible schema version or draft.
+
+|===
+
+// end::Memory.reset[]
+
 // tag::Memory.remember[]
 [#api-memory-remember]
 === `remember()`

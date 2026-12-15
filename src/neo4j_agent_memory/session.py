@@ -271,14 +271,15 @@ class MemorySession:
             target = getattr(memory, namespace)
             setattr(self, namespace, SimpleNamespace(**{n: _bind(getattr(target, n), scope, memory) for n in names}))
 
-        if config.agents.enabled:
-            for namespace, names in _WORKBENCH.items():
-                if namespace == "curation" and not config.curation.enabled:
-                    continue
-                target = getattr(memory, namespace)
-                setattr(self, namespace, SimpleNamespace(**{
-                    n: _bind(getattr(target, n), scope, memory, workbench=True) for n in names
-                }))
+        for namespace, names in _WORKBENCH.items():
+            if not config.agents.enabled and namespace != "review":
+                continue
+            if namespace == "curation" and not config.curation.enabled:
+                continue
+            target = getattr(memory, namespace)
+            setattr(self, namespace, SimpleNamespace(**{
+                n: _bind(getattr(target, n), scope, memory, workbench=True) for n in names
+            }))
 
         # Tools and adapters may also read across conversations. Forget and flush stay bound.
         self._user_reads = SimpleNamespace(**{n: _bind(getattr(memory, n), user, memory) for n in _USER_READS})

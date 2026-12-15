@@ -3,18 +3,19 @@
 
 include::partial$unreleased.adoc[]
 
-A `Memory` has four namespaces of explicit methods by default.
+A `Memory` has these namespaces by default.
 
 * `memory.short_term` manages conversations and their messages.
 * `memory.long_term` covers entities, relationships, facts and preferences across conversations.
 * `memory.reasoning` records traces, numbered steps, tool calls and decisions.
 * `memory.retention` lists archived or demoted items and can undo those changes.
+* `memory.review` lists and decides xref:how-to/review-entity-pairs.adoc#personal[pending entity pairs for one user].
 
 Set `agents.enabled` to use the workbench namespaces, including xref:how-to/record-runs.adoc[`memory.runs`] and xref:how-to/manage-agents.adoc[`memory.agents`].
 Use xref:how-to/judge-runs.adoc[`memory.verdicts`] to assess runs and xref:how-to/compare-run-sets.adoc[`memory.run_sets`] to compare frozen samples.
 Use xref:how-to/ontologies-per-agent.adoc[`memory.ontologies`] to select an extraction schema, xref:how-to/review-entity-pairs.adoc[`memory.review`] to resolve possible duplicates and xref:how-to/distill-skills.adoc[`memory.skills`] to distil and publish procedures.
 Enable `curation.enabled` to use xref:how-to/curate-organizational-memory.adoc[`memory.curation`].
-Accessing them while agents are off raises `ConfigError`.
+Only personal pair review remains available from the workbench namespaces when agents are off.
 
 To xref:how-to/pull-and-push.adoc[pull a slice and push offline work], enable agents on both stores.
 The server exports through `session.slices.export()` using the authenticated agent's grants.

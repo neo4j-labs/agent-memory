@@ -48,7 +48,7 @@ Pass a xref:reference/scope.adoc[`SessionContext`] to `memory.session()` to bind
 The returned `SyncMemorySession` uses the same loop and thread as the wrapper.
 Close the wrapper when you have finished with all its sessions.
 
-The wrapper writes out the top-level calls of `Memory` with the same signatures: `session()`, `setup()`, `remember()`, `flush()`, `search()`, `context()`, `learn()`, `recall_procedures()`, `recall_traces()`, `lookup()`, `counts()`, `wipe()`, `forget_memory()` and `forget()`.
+The wrapper writes out the top-level calls of `Memory` with the same signatures: `session()`, `setup()`, `reset()`, `remember()`, `flush()`, `search()`, `context()`, `learn()`, `recall_procedures()`, `recall_traces()`, `lookup()`, `counts()`, `wipe()`, `forget_memory()` and `forget()`.
 The wrapper exposes synchronous methods for each namespace, including the workbench namespaces with agents enabled.
 Any other attribute of the memory, such as `config`, `store` or `read_only`, is passed through as it is.
 This script prints what the wrapper wraps in your installed version:

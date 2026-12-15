@@ -96,6 +96,8 @@ class SyncMemory:
         namespaces = _NAMESPACES
         if getattr(getattr(config, "agents", None), "enabled", False):
             namespaces = (*namespaces, *_WORKBENCH, "slices")
+        else:
+            namespaces = (*namespaces, "review")
         if (getattr(getattr(config, "local", None), "enabled", False)
                 and getattr(getattr(config, "outbox", None), "enabled", False)):
             namespaces = (*namespaces, "outbox")
@@ -113,6 +115,9 @@ class SyncMemory:
 
     def setup(self) -> Any:
         return self._call(self._memory.setup)
+
+    def reset(self) -> None:
+        return self._call(self._memory.reset)
 
     def remember(self, scope: Any, messages: Sequence[Mapping[str, Any]]) -> Any:
         return self._call(self._memory.remember, scope, messages)
