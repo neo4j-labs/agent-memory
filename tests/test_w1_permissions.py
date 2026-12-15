@@ -1,5 +1,8 @@
 """The permissions table is independent of grant expansion and the read-filter implementation."""
 
+from collections import Counter
+from contextlib import asynccontextmanager
+
 import pytest
 
 from neo4j_agent_memory import (
@@ -9,6 +12,7 @@ from neo4j_agent_memory.spaces import (
     check, grant_admin, grants_agent_wide, grants_org_read, grants_team_writer, grants_user,
     grants_user_agent, grants_workspace, grants_workspace_admin,
 )
+from support.entity_merges import references
 from support.recording import RecordingStore, dump
 from write_fakes import LearnLLM
 
@@ -137,6 +141,24 @@ async def seeded(memory, space, index):
     return item.identifier
 
 
+@asynccontextmanager
+async def expected_tombstones(store, identifier, space, reason):
+    """Whole forget also retires each contribution to a seeded workspace entity."""
+    async def records():
+        return Counter((r["id"], r["rev"], r["space"], r["reason"]) for r in await references(store))
+
+    expected = await records()
+    expected[identifier, None, space, reason] += 1
+    if space == ORG:
+        contributions = await store.read(
+            "MATCH (c:EntityContribution)-[:CONTRIBUTES_TO]->(:Entity {identifier:$id}) RETURN c.rev AS rev",
+            {"id": identifier})
+        assert contributions and all(c["rev"] for c in contributions)
+        expected.update((identifier, c["rev"], space, reason) for c in contributions)
+    yield
+    assert await records() == expected
+
+
 async def test_forget_needs_full_read_and_forget_on_each_item(store, config):
     memory = await enabled(store, config)
     for space in SPACES:
@@ -156,9 +178,8 @@ async def test_forget_needs_full_read_and_forget_on_each_item(store, config):
         for index, view in enumerate(permitted):
             if index:
                 identifier = await seeded(memory, space, index)
-            await view.forget_memory(identifier, reason="legal")
-            assert await store.read("MATCH (t:Tombstone {identifier:$id}) RETURN t.space AS space",
-                                    {"id": identifier}) == [{"space": space}]
+            async with expected_tombstones(store, identifier, space, "legal"):
+                await view.forget_memory(identifier, reason="legal")
 
 
 @pytest.mark.parametrize("direct_writes", [False, True])
