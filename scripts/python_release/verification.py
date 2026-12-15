@@ -24,7 +24,7 @@ from tests.docs.utils.extract_code import ExampleIncludes, code_blocks, expand_e
 
 from .consumers import update_pins
 from .docs_plan import ROOT, EditPlan, MissingPrerequisite
-from .rollback import register_restore
+from .rollback import create_parents, register_restore
 
 RUNNER = Path(__file__).with_name("_released.py").resolve()
 DOC_TESTS = [
@@ -336,7 +336,7 @@ def _stage(package, change, row, plan, batch, programs):
         for file in edit.files:
             path = package.root / file.path
             if file.original is None:
-                path.parent.mkdir(parents=True, exist_ok=True)
+                create_parents(rollback, path)
             original = file.original.encode() if file.original is not None else None
             register_restore(rollback, path, original)
             path.write_bytes(file.content.encode())

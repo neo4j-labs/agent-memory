@@ -468,12 +468,18 @@ def test_staging_restores_original_bytes_and_removes_new_file(package, monkeypat
     lesson["files"].append({"path": "README.md", "before": "existing\r\n", "after": "updated"})
     page = package.root / "README.md"
     program = package.root / docs_followup.ROOT / "examples/new.py"
+    existing = package.root / "examples/empty"
+    existing.mkdir()
+    lesson["files"].append({"path": "examples/empty/deep/sub/tip.md", "before": "", "after": "tip"})
+    unrelated = program.with_suffix(".log")
     original = b"existing\r\n"
     page.write_bytes(original)
 
     def gates():
         assert page.read_text() == "updated"
         assert program.is_file()
+        assert (existing / "deep/sub/tip.md").is_file()
+        unrelated.write_text("keep")
         if raises:
             raise RuntimeError("interrupted")
         return [{"check": "docs", "status": "failed", "detail": "broken link"}]
@@ -486,6 +492,24 @@ def test_staging_restores_original_bytes_and_removes_new_file(package, monkeypat
         assert verify([lesson])[0]["status"] == "failed"
     assert page.read_bytes() == original
     assert not program.exists()
+    assert unrelated.read_text() == "keep"
+    assert list(existing.iterdir()) == []
+
+
+def test_directory_rollback_allows_independent_file(package, verify):
+    from tests.releases.docs_support import new_lesson
+
+    rejected = new_lesson("broken")
+    rejected["files"][0]["after"] = "raise RuntimeError('broken')"
+    rejected["files"].append({"path": "examples/guide.md/sub/tip.md", "before": "", "after": "tip"})
+    kept = new_lesson("kept")
+    kept["files"][0]["after"] = "print(1)"
+    kept["files"].append({"path": "examples/guide.md", "before": "", "after": "guide"})
+
+    rows = verify([rejected, kept])
+    assert [row["status"] for row in rows] == ["failed", "passed"]
+    assert (package.root / "examples/guide.md").read_text() == "guide"
+    assert (package.root / docs_followup.ROOT / "examples/kept.py").read_text() == "print(1)"
 
 
 def test_final_failure_rechecks_survivors_in_order(package, verify):
@@ -508,6 +532,7 @@ def test_final_failure_rechecks_survivors_in_order(package, verify):
         lesson = new_lesson(key)
         lesson["files"][0]["after"] = program
         changes.append(lesson)
+    changes[0]["files"].append({"path": "examples/obsolete/sub/a.md", "before": "", "after": "A"})
     dependent = new_lesson("d", depends_on=["b"])
     dependent["files"][0]["after"] = "print(4)"
     changes.append(dependent)
@@ -539,6 +564,7 @@ def test_final_failure_rechecks_survivors_in_order(package, verify):
     assert all("A present False" in c["checks"][i]["detail"] for i in (1, 5))
     assert (root / "checks").read_text().splitlines() == ["checked"] * 6
     assert page.read_bytes() == b"neo4j-agent-memory==0.9.0"
+    assert not (root / "examples/obsolete").exists()
     assert list((root / examples).iterdir()) == [root / examples / "c.py"]
     assert (root / examples / "c.py").read_text() == programs["c"]
 

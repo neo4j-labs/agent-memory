@@ -160,16 +160,13 @@ def proposal(
 def install(files: dict[Path, str]) -> None:
     """Stage beside each target and unwind handled failures in the disposable checkout."""
     # The checkout-free Upload job imports candidate without the writer helpers.
-    from .rollback import register_restore
+    from .rollback import create_parents, register_restore
 
     with ExitStack() as rollback:
         with ExitStack() as staging:
             staged = {}
             for target, text in files.items():
-                for parent in reversed(target.parents):
-                    if not parent.exists():
-                        parent.mkdir()
-                        rollback.callback(parent.rmdir)
+                create_parents(rollback, target)
                 directory = staging.enter_context(TemporaryDirectory(dir=target.parent))
                 staged[target] = Path(directory) / target.name
                 staged[target].write_bytes(text.encode("utf-8"))
