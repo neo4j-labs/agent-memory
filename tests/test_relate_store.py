@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import gc
+import subprocess
 import sys
 import threading
 import time
+import weakref
 from typing import Any, Callable, NamedTuple
 
 import pytest
+from relate import OperationalError
 from relate.connection import Connection
 
 from neo4j_agent_memory import Memory, ReadOnlyError, Scope, StoreError
@@ -170,6 +174,67 @@ def relate_calls(monkeypatch, conflicts) -> RelateCalls:
 
 
 # --- On both platforms -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("action", ["explicit", "uncaught", "normal"])
+def test_relate_process_exit(tmp_path, action):
+    """Keep two stores alive through interpreter shutdown, after the event loop has stopped."""
+    script = """
+import asyncio, atexit, sys, threading
+from neo4j_agent_memory.stores import RelateStore
+
+first = RelateStore(sys.argv[1])
+second = asyncio.run(RelateStore.open(sys.argv[2]))
+asyncio.run(first.write("CREATE (:Probe)", {}))
+
+owner = first._owner.submit(threading.get_ident).result()
+close = first._close_connection
+def record_close():
+    close()
+    print("closed on owner", threading.get_ident() == owner)
+first._close_connection = record_close
+
+@atexit.register
+def report():
+    print("both closed", all(s._closed and s._conn.closed for s in (first, second)))
+
+if sys.argv[3] == "explicit":
+    asyncio.run(first.close())
+    asyncio.run(second.close())
+elif sys.argv[3] == "uncaught":
+    raise RuntimeError("script failed")
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script, tmp_path / "first.rl", tmp_path / "second.rl", action],
+        capture_output=True, text=True, timeout=30,
+    )
+    if action == "uncaught":
+        assert result.returncode == 1, result.stderr
+        assert result.stderr.rstrip().endswith("RuntimeError: script failed"), result.stderr
+        assert "panic" not in result.stderr.lower(), result.stderr
+    else:
+        assert result.returncode == 0 and not result.stderr, result.stderr
+    assert result.stdout.splitlines() == ["closed on owner True", "both closed True"]
+
+
+def test_relate_exit_hook_does_not_keep_a_store_alive(tmp_path):
+    store = RelateStore(tmp_path / "weak.rl")
+    ref = weakref.ref(store)
+    del store
+    gc.collect()
+    assert ref() is None
+
+
+async def test_relate_writer_locks_the_file_until_close(tmp_path, platform):
+    path = tmp_path / "locked.rl"
+    store = await RelateStore.open(path)
+    try:
+        await store.write("CREATE (:Probe {id: 'kept'})", {})
+        with pytest.raises(OperationalError, match="storage locked"):
+            await RelateStore.open(path)
+    finally:
+        await store.close()
+    assert await _probe_ids(path) == ["kept"]
 
 
 async def test_relate_retries_only_errors_the_engine_marks_retryable(tmp_path, platform):

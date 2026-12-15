@@ -80,6 +80,8 @@ The same program on Neo4j 2026.x changes only the store: `Memory(Neo4jStore.conn
 
 `Memory(store, embedder=None, config=None, read_only=False, *, llm=None, calls=None, clock=None)` is the one object a caller uses. It holds no global connection: it is given a store, which is the only thing that touches a database, and optionally an embedder, an LLM and a configuration.
 
+Use `async with Memory(store) as memory:` to close the store when the block ends, even if it raises. Call `await memory.setup()` inside the block. For a Relate file shared across notebook cells, [close the previous memory before reopening the file](docs/modules/ROOT/pages/how-to/use-relate.adoc).
+
 | Store | Backend | Notes |
 |---|---|---|
 | `RelateStore(path, *, read_only=False)`, or `await RelateStore.open(path, *, read_only=False)` from async code | Embedded Relate, one file | No server and no network. A writable open holds the file alone: another open, read-only or not, fails with `storage locked`; several read-only opens can be held together. No GDS, so the GDS features are unavailable. |

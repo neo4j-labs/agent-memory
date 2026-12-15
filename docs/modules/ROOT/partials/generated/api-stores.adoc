@@ -807,7 +807,7 @@ A coroutine: call it with `await`.
 async def RelateStore.close() -> None
 ----
 
-Closes the store file, also after a batch has left it unusable. Closing twice does nothing. A `close()` that is cancelled still waits for the file to be closed.
+Closes the store file, also after a batch has left it unusable. Closing twice does nothing. A `close()` that is cancelled still waits for the file to be closed. At normal interpreter shutdown, an exit hook closes any remaining open stores on their owner threads.
 
 A coroutine: call it with `await`.
 
