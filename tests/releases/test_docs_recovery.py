@@ -9,6 +9,7 @@ import pytest
 
 from scripts.python_release import docs_followup as docs
 from scripts.python_release.docs_plan import EditPlan
+from scripts.python_release.docs_projection import net_changes, project, retains_changes
 from scripts.python_release.evidence import git
 from tests.releases.docs_support import (
     GUIDE,
@@ -633,7 +634,7 @@ def test_report_surviving_edits(release, monkeypatch, initial, replacement, surv
 
 
 @pytest.mark.parametrize(
-    ("parent", "operations", "protected", "deleted", "contributors"),
+    ("parent", "operations", "protected", "deleted", "contributors", "preserved"),
     [
         (
             "Top\nOne\nTwo\nEnd\n",
@@ -645,6 +646,7 @@ def test_report_surviving_edits(release, monkeypatch, initial, replacement, surv
             [(0, 7)],
             {"Top", "One"},
             {"heading", "remove"},
+            False,
         ),
         (
             "Top\nOne\nEnd\n",
@@ -652,6 +654,7 @@ def test_report_surviving_edits(release, monkeypatch, initial, replacement, surv
             [(0, 6)],
             {"Top"},
             {"heading"},
+            False,
         ),
         (
             "Top\nOne\nTwo\nEnd\n",
@@ -659,6 +662,7 @@ def test_report_surviving_edits(release, monkeypatch, initial, replacement, surv
             [(0, 6)],
             {"Top", "One"},
             {"heading", "remove"},
+            False,
         ),
         (
             "Top\nOne\nEnd\n",
@@ -666,6 +670,7 @@ def test_report_surviving_edits(release, monkeypatch, initial, replacement, surv
             [(11, 16)],
             set(),
             {"extend"},
+            False,
         ),
         (
             "Top\nOne\nEnd\n",
@@ -677,6 +682,7 @@ def test_report_surviving_edits(release, monkeypatch, initial, replacement, surv
             [(7, 12)],
             {"One"},
             {"extend", "delete"},
+            False,
         ),
         (
             "Run old setup\n",
@@ -684,6 +690,7 @@ def test_report_surviving_edits(release, monkeypatch, initial, replacement, surv
             [],
             {"Run old setup"},
             {"remove"},
+            True,
         ),
         (
             "Top\nOne\nEnd\n",
@@ -691,6 +698,7 @@ def test_report_surviving_edits(release, monkeypatch, initial, replacement, surv
             [(8, 12)],
             {"One"},
             {"remove", "copy"},
+            False,
         ),
         (
             "Top\nOne\nEnd\n",
@@ -698,6 +706,7 @@ def test_report_surviving_edits(release, monkeypatch, initial, replacement, surv
             [(0, 3)],
             {"Top"},
             {"copy"},
+            True,
         ),
         (
             "One\nTwo\nEnd\n",
@@ -705,6 +714,7 @@ def test_report_surviving_edits(release, monkeypatch, initial, replacement, surv
             [(0, 3), (4, 9)],
             {"One"},
             {"rename", "move"},
+            True,
         ),
         (
             "One\nTwo\nEnd\n",
@@ -716,6 +726,7 @@ def test_report_surviving_edits(release, monkeypatch, initial, replacement, surv
             [(8, 12)],
             {"End"},
             {"heading"},
+            False,
         ),
         (
             "One\nTwo\nEnd\n",
@@ -727,6 +738,7 @@ def test_report_surviving_edits(release, monkeypatch, initial, replacement, surv
             [(0, 5)],
             {"One"},
             {"rename"},
+            True,
         ),
         (
             "Original heading\nOne\nTwo\nRed\nGold\n",
@@ -739,6 +751,39 @@ def test_report_surviving_edits(release, monkeypatch, initial, replacement, surv
             [(0, 1), (2, 5), (6, 9)],
             {"Original heading"},
             {"heading", "move"},
+            True,
+        ),
+        (
+            "Title\nOld thing\nEnd\n",
+            [
+                ("rename", "Old", "Current"),
+                ("heading", "Title", "Long heading"),
+                ("detail", "thing", "item"),
+            ],
+            [(0, 12), (13, 20), (21, 25)],
+            {"Old thing", "Title"},
+            {"rename", "heading", "detail"},
+            True,
+        ),
+        (
+            "Title\nX\nEnd\n",
+            [
+                ("steps", "X", "One\nTwo"),
+                ("heading", "Title", "Long heading"),
+                ("repeat", "One\nTwo", "One\nTwo\nOne"),
+            ],
+            [(0, 12), (13, 20), (21, 25)],
+            {"Title", "X"},
+            {"steps", "heading", "repeat"},
+            False,
+        ),
+        (
+            "X\nTwo\nEnd\n",
+            [("rename", "X", "First"), ("copy", "rst\nTwo", "zz\nTwo\nFirst")],
+            [(0, 2), (2, 4), (8, 14)],
+            {"X"},
+            {"rename", "copy"},
+            False,
         ),
     ],
     ids=[
@@ -754,15 +799,21 @@ def test_report_surviving_edits(release, monkeypatch, initial, replacement, surv
         "move-back",
         "renamed-move-back",
         "shifted-move-back",
+        "shifted-inline",
+        "shifted-ambiguous",
+        "partial-copy",
     ],
 )
-def test_attribution(tmp_path, parent, operations, protected, deleted, contributors):
+def test_attribution(tmp_path, parent, operations, protected, deleted, contributors, preserved):
     edits = [edit(key, GUIDE, before, after) for key, before, after in operations]
-    context = {"pins": {GUIDE: parent}, "inherited": edits, "evidence": {"changes": [URL]}}
+    context = {"pins": {GUIDE: parent}, "inherited": edits[:1], "evidence": {"changes": [URL]}}
     plan = EditPlan(tmp_path, context, edits)
     for change in edits:
         plan.accept(plan.resolve(change))
-    assert docs._net_changes(list(plan.replacements())) == (protected, deleted, contributors)
+    projections = [project(span) for span in plan.replacements()]
+    assert net_changes(projections) == (protected, deleted, contributors)
+    # The same sequence as a refresh of the first published edit.
+    assert retains_changes(projections, {GUIDE: projections[0].span.content}) is preserved
 
 
 @pytest.mark.parametrize(
@@ -831,6 +882,14 @@ def test_attribution(tmp_path, parent, operations, protected, deleted, contribut
             ],
             ["revise"],
         ),
+        (
+            [
+                ("remove", "Step\nCall API", "Call API"),
+                ("extend", "= Steps\nCall API", "= Steps\nStep\nCall API\nLast"),
+                ("delete", "Step\nCall API", "Call API"),
+            ],
+            ["extend", "delete"],
+        ),
     ],
     ids=[
         "restored",
@@ -843,6 +902,7 @@ def test_attribution(tmp_path, parent, operations, protected, deleted, contribut
         "partial",
         "copy-elsewhere",
         "temporary",
+        "delete-again-before-match",
     ],
 )
 @pytest.mark.parametrize(
