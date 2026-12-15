@@ -448,10 +448,7 @@ def collect(base: str, pypi: dict, prs: list[dict]) -> dict:
             author, title = pr["user"]["login"], pr["title"]
             number = pr["number"]
         else:
-            match = re.search(r"^Merge pull request #(\d+) from ([\w-]+)/|\(#(\d+)\)$", title)
-            number = int(match[1] or match[3]) if match else None
-            if match and match[2] and match[2] != "neo4j-labs":
-                author = match[2]
+            number = None
         if (
             author.lower().endswith("[bot]")
             or author.lower() in ("dependabot", "renovate")
