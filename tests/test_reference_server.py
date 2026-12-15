@@ -10,13 +10,14 @@ import sys
 import httpx
 import pytest
 
-from neo4j_agent_memory import ConfigError, Grant, Principal, RemoteError, outbox
+from neo4j_agent_memory import ConfigError, Grant, Principal, RemoteError, keys, outbox
 from neo4j_agent_memory.nams import NamsRemote
 from neo4j_agent_memory.reference_server import create_app
 from neo4j_agent_memory.remote import API_REVISION, LIBRARY_VERSION, VERSION_HEADER, Ack, PullRequest
 from neo4j_agent_memory.schema.manager import CURRENT_VERSION
 from neo4j_agent_memory.slices import SliceBudget
-from support.sync_cases import seed, server
+from support.recording import dump
+from support.sync_cases import SCOPE, event, seed, server
 
 URL = "http://testserver"
 TOKEN = "example-only"
@@ -400,3 +401,24 @@ async def test_invalid_token_reload_fails_closed_until_repaired(store, config, t
         path.write_text(FILE)
         assert (await client.get("/v1/meta")).status_code == 200
     assert TOKEN not in caplog.text and DIGEST not in caplog.text
+
+
+async def test_journal_rejects_relationship_provenance(store, config, tmp_path):
+    memory = await server(store, config)
+    source = await memory.long_term.add_entity(SCOPE, "Pier", "Place")
+    target = await memory.long_term.add_entity(SCOPE, "Bay", "Place")
+    args = dict(source_id=source.id, target_id=target.id, relationship_type="near",
+                references={source.id: source.identifier, target.id: target.identifier})
+    app = create_app(memory, _file(tmp_path))
+    async with NamsRemote(URL, TOKEN, transport=httpx.ASGITransport(app)) as remote:
+        before = await dump(store)
+        for name in sorted(keys.RESERVED_RELATIONSHIP_PROPERTIES):
+            properties = {name: ["other"] if name == "sourceMessages" else "other", "route": "river"}
+            entry = event(1, "long_term.add_relationship", properties=properties, **args)
+            assert await remote.push([entry]) == [Ack("1", "rejected", "invalid")], name
+        assert await dump(store) == before
+        for i, route in enumerate(("river", "road"), start=1):
+            entry = event(i, "long_term.add_relationship", properties={"route": route}, **args)
+            assert await remote.push([entry]) == [Ack(str(i), "applied")]
+    assert await store.read("MATCH ()-[r:RELATED_TO]->() RETURN r.route AS route, r.method AS method", {}) == [
+        {"route": "road", "method": "explicit"}]

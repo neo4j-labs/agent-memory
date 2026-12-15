@@ -13,20 +13,18 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.checks import check_count
 from neo4j_agent_memory.config import any_stage_enabled
 from neo4j_agent_memory.errors import AgentMemoryError, NotFoundError, ScopeError, VisibilityError
-from neo4j_agent_memory.keys import derived_id, entity_key, normalise_name, relation_type, sanitise_relation, mint
+from neo4j_agent_memory.keys import (
+    RESERVED_RELATIONSHIP_PROPERTIES, derived_id, entity_key, mint, normalise_name, relation_type, sanitise_relation,
+)
 from neo4j_agent_memory.models import Entity, Fact, Preference, Relationship, SearchResult
 from neo4j_agent_memory.namespaces._conversations import ensure_conversation
 from neo4j_agent_memory.namespaces._ids import FACT, PREFERENCE, IdRule, RecordIO, Values, caller_id, write_once
 from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
 from neo4j_agent_memory.scope import Scope
-from neo4j_agent_memory._relationships import relationship_batch, relationship_row
+from neo4j_agent_memory._relationships import copied_properties, relationship_batch, relationship_row
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory, _Commit
-
-
-# Kept by the core on every entity relationship; callers cannot set them.
-_RESERVED_RELATIONSHIP_PROPERTIES = frozenset({"space", "createdByAgent", "id", "predicate", "firstSeenAt", "lastSeenAt"})
 
 
 def fact_content(subject: str, predicate: str, obj: str) -> dict[str, str]:
@@ -179,14 +177,14 @@ class LongTermMemory:
         otherwise RELATED_TO with the name in `predicate`."""
         self._m._writable()
         self._workspace_write(scope)
+        props = dict(properties or {})
+        reserved = sorted(RESERVED_RELATIONSHIP_PROPERTIES & props.keys())
+        if reserved:
+            raise ValueError(f"relationship properties {reserved} are set by the core")
         async with self._m._scoped_write(scope) as commit:
             agent = scope.agent_id
             if self._m.config.agents.enabled:
                 scope = Scope("", workspace_id=scope.workspace_id, agent_id=agent)
-            props = dict(properties or {})
-            reserved = sorted(_RESERVED_RELATIONSHIP_PROPERTIES & props.keys())
-            if reserved:
-                raise ValueError(f"relationship properties {reserved} are set by the core")
             kind, predicate = relation_type(relationship_type, self._allowed)
             for entity_id in (source_id, target_id):
                 # The write skips a merged-away end, where the edge would be invisible; say why instead.
@@ -261,8 +259,7 @@ class LongTermMemory:
                 if row["otherId"] == target_id:
                     continue
                 ends = (target_id, row["otherId"]) if row["outgoing"] else (row["otherId"], target_id)
-                props = {k: v for k, v in row["properties"].items() if k not in _RESERVED_RELATIONSHIP_PROPERTIES}
-                props.pop("method", None)
+                props = copied_properties(row["properties"])
                 copies.append((*ends, row["type"], row["predicate"], "merge", props))
             merge = (
                 Q.ENTITY_MERGE,

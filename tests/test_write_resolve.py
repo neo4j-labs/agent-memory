@@ -648,6 +648,32 @@ async def test_merge_keeps_provenance_on_the_tombstone(store):
     assert sorted(e.name for e in related) == ["Acme", "Porto"]
 
 
+@pytest.mark.parametrize("resolver", [False, True])
+async def test_merge_copies_only_caller_properties(store, resolver):
+    reply = extract_reply([ent("Maria López"), ent("Acme", "organization")],
+                          [rel("Maria López", "Acme", "WORKS_AT")])
+    memory = await make(store, cfg=EXTRACT, llm=ScriptedLLM(reply), embedder=Names(CLOSE))
+    scope = Scope("u1")
+    live = await memory.long_term.add_entity(scope, "Maria Lopez", "person")
+    await say(memory, "u1", "c1", "Maria López works at Acme.")
+    await memory.flush()
+    # A store written before validation could also contain caller-supplied stamps.
+    await store.write("MATCH ()-[r:WORKS_AT]->() SET r.since=2024, r.ontologyRevision='old', r.stage='old'", {})
+    if resolver:
+        resolving = await make(store, embedder=Names(CLOSE))
+        assert (await resolving.flush()).stage("resolve").written["merges"] == 1
+    else:
+        duplicate = (await entities(memory))["Maria López"]
+        await memory.long_term.merge_duplicate_entities(scope, duplicate["id"], live.id)
+    [row] = await store.read(
+        "MATCH (:Entity {id:$id})-[r:WORKS_AT]->() RETURN properties(r) AS props", {"id": live.id})
+    props = row["props"]
+    assert props["method"] == "merge" and props["since"] == 2024
+    assert "stage" not in props and "ontologyRevision" not in props
+    # Only the resolver explicitly unions extracted sources, separately from caller properties.
+    assert props.get("sourceMessages") == (["c1-0"] if resolver else None)
+
+
 async def test_merge_direction_is_deterministic(store, tmp_path):
     names = (("Maria Lopez", "person"), ("Maria López", "person"))
     results = []

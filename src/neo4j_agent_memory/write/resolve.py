@@ -43,6 +43,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._quote import collapse, quote_block, quote_line
+from neo4j_agent_memory._relationships import copied_properties
 from neo4j_agent_memory.context import excerpt, query_terms
 from neo4j_agent_memory.keys import alias_id, derived_id, key_parts, normalise_name, mint, relationship_id
 from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
@@ -181,8 +182,6 @@ PROPERTIES_PROMPT = {"judge-v1": "judge-properties-v1", "judge-v2": "judge-prope
 DETAIL_LINES = 10  # known details shown per entry at most (`resolve.properties`)
 
 EXCERPT_CHARS = 300
-# Relationship properties the core keeps itself; not copied by a merge.
-_RESERVED = frozenset({"space", "createdByAgent", "id", "predicate", "firstSeenAt", "lastSeenAt", "method", "sourceMessages"})
 
 
 def render_entry(label: str, row: Mapping[str, Any], messages: Sequence[Mapping[str, Any]], known: Sequence[str] | None,
@@ -712,7 +711,7 @@ async def merge_ops(memory: Memory, scope: Scope, source: Mapping[str, Any], tar
         if row["otherId"] == target["id"]:
             continue
         ends = (target["id"], row["otherId"]) if row["outgoing"] else (row["otherId"], target["id"])
-        props = {k: v for k, v in row["properties"].items() if k not in _RESERVED}
+        props = copied_properties(row["properties"])
         copy = {"sourceId": ends[0], "targetId": ends[1], "type": row["type"], "predicate": row["predicate"],
                 "id": relationship_id(ends[0], row["type"], row["predicate"], ends[1]),
                 "method": "merge", "props": props}
