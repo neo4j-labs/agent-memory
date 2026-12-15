@@ -519,6 +519,57 @@ def test_readme_execution_evidence(release, monkeypatch, listing, program, diagn
         assert "run examples/demo.py" in prs[0]["body"]
 
 
+@pytest.mark.parametrize(
+    ("listing", "program", "rejected"),
+    [
+        (
+            "[source,Python]\n----\nraise RuntimeError()\n----",
+            "print('executed')",
+            True,
+        ),
+        (
+            "[source,python]\n-----\nraise RuntimeError()\n-----",
+            "print('executed')",
+            True,
+        ),
+        (
+            "[source,Python]\n----\nprint('executed')\n----",
+            "print('executed')",
+            False,
+        ),
+    ],
+    ids=["four-hyphen-mixed-case", "five-hyphen-lowercase", "executed-program"],
+)
+def test_asciidoc_listing_execution_evidence(release, monkeypatch, listing, program, rejected):
+    verified = Path.cwd()
+    first = edit("first", INDEX, "Guides", "Guides\n" + listing)
+    first["files"].append(
+        {
+            "path": "examples/demo.py",
+            "before": "raise RuntimeError('old call')",
+            "after": program,
+        }
+    )
+    instructions = edit(
+        "instructions", docs.NAV, "Start", "Run demo.py", depends_on=["first"]
+    )
+    independent = edit("independent", "README.md", "old API", "Released API")
+    prs, results = run(release, monkeypatch, [first, instructions, independent])
+    assert results["independent"]["status"] == "passed"
+    assert git("show", f"HEAD:{docs.NAV}") == (verified / docs.NAV).read_text()
+    assert "Released API" in git("show", "HEAD:README.md")
+    if rejected:
+        assert results["first"]["status"] == results["instructions"]["status"] == "unavailable"
+        assert "supply a runnable program" in prs[0]["body"]
+        assert listing not in git("show", f"HEAD:{INDEX}")
+        assert "Run demo.py" not in git("show", f"HEAD:{docs.NAV}")
+        assert "old call" in git("show", "HEAD:examples/demo.py")
+    else:
+        assert results["first"]["status"] == results["instructions"]["status"] == "passed"
+        assert listing in git("show", f"HEAD:{INDEX}")
+        assert "Run demo.py" in git("show", f"HEAD:{docs.NAV}")
+
+
 def test_no_model_keeps_pins(release, monkeypatch):
     prs, _ = run(release, monkeypatch, None)
     assert "Codex unavailable" in prs[0]["body"]
