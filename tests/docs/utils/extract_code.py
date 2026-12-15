@@ -8,6 +8,7 @@ import re
 import textwrap
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 
 
@@ -198,10 +199,14 @@ def expand_example_includes(
     Missing files and unsupported include options fail visibly instead of
     silently certifying a block that contains only an include directive.
     """
+    if includes is None:
+        includes = ExampleIncludes()
+    if read_source is None:
+        read_source = partial(Path.read_text, encoding="utf-8")
+
     module = next((parent for parent in file_path.parents if parent.name == "pages"), None)
     if module is None or "include::example$" not in code:
-        if includes is not None:
-            includes.authored = bool(code.strip())
+        includes.authored = bool(code.strip())
         return code
     examples = (module.parent / "examples").resolve()
     docs_root = module.parents[2]
@@ -214,7 +219,7 @@ def expand_example_includes(
     def expand_line(line: str) -> str:
         match = re.fullmatch(r"include::example\$([^\[]+)\[([^\]]*)\]", line)
         if not match:
-            if includes is not None and line.strip():
+            if line.strip():
                 includes.authored = True
             return line
         target, options = match.groups()
@@ -231,12 +236,10 @@ def expand_example_includes(
             source = (repository / external_examples[target]).resolve()
             if not source.is_relative_to(repository):
                 raise ValueError(f"Registered example escapes repository: {target}")
-        if includes is not None:
-            includes.sources.add(source)
-        text = read_source(source) if read_source else source.read_text(encoding="utf-8")
+        includes.sources.add(source)
+        text = read_source(source)
         if tags is None:
-            if includes is not None:
-                includes.regions.append(ExampleRegion(source, match[0], None))
+            includes.regions.append(ExampleRegion(source, match[0], None))
             return text.rstrip()
         active: set[str] = set()
         found: set[str] = set()
@@ -256,8 +259,7 @@ def expand_example_includes(
             raise ValueError(f"Missing example tags in {source}: {sorted(tags - found)}")
         if tags & active:
             raise ValueError(f"Unclosed example tags in {source}: {sorted(tags & active)}")
-        if includes is not None:
-            includes.regions.append(ExampleRegion(source, match[0], frozenset(selected)))
+        includes.regions.append(ExampleRegion(source, match[0], frozenset(selected)))
         return "\n".join(selected.values()).rstrip()
 
     return "\n".join(expand_line(line) for line in code.split("\n"))

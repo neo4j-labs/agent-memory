@@ -345,31 +345,101 @@ def test_registered_example_is_expanded_during_snippet_collection(registered_exa
         extract_snippets_from_file(page)
 
 
-def test_registered_example_supports_tags_and_rejects_invalid_includes(registered_example):
-    from tests.docs.utils.extract_code import expand_example_includes
+@pytest.mark.parametrize("line", ["   ", "x = 1"], ids=["blank", "authored"])
+def test_include_evidence_with_snapshot(registered_example, line):
+    from tests.docs.utils.extract_code import (
+        ExampleIncludes,
+        ExampleRegion,
+        expand_example_includes,
+    )
+
+    page, _, source = registered_example
+    source = source.resolve()
+    snapshot = {source: "# tag::run[]\nprint('snapshot')\n# end::run[]\n"}
+    whole = "include::example$team-memory/program.py[]"
+    tagged = "include::example$team-memory/program.py[tag=run]"
+    code = f"{whole}\n{line}\n{tagged}"
+    expected = f"{snapshot[source].rstrip()}\n{line}\nprint('snapshot')"
+    includes = ExampleIncludes()
+    assert expand_example_includes(code, page, read_source=snapshot.__getitem__) == expected
+    assert (
+        expand_example_includes(code, page, includes=includes, read_source=snapshot.__getitem__)
+        == expected
+    )
+    assert includes == ExampleIncludes(
+        sources={source},
+        regions=[ExampleRegion(source, whole, None), ExampleRegion(source, tagged, frozenset({2}))],
+        authored=bool(line.strip()),
+    )
+
+
+@pytest.mark.parametrize("code", [" \n", "x = 1\n"], ids=["blank", "authored"])
+def test_include_evidence_without_directives(registered_example, code):
+    from tests.docs.utils.extract_code import ExampleIncludes, expand_example_includes
 
     page, _, _ = registered_example
+    includes = ExampleIncludes()
+    assert expand_example_includes(code, page, includes=includes) == code
+    assert includes == ExampleIncludes(authored=bool(code.strip()))
+
+
+def test_registered_example_supports_tags_and_rejects_invalid_includes(registered_example):
+    from tests.docs.utils.extract_code import ExampleIncludes, expand_example_includes
+
+    page, _, source = registered_example
     assert (
         expand_example_includes("include::example$team-memory/program.py[tag=run]", page)
         == "print('actual source')"
     )
+    includes = ExampleIncludes()
     with pytest.raises(ValueError, match="Missing example tags"):
-        expand_example_includes("include::example$team-memory/program.py[tag=absent]", page)
+        expand_example_includes(
+            "include::example$team-memory/program.py[tag=absent]", page, includes=includes
+        )
+    assert includes == ExampleIncludes(sources={source.resolve()})
     with pytest.raises(ValueError, match="Unsupported example include options"):
         expand_example_includes("include::example$team-memory/program.py[lines=1]", page)
     with pytest.raises(FileNotFoundError):
         expand_example_includes("include::example$team-memory/unknown.py[]", page)
 
 
+def test_include_registers_source_before_read(registered_example):
+    from tests.docs.utils.extract_code import ExampleIncludes, expand_example_includes
+
+    page, _, source = registered_example
+    includes = ExampleIncludes()
+
+    def missing(path):
+        assert includes.sources == {path}
+        raise FileNotFoundError(path)
+
+    with pytest.raises(FileNotFoundError):
+        expand_example_includes(
+            "include::example$team-memory/program.py[]",
+            page,
+            includes=includes,
+            read_source=missing,
+        )
+    assert includes == ExampleIncludes(sources={source.resolve()})
+
+
 def test_registered_examples_preserve_include_path_boundaries(registered_example):
     from tests.docs.utils.extract_code import expand_example_includes
 
     page, manifest, _ = registered_example
+
+    def unexpected_read(path):
+        pytest.fail(f"Read rejected path {path}")
+
     with pytest.raises(ValueError, match="escapes module examples"):
-        expand_example_includes("include::example$../outside.py[]", page)
+        expand_example_includes(
+            "include::example$../outside.py[]", page, read_source=unexpected_read
+        )
     manifest.write_text(json.dumps({"team-memory/program.py": "../outside.py"}))
     with pytest.raises(ValueError, match="Registered example escapes repository"):
-        expand_example_includes("include::example$team-memory/program.py[]", page)
+        expand_example_includes(
+            "include::example$team-memory/program.py[]", page, read_source=unexpected_read
+        )
 
 
 def test_section_baseline_reports_a_missing_id_and_a_missing_page(tmp_path):
