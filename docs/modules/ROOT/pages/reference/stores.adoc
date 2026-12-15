@@ -1,5 +1,5 @@
 = Stores and schema
-:description: The graph stores of neo4j-agent-memory, Neo4jStore and RelateStore, the GraphStore protocol, the schema functions setup and migrate, and snapshots.
+:description: The graph stores of neo4j-agent-memory, Neo4jStore and RelateStore, the GraphStore protocol, the schema functions setup, migrate and database_ontology, and snapshots.
 
 include::partial$unreleased.adoc[]
 
@@ -10,7 +10,7 @@ Two stores come with the library, both in `neo4j_agent_memory.stores`:
 * `Neo4jStore`, for a database on a Neo4j 2026 server, self-managed or Aura;
 * `RelateStore`, for Relate, an embedded graph database that runs inside your Python process and keeps its data in one file. It needs the `relate` extra.
 
-The library sends the same queries to both.
+Both stores use the same Cypher for memory records.
 Importing the package loads neither database's Python package; each store loads its own when it is created.
 xref:how-to/connect-neo4j.adoc[] and xref:how-to/use-relate.adoc[] show how to set each up; xref:explanation/two-engines.adoc[] explains what differs between them.
 
@@ -35,6 +35,10 @@ include::partial$not-run/clusters.adoc[]
 |Read-only
 |`read()` is a read transaction whatever this says, so the server refuses a write sent there. `read_only=True`: every session runs in read access mode, and `write()` and `write_batch()` raise `ReadOnlyError`. The same credentials can still write through another session or driver.
 |`read_only=True`: relate-db's read-only open; the file must exist, the engine refuses a write, and `write()` and `write_batch()` raise `ReadOnlyError`.
+
+|Database ontology
+|JSON on the `PipelineMeta` schema record.
+|The native ontology catalog. Both constructors enable the preview for this connection.
 
 |Transactions
 |Managed transactions, retried by the driver on errors the server marks as transient. Reads see earlier writes on a cluster, through the driver's bookmarks (not tested: see the note above).
@@ -95,11 +99,13 @@ include::partial$generated/api-stores.adoc[tag=stores.to_native]
 == Schema
 
 `Memory.setup()` is the usual way to create or check the schema.
-These two functions do the same work for a store without a `Memory`; `migrate()` is the only call that changes an existing store's schema.
+Use `setup()` directly for a store without a `Memory`. Use `migrate()` to upgrade the schema and `database_ontology()` to inspect the xref:reference/graph-schema.adoc#database-ontology[database ontology].
 
 include::partial$generated/api-stores.adoc[tag=setup]
 
 include::partial$generated/api-stores.adoc[tag=migrate]
+
+include::partial$generated/api-stores.adoc[tag=database_ontology]
 
 == Snapshots
 

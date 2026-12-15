@@ -241,7 +241,7 @@ Binds a user's conversation and a principal to a view of this memory. Call direc
 async def memory.setup() -> SchemaStatus
 ----
 
-Creates the schema on an empty store or checks the schema and node keys on an existing store. On a writable store it also records a missing embedding model and creates constraints for additional types in `long_term.allowed_relations`. Call it once after creating the `Memory`, before any other call.
+Creates the schema on an empty store or checks the schema and node keys on an existing store. On a writable store it also initializes a missing database ontology, records a missing embedding model and creates constraints for additional types in `long_term.allowed_relations`. Call it once after creating the `Memory`, before any other call.
 
 A coroutine: call it with `await`.
 

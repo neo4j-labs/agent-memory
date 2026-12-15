@@ -18,7 +18,7 @@ uv sync --extra relate        # or: pip install -e ".[relate]"
 |---|---|
 | `neo4j-graphrag` (>=1.24, <2), required | The model interfaces (`Embedder`, `LLMInterfaceV2`), ontology types and the `GraphRAG` integration. It brings the `neo4j` driver, numpy and scipy. |
 | `graphdatascience` (>=2.4, <3), required | Declared for the Graph Data Science (GDS) features; it brings pandas and pyarrow. The core calls GDS through the store's own connection and does not import this client. |
-| `relate-db` (>=1.2), the `relate` extra | Embedded Relate. On PyPI with prebuilt wheels for macOS, Linux (x86_64, aarch64) and Windows; this repository's `uv.lock` pins 1.2.0. |
+| `relate-db` (>=1.5), the `relate` extra | Embedded Relate. On PyPI with prebuilt wheels for macOS, Linux (x86_64, aarch64) and Windows; this repository's `uv.lock` pins 1.5.0. |
 | `httpx` (>=0.28, <1), the `nams` extra | The asynchronous HTTP client and sync transport. |
 | `starlette` (>=0.47, <2) and `uvicorn` (>=0.30, <1), the `server` extra | A reference sync server for one workspace. |
 | A model provider, optional | Whatever neo4j-graphrag's provider classes need, through its own extras, for example `pip install "neo4j-graphrag[openai]"`. |
@@ -87,7 +87,9 @@ The same program on Neo4j 2026.x changes only the store: `Memory(Neo4jStore.conn
 
 Both run the same Cypher (a portable subset with no APOC) against the same schema, version 2 (see `reference/schema-changelog.adoc`), which starts from the schema of the Neo4j Agent Memory Service (NAMS) and adds to it. Running the core inside NAMS as an engine service is planned. The operations on `Memory` are `async`, except for the `session()` factory. `neo4j_agent_memory.sync.SyncMemory` wraps a `Memory` for synchronous code.
 
-The [database ontology](docs/modules/ROOT/attachments/graph-ontology.json) describes the graph both stores use, from conversations and messages to statements, reasoning traces and versioned skills. It follows the [Neo4j Ontology Graph Specification](https://neo4j.com/docs/ontology-graph-spec/). The [graph schema reference](docs/modules/ROOT/pages/reference/graph-schema.adoc#database-ontology) explains its coverage. Use [per-agent extraction schemas](docs/modules/ROOT/pages/how-to/ontologies-per-agent.adoc) to choose the domain entities and relationships the extractor looks for.
+On a writable store, `await memory.setup()` installs the [database ontology](src/neo4j_agent_memory/schema/graph-ontology.json) if one is missing. It describes messages, statements, reasoning traces, skills and the rest of the memory graph in the [Neo4j Ontology Graph Specification](https://neo4j.com/docs/ontology-graph-spec/). Relate enables the ontology preview on each connection and stores the document in its catalog. Neo4j stores it as JSON on the schema record.
+
+Import `database_ontology` from `neo4j_agent_memory` and call `await database_ontology(memory.store)` to [inspect labels, properties and paths](docs/modules/ROOT/pages/how-to/setup-and-checks.adoc#inspect-ontology), even on an empty graph. The [graph schema reference](docs/modules/ROOT/pages/reference/graph-schema.adoc#database-ontology) explains its coverage. [Per-agent extraction schemas](docs/modules/ROOT/pages/how-to/ontologies-per-agent.adoc) choose the domain entities and relationships the extractor looks for.
 
 ### Scope
 

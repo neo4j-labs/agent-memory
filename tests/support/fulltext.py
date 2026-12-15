@@ -10,6 +10,16 @@ CROWD = "Lisbon hotel Lisbon hotel Lisbon hotel"  # outranks a message that says
 OTHERS = 500
 
 
+def filter_after_search(cypher: str) -> str:
+    """Keep the historical query's filter outside the index page.
+
+    Relate 1.5 can push WHERE immediately following SEARCH into the index,
+    backfilling a short page with hits from beyond $fetch. The comparison
+    needs the same unfiltered first $fetch hits as the paged query.
+    """
+    return cypher.replace("SCORE AS score WHERE", "SCORE AS score WITH * WHERE", 1)
+
+
 def bound(cypher: str, params: dict) -> dict:
     """Only the parameters the statement names."""
     return {name: value for name, value in params.items() if f"${name}" in cypher}

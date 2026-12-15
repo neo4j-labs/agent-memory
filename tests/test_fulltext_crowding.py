@@ -11,7 +11,7 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.checks import sanitise_fulltext
 from neo4j_agent_memory.models import LegReport, SearchResult
 from neo4j_agent_memory.search import FULLTEXT, run_legs
-from support.fulltext import CROWD, OTHERS, T0, bound, crowd_messages
+from support.fulltext import CROWD, OTHERS, T0, bound, crowd_messages, filter_after_search
 from support.recording_compatibility import old_statement
 
 ALICE = Scope("alice", conversation_id="c-alice")
@@ -209,7 +209,7 @@ async def test_a_paged_statement_returning_no_row_raises():
         await _paged_rows(NoRow(), Q.MESSAGE_FULLTEXT_PAGED, {}, 1, 10, 10)
 
 
-@pytest.mark.own_cypher  # runs the statements the recordings hold, as written
+@pytest.mark.own_cypher  # compares the old projections over the same unfiltered page
 @pytest.mark.parametrize("k, fetch", [(3, 30), (10, 100), (5, 12), (40, 400)])
 async def test_the_paged_message_statement_keeps_the_old_rows_and_their_order_ties_included(store, k, fetch):
     """Twelve users each with sixteen messages of four identical texts (so every score is tied
@@ -225,13 +225,14 @@ async def test_the_paged_message_statement_keeps_the_old_rows_and_their_order_ti
     await store.write("UNWIND $rows AS row MERGE (m:Message {id: row.id}) SET m += row.props", {"rows": rows})
     for scope in (Scope("u1"), Scope("u2", conversation_id="c2"), Scope(""), Scope("", conversation_id="c1")):
         params = {**scope.params(), "text": sanitise_fulltext("Budget note?"), "k": k, "fetch": fetch}
-        kept = await store.read(old_statement(Q.MESSAGE_FULLTEXT_PAGED), {**params, "k": fetch})  # all it kept
+        old = filter_after_search(old_statement(Q.MESSAGE_FULLTEXT_PAGED))
+        kept = await store.read(old, {**params, "k": fetch})
         (after,) = await store.read(Q.MESSAGE_FULLTEXT_PAGED, params)
         assert after["rows"] == sorted(kept, key=lambda r: (-r["score"], r["id"]))[:k]
         assert after["pageSize"] == min(fetch, len(rows))
 
 
-@pytest.mark.own_cypher  # runs the statements the recordings hold, as written
+@pytest.mark.own_cypher  # compares the old projections over the same unfiltered page
 async def test_the_other_paged_statements_keep_the_old_rows_and_their_order(store):
     await memory(store).setup()
     statements = [{"id": f"s-{i:03d}", "props": {"userId": f"u{i % 3}", "text": ["budget", "budget plan"][i % 2],
@@ -252,7 +253,7 @@ async def test_the_other_paged_statements_keep_the_old_rows_and_their_order(stor
                            (Q.RECALL_SKILL_FULLTEXT_PAGED, {})):
             params = {**Scope("u1").params(), "text": "budget", "k": k, "fetch": fetch, **extra}
             params = bound(new, params)
-            kept = await store.read(old_statement(new), {**params, "k": fetch})  # every row the old one kept
+            kept = await store.read(filter_after_search(old_statement(new)), {**params, "k": fetch})
             (after,) = await store.read(new, params)
             if new in (Q.STATEMENT_FULLTEXT_PAGED, Q.CURRENT_STATEMENT_FULLTEXT_PAGED, Q.ENTITY_FULLTEXT_PAGED):
                 # Legacy rows have no public identity, so the two added projections read null.

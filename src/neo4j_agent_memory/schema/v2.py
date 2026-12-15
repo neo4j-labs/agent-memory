@@ -48,7 +48,7 @@ MEMORY_REVISION_LABEL = "MemoryRevision"
 EARLIER_REVISION = "EARLIER_REVISION"
 ADDED_PROPERTIES: dict[str, tuple[str, ...]] = {
     "Alias": ("id", "userId"),
-    "PipelineMeta": ("origin", "levelEntityKeys"),
+    "PipelineMeta": ("origin", "levelEntityKeys", "graphOntology"),
     "Conversation": ("summaryInputs",),
     "SkillVersion": ("rev", "parentRevs", "revAt"),
     **{label: ("identifier", "rev", "parentRevs", "revAt", "conflictId") for label in MEMORY_LABELS},
@@ -186,7 +186,7 @@ for _label, _properties in LOCAL_PROPERTIES.items():
     ADDED_PROPERTIES[_label] = (*ADDED_PROPERTIES.get(_label, ()), *_properties)
 
 
-def _relationship_key(kind: str) -> SchemaObject:
+def relationship_key(kind: str) -> SchemaObject:
     # Dynamic schema identifiers cannot be bound as Cypher parameters.
     if not re.fullmatch(r"[A-Z_][A-Z0-9_]*", kind):
         raise SchemaError(f"invalid relationship type {kind!r}")
@@ -200,7 +200,7 @@ REPEATABLE_RELATIONS = ("INCLUDES", "THROUGH", "GROUNDED_IN", v1.NAMS_FALLBACK_R
 
 def additional_relationship_keys(kinds: Iterable[str]) -> tuple[SchemaObject, ...]:
     """An allowlist or ontology can admit relation types beyond the fixed schema."""
-    return tuple(_relationship_key(t) for t in sorted(set(kinds).difference(REPEATABLE_RELATIONS)))
+    return tuple(relationship_key(t) for t in sorted(set(kinds).difference(REPEATABLE_RELATIONS)))
 
 
 async def ensure_relationship_keys(store: GraphStore, kinds: Iterable[str]) -> None:
@@ -229,7 +229,7 @@ KEY_CONSTRAINT_OBJECTS: tuple[SchemaObject, ...] = (
     _key("tool_toolname", "Tool", "toolName", "t"),
     _key("alias_id", "Alias", "id", "a"),
     *(_key(f"{label.lower()}_id", label, "id", "n") for label in WORKBENCH_LABELS),
-    *(_relationship_key(kind) for kind in REPEATABLE_RELATIONS),
+    *(relationship_key(kind) for kind in REPEATABLE_RELATIONS),
     *(_key(f"{label.lower()}_identifier", label, "identifier", "n") for label in MEMORY_LABELS),
     SchemaObject("memoryrevision_identifier_rev", SchemaKind.UNIQUE, MEMORY_REVISION_LABEL, ("identifier", "rev"), "r"),
     *(_key(name, GUARD_ABORT_LABEL, prop, "g") for name, prop in GUARD_ABORT_KEYS),

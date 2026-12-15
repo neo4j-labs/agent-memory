@@ -97,6 +97,11 @@ module.exports.register = function ({ config, playbook }) {
     }
     const files = fs.readdirSync(componentDir).filter((name) => !name.startsWith('.') && !name.endsWith('.map'))
     for (const [key, src] of versions) {
+      // Publish the same ontology that ships in the Python wheel.
+      contentCatalog.addFile({
+        contents: fs.readFileSync(path.resolve(base, '../src/neo4j_agent_memory/schema/graph-ontology.json')),
+        src: { component: src.component, version: src.version, module: 'ROOT', family: 'attachment', relative: 'graph-ontology.json' },
+      })
       const scripts = new Map()
       const add = (name, contents) => {
         const file = contentCatalog.addFile({

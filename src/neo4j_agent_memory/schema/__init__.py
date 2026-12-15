@@ -12,5 +12,8 @@ from neo4j_agent_memory.schema.manager import (
     migrate,
     setup,
 )
+from neo4j_agent_memory.schema.ontology import database_ontology
 
-__all__ = ["CURRENT_VERSION", "MIGRATIONS", "PRE_VERSION", "Migration", "SchemaStatus", "migrate", "setup"]
+__all__ = [
+    "CURRENT_VERSION", "MIGRATIONS", "PRE_VERSION", "Migration", "SchemaStatus", "database_ontology", "migrate", "setup",
+]

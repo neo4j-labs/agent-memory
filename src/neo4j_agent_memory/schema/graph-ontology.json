@@ -3,7 +3,7 @@
   "id": "neo4j-agent-memory",
   "name": "Neo4j Agent Memory",
   "version": "2",
-  "description": "The memory graph shared by Neo4j and Relate, including optional features. Entity types are values of Entity.type. Entity relationships and vector dimensions use the default configuration. An OntologyRevision holds an agent's extraction schema.",
+  "description": "The memory graph shared by Neo4j and Relate, including optional features. Entity types are values of Entity.type. Entity relationships and vector dimensions reflect the configuration at initialization. An OntologyRevision holds an agent's extraction schema.",
   "nodes": {
     "Conversation": {
       "labels": {
@@ -926,6 +926,10 @@
       },
       "description": "Bookkeeping: the store identity (`id` `store`), the schema record (`id` `schema`), one cursor per write stage and conversation (`id` `stage:<stage>:<conversation id>`), one record per analysis step and user (`id` `analysis:<step>:<user id>`), one pending forget job per user (`id` `forget:<user id>`), and two evidence records per write stage, for its model (`id` `evidence:<stage>`) and its embedder (`id` `evidence:<stage>:embedder`), saying when each last answered.",
       "properties": {
+        "graphOntology": {
+          "type": "STRING",
+          "description": "The database ontology as JSON. Embedded Relate keeps it in its native catalog. Present on the schema record when the store uses Cypher for ontology storage."
+        },
         "unitState": {
           "type": "STRING",
           "description": "Internal state for resuming observation reconciliation or conversation reflection. Present during a resumable summary unit."
@@ -5322,7 +5326,7 @@
       "to": {
         "node": "Entity"
       },
-      "description": "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.",
+      "description": "A relationship between two entities, with one of the types on `long_term.allowed_relations`. Properties given to `add_relationship()` are stored on it too.",
       "properties": {
         "ontologyRevision": {
           "type": "STRING",
@@ -5375,7 +5379,7 @@
       "to": {
         "node": "Entity"
       },
-      "description": "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.",
+      "description": "A relationship between two entities, with one of the types on `long_term.allowed_relations`. Properties given to `add_relationship()` are stored on it too.",
       "properties": {
         "ontologyRevision": {
           "type": "STRING",
@@ -5428,7 +5432,7 @@
       "to": {
         "node": "Entity"
       },
-      "description": "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.",
+      "description": "A relationship between two entities, with one of the types on `long_term.allowed_relations`. Properties given to `add_relationship()` are stored on it too.",
       "properties": {
         "ontologyRevision": {
           "type": "STRING",
@@ -5481,7 +5485,7 @@
       "to": {
         "node": "Entity"
       },
-      "description": "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.",
+      "description": "A relationship between two entities, with one of the types on `long_term.allowed_relations`. Properties given to `add_relationship()` are stored on it too.",
       "properties": {
         "ontologyRevision": {
           "type": "STRING",
@@ -5534,7 +5538,7 @@
       "to": {
         "node": "Entity"
       },
-      "description": "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.",
+      "description": "A relationship between two entities, with one of the types on `long_term.allowed_relations`. Properties given to `add_relationship()` are stored on it too.",
       "properties": {
         "ontologyRevision": {
           "type": "STRING",
@@ -5587,7 +5591,7 @@
       "to": {
         "node": "Entity"
       },
-      "description": "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.",
+      "description": "A relationship between two entities, with one of the types on `long_term.allowed_relations`. Properties given to `add_relationship()` are stored on it too.",
       "properties": {
         "ontologyRevision": {
           "type": "STRING",
@@ -5640,7 +5644,7 @@
       "to": {
         "node": "Entity"
       },
-      "description": "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.",
+      "description": "A relationship between two entities, with one of the types on `long_term.allowed_relations`. Properties given to `add_relationship()` are stored on it too.",
       "properties": {
         "ontologyRevision": {
           "type": "STRING",
@@ -5693,7 +5697,7 @@
       "to": {
         "node": "Entity"
       },
-      "description": "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.",
+      "description": "A relationship between two entities, with one of the types on `long_term.allowed_relations`. Properties given to `add_relationship()` are stored on it too.",
       "properties": {
         "ontologyRevision": {
           "type": "STRING",

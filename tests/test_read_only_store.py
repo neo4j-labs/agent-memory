@@ -138,7 +138,7 @@ async def test_relate_read_only_open_leaves_the_file_as_it_was(tmp_path):
 
 
 async def test_relate_readers_share_a_file_and_exclude_a_writer(tmp_path):
-    """As relate-db 1.2.0 behaves: read-only opens of one file can be held together, but not
+    """As relate-db 1.5.0 behaves: read-only opens of one file can be held together, but not
     beside a writable open, in this process or another (a writable open holds the file's lock)."""
     path = tmp_path / "store.rl"
     await (await RelateStore.open(path)).close()

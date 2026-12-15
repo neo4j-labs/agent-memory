@@ -898,6 +898,13 @@
       "extends": null,
       "properties": [
         {
+          "name": "graphOntology",
+          "type": "STRING",
+          "present": "on the schema record when the store uses Cypher for ontology storage",
+          "always": false,
+          "about": "The database ontology as JSON. Embedded Relate keeps it in its native catalog."
+        },
+        {
           "name": "unitState",
           "type": "STRING",
           "present": "during a resumable summary unit",
@@ -6297,7 +6304,7 @@
     },
     {
       "name": "WORKS_AT",
-      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.",
+      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations`. Properties given to `add_relationship()` are stored on it too.",
       "written": "By `long_term.add_relationship()`, by `merge_duplicate_entities()` and by the extract stage.",
       "writtenByLibrary": true,
       "writtenByDefault": true,
@@ -6373,7 +6380,7 @@
     },
     {
       "name": "FOUNDED_BY",
-      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.",
+      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations`. Properties given to `add_relationship()` are stored on it too.",
       "written": "By `long_term.add_relationship()`, by `merge_duplicate_entities()` and by the extract stage.",
       "writtenByLibrary": true,
       "writtenByDefault": true,
@@ -6449,7 +6456,7 @@
     },
     {
       "name": "LIVES_IN",
-      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.",
+      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations`. Properties given to `add_relationship()` are stored on it too.",
       "written": "By `long_term.add_relationship()`, by `merge_duplicate_entities()` and by the extract stage.",
       "writtenByLibrary": true,
       "writtenByDefault": true,
@@ -6525,7 +6532,7 @@
     },
     {
       "name": "LOCATED_IN",
-      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.",
+      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations`. Properties given to `add_relationship()` are stored on it too.",
       "written": "By `long_term.add_relationship()`, by `merge_duplicate_entities()` and by the extract stage.",
       "writtenByLibrary": true,
       "writtenByDefault": true,
@@ -6601,7 +6608,7 @@
     },
     {
       "name": "MEMBER_OF",
-      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.",
+      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations`. Properties given to `add_relationship()` are stored on it too.",
       "written": "By `long_term.add_relationship()`, by `merge_duplicate_entities()` and by the extract stage.",
       "writtenByLibrary": true,
       "writtenByDefault": true,
@@ -6677,7 +6684,7 @@
     },
     {
       "name": "SUBSIDIARY_OF",
-      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.",
+      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations`. Properties given to `add_relationship()` are stored on it too.",
       "written": "By `long_term.add_relationship()`, by `merge_duplicate_entities()` and by the extract stage.",
       "writtenByLibrary": true,
       "writtenByDefault": true,
@@ -6753,7 +6760,7 @@
     },
     {
       "name": "PARTICIPATED_IN",
-      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.",
+      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations`. Properties given to `add_relationship()` are stored on it too.",
       "written": "By `long_term.add_relationship()`, by `merge_duplicate_entities()` and by the extract stage.",
       "writtenByLibrary": true,
       "writtenByDefault": true,
@@ -6829,7 +6836,7 @@
     },
     {
       "name": "KNOWS",
-      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.",
+      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations`. Properties given to `add_relationship()` are stored on it too.",
       "written": "By `long_term.add_relationship()`, by `merge_duplicate_entities()` and by the extract stage.",
       "writtenByLibrary": true,
       "writtenByDefault": true,
@@ -9123,7 +9130,7 @@
   ],
   "engines": {
     "relate": {
-      "name": "Embedded Relate 1.2.0",
+      "name": "Embedded Relate 1.5.0",
       "vector": {
         "vector.quantization.type": "BINARY",
         "vector.hnsw.m": 16,

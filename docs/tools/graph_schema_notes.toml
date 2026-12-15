@@ -626,6 +626,7 @@ written = "The store and schema records by `setup()`; cursors by `flush()` while
 default = true
 
 [label.PipelineMeta.properties]
+graphOntology = { type = "STRING", present = "on the schema record when the store uses Cypher for ontology storage", about = "The database ontology as JSON. Embedded Relate keeps it in its native catalog." }
 unitState = { type = "STRING", present = "during a resumable summary unit", about = "Internal state for resuming observation reconciliation or conversation reflection." }
 eraseGeneration = { type = "INTEGER", present = "after a whole-partition erasure starts", about = "Generation that fences erasure recovery and writes admitted before erasure." }
 erasePage = { type = "INTEGER", present = "while batched erasure is pending", about = "Version that binds page selection to its guarded deletion, audit evidence, and progress update." }
@@ -809,7 +810,7 @@ lastSeenAt = { type = "ZONED DATETIME", present = "always", about = "When it was
 sourceMessages = { type = "LIST<STRING>", present = "on relationships a stage derived", about = "The messages it was derived from." }
 
 [relationship._entity_relation]
-about = "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too."
+about = "A relationship between two entities, with one of the types on `long_term.allowed_relations`. Properties given to `add_relationship()` are stored on it too."
 written = "By `long_term.add_relationship()`, by `merge_duplicate_entities()` and by the extract stage."
 default = true
 
@@ -921,7 +922,7 @@ createdAt = { type = "ZONED DATETIME", present = "always", about = "When it was 
 # --- What each engine reports for the settings the statements leave to it ------------------
 
 [engines.relate]
-name = "Embedded Relate 1.2.0"
+name = "Embedded Relate 1.5.0"
 
 [engines.relate.vector]
 "vector.quantization.type" = "BINARY"

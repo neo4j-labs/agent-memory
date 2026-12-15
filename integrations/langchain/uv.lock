@@ -435,7 +435,7 @@ requires-dist = [
     { name = "httpx", marker = "extra == 'nams'", specifier = ">=0.28,<1" },
     { name = "neo4j-agent-memory-tck", marker = "extra == 'tck'", git = "https://github.com/neo4j-labs/agent-memory-tck?rev=b8aa523f038a407f1008ddf724cc5a0618dded0f" },
     { name = "neo4j-graphrag", specifier = ">=1.24,<2" },
-    { name = "relate-db", marker = "extra == 'relate'", specifier = ">=1.2" },
+    { name = "relate-db", marker = "extra == 'relate'", specifier = ">=1.5" },
     { name = "starlette", marker = "extra == 'server'", specifier = ">=0.47,<2" },
     { name = "uvicorn", marker = "extra == 'server'", specifier = ">=0.30,<1" },
 ]
@@ -1047,15 +1047,15 @@ wheels = [
 
 [[package]]
 name = "relate-db"
-version = "1.4.0"
+version = "1.5.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/51/b8/fbae10f0133f7e352493ed07ee61087d344374e243957b5ab9abfe51e55a/relate_db-1.4.0.tar.gz", hash = "sha256:f050ca70e310a61bec9590a440163abd3ddbb2fd07eb95a6b1ede474a3fe2109", size = 5966713, upload-time = "2026-11-27T15:05:49.717Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a3/d1/e7b91b9e727d3b69726e0bbf74a62a894b79cee0a590f0256a2c89f65b32/relate_db-1.5.0.tar.gz", hash = "sha256:fc3b56d66a0f29540d021ef3c0b6cef8befe10be17f8dd7a9136846622774ab5", size = 6209503, upload-time = "2026-12-01T08:55:53.155Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/37/c6/688da463a64df4e677c058a6854327b8795734ad6bdddd0b20d3f8d935e0/relate_db-1.4.0-cp39-abi3-macosx_10_12_x86_64.whl", hash = "sha256:caf184815fc35b99f7111d02b53e1f538fac83c59c39eaadc019b46945b0caa6", size = 10426565, upload-time = "2026-11-27T15:05:38.923Z" },
-    { url = "https://files.pythonhosted.org/packages/a4/58/3a25fd63e82b2f01f60aa4ba0a0f813897a9235efabaa0b3e6932f25814e/relate_db-1.4.0-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:6716adc03683897ad01de6dc71149c32add62ec86ae1196f5d454e356fcafab6", size = 9650141, upload-time = "2026-11-27T15:05:41.381Z" },
-    { url = "https://files.pythonhosted.org/packages/ed/bb/b8f5130c2e452ee882a4e0a7ac8ade3e1b0cc1cdb5110edefbeda1e54c4f/relate_db-1.4.0-cp39-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:04afcd12bff872969e5e472c7e789c7bad6939b929a0b37595e89f6b086019c9", size = 10227408, upload-time = "2026-11-27T15:05:43.3Z" },
-    { url = "https://files.pythonhosted.org/packages/36/77/e4be4808ecc29f37adfa529ff90adc579255b02bd97f3be35500533eb7f8/relate_db-1.4.0-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:04e937c7e335286b1c3740c4c4021cf85ec3aa63c156722334b5bd3e9e80e4fe", size = 10797584, upload-time = "2026-11-27T15:05:45.35Z" },
-    { url = "https://files.pythonhosted.org/packages/58/46/d65ab2ea11a8d46c2ebd026cd10d1c28f46edb8432588115369409b8905b/relate_db-1.4.0-cp39-abi3-win_amd64.whl", hash = "sha256:42bcb5f67256305bc36bdaf7c226883ae603e25bc61a5d399d8dbaf472b25651", size = 10651734, upload-time = "2026-11-27T15:05:47.476Z" },
+    { url = "https://files.pythonhosted.org/packages/04/ae/beed952c7e6143085157bef131e012413fec9b191e3ebe8059351ab613f4/relate_db-1.5.0-cp39-abi3-macosx_10_12_x86_64.whl", hash = "sha256:60f24db2c5e24d8f083c059c0c5084a32c678dad562fcd6516dd42062804487d", size = 10630278, upload-time = "2026-12-01T08:55:41.4Z" },
+    { url = "https://files.pythonhosted.org/packages/eb/a3/cd4399084e28cb97c093a60d2a24070505b71733bc8cb842a1c52bacaf5d/relate_db-1.5.0-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:ba3f326555b3ec58ca63032526b9c994cc0a0b5d10ad0919e70faf34da109ede", size = 9845878, upload-time = "2026-12-01T08:55:44.208Z" },
+    { url = "https://files.pythonhosted.org/packages/64/4b/9f5d05bbd2002b4aa84af2382e9d7c8f9a24e24b228349abb0bf221ace16/relate_db-1.5.0-cp39-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:22dfb9ebf8513ba26c13b7c25a79e13ac439f081c73548c3440bb95923fa9100", size = 10428452, upload-time = "2026-12-01T08:55:46.317Z" },
+    { url = "https://files.pythonhosted.org/packages/aa/a2/1132a6d508f1f60d196c36048de57b34d8ece4390bf5f5ac036add19d227/relate_db-1.5.0-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:db0d10a7d2d059f3d7aaf2a96e0358f40e9c92959a9db2c7aaac0c9bc90a5dd2", size = 11012330, upload-time = "2026-12-01T08:55:48.695Z" },
+    { url = "https://files.pythonhosted.org/packages/84/5d/f95b93815422830b4a169568d59b669d8e6170c6baaba1782939ce8f394a/relate_db-1.5.0-cp39-abi3-win_amd64.whl", hash = "sha256:6f062f780d43410f780b4cba29fed40b9cf6cd66d0b45b9a3782810ad4798497", size = 10864578, upload-time = "2026-12-01T08:55:50.926Z" },
 ]
 
 [[package]]

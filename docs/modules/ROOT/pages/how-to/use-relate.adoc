@@ -39,6 +39,11 @@ include::example$use-relate/open_store.out[]
 
 Outside an event loop, `RelateStore(path)` opens the file in the same way, synchronously.
 
+Both entry points enable the https://relatedb.ai/docs/guides/cypher/ontology/[Relate ontology preview] for this connection, including a read-only open.
+There is no need to set `RELATE_PREVIEW` in your program.
+After a writable `setup()`, xref:how-to/setup-and-checks.adoc#inspect-ontology[read the database ontology] through Python or inspect it with `CALL db.ontology.get('json')` in Relate.
+If you open the closed file separately with the Relate CLI, enable the preview there with `--preview ontology`.
+
 == Know where the file lives
 
 The store is the one file at the path you give, resolved against the working directory of the process when it is relative, as `./memory.rl` is above.

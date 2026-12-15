@@ -30,7 +30,7 @@ The outputs:
   `pages/reference/graph-schema.adoc`;
 - `modules/ROOT/attachments/graph-schema.json`, the same model for programs, published with
   the site. The site's schema diagrams draw it (`extensions/live-cypher/schema.js`).
-- `modules/ROOT/attachments/graph-ontology.json`, the database model expressed in the
+- `src/neo4j_agent_memory/schema/graph-ontology.json`, the database model expressed in the
   Neo4j Ontology Graph Specification.
 """
 
@@ -58,8 +58,8 @@ NOTES = HERE / "graph_schema_notes.toml"
 MODULE = HERE.parent / "modules" / "ROOT"
 OUT = MODULE / "partials" / "generated" / "graph-schema.adoc"
 JSON_OUT = MODULE / "attachments" / "graph-schema.json"
-ONTOLOGY_OUT = MODULE / "attachments" / "graph-ontology.json"
 SOURCE = Path(v1.__file__).resolve().parents[1]
+ONTOLOGY_OUT = SOURCE / "schema" / "graph-ontology.json"
 
 # The relationship types written between two entities with the type the caller (or the extract
 # stage) gave: those on `long_term.allowed_relations`. The queries write them as `$(row.type)`.
@@ -667,7 +667,7 @@ def ontology(model: dict) -> dict:
         "description": (
             "The memory graph shared by Neo4j and Relate, including optional features. "
             "Entity types are values of Entity.type. Entity relationships and vector dimensions "
-            "use the default configuration. An OntologyRevision holds an agent's extraction schema."
+            "reflect the configuration at initialization. An OntologyRevision holds an agent's extraction schema."
         ),
         "nodes": nodes,
         "relationships": relationships,

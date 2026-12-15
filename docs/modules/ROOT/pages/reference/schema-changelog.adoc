@@ -30,12 +30,16 @@ On one `PipelineMeta` node with `id` `schema` and `workspaceId` the empty string
 |`embeddingModel`
 |STRING
 |The embedding model's name, from `embedding.model`; absent while none has been configured.
+
+|`graphOntology`
+|STRING
+|The xref:reference/graph-schema.adoc#database-ontology[database ontology] as JSON on Neo4j. Relate stores the document in its catalog.
 |===
 
 == What `setup()` does with a store
 
 `setup()` (also `Memory.setup()`) creates the schema on an empty store.
-On a writable existing store, it can record a missing embedding model and add constraints for newly allowed relationship types.
+On a writable store it initializes a missing database ontology. It can also record a missing embedding model and add constraints for newly allowed relationship types.
 It never alters a store at another version: it raises an exception and leaves the store as it was.
 It returns a `SchemaStatus`, whose `action` is `created` or `verified`.
 
@@ -102,7 +106,7 @@ It moves the store forward one version at a time, to the library's version, and 
 It returns a `SchemaStatus` whose `action` is `migrated`, with the steps it ran in `applied`, or `current` when there was nothing to do.
 
 * On an empty store it does what `setup()` does.
-* On a store at the library's version it changes nothing, except that it records the embedding model as `setup()` does.
+* On a writable store at the current version it can initialize a missing database ontology and record the embedding model as `setup()` does.
 * On a store at a newer version, or at the library's version with another draft, it raises `UpgradeRequiredError`, as `setup()` does.
 * On a store opened read-only it raises `ReadOnlyError` before it writes anything, when there is a step to run.
 * It checks the embedding configuration as `setup()` does before running any step.

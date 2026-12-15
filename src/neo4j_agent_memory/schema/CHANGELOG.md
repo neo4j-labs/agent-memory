@@ -74,6 +74,8 @@ Noted 2026-12-01, without a version change (ADR 0154; ADR 0059): with `extract.k
 
 ## Version 2
 
+**Database ontology (ADR 0442).** Writable setup and migration initialize a missing Ontology Graph Specification document. Neo4j stores it in the optional JSON string property `PipelineMeta.graphOntology` on the schema record. Relate uses its native catalog with the ontology preview enabled. Existing documents are preserved. No new index, constraint, required data migration or NAMS change.
+
 Version 2 adds space-based isolation, public memory identities and revisions,
 deletion records, provenance, workbench records, merge keys for parallel
 relationships and a composite range index on `Conversation(agentId, startedAt)`.

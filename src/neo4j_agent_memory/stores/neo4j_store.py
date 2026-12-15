@@ -22,6 +22,8 @@ if TYPE_CHECKING:
 
 T = TypeVar("T")
 
+_SCHEMA_RECORD = "MATCH (m:PipelineMeta {id: 'schema', workspaceId: ''}) "
+
 
 class Neo4jStore:
     """One database on one Neo4j server.
@@ -81,6 +83,18 @@ class Neo4jStore:
 
     async def read(self, cypher: str, params: Mapping[str, Any]) -> list[dict[str, Any]]:
         return await self._read(cypher, params)
+
+    async def _read_database_ontology(self) -> str | None:
+        rows = await self.read(_SCHEMA_RECORD + "RETURN m.graphOntology AS ontology", {})
+        return rows[0]["ontology"] if rows else None
+
+    async def _ensure_database_ontology(self, document: Callable[[], str]) -> None:
+        # Neo4j Community has no db.ontology catalog. Use the existing schema
+        # record and coalesce under its write lock to preserve a concurrent install.
+        self._refuse_if_read_only()
+        if await self.read(_SCHEMA_RECORD + "WHERE m.graphOntology IS NULL RETURN true AS missing", {}):
+            await self.write(_SCHEMA_RECORD + "SET m.graphOntology = coalesce(m.graphOntology, $doc)",
+                             {"doc": document()})
 
     async def _read_bounded(self, cypher: str, params: Mapping[str, Any], timeout: float) -> list[dict[str, Any]]:
         """`read`, with the transaction ended by the server after `timeout` seconds. Private: for

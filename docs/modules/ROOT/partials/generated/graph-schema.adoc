@@ -837,6 +837,11 @@ Written: The store and schema records by `setup()`; cursors by `flush()` while a
 |===
 |Property |Type |Present |What it holds
 
+|`graphOntology`
+|STRING
+|on the schema record when the store uses Cypher for ontology storage
+|The database ontology as JSON. Embedded Relate keeps it in its native catalog.
+
 |`unitState`
 |STRING
 |during a resumable summary unit
@@ -4525,7 +4530,7 @@ Written: A refused guarded write attempts duplicate keys. The transaction rolls 
 
 |<<schema-rel-entity-relations,`WORKS_AT`, `FOUNDED_BY`, `LIVES_IN`, `LOCATED_IN`, `MEMBER_OF`, `SUBSIDIARY_OF`, `PARTICIPATED_IN`, `KNOWS`>>
 |`Entity` → `Entity`
-|A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.
+|A relationship between two entities, with one of the types on `long_term.allowed_relations`. Properties given to `add_relationship()` are stored on it too.
 |By `long_term.add_relationship()`, by `merge_duplicate_entities()` and by the extract stage.
 
 |`ABOUT`
@@ -4835,7 +4840,7 @@ A relationship between two entities whose type is not on `long_term.allowed_rela
 [#schema-rel-entity-relations]
 === Relationships between entities
 
-A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.
+A relationship between two entities, with one of the types on `long_term.allowed_relations`. Properties given to `add_relationship()` are stored on it too.
 
 [cols="3,2,3,6",options="header"]
 |===
@@ -5698,7 +5703,7 @@ A run selected when the set was created.
 // tag::engine-settings[]
 [cols="2,4,3,3",options="header"]
 |===
-|Index type |Setting |Embedded Relate 1.2.0 |Neo4j 2026.10
+|Index type |Setting |Embedded Relate 1.5.0 |Neo4j 2026.10
 
 |vector
 |`vector.quantization.type`

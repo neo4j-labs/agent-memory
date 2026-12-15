@@ -47,6 +47,27 @@ xref:reference/graph-schema.adoc[] lists every index and constraint.
 On Neo4j the database user needs privileges to create indexes and constraints for the first `setup()`.
 Adding a type to `long_term.allowed_relations` or activating an ontology with new relationship types also requires permission to create constraints.
 
+[#inspect-ontology]
+== Inspect the database ontology
+
+Use the xref:reference/graph-schema.adoc#database-ontology[database ontology] to find valid property names and the direction of a relationship before you write a query.
+For example, `HAS_STEP` has several meanings. To find a skill's steps, start from a `SkillVersion` and follow `HAS_STEP` to a `SkillStep`.
+
+[source,python]
+----
+include::example$setup-and-checks/inspect_ontology.py[tags=inspect]
+----
+
+[source,text]
+----
+include::example$setup-and-checks/inspect_ontology.out[]
+----
+
+The same call works on Neo4j and Relate, even when no application data has been written.
+It returns `None` if the store has no document.
+On an existing store, call `setup()` with write access to initialize a missing document.
+A read-only check leaves it missing.
+
 == Check an existing store
 
 On a store already set up, `setup()` reads the schema record, the indexes and the constraints, and checks:
@@ -58,7 +79,7 @@ On a store already set up, `setup()` reads the schema record, the indexes and th
 
 It also scans each keyed label for nodes missing any key property.
 Uniqueness constraints alone permit missing properties. If `setup()` raises `SchemaError` with a label and count, check the original source of those records and restore the missing keys before you retry.
-On a writable store it records an unrecorded embedding model and adds missing constraints for additional types in `long_term.allowed_relations`.
+On a writable store it initializes a missing database ontology, records an unrecorded embedding model and adds missing constraints for additional types in `long_term.allowed_relations`.
 
 === When an index or constraint is missing
 

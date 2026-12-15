@@ -136,13 +136,12 @@ def test_database_ontology_covers_the_shared_graph(generator, model):
                        for i in model["indexes"]}
 
 
-def test_relate_accepts_the_database_ontology(generator, monkeypatch):
+def test_relate_accepts_the_database_ontology(generator):
     """Validate the published document in isolation. Never apply it as a graph type."""
-    monkeypatch.setenv("RELATE_PREVIEW", "ontology")
     relate = pytest.importorskip("relate")
     text = generator.ONTOLOGY_OUT.read_text(encoding="utf-8")
     doc = json.loads(text)
-    db = relate.connect(":memory:")
+    db = relate.connect(":memory:", preview="ontology")
     try:
         db.execute("CALL db.ontology.set($doc)", {"doc": text})
         stored = json.loads(db.execute("CALL db.ontology.get('json')").single()["ontology"])

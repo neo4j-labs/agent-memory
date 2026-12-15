@@ -12,7 +12,7 @@ retryable.
 With `read_only=True` the file is opened with relate-db's read-only open
 (ADR 0226): a missing file is an error and nothing is created, the engine refuses any
 write sent through `read()`, and `write()` and `write_batch()` raise ReadOnlyError
-before anything is sent. relate-db 1.2.0 refuses a read-only open while a writable
+before anything is sent. relate-db 1.5.0 refuses a read-only open while a writable
 connection holds the file ("storage locked"), and the other way round; read-only
 opens of one file can be held together.
 
@@ -55,7 +55,8 @@ class _Opening(NamedTuple):
 
         path, read_only = os.fspath(path), bool(read_only)
         owner = _owner_executor()
-        return cls(path, read_only, owner, owner.submit(relate.connect, path, read_only=read_only))  # relate-db >= 1.2
+        connection = owner.submit(relate.connect, path, read_only=read_only, preview="ontology")
+        return cls(path, read_only, owner, connection)
 
 
 class _Broken(NamedTuple):
@@ -131,6 +132,22 @@ class RelateStore:
             return [to_native(row.data()) for row in self._execute(cypher, params)]
 
         return await self._retrying(work)
+
+    async def _read_database_ontology(self) -> str | None:
+        [row] = await self.read("CALL db.ontology.get('json')", {})
+        return row["ontology"]
+
+    async def _ensure_database_ontology(self, document: Callable[[], str]) -> None:
+        self._refuse_if_read_only()
+
+        def work() -> None:
+            # set replaces the catalog and requires autocommit. Keep the check and
+            # the write together on the single writer so no other call can intervene.
+            check = "CALL db.ontology.get('json') YIELD ontology RETURN ontology IS NULL AS missing"
+            if self._execute(check, {}).single()["missing"]:
+                self._execute("CALL db.ontology.set($doc)", {"doc": document()})
+
+        await self._retrying(work)
 
     async def _write_returning(self, cypher: str, params: Mapping[str, Any]) -> list[dict[str, Any]]:
         """An atomic flush claim, including the cursor read in that statement."""
