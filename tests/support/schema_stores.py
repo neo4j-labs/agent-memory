@@ -30,7 +30,7 @@ KEY_CONSTRAINTS |= {"statement_identifier", "entity_identifier", "observation_id
                     "community_identifier", "skill_identifier", "memoryrevision_identifier_rev"}
 ADDED = {"idx_conversation_agent_started", "idx_tombstone_identifier", "idx_community_user", "idx_entitypath_user",
          "idx_reflection_user", "idx_skill_user", "idx_entity_merged_into",
-         "idx_alias_user", "idx_reasoningtrace_task_fulltext", "idx_conversation_space", "idx_reasoningtrace_space",
+         "idx_distillationrun_stage", "idx_alias_user", "idx_reasoningtrace_task_fulltext", "idx_conversation_space", "idx_reasoningtrace_space",
          "idx_message_space", "idx_statement_space", "idx_entity_space", "idx_reflection_space", "idx_community_space"}
 
 ADDED |= {f"idx_{label}_agentid" for label in (

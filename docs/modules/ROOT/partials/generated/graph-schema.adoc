@@ -5,9 +5,9 @@
 :schema-label-count: 37
 :schema-written-label-count: 37
 :schema-relationship-type-count: 55
-:schema-index-count: 89
+:schema-index-count: 90
 :schema-constraint-count: 54
-:schema-statement-count: 143
+:schema-statement-count: 144
 :schema-embedding-dimensions: 1536
 :schema-default-labels: `Conversation`, `Message`, `Entity`, `PipelineMeta`, `ReasoningTrace`, `AgentStep`, `ToolCall`, `Tool`, `Statement`, `Fact`, `Preference`, `Decision`, `MemoryRevision`, `Tombstone` and `Withdrawal`
 // end::count[]
@@ -5406,6 +5406,10 @@ A run selected when the set was created.
 |`idx_proposal_previousbinding`
 |`Proposal`
 |`previousBinding`
+
+|`idx_distillationrun_stage`
+|`DistillationRun`
+|`stage`
 
 |`idx_conversation_space`
 |`Conversation`

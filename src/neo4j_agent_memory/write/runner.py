@@ -268,10 +268,13 @@ async def _flush(memory: Memory, budget: FlushBudget, stages: Sequence[WindowSta
         raise TypeError(f"scope must be a Scope or None, got {type(scope).__name__}")
     # The steps after the passes (entity communities and their summaries) run only when the
     # stages are the configuration's.
+    jobs = stages is None and memory.config.agents.enabled and not memory.config.local.enabled
+    if scope is not None and scope._wide:
+        stages = []  # A wide scope selects jobs only. It is never a shared user partition.
     after = _after_pass_steps(memory) if stages is None else []
     curate = stages is None and memory.config.curation.enabled and not memory.config.local.enabled
     stages = configured_stages(memory) if stages is None else list(stages)
-    if not stages and not after and not curate:
+    if not stages and not after and not curate and not jobs:
         return FlushResult((), 0, 0)
     memory._writable()
     check_stages(memory, [*stages, *after])
@@ -287,7 +290,7 @@ async def _flush(memory: Memory, budget: FlushBudget, stages: Sequence[WindowSta
     # A conversation scope is validated even when only after-pass steps are enabled. A user
     # scope needs discovery only when a stage will use its conversations.
     discovered = await discover_scope(memory, scope) if scope is not None and (
-        stages or scope.conversation_id is not None) else None
+        stages or (scope.conversation_id is not None and (after or curate))) else None
     if stages:
         unindexed_query = selection.query(Q.UNINDEXED_MESSAGES, Q.UNINDEXED_MESSAGES_IN_SCOPE)
         unindexed = int((await memory._read(unindexed_query, selection.params()))[0]["n"])
@@ -329,6 +332,12 @@ async def _flush(memory: Memory, budget: FlushBudget, stages: Sequence[WindowSta
     await forget_gone(memory, runs)
     await write_evidence(memory._write_metadata, [run.evidence for run in runs])
     reports = tuple(run.report() for run in runs)
+    if jobs and not budget.deferred:
+        from neo4j_agent_memory.write.skills import pending
+
+        report = await pending(memory, scope, budget)
+        if report is not None:
+            reports += (report,)
     if after:
         if scope is not None and scope.conversation_id is not None:
             for step in after:

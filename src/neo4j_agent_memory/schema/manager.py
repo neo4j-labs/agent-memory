@@ -305,7 +305,9 @@ class _StoreState:
         """What the current schema version declares and the store lacks or is still building."""
         present = current.DECLARED_INDEXES & self.index_names
         return _SchemaGaps(
-            missing_indexes=tuple(sorted(current.DECLARED_INDEXES - self.index_names)),
+            # The skill job index was added to schema 2 later. Existing jobs
+            # stay readable without it and setup() must not alter existing stores.
+            missing_indexes=tuple(sorted(current.DECLARED_INDEXES - self.index_names - {current.SKILL_JOB_INDEX.name})),
             missing_constraints=tuple(sorted(current.DECLARED_CONSTRAINTS - self.constraint_names)),
             failed_indexes=tuple(sorted(n for n in present if self.index_states[n] == _IndexState.FAILED)),
             building_indexes=tuple(sorted(n for n in present if self.index_states[n] not in _SETTLED)),

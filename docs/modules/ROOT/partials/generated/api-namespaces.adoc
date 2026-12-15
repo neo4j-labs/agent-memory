@@ -4026,11 +4026,11 @@ async def memory.skills.distill(
 ) -> DistillJob
 ----
 
-Queue one draft for the requested agent. Run it with `engine.run_stage()`.
+Queue one draft for an active agent or Unassigned. Run it with `flush()` or `engine.run_stage()`.
 
 A coroutine: call it with `await`.
 
-*Scope.* Use `Scope.agent(id)`, a workspace scope with an explicit `agent_id`, or a session with read permission on the target agent. The worker runs the requested job separately with `engine.run_stage()`.
+*Scope.* Use `Scope.agent(id)`, a workspace scope with an explicit `agent_id`, or a session with read permission on the target agent. The requesting memory needs a usable structured-output model.
 
 .Parameters of `distill()`
 [cols="2,3,2,6",options="header"]
@@ -4071,11 +4071,14 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The requesting memory has no usable model for this stage.
+
 |xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
 |A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
-|The requested run, skill or job is missing or outside the readable spaces.
+|A named agent is unknown or retired, or a selected conversation is unavailable.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The memory or its store is read-only.

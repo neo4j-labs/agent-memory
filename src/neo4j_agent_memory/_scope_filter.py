@@ -348,6 +348,12 @@ SUMMARY_VECTORS = {
 RUN_SPACE = "c.space = 'user:' + c.userId"
 
 
+PENDING_SKILL_JOBS = (
+    "MATCH (j:DistillationRun {stage:'selecting'}) "
+    "WHERE $agentId IS NULL OR j.agentId = $agentId RETURN j.id AS id ORDER BY j.createdAt, id"
+)
+
+
 def run_query(*, mode: str, exact: bool, wildcard: bool, agent: bool, after: bool) -> str:
     """Select a run or one keyset page. Only pre-validated query shapes are interpolated."""
     pattern = "(c:Conversation {id: $conversationId})" if mode == "get" else "(c:Conversation)"

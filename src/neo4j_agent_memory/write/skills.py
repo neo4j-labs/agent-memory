@@ -9,12 +9,16 @@ from typing import TYPE_CHECKING, Any, Sequence
 
 from neo4j_agent_memory import keys
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory.schema.erasure_records import erasure_id
+from neo4j_agent_memory._scope_filter import PENDING_SKILL_JOBS
+from neo4j_agent_memory.errors import ConfigError
 from neo4j_agent_memory.models import StageReport
-from neo4j_agent_memory.namespaces.skills import _load_job
+from neo4j_agent_memory.namespaces.skills import _access, _load_job
+from neo4j_agent_memory.schema.erasure_records import erasure_id
 from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.stores.base import GuardRefused, write_guarded
 from neo4j_agent_memory.write import learn
 from neo4j_agent_memory.write.families import Family, LearnTrace
+from neo4j_agent_memory.write.flush_budget import FlushBudget
 from neo4j_agent_memory.write.runner import check_stages
 from neo4j_agent_memory.write.stage_run import StageRun
 
@@ -46,6 +50,7 @@ async def _select(memory: Memory, job: dict) -> list[str]:
 async def _family(memory: Memory, ids: list[str], job: dict) -> tuple[Family, set[str]]:
     # Re-check held-out membership before reading any of the trace text.
     rows = await memory._read(Q.WorkbenchSkills.TRACES, {
+        "judged": memory.config.learn.judged_outcomes,
         "ids": ids, "agentId": job["agentId"], "workspace": job.get("workspaceSelection", False),
     })
     traces = {}
@@ -55,7 +60,8 @@ async def _family(memory: Memory, ids: list[str], job: dict) -> tuple[Family, se
         if (row["userId"] or "") in excluded:
             continue
         trace = LearnTrace(row["id"], row["conversationId"], row["task"] or "", None, row["success"],
-                           row["outcome"], row["startedAt"], row["completedAt"])
+                           row["outcome"], row["startedAt"], row["completedAt"],
+                           judged_succeeded=row["judgedVerdict"] == "succeeded")
         traces[trace.id] = trace
         users.setdefault(row["userId"], []).append(trace.id)
     for user, trace_ids in users.items():
@@ -154,51 +160,93 @@ async def _draft(run: StageRun, job: dict, selected: list[str], done: learn.Dist
     return writes
 
 
-async def execute(memory: Memory, scope: Scope, job_ids: Sequence[str]) -> StageReport:
-    """Run each requested job once. Stage errors are codes, never model or transcript text."""
+def checked_stage(memory: Memory) -> SkillsStage:
+    stage = SkillsStage(replace(memory.config.learn, decisions=False, rules=False, grounding=True))
+    check_stages(memory, [stage])
+    return stage
+
+
+async def pending(memory: Memory, scope: Scope | None, budget: FlushBudget) -> StageReport | None:
+    scope = scope or Scope.workspace()
+    agent = scope.agent_id
+    if scope._wide != "workspace" and (agent is None or not _access(memory, scope, "agent:" + agent)):
+        return None
+    rows = await memory._read(PENDING_SKILL_JOBS, {"agentId": agent})
+    if rows:
+        return await execute(memory, scope, [row["id"] for row in rows], budget)
+    return None
+
+
+async def _claim(memory: Memory, job: dict, *, no_model: bool = False) -> bool:
+    """Move only a still-pending job, under the same lock as the stage test."""
+    guard = Q.WorkbenchSkills.CLAIM, {"id": job["id"], "agentId": job["agentId"]}
+    move = _progress(job["id"], "failed", error="no_model") if no_model else _progress(job["id"], "grounding")
+    ops = await memory._prepare_batch([move], "metadata")
+    try:
+        await write_guarded(memory.store, [guard], ops, reasons=("changed",))
+    except GuardRefused:
+        return False
+    return True
+
+
+async def execute(memory: Memory, scope: Scope, job_ids: Sequence[str], budget: FlushBudget | None = None) -> StageReport:
+    """Run requested jobs under the caller's flush lock and erasure barrier."""
     if isinstance(job_ids, (str, bytes)) or not job_ids:
         raise ValueError("the skills stage needs job ids")
     memory._writable()
-    config = replace(memory.config.learn, decisions=False, rules=False, grounding=True)
-    stage = SkillsStage(config)
-    check_stages(memory, [stage])
-    run = StageRun(memory, stage, asyncio.Semaphore(1))
-    for job_id in job_ids:
-        async with memory._forget.flush(), memory._flush_lock():
+    try:
+        stage = checked_stage(memory)
+    except ConfigError:
+        if budget is not None:
+            return StageReport("skills", notes=(f"{len(job_ids)} pending skill job(s) without a usable model",))
+        for job_id in job_ids:
             job = await _load_job(memory, scope, job_id)
-            if job["stage"] in ("failed", "done"):
+            if job["stage"] == "selecting":
+                await _claim(memory, job, no_model=True)
+        raise
+    config = stage.config
+    run = StageRun(memory, stage, asyncio.Semaphore(1), budget=budget)
+    for job_id in job_ids:
+        if not run.checkpoint():
+            break
+        job = await _load_job(memory, scope, job_id)
+        if job["stage"] != "selecting" or not await _claim(memory, job):
+            continue
+        run.windows += 1
+        before = run.written.copy()
+        try:
+            selected = await _select(memory, job)
+            await memory._write_metadata([_progress(job_id, "grounding", conversationIds=selected)])
+            family, users = await _family(memory, selected, job)
+            if not family.traces:
+                await memory._write_metadata([_progress(job_id, "failed", error="no_completed_traces")])
+                run.failed.append("no_completed_traces")
                 continue
-            run.windows += 1
-            before = run.written.copy()
-            try:
-                selected = await _select(memory, job)
-                await memory._write_metadata([_progress(job_id, "grounding", conversationIds=selected)])
-                family, users = await _family(memory, selected, job)
-                if not family.traces:
-                    await memory._write_metadata([_progress(job_id, "failed", error="no_completed_traces")])
-                    run.failed.append("no_completed_traces")
+            if not family.has_success:
+                await memory._write_metadata([_progress(job_id, "failed", error="no_grounded_skill")])
+                run.failed.append("no_grounded_skill")
+                continue
+            await memory._write_metadata([_progress(job_id, "deriving")])
+            done = await learn._distil(run, learn.Plan(family, None, True), config, Scope.agent(job["agentId"]))
+            await memory._write_metadata([_progress(job_id, "linting")])
+            if not done.result.usable:
+                await memory._write_metadata([_progress(job_id, "failed", error="no_grounded_skill")])
+                run.failed.append("no_grounded_skill")
+                continue
+            ops = await _draft(run, job, selected, done)
+            # A batch erase runs outside the flush lock. Protect the final
+            # check and commit for every source user, never the model call.
+            async with AsyncExitStack() as stack:
+                for user in sorted(users):
+                    await stack.enter_async_context(memory._serial(erasure_id(user)))
+                if users & await memory._forget.excluded_users():
+                    run.written = before
+                    await memory._write_metadata([_progress(job_id, "failed", error="source_erased")])
+                    run.failed.append("source_erased")
                     continue
-                await memory._write_metadata([_progress(job_id, "deriving")])
-                done = await learn._distil(run, learn.Plan(family, None, True), config, Scope.agent(job["agentId"]))
-                await memory._write_metadata([_progress(job_id, "linting")])
-                if not done.result.usable:
-                    await memory._write_metadata([_progress(job_id, "failed", error="no_grounded_skill")])
-                    run.failed.append("no_grounded_skill")
-                    continue
-                ops = await _draft(run, job, selected, done)
-                # A batch erase runs outside the flush lock. Protect the final
-                # check and commit for every source user, never the model call.
-                async with AsyncExitStack() as stack:
-                    for user in sorted(users):
-                        await stack.enter_async_context(memory._serial(erasure_id(user)))
-                    if users & await memory._forget.excluded_users():
-                        run.written = before
-                        await memory._write_metadata([_progress(job_id, "failed", error="source_erased")])
-                        run.failed.append("source_erased")
-                        continue
-                    await memory._write_metadata(ops)
-            except Exception as error:
-                run.written = before
-                await memory._write_metadata([_progress(job_id, "failed", error=type(error).__name__)])
-                run.failed.append(type(error).__name__)
+                await memory._write_metadata(ops)
+        except Exception as error:
+            run.written = before
+            await memory._write_metadata([_progress(job_id, "failed", error=type(error).__name__)])
+            run.failed.append(type(error).__name__)
     return run.report()

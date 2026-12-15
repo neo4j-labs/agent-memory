@@ -4,7 +4,8 @@
 include::partial$unreleased.adoc[]
 
 Calls that read or write memory take a `Scope`. Agents are off by default, so calls use the user partition unless you enable `agents.enabled`.
-`flush()` also accepts `None` to process every user's pending messages; with a `Scope`, it processes only that user, conversation, or the shared items.
+Pass `None` to `flush()` to process every user's pending messages, or supply a scope to limit message processing.
+With agents enabled, see xref:how-to/flush.adoc#_run_pending_skill_jobs[how scopes select pending skill jobs].
 The `Tool` nodes are the other exception to user partitioning: there is one per tool name, shared by every user.
 A scope is a small, frozen value: create one per user, or per user and conversation, and pass it to each call.
 xref:explanation/scope-and-isolation.adoc[] explains the design.
@@ -35,8 +36,10 @@ The same rule applies to `agent_id` except on workbench methods that declare it 
 For example, `session.runs.assign(ids, agent_id="planner")` selects the agent receiving the runs.
 It leaves the session's identity and grants unchanged.
 
-The session narrows `flush()` and `forget()` to its conversation.
-With agents off, `learn()` requires a scope without a conversation, so a session with write access gets `ValueError`.
+The session narrows message processing in `flush()` and deletion in `forget()` to its conversation.
+With agents enabled, a session flush can also run pending skill jobs for its named agent when it can read that agent.
+With agents off, `session.learn()` requires write access to the session user's own space and reads that user's traces across conversations.
+It cannot select a different user or the shared partition.
 With agents on, `learn()` raises `ConfigError`. Use xref:how-to/distill-skills.adoc[skill distillation].
 The application keeps responsibility for setup and closing the memory.
 

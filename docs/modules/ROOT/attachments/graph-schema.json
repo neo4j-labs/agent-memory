@@ -8674,6 +8674,18 @@
       "writtenByLibrary": true
     },
     {
+      "name": "idx_distillationrun_stage",
+      "type": "range",
+      "entity": "node",
+      "on": "DistillationRun",
+      "properties": [
+        "stage"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
       "name": "idx_conversation_space",
       "type": "range",
       "entity": "node",

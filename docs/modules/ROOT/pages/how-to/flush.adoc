@@ -6,7 +6,7 @@ include::partial$unreleased.adoc[]
 `flush()` runs every write stage that is on over the work pending for it, and returns when nothing is left in the selected scope.
 Call it after storing messages when you want them processed: at the end of a conversation, on a schedule, or before reading what the stages write.
 Pass a `Scope` to process one user, one conversation, or shared items; omit it (or pass `None`) to process the whole store.
-With every stage off, as by default, it returns an empty result at once without touching the store.
+With agents and every stage off, as by default, an unscoped call returns an empty result without touching the store.
 To turn a stage on, see xref:how-to/enable-write-stage.adoc[].
 
 == What is pending, and when it runs
@@ -17,6 +17,25 @@ The outcome stage instead keeps its progress on the traces and conversations it 
 
 Stages run in `flush()`, or one at a time through `neo4j_agent_memory.engine.run_stage()` when your code keeps the progress: `remember()` stores messages and returns, and nothing runs in the background.
 `learn()` is separate, and neither entry point runs it.
+
+== Run pending skill jobs
+
+With `agents.enabled` on, `flush()` checks for xref:how-to/distill-skills.adoc[requested skill jobs] even when all message stages are off.
+It runs jobs at `selecting` after the message and outcome stages and before after-pass analyses.
+On a version 2 store created without the `idx_distillationrun_stage` range index, the check can scan all jobs.
+Adding this index on `DistillationRun.stage` is optional.
+
+* Omit the scope to run all pending jobs alongside normal processing.
+* Use `Scope.workspace()` to run only skill jobs across the workspace, or `Scope.agent(a)` for agent `a` alone.
+* A user or conversation scope naming an agent includes that agent's jobs across conversations.
+A session needs write access to its user space to flush and read access to the agent to include its jobs.
+* A user or shared scope without an agent includes no skill jobs.
+
+If the check finds pending jobs, `result.stage("skills")` reports the jobs this worker claimed in `windows`, its model calls, items written and failure codes.
+When no usable model is available for these jobs, the report's `notes` gives their count and the worker leaves them pending.
+Another configured stage that needs a model can still raise `ConfigError` during preflight.
+A failed job makes `flush()` raise `ProcessingError` after the remaining work.
+Inspect `error.result.failed` and `error.result.stage("skills").failed`.
 
 == Run flush()
 
@@ -115,7 +134,7 @@ A ceiling alone leaves `result.held` empty.
 include::example$flush/flush.py[tags=resume]
 ----
 
-Each claim lasts `flush.lease_seconds` (300 by default) and the worker renews it when it claims work again in another pass.
+Each conversation or analysis claim lasts `flush.lease_seconds` (300 by default) and the worker renews it when it claims work again in another pass.
 A flush releases its claims on exit, including on error or cancellation.
 After a crash, a peer can resume at expiry.
 Keep clocks in sync and set the duration longer than a pass including model retries.
@@ -195,7 +214,7 @@ An embedding of the wrong length is different: it means `embedding.dimensions` d
 
 == Pitfalls
 
-* *Other operations.* Only `flush()` takes these leases. Coordinate `learn()`, direct `engine` operations, conversation deletion and other writers separately. A stage reset deletes its cursors, including any active claim.
+* *Other operations.* Only `flush()` takes these leases. Skill jobs use a one-time claim shared by both worker entry points. Coordinate `learn()`, other direct `engine` operations, conversation deletion and other writers separately. A stage reset deletes its cursors, including any active claim.
 * *Deletion waits.* In the same `Memory`, `forget()` and `delete_message()` wait until a running `flush()` ends.
 * *Read-only memory.* On a `Memory` opened with `read_only=True`, or over a store opened read-only, `flush()` raises `ReadOnlyError`, even with every stage off.
 * *A store not set up.* On a store with no schema record, the first write `flush()` would make raises `SchemaError`. Call `setup()` first. If you get `UpgradeRequiredError`, follow xref:how-to/setup-and-checks.adoc[] to migrate a supported version or rebuild a development draft.

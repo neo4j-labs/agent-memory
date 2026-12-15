@@ -439,3 +439,7 @@ Fresh stores and upgrades from version 1 include the indexes. Graph restoration
 also builds missing links. Allow time and storage for the builds and one edge
 per live statement membership. Writers that edit proposals must maintain both
 representations.
+
+### Pending skill jobs (ADR 0454, proposed)
+
+New version 2 stores and upgrades from version 1 include `idx_distillationrun_stage`, a range index on `DistillationRun(stage)`. Both engines can find jobs at `selecting` with one indexed read. The existing `status` index covers a different property. Earlier version 2 stores remain usable without this index. An operator can add it to improve discovery without rewriting any job. No migration, NAMS change or new property is required.
