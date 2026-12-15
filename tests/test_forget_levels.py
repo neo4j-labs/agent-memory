@@ -8,6 +8,7 @@ import pytest
 from neo4j_agent_memory import Grant, Memory, NotFoundError, Principal, Scope, SessionContext, VisibilityError
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.spaces import grants_team_writer, grants_user, grants_user_agent, grants_workspace
+from support.entity_merges import merge_pair, references
 from support.recording import dump
 from test_write_extract import said
 from test_write_summarize import model
@@ -25,11 +26,6 @@ async def memory(store, config):
 
 def session(m, grants, team=None):
     return m.session(SessionContext("run-u", "u", "a", m.origin, Principal("operator", "human"), grants, team))
-
-
-async def references(store):
-    return await store.read("MATCH (n:Tombstone) RETURN n.identifier AS id, n.rev AS rev, n.space AS space, "
-                            "n.forgottenBy AS actor, n.reason AS reason ORDER BY id", {})
 
 
 @pytest.mark.parametrize("writer", ["scope", "session", "team-only"])
@@ -346,21 +342,6 @@ async def test_forget_erases_reassigned_statement_despite_cross_agent_restatemen
                             {}) == [{"space": "agent:a", "user": "u1", "n": 2}]
 
 
-async def _merge_pair(memory, source, target, method):
-    if method == "direct":
-        await memory.long_term.merge_duplicate_entities(Scope("v"), source.id, target.id)
-    else:
-        # A pending pair with an explicit survivor. Confirmation exercises the
-        # resolver's transfer of the member description, vector and Alias rows.
-        await memory.store.write(
-            "MATCH (s:Entity {id:$source}), (t:Entity {id:$target}) "
-            "SET s.origin='extract' CREATE (s)-[:SAME_AS {status:'pending', createdAt:$now}]->(t)",
-            {"source": source.id, "target": target.id, "now": memory._now()})
-        [pair] = await memory.review.pending(Scope.workspace())
-        await memory.review.decide(Scope.workspace(), pair.id, "confirm")
-    assert (await memory.long_term.get_entity(Scope.workspace(), source.id)).merged_into == target.id
-
-
 @pytest.mark.parametrize("method", ["confirm", "direct"])
 @pytest.mark.parametrize("erase", ["source", "target"])
 @pytest.mark.parametrize("batch", ["default", "interrupt"])
@@ -382,7 +363,7 @@ async def test_forget_merged_entity(store, config, monkeypatch, method, erase, b
     fact = await memory.long_term.add_fact(b, "Transit", "runs", "daily", level="agent")
     await store.write("MATCH (s:Statement {id:$fact}), (e:Entity {id:$entity}) CREATE (s)-[:ABOUT]->(e)",
                       {"fact": fact.id, "entity": source.id})
-    await _merge_pair(memory, source, target, method)
+    await merge_pair(memory, source, target, method)
     get = memory.long_term.get_entity_by_name
     merged = await get(workspace, "Private Name")
     assert merged.id == target.id
@@ -440,7 +421,7 @@ async def test_forget_prunes_spellings_added_after_merge(memory, store, method):
     add = memory.long_term.add_entity
     source = await add(a, "PRIVATE NAME", "company")
     target = await add(b, "Public Name", "company")
-    await _merge_pair(memory, source, target, method)
+    await merge_pair(memory, source, target, method)
     await add(a, "Private Name", "company")
     await add(b, "PUBLIC NAME", "company")
     get = memory.long_term.get_entity_by_name
@@ -472,10 +453,10 @@ async def test_forget_rechooses_merged_member_while_preserving_other_support(sto
                       {"id": member.id})
     if nested:
         middle = await add(b, "Middle", "company")
-        await _merge_pair(memory, member, middle, "confirm")
-        await _merge_pair(memory, middle, target, "confirm")
+        await merge_pair(memory, member, middle, "confirm")
+        await merge_pair(memory, middle, target, "confirm")
     else:
-        await _merge_pair(memory, member, target, "confirm")
+        await merge_pair(memory, member, target, "confirm")
     assert (await memory.long_term.get_entity(b, target.id)).description == "Private transfer"
     embedder.texts.clear()
     await memory.forget(Scope("u"))
@@ -501,8 +482,8 @@ async def test_forget_repointed_member_scrubs_intermediate_copies_and_keeps_admi
     member = await add(a, "Private Name", "company", description="Private transfer")
     middle = await add(b, "Middle", "company")
     target = await add(Scope(""), "Official", "company", description="Administrator")
-    await _merge_pair(memory, member, middle, "confirm")
-    await _merge_pair(memory, middle, target, "confirm")
+    await merge_pair(memory, member, middle, "confirm")
+    await merge_pair(memory, middle, target, "confirm")
     assert (await memory.long_term.get_entity_by_name(b, "Private Name")).id == target.id
     await memory.forget(Scope("u"))
     assert await memory.long_term.get_entity_by_name(b, "Private Name") is None
@@ -621,7 +602,7 @@ async def test_forget_merged_relationship_interrupted_with_both_ends_unsupported
     source, target, other = [await memory.long_term.add_entity(owner, name, "person")
                              for name in ("Source", "Target", "Other")]
     await memory.long_term.add_relationship(writer, source.id, other.id, "KNOWS", properties={"note": "private"})
-    await _merge_pair(memory, source, target, "direct")
+    await merge_pair(memory, source, target, "direct")
     await memory.forget(owner)
     assert len(await store.read("MATCH (e:Entity) RETURN e.id", {})) == 3
     await _interrupt_relationship_forget(memory, monkeypatch, writer)

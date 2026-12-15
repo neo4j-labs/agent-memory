@@ -780,35 +780,35 @@ async def unmerge(memory: Memory, scope: Scope, source_id: str, *, review: dict[
 
         async def own(entity_id: str):
             rels = await memory._read(Q.ENTITY_RELATIONSHIPS, {**params, "entityId": entity_id, "relationTypes": relation_types})
-            return {(r["type"], r["predicate"], r["otherId"], r["outgoing"]): set(r["properties"].get("sourceMessages") or ())
-                    for r in rels if r["otherId"] != target["id"]}
+            for r in sorted(rels, key=lambda r: repr((r["type"], r["predicate"], r["otherId"], r["outgoing"]))):
+                other = r["otherId"]
+                if other == target["id"]:
+                    continue
+                a, b = (target["id"], other) if r["outgoing"] else (other, target["id"])
+                key = relationship_id(a, r["type"], r["predicate"], b)
+                copy = dict(sourceId=a, targetId=b, type=r["type"], predicate=r["predicate"])
+                yield key, copy, set(r["properties"].get("sourceMessages") or ())
 
         others_rels = {}
         for t in others:
-            for key, messages in (await own(t["id"])).items():
+            async for key, _, messages in own(t["id"]):
                 others_rels.setdefault(key, set()).update(messages)
-        copies = []
-        for key, messages in sorted((await own(source_id)).items(), key=lambda pair: repr(pair[0])):
-            kind, predicate, other, outgoing = key
-            ends = (target["id"], other) if outgoing else (other, target["id"])
-            copy = {"sourceId": ends[0], "targetId": ends[1], "type": kind, "predicate": predicate}
-            if memory.config.agents.enabled:
-                copies.append(dict(copy, shared=key in others_rels, removed=messages - others_rels.get(key, set())))
-            elif key not in others_rels:
-                copies.append(copy)
+        copies = {key: (copy, messages) async for key, copy, messages in own(source_id)}
         now = memory._now()
         ops: list[tuple[str, dict[str, Any]]] = [(Q.UNMERGE_TARGET_ALIASES, {**(identity or mint("review", scope=scope)), **params, "targetId": target["id"],
                                                                              "aliases": aliases, "now": now})]
         if norms:
             ops.append((Q.DELETE_UNMERGED_ALIASES, {**params, "targetId": target["id"], "norms": norms}))
-        if copies and memory.config.agents.enabled:
+        if memory.config.agents.enabled:
             from neo4j_agent_memory.forgetting import deletion_context
 
             context = await deletion_context(memory, scope, "error", (review or {}).get("reviewedBy"))
             context["by_kind"] = (review or {}).get("reviewedByKind")
-            ops.extend(await undo_support(memory, copies, source_id, target["id"], context))
-        elif copies:
-            ops.append((Q.DELETE_MERGED_RELATIONS, {**params, "relationships": copies}))
+            ops.extend(await undo_support(memory, copies, others_rels, source_id, target["id"], context))
+        else:
+            unshared = [copy for key, (copy, _) in copies.items() if key not in others_rels]
+            if unshared:
+                ops.append((Q.DELETE_MERGED_RELATIONS, {**params, "relationships": unshared}))
         ops.append((Q.ENTITY_UNMERGE, {**params, "sourceId": source_id, "targetId": target["id"], "now": now}))
         rejected = {"status": "rejected", "reviewedAt": now, **(review or {"reviewedBy": "undo"})}
         same_as = {**params, "fromId": source_id, "toId": target["id"], "sameAs": rejected, "now": now}
