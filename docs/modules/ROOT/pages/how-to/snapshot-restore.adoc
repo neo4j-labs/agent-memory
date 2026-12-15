@@ -75,6 +75,9 @@ include::example$snapshot-restore/copy_file.out[]
 Use an empty target. It may already hold metadata, tombstones and withdrawals.
 Existing deletion records must have the snapshot's origin.
 
+Graph snapshots include policy rules learned with `learn.rules` enabled.
+Each rule keeps both labels (`Statement` and `Rule`), its properties and its links to source messages (`GROUNDED_IN`) and to the skill versions and decisions it governs (`GOVERNED_BY`).
+
 [source,python]
 ----
 include::example$snapshot-restore/export_graph.py[tags=snapshot]
@@ -156,6 +159,7 @@ It excludes revisions kept in place with their content erased.
 
 Before importing text, recovery combines the tombstones, withdrawals and whole-user erasure records from the backup, target and supplied source.
 It skips retired memories, old or undated data of erased users and relationships to skipped nodes.
+These checks apply to learned rules just as they do to other statements.
 It empties forgotten historical revisions and rechecks the evidence for shared memories.
 When a deletion changes a proposal's evidence or removes the item it compares against, recovery omits that proposal and its review text.
 Unrelated proposals survive.

@@ -344,8 +344,6 @@ CORE_RELATIONSHIP_TYPES = ("ABOUT", "SUPERSEDED_BY", "RESTATES", "CONTRADICTS", 
 
 # Procedural and decision memory (ADR 0099). Written only while `learn.enabled` is on. A verbatim
 # policy rule is a `Statement` with this extra label, found by the statement indexes.
-# It is kept out of CORE_LABELS, which the snapshot's queries are built from, so the
-# snapshot does not change with the switch off; a store holding rules cannot be snapshotted.
 RULE_LABEL = "Rule"
 # `origin` on a Skill and on a Statement:Decision that `learn` wrote (as ADR 0084 marks entities).
 LEARN_ORIGIN = "learn"

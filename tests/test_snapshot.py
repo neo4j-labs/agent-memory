@@ -135,6 +135,46 @@ async def test_a_round_trip_keeps_counts_and_search_results(backend, tmp_path, c
         await restored.close()
 
 
+async def test_learned_rule_round_trip_preserves_properties_and_links(store, tmp_path):
+    from test_recall_procedures import learned
+
+    await learned(store)
+    before = await dump(store)
+    [rule] = [props for labels, props in before["nodes"] if labels == ["Rule", "Statement"]]
+    path = tmp_path / "rules.jsonl"
+    info = await snapshot_graph(store, path)
+    header, *rows = map(json.loads, path.read_text().splitlines())
+    assert header["nodes"] == info.nodes == sum(row.get("t") == "node" for row in rows)
+    assert header["relationships"] == info.relationships == len(before["relationships"])
+    assert [row["sourceLabel"] for row in rows
+            if row.get("source") == rule["id"] and row["type"] == "GROUNDED_IN"] == ["Statement", "Statement"]
+    assert [row["targetLabel"] for row in rows
+            if row.get("target") == rule["id"] and row["type"] == "GOVERNED_BY"] == ["Statement"]
+
+    await store.write("MATCH (n) WHERE NOT n:PipelineMeta DETACH DELETE n", {})
+    assert await restore_graph(store, path) == info
+    assert await dump(store) == before
+
+
+@pytest.mark.parametrize("erase", ["user", "rule"])
+async def test_recovery_skips_a_forgotten_learned_rule(store, tmp_path, recovery_store, erase):
+    from test_recall_procedures import learned
+
+    memory = await learned(store)
+    [rule] = await store.read("MATCH (s:Statement) WHERE s:Rule RETURN s.id AS id, s.identifier AS identifier", {})
+    path = tmp_path / "rules.jsonl"
+    await snapshot_graph(store, path)
+    if erase == "user":
+        await memory.forget(Scope("u1"))
+    else:
+        await memory.forget_memory(Scope("u1"), rule["identifier"], reason="user_request")
+
+    restored = await restore_graph(recovery_store, path, forgotten=store)
+    assert restored.skipped > 0
+    assert not await recovery_store.read("MATCH (s:Statement {id: $id}) RETURN s.id", {"id": rule["id"]})
+    assert not await recovery_store.read("MATCH (s:Rule) RETURN s.id", {})
+
+
 async def test_restoring_twice_is_refused_not_duplicated(store, config, tmp_path):
     memory = Memory(store, embedder=VocabEmbedder(), config=config)
     await populate(memory)

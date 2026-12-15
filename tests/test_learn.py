@@ -827,10 +827,7 @@ async def test_a_missing_tool_retires_the_skill(store):
     assert (await skills(memory))[0]["retiredReason"] == "tool_missing"
 
 
-async def test_a_rule_shows_as_a_rule_in_the_statements_section_and_blocks_a_snapshot(store, tmp_path):
-    from neo4j_agent_memory.errors import SnapshotError
-    from neo4j_agent_memory.snapshot import snapshot_graph
-
+async def test_a_rule_shows_as_a_rule_in_the_statements_section(store):
     memory = await make(store, ON.with_values({"learn.rules": True, "learn.prompt": "skills-v2"}))
     await record(memory, "u1", "c0", "Change booking", BOOKING, policy=POLICY)
     await memory.learn(Scope("u1"))
@@ -838,5 +835,3 @@ async def test_a_rule_shows_as_a_rule_in_the_statements_section_and_blocks_a_sna
     lines = reader_lines = (await reader.context("Changes are free up to 24 hours", Scope("u1"))).section("statements").lines
     assert [line.text.split(":", 1)[0].split("] ")[-1] for line in reader_lines] == ["rule (general)"]
     assert lines[0].kind == "statement"
-    with pytest.raises(SnapshotError, match="Rule"):
-        await snapshot_graph(store, tmp_path / "snap.json")
