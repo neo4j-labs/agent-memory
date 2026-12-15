@@ -92,4 +92,14 @@ For this call a session needs read and share permission on the current space.
 Withdrawing a workspace publication moves the same skill back to the agent's space.
 If you forget the current version, the skill disappears from reads and cannot be published again.
 
+== Check for missing steps
+
+Before using a procedure from `recall_procedures()`, check the line’s `whole` field.
+Each item has a limit of 800 characters by default.
+If the last two steps of a four-step procedure and its completion criteria do not fit, the line can end with `[steps 3 to 4 and "Done when" left out]`.
+If even the opening text and the note cannot fit together, the line ends with `…`.
+
+When `whole` is `False`, call `recall_procedures()` again with a larger limit, such as `char_budget=3000`.
+To change the default for all calls, set `procedures.char_budget`.
+
 See xref:reference/namespaces.adoc#api-skills[the method reference] for the arguments and xref:explanation/memory-model.adoc[] for the visibility rules.
