@@ -6,6 +6,7 @@ import ast
 import json
 import re
 import textwrap
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -165,10 +166,27 @@ def code_blocks(content: str, file_path: Path):
         yield content.count("\n", 0, match.start()) + 1, title, language, code
 
 
-def expand_example_includes(code: str, file_path: Path, *, sources: set[Path] | None = None) -> str:
+@dataclass(frozen=True)
+class ExampleRegion:
+    """The lines of one tagged directive in its resolved source file."""
+
+    source: Path
+    directive: str
+    lines: frozenset[int]
+
+
+def expand_example_includes(
+    code: str,
+    file_path: Path,
+    *,
+    sources: set[Path] | None = None,
+    regions: list[ExampleRegion] | None = None,
+    read_source: Callable[[Path], str] | None = None,
+) -> str:
     """Resolve the full Antora example resources used by maintained programs.
 
-    If supplied, sources collects the actual files behind the listings.
+    Callers comparing snapshots can supply a reader and collect the resolved
+    sources and selected line numbers. Only validated paths reach the reader.
     Missing files and unsupported include options fail visibly instead of
     silently certifying a block that contains only an include directive.
     """
@@ -198,15 +216,15 @@ def expand_example_includes(code: str, file_path: Path, *, sources: set[Path] | 
             source = (repository / external_examples[target]).resolve()
             if not source.is_relative_to(repository):
                 raise ValueError(f"Registered example escapes repository: {target}")
-        text = source.read_text(encoding="utf-8")
         if sources is not None:
             sources.add(source)
+        text = read_source(source) if read_source else source.read_text(encoding="utf-8")
         if tags is None:
             return text.rstrip()
         active: set[str] = set()
         found: set[str] = set()
-        selected = []
-        for line in text.splitlines():
+        selected = {}
+        for number, line in enumerate(text.splitlines(), 1):
             marker = re.search(r"(?:#|//)\s*(tag|end)::([\w-]+)\[\]", line)
             if marker:
                 if marker[1] == "tag":
@@ -216,10 +234,14 @@ def expand_example_includes(code: str, file_path: Path, *, sources: set[Path] | 
                     active.discard(marker[2])
                 continue
             if active & tags:
-                selected.append(line)
+                selected[number] = line
         if tags - found:
             raise ValueError(f"Missing example tags in {source}: {sorted(tags - found)}")
-        return "\n".join(selected).rstrip()
+        if tags & active:
+            raise ValueError(f"Unclosed example tags in {source}: {sorted(tags & active)}")
+        if regions is not None:
+            regions.append(ExampleRegion(source, match[0], frozenset(selected)))
+        return "\n".join(selected.values()).rstrip()
 
     return re.sub(r"^include::example\$([^\[]+)\[([^\]]*)\]$", include, code, flags=re.MULTILINE)
 
