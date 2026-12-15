@@ -51,6 +51,30 @@ async def test_hostile_slices_leave_cache_untouched(store, cache, config, tmp_pa
         assert path.exists() and await dump(cache.store) == before, case
 
 
+async def test_workspace_statement_accepts_an_absent_mark_and_validates_its_type(store, cache, config, tmp_path):
+    from neo4j_agent_memory import Scope
+
+    source = await server(store, config.with_values({"agents.enabled": True, "curation.direct_writes": True}))
+    fact = await source.long_term.add_fact(Scope(""), "Shop", "opens", "daily")
+    path = tmp_path / "slice"
+    await session(source).slices.export(path=path)
+    header, [node] = read(path)
+    props = node["props"]
+    assert props["curated"] is True
+    props["curated"] = "false"
+    header["budgetedBytes"] = len(encoded(node))
+    path.write_bytes(payload(header, [node]))
+    with pytest.raises(LocalStoreError):
+        await cache.slices.apply(path)
+
+    del props["curated"]
+    header["budgetedBytes"] = len(encoded(node))
+    path.write_bytes(payload(header, [node]))
+    await cache.slices.apply(path)
+    assert await cache.store.read("MATCH (s:Statement) RETURN s.id AS id, s.curated AS curated", {}) == [
+        {"id": fact.id, "curated": None}]
+
+
 async def test_checksum_covers_every_record_before_mutation(store, cache, config, tmp_path):
     from neo4j_agent_memory.slices import read_info
 

@@ -114,8 +114,8 @@ def _node(h: dict, node: dict) -> tuple[str, str]:
             require(space.startswith("user:") and p.get("agentId") == h["agent"], "wrong run owner")
         if label == "Skill":
             require(p.get("status") == "published", "draft skill")
-        if label == "Statement" and space == "org:":
-            require(p.get("curated") is True, "uncurated workspace statement")
+        if label == "Statement" and space == "org:" and "curated" in p:
+            require(isinstance(p["curated"], bool), "invalid workspace statement curation mark")
         require("mergedInto" not in p, "merged member")
     elif label in ("Agent", "CriteriaRevision"):
         require(p["id" if label == "Agent" else "agentId"] == h["agent"], "another agent's record")

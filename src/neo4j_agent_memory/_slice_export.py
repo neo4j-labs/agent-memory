@@ -89,8 +89,6 @@ class _Selection:
             if label == "Entity":
                 self.merged[props["id"]] = (props["identifier"], props["space"], props["mergedInto"])
             return
-        if label == "Statement" and props["space"] == "org:" and not props.get("curated"):
-            return
         if label == "Skill" and props.get("status") != "published":
             return
         if label in ("Reflection", "Observation") and props.get("supersededById"):

@@ -17,9 +17,13 @@ The local database keeps its own store origin.
 A pull may need a large part of a workspace even when the agent serves only a few people.
 The workspace selection starts with entities mentioned in the agent's runs for the users named in the slice.
 Salience where available, otherwise mention count, and then recency order the candidates.
-An entity travels with its aliases, the curated claims about it and their grounding.
+An entity travels with its aliases, the readable workspace claims about it and their grounding.
 Relations travel when both ends are selected.
-The selection then considers remaining curated items and workspace-published skills.
+The selection then considers remaining workspace statements, curated observations and reflections, followed by skills published to the workspace.
+
+All readable workspace statements compete for the same budget, whether or not they carry the `curated` mark.
+This includes shared statements from schema version 1 and those written with agents disabled.
+The cache preserves each statement's curation status.
 For a remote pull, the reference server caps the workspace node count at `slices.max_items` and the encoded bytes at `slices.max_bytes`, honoring smaller client limits independently.
 When the next group exceeds either limit, selection stops before that group.
 

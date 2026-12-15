@@ -32,6 +32,49 @@ async def test_refresh(store, cache, config, tmp_path):
     assert await cache.store.read("MATCH (n:Entity) RETURN n.id AS id", {}) == [{"id": entity.id}]
 
 
+@pytest.mark.parametrize("origin", ["schema-v1", "agents-off"])
+async def test_shared_statements_match_online_after_apply(store, cache, config, tmp_path, origin):
+    from neo4j_agent_memory import Grant, NotFoundError, Scope, VisibilityError, migrate
+    from neo4j_agent_memory._slice_format import read
+    from support.schema_stores import make_version_1_store
+
+    if origin == "schema-v1":
+        await make_version_1_store(store)
+        await store.write(
+            "CREATE (:Statement:Fact {id:'shared', subject:'Shop', predicate:'opens', object:'daily', "
+            "text:'Shop opens daily', saidAt:$now})", {"now": NOW})
+        await migrate(store, config)
+    else:
+        writer = Memory(store, config=config, clock=lambda: NOW)
+        await writer.setup()
+        await writer.long_term.add_fact(Scope(""), "Shop", "opens", "daily", statement_id="shared")
+
+    source = await server(store, config)
+    [row] = await store.read(
+        "MATCH (s:Statement {id:'shared', space:'org:'}) RETURN s.identifier AS id, s.curated AS curated", {})
+    assert row["curated"] is None
+    identifier = row["id"]
+    reader = session(source)
+    [online] = await reader.lookup(identifier)
+    assert online.item.text == "Shop opens daily"
+    assert await source.lookup(Scope(""), identifier) == [online]
+
+    path = tmp_path / "slice"
+    restricted = (Grant("agent:desk", "read"),)
+    with pytest.raises(VisibilityError):
+        await session(source, restricted).slices.export(path=path, pinned=[identifier])
+    await reader.slices.export(path=path)
+    header, records = read(path)
+    assert header["version"] == 1
+    [fact] = [r["props"] for r in records if "Fact" in r.get("labels", ())]
+    assert fact["identifier"] == identifier and "curated" not in fact
+    await cache.slices.apply(path)
+    assert await session(cache).lookup(identifier) == [online]
+    for memory in (source, cache):
+        with pytest.raises(NotFoundError):
+            await session(memory, restricted).lookup(identifier)
+
+
 async def test_literal_record_ids_and_revisions_do_not_expand_grants(store, cache, config, tmp_path):
     from neo4j_agent_memory import Scope
     from neo4j_agent_memory.revisions import revise

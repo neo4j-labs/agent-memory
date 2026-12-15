@@ -180,6 +180,21 @@ def test_slice_vocabulary_tracks_schema():
                 assert declared <= set(allowed[item["name"]]), item["name"]
 
 
+async def test_workspace_budget_ranks_unmarked_and_curated_statements_together(store, config, tmp_path):
+    writer = Memory(store, config=config, clock=lambda: NOW)
+    await writer.setup()
+    for key in ("a", "c"):
+        await writer.long_term.add_fact(Scope(""), "Shop", "stocks", key, statement_id=key)
+    source = await server(store, config.with_values({"agents.enabled": True, "curation.direct_writes": True}))
+    await source.long_term.add_fact(Scope(""), "Shop", "stocks", "b", statement_id="b")
+    # Equal timestamps leave the statement id to break ties across both kinds.
+    path = tmp_path / "slice"
+    await session(source).slices.export(path=path, budget=SliceBudget(2, 10000))
+    header, records = read(path)
+    assert header["budgetedNodes"] == 2
+    assert {r["key"]: r["props"].get("curated") for r in records} == {"a": None, "b": True}
+
+
 async def test_entity_budget_never_separates_curated_claim(store, config, tmp_path):
     memory = await server(store, config)
     entity = await memory.long_term.add_entity(A, "Acme", "organization")
