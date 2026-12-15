@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from neo4j_agent_memory import (
-    AgentsConfig, Grant, Memory, Principal, Scope, ScopeError, SessionContext, VisibilityError,
+    AgentsConfig, ConfigError, Grant, Memory, Principal, Scope, ScopeError, SessionContext, VisibilityError,
 )
 from neo4j_agent_memory.spaces import (
     ReadableSpace, check, grant_admin, grants_agent_wide, grants_org_read, grants_team_writer,
@@ -172,12 +172,14 @@ def _reject_access(memory, monkeypatch):
 async def test_missing_grants_are_checked_before_access(memory, monkeypatch):
     session = memory.session(context(memory.origin, (), user="customer-id"))
     _reject_access(memory, monkeypatch)
+    with pytest.raises(ConfigError, match="skills.distill"):
+        await session.learn()
     for call in (
         session.remember([]), session.short_term.add_message("user", "x"), session.short_term.add_messages([]),
         session.reasoning.start_trace("x"), session.reasoning.add_step("x"), session.reasoning.complete_trace("x"),
         session.reasoning.record_tool_call("step", "tool", {}), session.reasoning.record_decision(chosen="x"),
         session.reasoning.set_decision_outcome("x", None), session.retention.reinstate(["x"]),
-        session.retention.release(["x"]), session.retention.clear(), session.flush(), session.learn(),
+        session.retention.release(["x"]), session.retention.clear(), session.flush(),
         session.long_term.add_entity("x", "y"), session.long_term.add_relationship("x", "y", "z"),
         session.long_term.merge_duplicate_entities("x", "y"), session.long_term.add_fact("x", "y", "z"),
         session.long_term.add_preference("x", "y"),

@@ -55,7 +55,7 @@ async def make(store: Any, cfg: MemoryConfig = ON, llm: Any = None, embedder: An
 
 
 async def record(memory: Memory, user: str, conversation: str, task: str, calls: list[tuple[str, Any, str]], *,
-                 success: bool | None = True, outcome: str = "Done.", policy: str | None = None) -> str:
+                 success: bool | None = True, outcome: str | None = "Done.", policy: str | None = None) -> str:
     """One completed run; with `policy`, the conversation first gets it as a system message,
     the trusted text a verbatim rule may be copied from (ADR 0103)."""
     scope = Scope(user, conversation_id=conversation)
@@ -84,6 +84,21 @@ async def count(memory: Memory, cypher: str) -> int:
 
 
 # --- Configuration -------------------------------------------------------------------------
+
+
+async def test_one_unknown_outcome_is_not_a_success(store):
+    from test_learn_judged import JON, judge
+
+    memory = await make(store)
+    trace = await record(memory, "u", "one", "Change booking", BOOKING, success=None, outcome=None)
+    # The previous eligibility check accepted this trace on its own.
+    assert memory.config.learn.min_traces == 1
+    assert not (await memory.learn(Scope("u"))).stage("learn").model_calls
+    await judge(store, trace, "succeeded")
+    assert not (await memory.learn(Scope("u"))).stage("learn").model_calls
+    assert not await skills(memory)
+    judged = await make(store, JON)
+    assert (await judged.learn(Scope("u"))).stage("learn").written["skills"] == 1
 
 
 async def test_learn_off_returns_an_empty_result_and_touches_nothing(store):

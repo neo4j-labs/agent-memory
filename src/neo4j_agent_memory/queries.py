@@ -4490,6 +4490,12 @@ class WorkbenchSkills:
 
     CREATE_JOB = "CREATE (j:DistillationRun) SET j += $props"
     JOB = "MATCH (j:DistillationRun {id:$id}) RETURN properties(j) AS job"
+    # Lock the job before testing the stage, as for FLUSH_CLAIM.
+    CLAIM = (
+        "MATCH (j:DistillationRun {id:$id}) SET j.id = j.id WITH j "
+        "WHERE j.stage = 'selecting' AND j.agentId = $agentId "
+        "WITH CASE WHEN count(j) = 1 THEN 'committed' ELSE 'changed' END AS outcome RETURN outcome"
+    )
     PROGRESS = "MATCH (j:DistillationRun {id:$id}) SET j += $props"
     REQUESTABLE = (
         "UNWIND $ids AS id MATCH (c:Conversation {id:id}) WHERE coalesce(c.agentId,'') = $agentId RETURN c.id AS id"
@@ -4508,7 +4514,8 @@ class WorkbenchSkills:
         "UNWIND $ids AS id MATCH (c:Conversation {id:id})-[:HAS_TRACE]->(rt:ReasoningTrace) WHERE " + _REQUEST +
         "AND rt.completedAt IS NOT NULL AND EXISTS { MATCH (rt)-[:HAS_STEP]->(:AgentStep) } "
         "RETURN rt.id AS id, rt.conversationId AS conversationId, rt.task AS task, rt.userId AS userId, "
-        "rt.success AS success, rt.outcome AS outcome, rt.startedAt AS startedAt, rt.completedAt AS completedAt "
+        "rt.success AS success, rt.outcome AS outcome, rt.startedAt AS startedAt, rt.completedAt AS completedAt, "
+        f"CASE WHEN $judged AND {_LEARN_JUDGED} THEN rt.judgedVerdict ELSE null END AS judgedVerdict "
         "ORDER BY startedAt, conversationId, id"
     )
     DRAFT = scoped(_rewrite(SKILL_WRITE, _LEARN_ORIGIN, "'skills'", count=2))

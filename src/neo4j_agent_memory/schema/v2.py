@@ -277,8 +277,10 @@ ERASURE_INDEXES = tuple(
     )
     for label in labels
 )
+SKILL_JOB_INDEX = SchemaObject("idx_distillationrun_stage", SchemaKind.RANGE, "DistillationRun", ("stage",), "j")
 ADDED_INDEX_OBJECTS: tuple[SchemaObject, ...] = (
     *ERASURE_INDEXES,
+    SKILL_JOB_INDEX,
     *(SchemaObject(f"idx_{label.lower()}_space", SchemaKind.RANGE, label, ("space",), "n")
       for label in SPACE_INDEX_LABELS),
     SchemaObject("idx_tombstone_identifier", SchemaKind.RANGE, "Tombstone", ("identifier",), "t"),

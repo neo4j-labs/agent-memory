@@ -359,13 +359,13 @@ A coroutine: call it with `await`.
 async def memory.flush(scope: Scope | None = None) -> FlushResult
 ----
 
-Runs every write stage and after-pass step the configuration switches on until the selected work finishes or is deferred. The order is distill, extract, resolve, reconcile, summarize and outcome, then the after-pass steps. With every stage off, the default, it returns an empty result at once without touching the store and calls no model. A stage's lookup meeting a store whose `fulltext_limits()` raised or did not return a pair of positive integers makes `flush()` raise the same `StoreError` `learn()` raises.
+Runs every write stage and after-pass step the configuration switches on until the selected work finishes or is deferred. The order is distill, extract, resolve, reconcile, summarize and outcome, then requested skill jobs with agents enabled, then the after-pass steps. With agents and every stage off, the default, it returns an empty result at once without touching the store and calls no model. A stage's lookup meeting a store whose `fulltext_limits()` raised or did not return a pair of positive integers makes `flush()` raise the same `StoreError` `learn()` raises.
 
 A coroutine: call it with `await`.
 
-*Scope.* `None` selects the whole store. A user scope selects that user’s conversations. A conversation must exist and belong to the user. A conversation flush reports deferred analyses. With agents off, `Scope("")` selects shared memory. With agents on, a user scope limits message processing and retention while graph analyses cover workspace entities and agent statements.
+*Scope.* `None` selects the whole store. A user scope selects that user’s conversations. A conversation must exist and belong to the user. A conversation flush reports deferred analyses. With agents off, `Scope("")` selects shared memory. With agents on, a user scope limits message processing and retention while graph analyses cover workspace entities and agent statements. A scope naming an agent includes its skill jobs. Wide scopes run only jobs, for one agent or the entire workspace.
 
-*Needs.* At least one write stage or after-pass step switched on in the configuration, such as xref:reference/configuration.adoc#config-extract[`extract.enabled`] or xref:reference/configuration.adoc#config-distill[`distill.enabled`]; an `llm` for the stages that call a model; Graph Data Science for the analysis steps that use it.
+*Needs.* A requested job with agents enabled or a configured write stage or after-pass step, such as xref:reference/configuration.adoc#config-extract[`extract.enabled`] or xref:reference/configuration.adoc#config-distill[`distill.enabled`]; an `llm` for the stages that call a model; Graph Data Science for the analysis steps that use it.
 
 .Parameters of `flush()`
 [cols="2,3,2,6",options="header"]
@@ -390,10 +390,10 @@ A coroutine: call it with `await`.
 |Before anything is written: a stage that calls a model is on and `Memory` has no `llm`; a stage's `<stage>.model` names a model the `llm` (or the `llm` mapping) does not provide; a stage needs structured output that the LLM does not support; a step needs Graph Data Science and the store has none; or a cache is used and the model's name is not set.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
-|A proposed item disappeared during automatic promotion.
+|A proposed item disappeared during automatic promotion or a selected skill job became unavailable.
 
 |xref:reference/errors.adoc#api-processingerror[`ProcessingError`]
-|After doing everything it could: a window of messages failed, or some messages in the selected scope have no `index`. The error's `result` holds the `FlushResult`.
+|After doing everything it could: a window or skill job failed, or some messages in the selected scope have no `index`. The error's `result` holds the `FlushResult`.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only, even when no stage is on.
@@ -401,11 +401,17 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
 |A conversation scope names a conversation that does not exist or belongs to another user, or the selected user's whole-user forget job is pending.
 
+|xref:reference/errors.adoc#api-storeerror[`StoreError`]
+|A store lookup, job claim or write failed.
+
 |`TypeError`
 |`scope` is neither a `Scope` nor `None`; raised before store access.
 
 |`ValueError`
 |A curation input or hook result is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks access to the requested space.
 
 |===
 
@@ -651,11 +657,11 @@ A coroutine: call it with `await`.
 async def memory.learn(scope: Scope) -> FlushResult
 ----
 
-Distils reusable skills, and optionally policy rules, from the scope's completed reasoning traces, with one model call per family of similar tasks that needs one. `flush()` does not run it.
+Distils reusable skills, and optionally policy rules, from the scope's completed reasoning traces, with one model call per eligible family that needs one. Each family needs at least one recorded success or a current judged success with `learn.judged_outcomes` on. `flush()` does not run it.
 
 A coroutine: call it with `await`.
 
-*Scope.* `conversation_id` must be `None`: with one the call raises `ValueError`. Pass a user or shared scope without a conversation. Sessions always bind a conversation. With agents enabled this call raises `ConfigError`. Use xref:how-to/distill-skills.adoc[skill jobs] instead.
+*Scope.* `conversation_id` must be `None`: with one the call raises `ValueError`. Pass a user or shared scope without a conversation. A session needs write permission on its own user space and learns across that user's conversations. With agents enabled this call raises `ConfigError`. Use xref:how-to/distill-skills.adoc[skill jobs] instead.
 
 *Needs.* With agents disabled, a valid writable call returns an empty result unless xref:reference/configuration.adoc#config-learn[`learn.enabled`] is on. Learning requires an LLM. The `gds` grouping also needs an embedder and Graph Data Science.
 
@@ -1225,7 +1231,7 @@ async def run_stage(
 
 From `neo4j_agent_memory.engine`.
 
-For `curation`, compares eligible agent memories within the selected scope on the server and updates the review queue. For `skills`, runs the requested distillation jobs and records progress on each job. Otherwise runs one named message-processing stage over the given messages as one window, writing the same derived items as `flush()` but reading and writing no cursor. The caller keeps progress and retries. Listed messages are targets whatever their roles; overlap before the first and unlisted messages between targets are context.
+For `curation`, compares eligible agent memories within the selected scope on the server and updates the review queue. For `skills`, claims pending distillation jobs just as `flush()` does. A worker without a usable model fails the named pending jobs with `no_model` and raises `ConfigError`. Otherwise runs one named message-processing stage over the given messages as one window, writing the same derived items as `flush()` but reading and writing no cursor. The caller keeps progress and retries. Listed messages are targets whatever their roles; overlap before the first and unlisted messages between targets are context.
 
 A coroutine: call it with `await`.
 

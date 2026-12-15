@@ -49,6 +49,7 @@ class LearnTrace:
     steps: list[dict[str, Any]] = field(default_factory=list)
     judged_failed: bool = False
     judged_reason: str | None = None
+    judged_succeeded: bool = False
 
     @property
     def tool_chain(self) -> list[str]:
@@ -73,6 +74,10 @@ def tool_chain(steps: Sequence[dict[str, Any]]) -> list[str]:
 @dataclass
 class Family:
     traces: list[LearnTrace]
+
+    @property
+    def has_success(self) -> bool:
+        return any(t.success is True or (t.success is None and t.judged_succeeded) for t in self.traces)
 
     @property
     def leader(self) -> LearnTrace:

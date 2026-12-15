@@ -1552,7 +1552,7 @@ Needs: An LLM, given to `Memory` as `llm`.
 |`learn.min_traces`
 |`1`
 |a positive integer
-|Traces a family needs to be distilled.
+|Minimum traces per family for `learn()`. At least one trace must have succeeded, even when the minimum is one.
 
 |`learn.trace_chars`
 |`6000`
@@ -1642,7 +1642,7 @@ Needs: An LLM, given to `Memory` as `llm`.
 |`learn.judged_outcomes`
 |`False`
 |true or false
-|A trace with no recorded success whose current judged outcome is `failed` counts as a failed run.
+|When the caller left success unset, a current `succeeded` judgement counts toward the success required by `learn()` and by requested skill jobs. A current `failed` judgement counts as a failed run in `learn()`.
 
 |`learn.linear_history`
 |`True`
@@ -2295,7 +2295,7 @@ Access to personal, agent, team and workspace memory. See xref:explanation/scope
 [#config-skills]
 === `skills`
 
-Quality checks for requested skill distillation with agents enabled.
+Quality checks for requested skill distillation with agents enabled. Jobs use `learn.model` and `learn.prompt` regardless of `learn.enabled`. Run pending jobs with `flush()` or select jobs with `engine.run_stage()`.
 
 [cols="3,2,3,6",options="header"]
 |===

@@ -152,6 +152,8 @@ async def seeded(store) -> None:
     await store.write(SEED, {"users": USERS, "now": now})
     await store.write(SEED_LINKS, {"users": USERS, "now": now})
     await store.write(SEED_SHARED, {"now": now})
+    await store.write("UNWIND range(1, $users) AS i CREATE (:DistillationRun {id:'job'+toString(i), "
+                      "agentId:'a', stage:CASE WHEN i = 1 THEN 'selecting' ELSE 'done' END})", {"users": USERS})
     await store.write(
         "MATCH (e:Entity) WHERE e.userId IS NOT NULL CREATE (:EntityContribution "
         "{id: e.id + '-writer', agentId: e.userId})-[:CONTRIBUTES_TO]->(e)", {})

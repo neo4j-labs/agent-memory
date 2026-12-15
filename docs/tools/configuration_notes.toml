@@ -349,7 +349,7 @@ grouping = "How traces are grouped into task families: `signature`, by their too
 tool_overlap = "Least overlap of two traces' sets of tools (Jaccard) for them to be in one family."
 task_similarity = "Least cosine similarity of two traces' task embeddings for them to be in one family. 0: only a ranking signal."
 max_group_traces = "Traces shown for one family at most."
-min_traces = "Traces a family needs to be distilled."
+min_traces = "Minimum traces per family for `learn()`. At least one trace must have succeeded, even when the minimum is one."
 trace_chars = "Characters of one rendered trace at most."
 tool_result_chars = "Characters of one rendered tool result at most."
 failed = "What failed traces supply: `anti_patterns` (only anti-patterns) or `skip` (nothing)."
@@ -367,7 +367,7 @@ grounding = "Counts each skill's later runs and retires a skill whose tool is mi
 retire_min_later = "Failed later runs a skill needs before it can be retired for them."
 retire_below = "A skill is retired when the share of its later runs that succeed falls below this."
 tool_failures = "Calls of one of a skill's tools since the skill was distilled, none of them successful, after which the skill is retired."
-judged_outcomes = "A trace with no recorded success whose current judged outcome is `failed` counts as a failed run."
+judged_outcomes = "When the caller left success unset, a current `succeeded` judgement counts toward the success required by `learn()` and by requested skill jobs. A current `failed` judgement counts as a failed run in `learn()`."
 linear_history = "A skill distilled again never takes an id its skill already has, so its history of versions has no cycle. With `False`, a new version may reuse an earlier id."
 later_runs = "How a skill's later runs are counted: `leader`, each run for the skill that matches it best; `family`, every run of the skill's family."
 gds_top_k = "With `grouping` set to `gds`, neighbours of each trace in the k-nearest-neighbour graph."
@@ -701,7 +701,7 @@ inside = [{ "agents.enabled" = true, "outcome.runs" = true }]
 outside = [{ "outcome.runs" = true }, { "agents.enabled" = true, "outcome.runs" = true, "outcome.conversations" = true }]
 
 [skills]
-_about = "Quality checks for requested skill distillation with agents enabled."
+_about = "Quality checks for requested skill distillation with agents enabled. Jobs use `learn.model` and `learn.prompt` regardless of `learn.enabled`. Run pending jobs with `flush()` or select jobs with `engine.run_stage()`."
 coverage_min = "Minimum share of selected runs that must ground a step to avoid a coverage warning."
 
 [outbox]
