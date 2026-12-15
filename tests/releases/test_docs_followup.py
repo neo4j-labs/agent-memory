@@ -273,6 +273,51 @@ def test_included_source_loses_evidence(release, monkeypatch):
         assert git("show", f"HEAD:{path}") == (verified / path).read_text() == expected
 
 
+LISTING_PROGRAM = """# tag::first[]
+print(1)
+# end::first[]
+print(2)
+# tag::last[]
+print(3)
+# end::last[]
+# tag::unused[]
+def optional():
+    print(4)
+# end::unused[]
+"""
+FIRST = "include::example$version.py[tag=first]"
+LAST = "include::example$version.py[tag=last]"
+
+
+@pytest.mark.parametrize("release", [{SAMPLE: "print(0)\n"}], indirect=True)
+@pytest.mark.parametrize(
+    ("code", "reason"),
+    [
+        (f"{FIRST}\n{LAST}", None),
+        (f"{FIRST}\n\n{LAST}", None),
+        (f"{FIRST}\n\ninclude::example$version.py[tag=unused]", "execution evidence"),
+        ("include::example$version.py[]", None),
+        (f"{FIRST}\nprint(2)", None),
+        (f"{FIRST}\nprint(3)", "supply a runnable program"),
+        # The rendered listing is the entire source, including the uncalled function.
+        (LISTING_PROGRAM.replace("print(1)", FIRST), "supply a runnable program"),
+    ],
+    ids=["adjacent", "blank", "unused", "whole", "mixed", "mixed-gap", "mixed-identical"],
+)
+def test_listing_provenance(release, monkeypatch, code, reason):
+    listing = f"[source,python]\n----\n{code}\n----"
+    change = edit("listing", INDEX, "Guides", listing)
+    change["files"].append({"path": SAMPLE, "before": "print(0)\n", "after": LISTING_PROGRAM})
+    _, results = run(release, monkeypatch, [change])
+    if reason:
+        assert results["listing"]["status"] == "unavailable"
+        assert reason in results["listing"]["reason"]
+        assert git("show", f"HEAD:{INDEX}") == "Guides\n"
+    else:
+        assert results["listing"]["status"] == "passed"
+        assert git("show", f"HEAD:{INDEX}") == listing + "\n"
+
+
 def test_final_lesson_failure_keeps_independent_edits(release, monkeypatch):
     verified = Path.cwd()
     lesson = new_lesson()

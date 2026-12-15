@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from enum import Enum, auto
 from pathlib import Path
 
-from tests.docs.utils.extract_code import ExampleRegion, code_blocks, expand_example_includes
+from tests.docs.utils.extract_code import ExampleIncludes, code_blocks, expand_example_includes
 
 from .consumers import update_pins
 from .docs_plan import ROOT, EditPlan, MissingPrerequisite
@@ -188,8 +188,7 @@ class _Listing:
     code: str
     error: str
     line: int = field(compare=False)
-    sources: frozenset[Path] = field(compare=False)
-    regions: tuple[ExampleRegion, ...] = field(compare=False)
+    includes: ExampleIncludes = field(compare=False)
 
 
 def _blocks(page, snapshot):
@@ -209,15 +208,13 @@ def _blocks(page, snapshot):
     for line, _, language, raw in code_blocks(content, page):
         if language != "python":
             continue
-        sources, regions = set(), []
+        includes = ExampleIncludes()
         try:
-            code = expand_example_includes(
-                raw, page, sources=sources, regions=regions, read_source=read
-            )
+            code = expand_example_includes(raw, page, includes=includes, read_source=read)
             error = ""
         except (OSError, ValueError) as exc:
             code, error = "", str(exc)
-        yield _Listing(raw, code, error, line, frozenset(sources), tuple(regions))
+        yield _Listing(raw, code, error, line, includes)
 
 
 def _changed_blocks(root, edits):
@@ -229,7 +226,7 @@ def _changed_blocks(root, edits):
 
     for page in sorted(pages):
         final = list(_blocks(page, files))
-        inputs = {page}.union(*(block.sources for block in final))
+        inputs = {page}.union(*(block.includes.sources for block in final))
         if not final or inputs.isdisjoint(files):
             continue
         snapshot = files.copy()
@@ -282,9 +279,12 @@ def _listing_failures(root, edits, programs):
         try:
             if block.error:
                 raise ValueError(block.error)
-            if missing := block.sources - programs.keys():
+            includes = block.includes
+            if missing := includes.sources - programs.keys():
                 raise ValueError(f"example was not verified: {min(missing)}")
-            for region in block.regions:
+            for region in includes.regions:
+                if region.lines is None:
+                    continue
                 # Identical statements elsewhere in this program are not evidence.
                 selected = [
                     stmt
@@ -297,18 +297,15 @@ def _listing_failures(root, edits, programs):
                     raise ValueError(
                         f"No execution evidence for {region.directive} in {region.source}"
                     )
-            if block.regions and block.raw == "\n".join(r.directive for r in block.regions):
-                continue
-            # A full Antora program is verified as a whole, including its optional paths.
-            if (
-                len(block.sources) == 1
-                and block.code.rstrip() == next(iter(block.sources)).read_text().rstrip()
-            ):
-                continue
+            # A single whole program may have optional paths. Tagged excerpts
+            # have already been checked at their actual positions in the source.
+            if includes.regions and not includes.authored:
+                if len(includes.regions) == 1 or all(r.lines is not None for r in includes.regions):
+                    continue
             statements = [ast.dump(stmt) for stmt in ast.parse(block.code).body]
             if not statements or not any(
                 _matches(statements, ast.parse(program.read_text()), programs[program])
-                for program in block.sources or programs
+                for program in includes.sources or programs
             ):
                 raise ValueError("supply a runnable program for the changed Python block")
         except (OSError, SyntaxError, ValueError) as exc:
