@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 from urllib.request import urlopen
 
-from . import candidate, editorial
+from . import candidate, drafts, editorial
 from .candidate import NOTES, PATHS, RECORD, digest, read
 from .evidence import CHANGELOG, PACKAGE, REPO, collect, git
 
@@ -95,12 +95,7 @@ def review(directory: Path, version: str | None) -> str:
         if git("status", "--porcelain"):
             raise ValueError("use a clean checkout")
         restore(state, data)
-    try:
-        draft = json.loads((directory / "draft.json").read_text())
-        # Reject JSON with lone surrogates before the renderer writes UTF-8.
-        json.dumps(draft, ensure_ascii=False).encode()
-    except (OSError, ValueError, RecursionError):
-        draft = None
+    draft = drafts.load(directory / "draft.json")
     candidate.prepare(data, draft, version)
     record = candidate.check(data["base_sha"], version)
     saved.write_text(json.dumps(state))
