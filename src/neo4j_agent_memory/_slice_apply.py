@@ -242,7 +242,11 @@ def _merge_links(links: dict) -> list:
     for (source, target, repeatable), rows in groups.items():
         # Only checked label constants enter query text. The type is always data.
         ident = " {id:row.props.id}" if repeatable else ""
-        require(source in LABELS and target in LABELS, "invalid link endpoint")
+        # Pending local relationship support can point to a pulled entity.
+        # Wire records still pass the separate slice label whitelist.
+        local_support = source == "EntityContribution" and target == "Entity" and all(
+            r["type"] in ("TARGETS", "SUPPORTED_BY") for r in rows)
+        require(local_support or (source in LABELS and target in LABELS), "invalid link endpoint")
         query = (f"UNWIND $rows AS row MATCH (a:{source} {{{Q.snapshot_key(source)}: row.source}}), "
                  f"(b:{target} {{{Q.snapshot_key(target)}: row.target}}) "
                  f"MERGE (a)-[r:$(row.type){ident}]->(b) SET r += row.props")

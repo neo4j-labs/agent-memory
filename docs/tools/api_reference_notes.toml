@@ -460,7 +460,7 @@ EmbeddingLengthError = "the length check runs on every write's parameters, and f
 text = "Entities, relationships, facts and preferences across conversations. With agents on, the caller’s readable spaces determine which items are visible."
 
 ["LongTermMemory.add_entity"]
-text = "Stores an entity, or updates the one of the same type whose name normalises to the same text (lower case, without punctuation, a leading article or a company suffix). A different spelling of the name is kept as an alias. With agents off, a new description replaces the old one. With agents on, each agent can contribute a description."
+text = "Stores an entity, or updates the one of the same type whose name normalises to the same text (lower case, without punctuation, a leading article or a company suffix). A different spelling of the name is kept as an alias. With agents off, a new description replaces the old one. With agents on, the store keeps one contribution per agent and served user. The chosen description is shared across the workspace. Forgetting the user removes their contribution."
 scope = "With agents off, writes to the selected partition. With agents on, contributes to a workspace entity. A session needs write permission on the user or agent space. With agents enabled, direct writes without an end user or agent require `curation.direct_writes` and a session needs write permission on `org:`. The chosen description can come from another agent."
 needs = "Nothing. With an embedder, the entity's name and description are embedded."
 returns = "The stored entity. When the entity was merged into another, the entity it was merged into."
@@ -525,7 +525,7 @@ ConfigError = "A model caller with a cache and an embedder were given to `Memory
 EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
 
 ["LongTermMemory.add_relationship"]
-text = "Stores a relationship from one entity to another. A type listed in `long_term.allowed_relations` becomes the relationship's type in the graph; any other is stored as `RELATED_TO`, with the name given in lower case in its `predicate`. Storing the same relationship again adds or replaces the properties given."
+text = "Stores a relationship from one entity to another. A type listed in `long_term.allowed_relations` becomes the relationship's type in the graph; any other is stored as `RELATED_TO`, with the name given in lower case in its `predicate`. Storing the same relationship again adds or replaces the properties given. With agents on, forgetting a user removes their support and restores surviving property values."
 scope = "Both entities must be live in the selected partition or, with agents enabled, in the workspace. A session needs write permission on the user or agent space. With agents enabled, direct writes without an end user or agent require `curation.direct_writes` and a session needs write permission on `org:`."
 returns = "The stored relationship."
 ["LongTermMemory.add_relationship".params]

@@ -164,7 +164,10 @@ Activating an ontology creates constraints for its relationship types. These con
 * `Alias.id`, made from the alias's entity and normalised name, and `Alias.userId`, the user of that entity, on every alias the library writes; forgetting a user removes the aliases of the user's entities, whatever their own `userId`, and the aliases holding the user's `userId`, even when their entity is gone; aliases are still looked up through their entity;
 * the skill vector index rebuilt without a namespace filter. Migration removes `Skill.namespace` in batches and logs a warning with each affected skill's id, user and former namespace. A published skill becomes eligible for recall in all of its owner's conversations. Writers must stop setting this property because recall ignores it.
 * stage results assigned by space, including `boundUserId` on single-user domain statements;
-* `EntityContribution` with a unique id and a `CONTRIBUTES_TO` link, and daily item counts in `PipelineMeta.used`;
+* `EntityContribution` has a unique id per entity, agent and served user. A `CONTRIBUTES_TO` link identifies the entity. Explicit contributions record the source conversation in `runIds` when available. The optional `forUserId` property has a range index for erasure. Neither reads nor slices expose the attribution.
+* For shared relationship writes, a separate `EntityContribution` links to the source with `SUPPORTED_BY` and the destination with `TARGETS`. The store tracks the order and values of property updates separately for each contributor.
+* Migration does not infer missing user ids. Older contributions remain unless existing evidence ties them to an erasure. See xref:how-to/forget-and-delete.adoc[manual removal].
+* Daily item counts in `PipelineMeta.used` track agent quotas.
 * `DistillationRun` job fields, step dependencies, coverage, quality warnings and skill drift and publication records;
 * Attribution fields on memory writes and their revisions identify the writer and model when known.
 * `Tombstone` and `Withdrawal` have unique ids. Tombstones are indexed by memory identifier. An erased revision can retain its ancestry with `emptied` set. Whole-user erasures retain their cutoff and requester on `PipelineMeta`.

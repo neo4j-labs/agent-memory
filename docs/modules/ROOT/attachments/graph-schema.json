@@ -4802,8 +4802,8 @@
     },
     {
       "name": "EntityContribution",
-      "about": "One agent's version of the description of a workspace entity.",
-      "written": "When extraction or an explicit write supplies a description with agents enabled.",
+      "about": "An agent's contribution for one user to a workspace entity or relationship.",
+      "written": "With agents enabled, on explicit writes or when extraction records a contribution.",
       "writtenByLibrary": true,
       "writtenByDefault": false,
       "extends": null,
@@ -4855,14 +4855,21 @@
           "type": "STRING",
           "present": "always",
           "always": true,
-          "about": "Derived from the entity id and agent."
+          "about": "Derived from the entity or relationship id and the contributor. Relationship writes also distinguish conversations."
         },
         {
           "name": "entityId",
           "type": "STRING",
           "present": "always",
           "always": true,
-          "about": "Id of the workspace entity."
+          "about": "Id of the workspace entity or the supported relationship."
+        },
+        {
+          "name": "forUserId",
+          "type": "STRING",
+          "present": "when written for a known user",
+          "always": false,
+          "about": "Served user for erasure only. Omitted from reads and slices."
         },
         {
           "name": "agentId",
@@ -4876,21 +4883,21 @@
           "type": "STRING",
           "present": "always",
           "always": true,
-          "about": "Extracted (`extract`), contributed by an agent (`explicit`) or written directly to the workspace (`admin`)."
+          "about": "Extracted (`extract`), explicit (`explicit`), administrative (`admin`) or relationship support (`relationship`)."
         },
         {
           "name": "description",
           "type": "STRING",
-          "present": "always",
-          "always": true,
-          "about": "The text this agent supplied."
+          "present": "when supplied for an entity",
+          "always": false,
+          "about": "The description this contributor supplied."
         },
         {
           "name": "runIds",
           "type": "LIST<STRING>",
           "present": "always",
           "always": true,
-          "about": "Distinct supporting conversation ids, empty on explicit writes."
+          "about": "Supporting runs for extraction or the source conversation of an explicit write, if available."
         },
         {
           "name": "createdAt",
@@ -7691,7 +7698,7 @@
     {
       "name": "CONTRIBUTES_TO",
       "about": "The entity this contribution describes.",
-      "written": "With each contribution.",
+      "written": "For entity contributions, including writes of a name alone.",
       "writtenByLibrary": true,
       "writtenByDefault": false,
       "configurable": false,
@@ -7772,12 +7779,20 @@
     },
     {
       "name": "SUPPORTED_BY",
-      "about": "A statement in the support list or the direct source conversation of a published statement.",
-      "written": "From a proposal to each supporting statement and, during publication, to its saved conversation. The conversation link lets erasure find released statements.",
+      "about": "Proposal evidence or the source entity of a shared relationship contribution.",
+      "written": "From a proposal to each supporting statement and, during publication, to its saved conversation. The conversation link lets erasure find released statements. From a relationship contribution to its source entity, with a write position for each supplied property.",
       "writtenByLibrary": true,
       "writtenByDefault": false,
       "configurable": false,
       "ends": [
+        {
+          "from": [
+            "EntityContribution"
+          ],
+          "to": [
+            "Entity"
+          ]
+        },
         {
           "from": [
             "Proposal"
@@ -7799,12 +7814,20 @@
     },
     {
       "name": "TARGETS",
-      "about": "An existing curated fact that could absorb the candidate.",
-      "written": "From a proposal to a matching curated fact.",
+      "about": "A matching curated fact or the destination of a shared relationship contribution.",
+      "written": "From a proposal to a matching curated fact. From a relationship contribution to its destination entity, with the contributed property values.",
       "writtenByLibrary": true,
       "writtenByDefault": false,
       "configurable": false,
       "ends": [
+        {
+          "from": [
+            "EntityContribution"
+          ],
+          "to": [
+            "Entity"
+          ]
+        },
         {
           "from": [
             "Proposal"
@@ -8755,6 +8778,18 @@
       "on": "MemoryRevision",
       "properties": [
         "userId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_entitycontribution_foruserid",
+      "type": "range",
+      "entity": "node",
+      "on": "EntityContribution",
+      "properties": [
+        "forUserId"
       ],
       "filters": [],
       "options": {},

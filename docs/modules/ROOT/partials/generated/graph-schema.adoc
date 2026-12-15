@@ -5,9 +5,9 @@
 :schema-label-count: 37
 :schema-written-label-count: 37
 :schema-relationship-type-count: 55
-:schema-index-count: 90
+:schema-index-count: 91
 :schema-constraint-count: 54
-:schema-statement-count: 144
+:schema-statement-count: 145
 :schema-embedding-dimensions: 1536
 :schema-default-labels: `Conversation`, `Message`, `Entity`, `PipelineMeta`, `ReasoningTrace`, `AgentStep`, `ToolCall`, `Tool`, `Statement`, `Fact`, `Preference`, `Decision`, `MemoryRevision`, `Tombstone` and `Withdrawal`
 // end::count[]
@@ -134,8 +134,8 @@
 |When criteria change.
 
 |<<schema-label-entitycontribution,`EntityContribution`>>
-|One agent's version of the description of a workspace entity.
-|When extraction or an explicit write supplies a description with agents enabled.
+|An agent's contribution for one user to a workspace entity or relationship.
+|With agents enabled, on explicit writes or when extraction records a contribution.
 
 |<<schema-label-tombstone,`Tombstone`>>
 |A record that the identifier or revision is retired.
@@ -3777,9 +3777,9 @@ Written: When criteria change.
 [#schema-label-entitycontribution]
 === `EntityContribution`
 
-One agent's version of the description of a workspace entity.
+An agent's contribution for one user to a workspace entity or relationship.
 
-Written: When extraction or an explicit write supplies a description with agents enabled.
+Written: With agents enabled, on explicit writes or when extraction records a contribution.
 
 [cols="3,2,3,6",options="header"]
 |===
@@ -3818,12 +3818,17 @@ Written: When extraction or an explicit write supplies a description with agents
 |`id`
 |STRING
 |always
-|Derived from the entity id and agent.
+|Derived from the entity or relationship id and the contributor. Relationship writes also distinguish conversations.
 
 |`entityId`
 |STRING
 |always
-|Id of the workspace entity.
+|Id of the workspace entity or the supported relationship.
+
+|`forUserId`
+|STRING
+|when written for a known user
+|Served user for erasure only. Omitted from reads and slices.
 
 |`agentId`
 |STRING
@@ -3833,17 +3838,17 @@ Written: When extraction or an explicit write supplies a description with agents
 |`source`
 |STRING
 |always
-|Extracted (`extract`), contributed by an agent (`explicit`) or written directly to the workspace (`admin`).
+|Extracted (`extract`), explicit (`explicit`), administrative (`admin`) or relationship support (`relationship`).
 
 |`description`
 |STRING
-|always
-|The text this agent supplied.
+|when supplied for an entity
+|The description this contributor supplied.
 
 |`runIds`
 |LIST<STRING>
 |always
-|Distinct supporting conversation ids, empty on explicit writes.
+|Supporting runs for extraction or the source conversation of an explicit write, if available.
 
 |`createdAt`
 |ZONED DATETIME
@@ -4701,7 +4706,7 @@ Written: A refused guarded write attempts duplicate keys. The transaction rolls 
 |`CONTRIBUTES_TO`
 |`EntityContribution` → `Entity`
 |The entity this contribution describes.
-|With each contribution.
+|For entity contributions, including writes of a name alone.
 
 |`HAS_VERDICT`
 |`Conversation` → `Verdict`
@@ -4719,14 +4724,16 @@ Written: A refused guarded write attempts duplicate keys. The transaction rolls 
 |From the proposal to its candidate.
 
 |`SUPPORTED_BY`
-|`Proposal` → `Conversation`, `Statement`
-|A statement in the support list or the direct source conversation of a published statement.
-|From a proposal to each supporting statement and, during publication, to its saved conversation. The conversation link lets erasure find released statements.
+|`EntityContribution` → `Entity` +
+`Proposal` → `Conversation`, `Statement`
+|Proposal evidence or the source entity of a shared relationship contribution.
+|From a proposal to each supporting statement and, during publication, to its saved conversation. The conversation link lets erasure find released statements. From a relationship contribution to its source entity, with a write position for each supplied property.
 
 |`TARGETS`
-|`Proposal` → `Statement`
-|An existing curated fact that could absorb the candidate.
-|From a proposal to a matching curated fact.
+|`EntityContribution` → `Entity` +
+`Proposal` → `Statement`
+|A matching curated fact or the destination of a shared relationship contribution.
+|From a proposal to a matching curated fact. From a relationship contribution to its destination entity, with the contributed property values.
 
 |`PROMOTED_FROM`
 |`Statement` → `Statement`
@@ -5467,6 +5474,10 @@ A run selected when the set was created.
 |`idx_memoryrevision_userid`
 |`MemoryRevision`
 |`userId`
+
+|`idx_entitycontribution_foruserid`
+|`EntityContribution`
+|`forUserId`
 
 |`idx_proposal_previousbinding`
 |`Proposal`

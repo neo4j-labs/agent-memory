@@ -54,7 +54,9 @@ This differs from section 4.4 of the https://github.com/The-AI-Disclosures-Proje
 * The library removes statements and summaries supported only by the forgotten content. Even if a reviewer released a fact from its user binding, forgetting its only source user erases the fact.
 * A statement with other support stays. Its earlier revisions can contain forgotten text, so the library removes that history. In agent, team and workspace spaces, each removed revision of a retained statement leaves a tombstone naming its revision. An agent statement left with evidence from one user becomes bound to that user. The same binding rule applies to agent reflections.
 * A xref:explanation/curated-memory.adoc[curated fact] and its merged members have separate identifiers and evidence. Each loses its own forgotten sources. Losing only a member leaves the published fact and its history intact. Losing the publication restores each surviving member to its original audience.
-* Forgetting a user removes workspace entities that depended only on that user's conversations and have no explicit contribution left. A conversation or message deletion keeps the entities. The library recounts mentions, removes forgotten messages from relationship sources and chooses the displayed description from the remaining contributions. Removing a contribution from a retained entity leaves a tombstone for that revision.
+* Each agent can supply a separate description of a workspace entity for each user. Forgetting a user removes those contributions and leaves a tombstone for each revision. Another user's contribution, an administrator's contribution or a surviving message can keep the entity. The library recounts mentions, chooses the description again and updates the embedding if the description changes. An entity that loses its last support leaves a whole-memory tombstone.
+* Forgetting a conversation removes explicit contributions recorded for that conversation, even if the agent never stored a message. An explicit write records no message id, so deleting one message leaves it alone. An extracted description goes when its last supporting run goes.
+* A shared relationship loses the forgotten user's contributions to its properties. For each affected property the last surviving write wins. Other users, direct administrator writes and surviving source messages can keep the relationship.
 * A skill derived exclusively from forgotten runs goes with them. For a surviving skill, the library checks the evidence for each version separately. A version with other supporting runs keeps its text and loses links to the forgotten runs. A version that loses its last source leaves a tombstone and an empty version record. Its text, steps and components go. If it was the latest version, the skill is archived and no earlier version becomes current.
 * A deleted run takes its verdicts with it. Each run set loses the membership and counts the erased member.
 
@@ -65,6 +67,8 @@ Removing a source link does not rewrite retained text.
 A shared fact, entity description, reflection or skill distilled from several runs can still contain something the forgotten user said.
 ====
 
+include::partial$known-limits/older-entity-contributions.adoc[]
+
 === Deleting one message
 
 `delete_message` removes the message, and with it whatever a processing step drew from that message and no other: statements, summaries listing only it, and what was in turn drawn only from those.
@@ -72,7 +76,7 @@ An item that also rests on another message stays and loses its link to this one.
 Entities stay, with their mention counts corrected.
 
 It is not an erasure of what the message said.
-An entity's description and aliases, a relationship (kept, with an empty list of sources, when this message was its only source), and any item that also rests on another message can still carry the message's content.
+An entity's description and aliases, a shared relationship with other support and any item that also rests on another message can still carry the message's content.
 
 === What erasure reads across spaces
 

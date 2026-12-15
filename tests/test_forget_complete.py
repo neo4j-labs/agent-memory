@@ -442,3 +442,28 @@ async def test_erasure_recounts_a_curated_group_even_with_every_switch_off(store
     assert row["data"]["inputs"] == "{}" and not row["data"].get("reviewText")
     erased = await store.read("MATCH (t:Tombstone) WHERE t.rev IS NULL RETURN t.identifier AS id", {})
     assert {r["id"] for r in erased} == {owner.identifier, member.identifier}
+
+
+@pytest.mark.parametrize("through_session", [False, True], ids=["program", "session"])
+async def test_forget_sole_workspace_source(store, config, through_session):
+    from neo4j_agent_memory import Principal, SessionContext
+    from neo4j_agent_memory.spaces import grants_user_agent
+
+    memory = Memory(store, config=config.with_values({"agents.enabled": True}))
+    await memory.setup()
+    actor = memory.session(SessionContext("chat", "alice", "support", memory.origin,
+                                         Principal("support", "agent"), grants_user_agent("alice", "support")))
+    args = ("Alice Example", "person")
+    description = "Customer; lives at 12 Elm St"
+    if through_session:
+        item = await actor.long_term.add_entity(*args, description=description)
+    else:
+        item = await memory.long_term.add_entity(Scope("alice", agent_id="support"), *args, description=description)
+    [row] = await store.read("MATCH (c:EntityContribution) RETURN c.rev AS rev", {})
+    await memory.forget(Scope("alice"), reason="legal", by="operator")
+    assert not await store.read("MATCH (n) WHERE n:Entity OR n:EntityContribution RETURN labels(n) AS labels", {})
+    records = await store.read("MATCH (t:Tombstone {identifier:$id}) RETURN t.rev AS rev, t.reason AS reason, "
+                               "t.forgottenBy AS actor, t.space AS space", {"id": item.identifier})
+    assert {(t["rev"], t["reason"], t["actor"], t["space"]) for t in records} == {
+        (rev, "legal", "operator", "org:") for rev in (row["rev"], None)}
+    assert description not in str(await dump(store))

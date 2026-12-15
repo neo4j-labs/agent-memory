@@ -402,7 +402,8 @@ class ExtractStage:
                 row["ontologyRevision"] = self.ontology
             agent = await agent_of(memory, window.conversation.id)
             now = memory._now()
-            contributions = await prepare(memory, rows, agent, now, run_id=window.conversation.id)
+            contributions = await prepare(memory, rows, agent, now, run_id=window.conversation.id,
+                                          user=window.conversation.user_id)
 
         # Embeddings, decided from what exists and the chosen contribution.
         texts: list[str | None] = []

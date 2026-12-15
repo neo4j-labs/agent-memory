@@ -38,7 +38,7 @@ ADDED |= {f"idx_{label}_agentid" for label in (
     "message", "reasoningtrace", "agentstep", "toolcall")}
 ADDED |= {"idx_observation_space", "idx_skill_space", "idx_memoryrevision_space",
           "idx_memoryrevision_conversationid", "idx_statement_bounduserid", "idx_memoryrevision_bounduserid",
-          "idx_memoryrevision_userid", "idx_proposal_previousbinding"}
+          "idx_memoryrevision_userid", "idx_proposal_previousbinding", "idx_entitycontribution_foruserid"}
 
 
 async def schema_snapshot(store) -> dict:

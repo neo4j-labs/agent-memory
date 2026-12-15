@@ -416,3 +416,34 @@ async def test_parallel_bounded_page_keeps_tombstones_for_the_actual_targets(sto
                           {"identifier": head.identifier})
     rows = await read("MATCH (t:Tombstone) RETURN t.identifier AS id", {})
     assert {fact.identifier for fact in facts} <= {row["id"] for row in rows}
+
+
+async def test_user_contributions_resume_after_committed_batch(store, config, monkeypatch):
+    from test_forget_levels import references
+
+    memory = Memory(store, config=config.with_values({"agents.enabled": True, "forget.batch_nodes": 1}))
+    await memory.setup()
+    for name in ("First", "Second"):
+        await memory.long_term.add_entity(Scope("bob", agent_id="desk"), name, "product", description="Spare")
+        await memory.long_term.add_entity(Scope("alice", agent_id="desk"), name, "product", description="Replace")
+    query = "MATCH (c:EntityContribution {forUserId:'alice'}) RETURN c.rev AS rev"
+    revisions = {r["rev"] for r in await store.read(query, {})}
+    assert len(revisions) == 2
+    write = memory._forget.write_erasure
+
+    async def crash(job, ops, **kwargs):
+        await write(job, ops, **kwargs)
+        if any(q == Q.CONTRIBUTIONS_DELETE for q, _ in ops):
+            raise RuntimeError("after committing the contribution")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(memory._forget, "write_erasure", crash)
+        with pytest.raises(RuntimeError, match="after committing"):
+            await memory.forget(Scope("alice"), reason="legal", by="operator")
+    [remaining] = await store.read(query, {})
+    assert {r["rev"] for r in await references(store)} == revisions - {remaining["rev"]}
+    assert await engine.reclaim(Memory(store, config=memory.config)) == 1
+    assert not await store.read(query, {})
+    assert {(r["rev"], r["reason"], r["actor"]) for r in await references(store)} == {
+        (rev, "legal", "operator") for rev in revisions}
+    assert await store.read("MATCH (e:Entity) RETURN e.description AS value", {}) == [{"value": "Spare"}] * 2

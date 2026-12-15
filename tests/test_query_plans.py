@@ -156,7 +156,7 @@ async def seeded(store) -> None:
                       "agentId:'a', stage:CASE WHEN i = 1 THEN 'selecting' ELSE 'done' END})", {"users": USERS})
     await store.write(
         "MATCH (e:Entity) WHERE e.userId IS NOT NULL CREATE (:EntityContribution "
-        "{id: e.id + '-writer', agentId: e.userId})-[:CONTRIBUTES_TO]->(e)", {})
+        "{id: e.id + '-writer', agentId: e.userId, forUserId: e.userId})-[:CONTRIBUTES_TO]->(e)", {})
     # Give the planner representative index samples for the space variants too.
     for label in ("Conversation", "ReasoningTrace", "Message", "Statement", "Entity", "Reflection", "Community"):
         await store.write(f"MATCH (n:{label}) SET n.space = CASE WHEN n.userId IS NULL THEN 'org:' "

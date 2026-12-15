@@ -1065,8 +1065,8 @@ source = { type = "STRING", present = "when recorded", about = "Caller or extrac
 createdAt = { type = "ZONED DATETIME", present = "when recorded", about = "When the link was recorded." }
 
 [label.EntityContribution]
-about = "One agent's version of the description of a workspace entity."
-written = "When extraction or an explicit write supplies a description with agents enabled."
+about = "An agent's contribution for one user to a workspace entity or relationship."
+written = "With agents enabled, on explicit writes or when extraction records a contribution."
 
 [label.EntityContribution.properties]
 stage = { type = "STRING", present = "when the writer is known", about = "The stage or operation that wrote this revision." }
@@ -1075,12 +1075,13 @@ model = { type = "STRING", present = "on a model-assisted write", about = "The m
 principalId = { type = "STRING", present = "when the caller is recorded", about = "The session principal id or the optional writer id supplied by the program." }
 principalKind = { type = "STRING", present = "on a write attributed to a session principal", about = "The principal kind recorded by the application." }
 revAt = { type = "ZONED DATETIME", present = "when a write time is known", about = "When this revision was written." }
-id = { type = "STRING", present = "always", about = "Derived from the entity id and agent." }
-entityId = { type = "STRING", present = "always", about = "Id of the workspace entity." }
+id = { type = "STRING", present = "always", about = "Derived from the entity or relationship id and the contributor. Relationship writes also distinguish conversations." }
+entityId = { type = "STRING", present = "always", about = "Id of the workspace entity or the supported relationship." }
+forUserId = { type = "STRING", present = "when written for a known user", about = "Served user for erasure only. Omitted from reads and slices." }
 agentId = { type = "STRING", present = "always", about = "The source agent, empty for Unassigned or an administrator." }
-source = { type = "STRING", present = "always", about = "Extracted (`extract`), contributed by an agent (`explicit`) or written directly to the workspace (`admin`)." }
-description = { type = "STRING", present = "always", about = "The text this agent supplied." }
-runIds = { type = "LIST<STRING>", present = "always", about = "Distinct supporting conversation ids, empty on explicit writes." }
+source = { type = "STRING", present = "always", about = "Extracted (`extract`), explicit (`explicit`), administrative (`admin`) or relationship support (`relationship`)." }
+description = { type = "STRING", present = "when supplied for an entity", about = "The description this contributor supplied." }
+runIds = { type = "LIST<STRING>", present = "always", about = "Supporting runs for extraction or the source conversation of an explicit write, if available." }
 createdAt = { type = "ZONED DATETIME", present = "always", about = "When this agent first contributed." }
 updatedAt = { type = "ZONED DATETIME", present = "always", about = "When this contribution last changed." }
 rev = { type = "STRING", present = "always", about = "The contribution's revision." }
@@ -1088,7 +1089,7 @@ parentRevs = { type = "LIST<STRING>", present = "after an edit", about = "The pr
 
 [relationship.CONTRIBUTES_TO]
 about = "The entity this contribution describes."
-written = "With each contribution."
+written = "For entity contributions, including writes of a name alone."
 
 [label.Verdict]
 about = "One human or model assessment of a run."
@@ -1284,12 +1285,12 @@ about = "The memory considered for publication."
 written = "From the proposal to its candidate."
 
 [relationship.SUPPORTED_BY]
-about = "A statement in the support list or the direct source conversation of a published statement."
-written = "From a proposal to each supporting statement and, during publication, to its saved conversation. The conversation link lets erasure find released statements."
+about = "Proposal evidence or the source entity of a shared relationship contribution."
+written = "From a proposal to each supporting statement and, during publication, to its saved conversation. The conversation link lets erasure find released statements. From a relationship contribution to its source entity, with a write position for each supplied property."
 
 [relationship.TARGETS]
-about = "An existing curated fact that could absorb the candidate."
-written = "From a proposal to a matching curated fact."
+about = "A matching curated fact or the destination of a shared relationship contribution."
+written = "From a proposal to a matching curated fact. From a relationship contribution to its destination entity, with the contributed property values."
 
 [relationship.PROMOTED_FROM]
 about = "A hidden member supporting a curated fact."

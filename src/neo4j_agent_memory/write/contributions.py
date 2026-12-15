@@ -1,4 +1,4 @@
-"""One description per source agent. Materialize the chosen description on the live entity."""
+"""One description per agent and served user. Materialize the winner on the live entity."""
 
 from __future__ import annotations
 
@@ -25,11 +25,13 @@ async def agent_of(memory: Memory, conversation_id: str) -> str:
 async def _winning_item(memory: Memory, contributions: Sequence[Mapping[str, Any]]) -> Mapping[str, Any]:
     from neo4j_agent_memory.namespaces.runs import successful_runs
 
-    runs = sorted({r for item in contributions for r in item.get("runIds") or ()})
+    # Explicit writes name their conversation for erasure only. A successful
+    # run counts towards the rank of an extracted description alone.
+    runs = sorted({r for item in contributions if item["source"] == "extract" for r in item["runIds"]})
     successes = await successful_runs(memory, runs) if len(contributions) > 1 else set()
 
     def rank(item: Mapping[str, Any]) -> tuple:
-        support = set(item.get("runIds") or ())
+        support = set(item["runIds"]) if item["source"] == "extract" else set()
         return (item.get("description") is not None, item.get("source") == "admin",
                 len(support & successes), len(support), item["updatedAt"], item["id"])
 
@@ -40,8 +42,17 @@ async def _winner(memory: Memory, contributions: Sequence[Mapping[str, Any]]) ->
     return (await _winning_item(memory, contributions)).get("description") if contributions else None
 
 
+def _contribution_id(entity: str, agent: str, user: str | None, admin: bool = False) -> str:
+    if user:
+        # An opaque component prevents separators in either id from
+        # crossing the boundary between the two, even for Unassigned.
+        return keys.derived_id("user-contribution", entity, keys.derived_id(agent), user)
+    return keys.derived_id("admin-contribution" if admin else "entity-contribution", entity, agent)
+
+
 async def prepare(
-    memory: Memory, rows: list[dict[str, Any]], agent: str, now: datetime, *, run_id: str | None = None, admin: bool = False,
+    memory: Memory, rows: list[dict[str, Any]], agent: str, now: datetime, *, user: str | None,
+    run_id: str | None = None, admin: bool = False, explicit: bool = False,
 ) -> list[Op]:
     """Replace each proposed description with the chosen one before embedding it.
 
@@ -54,27 +65,29 @@ async def prepare(
         stored = found[0] if found else {}
         # Administrator descriptions and Unassigned use different contribution
         # identities even though neither has a named agent.
-        contributions = {(c["agentId"], c["source"] == "admin"): c for c in stored.get("contributions", ())}
+        contributions = {c["id"]: c for c in stored.get("contributions", ())}
         if stored:
             row["id"] = stored["id"]
             row["canonical"] = stored["name"]
-        previous = contributions.get((agent, admin), {})
+        key = _contribution_id(row["id"], agent, user, admin)
+        previous = contributions.get(key, {})
         # A name alone can be poisoned. Preserve its attribution without
         # taking precedence over a description or clearing an existing one.
-        if row.get("description") is not None or (memory.config.curation.enabled and not previous.get("description")):
+        if row.get("description") is not None or ((explicit or memory.config.curation.enabled) and not previous.get("description")):
             row.setdefault("description", None)
-            support = sorted({*(previous.get("runIds") or ()), run_id}) if run_id else []
-            source = "admin" if admin else "extract" if run_id else "explicit"
+            source = "admin" if admin else "explicit" if explicit else "extract"
+            support = [run_id] if run_id and not admin else []
+            if source == previous.get("source") == "extract":
+                support = sorted(set(previous["runIds"]).union(support))
             if (previous.get("description"), previous.get("source"), previous.get("runIds")) != (
                 row["description"], source, support
             ):
                 item = {
-                    "id": keys.derived_id("admin-contribution" if admin else "entity-contribution", row["id"], agent),
-                    "agentId": agent,
+                    "id": key, "agentId": agent, "forUserId": user or None,
                     "source": source, "description": row["description"], "runIds": support,
                     "updatedAt": now, "rev": keys.new_rev(), "stamp": row["stamp"],
                 }
-                contributions[(agent, admin)] = item
+                contributions[key] = item
                 writes.append({"key": stored.get("key", row["key"]), **item})
         if contributions:
             row["description"] = await _winner(memory, list(contributions.values()))
@@ -132,28 +145,31 @@ async def reassign(memory: Memory, moves: Mapping[str, Sequence[str]], new_agent
             if key in seen:
                 continue
             seen.add(key)
-            admins = [c for c in entity["contributions"] if c["source"] == "admin"]
-            remaining = {c["agentId"]: c for c in entity["contributions"] if c["source"] != "admin"}
-            moving = [remaining.pop(agent) for agent, ids in selected.items()
-                      if (old := remaining.get(agent)) and old["source"] == "extract"
-                      and old["runIds"] and set(old["runIds"]) <= ids]
-            if not moving:
-                continue
-            target = remaining.pop(new_agent, None)
-            candidates = [*moving, target] if target else moving
-            winner = await _winning_item(memory, candidates)
-            into = keys.derived_id("entity-contribution", entity["id"], new_agent)
-            if not target:
-                # Keep the winning revision when only the owning agent changes.
-                ops.append((Q.CONTRIBUTION_MOVE, {"id": winner["id"], "newId": into, "agentId": new_agent}))
-            combined = {**winner, "id": into, "key": key, "agentId": new_agent,
-                        "runIds": sorted({cid for item in candidates for cid in item["runIds"]})}
-            if len(candidates) > 1:
-                obsolete = [item["id"] for item in moving if target or item["id"] != winner["id"]]
-                ops.append((Q.CONTRIBUTIONS_DELETE, {"ids": obsolete}))
-                combined.update(keys.mint("assign", scope=scope))
-                ops.append((Q.CONTRIBUTIONS_WRITE, {"contributions": [combined], "now": memory._now()}))
-            ops.extend(await _choice(memory, key, entity, [*admins, *remaining.values(), combined]))
+            remaining = {c["id"]: c for c in entity["contributions"]}
+            # Reassignment can converge several agents, but never their users.
+            groups: dict[str | None, list[dict]] = {}
+            for item in entity["contributions"]:
+                if (item["source"] == "extract" and item["runIds"]
+                        and set(item["runIds"]) <= selected.get(item["agentId"], set())):
+                    groups.setdefault(item.get("forUserId"), []).append(remaining.pop(item["id"]))
+            for user, moving in groups.items():
+                into = _contribution_id(entity["id"], new_agent, user)
+                target = remaining.get(into)
+                candidates = [*moving, target] if target else moving
+                winner = await _winning_item(memory, candidates)
+                if not target:
+                    # Keep the winning revision when only the owning agent changes.
+                    ops.append((Q.CONTRIBUTION_MOVE, {"id": winner["id"], "newId": into, "agentId": new_agent}))
+                combined = {**winner, "id": into, "key": key, "agentId": new_agent,
+                            "runIds": sorted({cid for item in candidates for cid in item["runIds"]})}
+                if len(candidates) > 1:
+                    obsolete = [item["id"] for item in moving if target or item["id"] != winner["id"]]
+                    ops.append((Q.CONTRIBUTIONS_DELETE, {"ids": obsolete}))
+                    combined.update(keys.mint("assign", scope=scope))
+                    ops.append((Q.CONTRIBUTIONS_WRITE, {"contributions": [combined], "now": memory._now()}))
+                remaining[into] = combined
+            if groups:
+                ops.extend(await _choice(memory, key, entity, list(remaining.values())))
     return ops
 
 

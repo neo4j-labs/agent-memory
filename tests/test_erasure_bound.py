@@ -21,7 +21,7 @@ async def unrelated(store, n):
         "(sk:Skill {id:k,identifier:k+'sk',space:'agent:'+k})-[:HAS_VERSION]->(:SkillVersion {id:k}), "
         "(e:Entity {id:k,key:k,identifier:k+'e',space:'org:'})-[:KNOWS {id:k,sourceMessages:[k]}]->"
         "(:Entity {id:k+'d',key:k+'d',identifier:k+'d',space:'org:'}), "
-        "(:EntityContribution {id:k,agentId:k,source:'extract',runIds:[k]})-[:CONTRIBUTES_TO]->(e), "
+        "(:EntityContribution {id:k,agentId:k,forUserId:k,source:'extract',runIds:[k]})-[:CONTRIBUTES_TO]->(e), "
         "(p:Proposal {id:k,itemId:k,kind:'fact',supportIds:[k],previousBinding:k})-[:PROPOSES]->(s), "
         "(p)-[:SUPPORTED_BY]->(s), "
         "(:MemoryRevision {id:k,identifier:k+'h',rev:k,space:'agent:'+k,emptied:true,head:true,conversationId:k})",
@@ -32,6 +32,9 @@ async def measure(memory, monkeypatch, shape, suffix):
     key = shape + str(suffix)
     scope = Scope(key, key, agent_id=key)
     await memory.remember(scope, [{"id": key, "role": "user", "content": "private"}])
+    a = await memory.long_term.add_entity(scope, "Item " + key, "product", description="Explicit")
+    b = await memory.long_term.add_entity(scope, "Part " + key, "product")
+    await memory.long_term.add_relationship(scope, a.id, b.id, "KNOWS", properties={"note": key})
     await memory.store.write(
         "MATCH (m:Message {id:$key}) "
         "CREATE (s:Statement:Fact {id:$key,identifier:$key,rev:'r',space:'agent:'+$key,agentId:$key,boundUserId:$key})"
@@ -42,6 +45,11 @@ async def measure(memory, monkeypatch, shape, suffix):
         "(e)-[:EXTRACTED_FROM]->(m), "
         "(:EntityContribution {id:$key,rev:'r',agentId:$key,source:'extract',runIds:[$key]})-[:CONTRIBUTES_TO]->(e)",
         {"key": key})
+    # Both support variants coexist. Proposal cleanup must leave the explicit
+    # relationship alone when the erased message was never a source for it.
+    support = ("MATCH (c:EntityContribution {forUserId:$key})-[:SUPPORTED_BY]->(:Entity) "
+               "RETURN c.source AS source")
+    assert await memory.store.read(support, {"key": key}) == [{"source": "relationship"}]
     released = await memory.review.release(Scope.workspace(), [key], by="reviewer")
     assert released.released == (key,)
     counts = Counter()
@@ -65,6 +73,12 @@ async def measure(memory, monkeypatch, shape, suffix):
     assert not await memory.store.read("MATCH (s:Statement {id:$key}) RETURN s.id", {"key": key})
     assert not await memory.store.read("MATCH (p:Proposal {id:$key}) RETURN p.id", {"key": key})
     assert sum(counts.values()) > 0
+    if shape in ("user", "conversation"):
+        assert counts[Q.ERASE_USER_CONTRIBUTIONS] == 2
+        assert counts[Q.ERASE_USER_RELATIONS] == 1
+        assert not await memory.store.read(support, {"key": key})
+    if shape == "message":
+        assert await memory.store.read(support, {"key": key}) == [{"source": "relationship"}]
     return counts
 
 

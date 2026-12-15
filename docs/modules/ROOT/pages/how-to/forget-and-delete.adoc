@@ -95,6 +95,17 @@ include::example$forget-and-delete/forget_team_memory.py[]
 include::example$forget-and-delete/forget_team_memory.out[]
 ----
 
+== Remove a user's contributions to shared entities
+
+With agents enabled, call `forget(Scope(user))` on the central store, then xref:how-to/pull-and-push.adoc[refresh each cache].
+The store removes the user's descriptions across agents and restores the remaining contributors' relationship properties.
+Another user served by the same agent keeps their own contribution.
+An entity or relationship that loses its last support disappears.
+To remove just the contributions from one conversation, include its id in the scope.
+Deleting a message leaves explicit contributions alone because they record no source message.
+
+include::partial$known-limits/older-entity-contributions.adoc[]
+
 == Withdraw or remove a curated memory
 
 To undo one promotion, use `curation.demote()` with a list of item ids and a reason.

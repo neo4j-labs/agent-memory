@@ -129,3 +129,61 @@ async def test_relationship_is_workspace_wide_and_later_properties_win(store, co
     last = await memory.long_term.add_relationship(b, one.id, two.id, "KNOWS", properties={"since": 2025})
     assert first.id == last.id
     assert await store.read("MATCH ()-[r:KNOWS]->() RETURN r.since AS since", {}) == [{"since": 2025}]
+
+
+async def test_one_contribution_per_served_user_and_no_public_attribution(store, config):
+    import pytest
+
+    from neo4j_agent_memory import NotFoundError, Principal, SessionContext, VisibilityError
+    from neo4j_agent_memory.spaces import grants_user_agent
+
+    memory = Memory(store, config=config.with_values({"agents.enabled": True, "curation.direct_writes": True}))
+    await memory.setup()
+
+    def actor(user, grants):
+        return memory.session(SessionContext("chat-" + user, user, "support", memory.origin,
+                                             Principal("staff", "human"), grants))
+
+    denied = actor("alice", ())
+    with pytest.raises(VisibilityError):
+        await denied.long_term.add_entity("Seal", "product", description="hidden")
+    writer = actor("alice", grants_user_agent("alice", "support"))
+    product = await writer.long_term.add_entity("Seal", "product", description="Replacement lid")
+    reader = actor("bob", grants_user_agent("bob", "support"))
+    [first] = await versions(store)
+    [held] = await reader.lookup(product.identifier, rev=first["version"])
+    result = await reader.search("Seal", kinds=["entity"])
+    assert result.hits
+    assert held.item.description == "Replacement lid" and held.provenance.user_id is None
+    for view in [held, result, await reader.long_term.get_entity(product.id)]:
+        assert "alice" not in repr(view) and "forUserId" not in repr(view)
+    with pytest.raises(NotFoundError):
+        await denied.lookup(product.identifier, rev=first["version"])
+    await reader.long_term.add_entity("Seal", "product", description="Second")
+    await writer.long_term.add_entity("Seal", "product", description="Replaced")
+    await memory.long_term.add_entity(Scope(""), "Seal", "product", description="Official")
+    rows = await store.read("MATCH (c:EntityContribution) RETURN c.forUserId AS served, c.source AS source, "
+                            "c.description AS value, c.runIds AS runs ORDER BY value", {})
+    assert rows == [dict(served=None, source="admin", value="Official", runs=[]),
+                    dict(served="alice", source="explicit", value="Replaced", runs=["chat-alice"]),
+                    dict(served="bob", source="explicit", value="Second", runs=["chat-bob"])]
+    for user in ("alice", "bob"):
+        await memory.forget(Scope(user))
+        assert (await memory.long_term.get_entity(Scope.workspace(), product.id)).description == "Official"
+    assert len(await versions(store)) == 1
+
+
+async def test_extract_reassignment_keeps_users_separate(store, config):
+    llm = ScriptedLLM(lambda text: extract_reply([ent("Delta", "organization", description)])(text))
+    memory = Memory(store, config=config.with_values({"agents.enabled": True, "extract.enabled": True}), llm=llm)
+    await memory.setup()
+    for agent in ("a", "b"):
+        await memory.agents.create(Scope.workspace(), agent, name=agent)
+    for user, description in (("u", "First"), ("v", "Second")):
+        await memory.remember(Scope(user, "run-" + user, agent_id="a"), said("Delta is a company", prefix=user))
+        await memory.flush()
+    await memory.runs.assign(Scope.workspace(), ["run-u", "run-v"], "b")
+    assert len(await versions(store)) == 2
+    await memory.forget(Scope("v"))
+    [row] = await versions(store)
+    assert (row["agent"], row["description"], row["chosen"], row["runs"]) == ("b", "First", "First", ["run-u"])

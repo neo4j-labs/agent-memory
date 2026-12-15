@@ -4125,7 +4125,7 @@ CONTRIBUTIONS_WRITE = _stage(
     "MERGE (c:EntityContribution {id:row.id}) ON CREATE SET c.createdAt = $now, c.entityId = e.id "
     "WITH e, c, row, c.rev AS previous, c.description AS old "
     "SET c.description = row.description, c.source = row.source, c.agentId = row.agentId, "
-    "c.updatedAt = row.updatedAt, c.runIds = row.runIds "
+    "c.updatedAt = row.updatedAt, c.runIds = row.runIds, c.forUserId = row.forUserId "
     "FOREACH (_ IN CASE WHEN previous IS NULL OR (old IS NULL) <> (row.description IS NULL) OR old <> row.description THEN [1] ELSE [] END | "
     "SET c += coalesce(row.stamp, {}), c.rev = row.rev, c.revAt = $now, "
     "c.parentRevs = CASE WHEN previous IS NULL THEN null ELSE [previous] END) "
@@ -4136,6 +4136,46 @@ CONTRIBUTION_ENTITIES = scoped(
     "WHERE c.agentId = $agentId RETURN DISTINCT e.key AS key ORDER BY key", exact=True
 )
 CONTRIBUTIONS_DELETE = scoped("UNWIND $ids AS id MATCH (c:EntityContribution {id:id}) DETACH DELETE c", exact=True)
+ERASE_USER_CONTRIBUTIONS = scoped(
+    "MATCH (c:EntityContribution {forUserId:$user})-[:CONTRIBUTES_TO]->(e:Entity) "
+    "WHERE $run IS NULL OR $run IN c.runIds RETURN DISTINCT e.key AS key", exact=True
+)
+# A relationship has no node of its own. Link its private support to both
+# endpoints, separately from the CONTRIBUTES_TO descriptions used by lookup.
+RELATION_CONTRIBUTIONS = scoped(
+    "MATCH (s:Entity {id:$sourceId})-[r]->(t:Entity {id:$targetId}) "
+    "WHERE s.space='org:' AND t.space='org:' AND r.id=$id "
+    "OPTIONAL MATCH (s)<-[o:SUPPORTED_BY]-(c:EntityContribution {entityId:$id})-[p:TARGETS]->(t) "
+    "RETURN properties(r) AS edge, collect(CASE WHEN c IS NOT NULL THEN "
+    "{item:properties(c), positions:properties(o), values:properties(p)} END) AS contributions", exact=True
+)
+RELATION_CONTRIBUTIONS_WRITE = scoped(
+    "UNWIND $rows AS row MATCH (s:Entity {id:row.sourceId}), (t:Entity {id:row.targetId}) "
+    "WHERE s.space='org:' AND t.space='org:' "
+    "MERGE (c:EntityContribution {id:row.item.id}) ON CREATE SET c.createdAt=$now "
+    "SET c += row.item, c.updatedAt=$now "
+    "MERGE (c)-[o:SUPPORTED_BY]->(s) SET o += row.positions "
+    "MERGE (c)-[p:TARGETS]->(t) SET p += row.values", exact=True
+)
+ERASE_USER_RELATIONS = scoped(
+    # Bind the indexed candidates first. A single pattern can start with
+    # a scan of every TARGETS link, including unrelated proposals.
+    "MATCH (c:EntityContribution {forUserId:$user}) WHERE $run IS NULL OR $run IN c.runIds "
+    "WITH DISTINCT c MATCH (s:Entity)<-[:SUPPORTED_BY]-(c)-[:TARGETS]->(t:Entity) "
+    "RETURN DISTINCT s.id AS sourceId, t.id AS targetId, c.entityId AS id", exact=True
+)
+ERASE_RELATION_CHOICE = scoped(
+    "MATCH (s:Entity {id:$sourceId})-[r]->(t:Entity {id:$targetId}) "
+    "WHERE s.space='org:' AND t.space='org:' AND r.id=$id SET r += $props "
+    "FOREACH (_ IN CASE WHEN $unsupported AND size(r.sourceMessages)>0 THEN [1] ELSE [] END | SET r.method='llm') "
+    "FOREACH (_ IN CASE WHEN $unsupported AND size(coalesce(r.sourceMessages,[]))=0 THEN [1] ELSE [] END | DELETE r)",
+    exact=True
+)
+ERASE_OTHER_RELATIONS = scoped(
+    "MATCH (e:Entity {key:$key})<-[:SUPPORTED_BY|TARGETS]-(c:EntityContribution) "
+    "WHERE c.forUserId IS NULL OR c.forUserId <> $user OR ($run IS NOT NULL AND NOT $run IN c.runIds) "
+    "RETURN c.id AS id LIMIT 1", exact=True
+)
 CONTRIBUTION_CHOICE = _stage(
     "MATCH (e:Entity {key:$key}) WHERE <<derived_entity>>e.space = 'org:' "
     + identity.update("e", "Entity", changed=identity.differs("e.description", "$description"))
@@ -4178,7 +4218,9 @@ ERASE_RELATION_SOURCES = {
                   "WITH m,e UNWIND [e.id,e.mergedInto] AS id "
                   "MATCH (x:Entity {id:id})-[r]-(:Entity) WHERE x.space='org:' AND m.id IN r.sourceMessages "
                   "WITH r, collect(DISTINCT m.id) AS gone "
-                  "SET r.sourceMessages=[id IN r.sourceMessages WHERE NOT id IN gone]", exact=True)
+                  "SET r.sourceMessages=[id IN r.sourceMessages WHERE NOT id IN gone] "
+                  "WITH r, startNode(r) AS s WHERE r.method='llm' AND size(r.sourceMessages)=0 AND NOT EXISTS { "
+                  "MATCH (s)<-[:SUPPORTED_BY]-(c:EntityContribution) WHERE c.entityId=r.id } DELETE r", exact=True)
     for shape, anchor in _ERASE_MESSAGE.items()
 }
 ERASE_ENTITY = scoped(
@@ -4384,6 +4426,8 @@ def erase_owned(label: str, *, history: bool = True) -> list[str]:
     if label in summary_touch:
         statements.append(summary_touch[label])
     if label == "Entity":
+        statements.append(scoped(base + "<-[:SUPPORTED_BY|TARGETS]-(c:EntityContribution) DETACH DELETE c",
+                                 exact=True))
         statements.append(scoped(base + "<-[:ALIAS_OF|CONTRIBUTES_TO]-(x) DETACH DELETE x", exact=True))
     if label == "Skill":
         statements.extend([

@@ -493,9 +493,13 @@ class Memory:
         ops = [(statement, params) for statement in Q.forget_statements(scope)]
         if context is None:
             context = await forgetting.deletion_context(self, scope, "user_request", None)
-        if found:
+        # An explicit entity contribution can name a conversation without
+        # having written a message or created a Conversation node.
+        if found or scope.user_id:
             extra = [op for batch in await across_levels(self, scope, context) for op in batch]
-            ops = extra + ops + await forgetting.transaction_records(self, ops, context)
+            ops = extra + ops
+        if found:
+            ops += await forgetting.transaction_records(self, ops, context)
         return ops
 
     async def close(self) -> None:

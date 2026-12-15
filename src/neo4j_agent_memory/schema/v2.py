@@ -88,6 +88,7 @@ for _label in ("Observation", "Reflection", "Community", "EntityPath", "Skill", 
 ADDED_PROPERTIES["PipelineMeta"] += ("used",)
 ADDED_PROPERTIES["EntityContribution"] = (
     "id", "entityId", "agentId", "source", "description", "runIds", "createdAt", "updatedAt", "rev", "parentRevs", "revAt",
+    "forUserId",
 )
 WORKBENCH_LABELS = ("Ontology", "OntologyRevision", "Agent", "CriteriaRevision", "Marker", "EntityContribution", "Tombstone", "Withdrawal")
 WORKBENCH_LABELS += ("Verdict", "RunSet", "JournalEntry", "Proposal")
@@ -277,6 +278,7 @@ ERASURE_INDEXES = tuple(
         ("conversationId", ("MemoryRevision",)),
         ("boundUserId", ("Statement", "MemoryRevision")),
         ("userId", ("MemoryRevision",)),
+        ("forUserId", ("EntityContribution",)),
         ("previousBinding", ("Proposal",)),
     )
     for label in labels
