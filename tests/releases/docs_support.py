@@ -79,6 +79,7 @@ def service():
     return SimpleNamespace(
         head=None,
         pushes=[],
+        posts=[],
         writes=[],
         fail=False,
         expired=False,
@@ -164,11 +165,22 @@ def release(package, tmp_path, monkeypatch, service, request):
                 "head_repository": {"id": 1},
             }
         if path == "pulls":
+            service.posts.append(data.copy())
             service.writes.append(("POST", data["body"]))
             if service.fail:
                 raise RuntimeError("API failure")
-            prs.append(data)
-            return {"html_url": URL}
+            assert service.head and not prs
+            pr = {
+                "number": 123,
+                "html_url": URL,
+                "state": "open",
+                "draft": data["draft"],
+                "title": data["title"],
+                "body": data["body"],
+                "head": {"sha": service.head},
+            }
+            prs.append(pr)
+            return pr
         assert path == f"pulls?base=main&head=neo4j-labs:docs/{TAG}&state=all"
         return prs
 
@@ -276,7 +288,6 @@ def published_draft(release, service, monkeypatch, edits):
     runner = Path.cwd()
     run(release, monkeypatch, edits)
     (pr,) = prs
-    pr.update(number=123, state="open", head={"sha": service.head}, html_url=URL)
     assert "## Pending" in pr["body"]
     service.writes.clear()
     service.pushes.clear()

@@ -49,6 +49,8 @@ def test_preserve_human_edits_and_merged_pr(release, changed):
 def test_refresh_unedited_pending_pr(release, service, monkeypatch):
     pr = published_draft(release, service, monkeypatch, [])
     run(release, monkeypatch, [new_lesson()])
+    assert docs.current_pr(TAG) == pr
+    assert service.pushes == [pr["head"]["sha"]]
     assert service.writes == [("PATCH", pr["body"])]
     assert "New material" in pr["body"] and "## Pending" not in pr["body"]
 
@@ -58,9 +60,7 @@ def test_resume_interrupted_pr(release, service, monkeypatch, update):
     interrupt(release, service, monkeypatch, update)
     retry(release, monkeypatch, resume=True)
     (pr,) = release[1]
-    if not update:
-        assert pr["head"] == docs.branch(TAG)
-        pr.update(number=123, state="open", head={"sha": service.head}, html_url=URL)
+    assert docs.current_pr(TAG) == pr
     assert pr["draft"] and pr["head"]["sha"] == service.head
     first, body = pr["body"].split("\n", 1)
     assert first == docs.marker(service.head, body)
@@ -108,6 +108,7 @@ def test_preserve_edit_between_recovery_and_write(release, service, monkeypatch)
     prs[0]["body"] += "Reviewer notes"
     monkeypatch.setattr(sys, "argv", ["docs_followup", "resume"])
     docs.main()
+    assert docs.current_pr(TAG)["body"].endswith("Reviewer notes")
     assert len(service.writes) == len(service.pushes) == 1
 
 
