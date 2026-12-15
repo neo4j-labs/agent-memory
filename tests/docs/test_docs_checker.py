@@ -254,7 +254,7 @@ def test_snippet_parse_keeps_future_import_and_top_level_await(tmp_path):
         ("def f(a, a):\n    pass\n", "duplicate argument"),
     ],
 )
-def test_snippet_syntax_check_catches_compile_phase_errors(tmp_path, code, message):
+def test_snippet_syntax_check_catches_compile_phase_errors(tmp_path, code, message, request):
     """The syntax check must run the full compiler, not only the parser.
 
     These errors come from the symbol table and compiler pass, so a
@@ -271,7 +271,7 @@ def test_snippet_syntax_check_catches_compile_phase_errors(tmp_path, code, messa
     with pytest.raises(SyntaxError, match=re.escape(message)):
         snippet.check_compiles()
     with pytest.raises(pytest.fail.Exception, match=re.escape(message)):
-        TestSnippetSyntax().test_snippet_is_valid_python(snippet)
+        TestSnippetSyntax().test_snippet_is_valid_python(snippet, request)
 
     # Top-level await stays legal under the full compile.
     page.write_text("= Page\n\n[source,python]\n----\nawait g()\n----\n")
