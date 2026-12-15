@@ -94,7 +94,7 @@ def _messages(value: Sequence, now: datetime, settings) -> list[dict]:
 def _properties(value: dict, now: datetime, settings) -> dict:
     reserved = {"journalId", "syncState", "priorSpace", "sliceId", "pulledAt", "pendingLinks",
                 "curated", "promotedFrom", "identifier", "rev", "parentRevs"}
-    if value.keys() & (_FORBIDDEN | reserved):
+    if value.keys() & (_FORBIDDEN | reserved | keys.RESERVED_RELATIONSHIP_PROPERTIES):
         raise Reject("invalid")
     for item in value.values():
         if item is None:

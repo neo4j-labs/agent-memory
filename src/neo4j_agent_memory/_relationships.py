@@ -3,9 +3,14 @@
 from typing import Any, Mapping, Sequence
 
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory.keys import relationship_id
+from neo4j_agent_memory.keys import RESERVED_RELATIONSHIP_PROPERTIES, relationship_id
 from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
 from neo4j_agent_memory.scope import Scope
+
+
+def copied_properties(properties: Mapping[str, Any]) -> dict[str, Any]:
+    """Only caller fields move to the surviving entity through the property map."""
+    return {k: v for k, v in properties.items() if k not in RESERVED_RELATIONSHIP_PROPERTIES}
 
 
 def relationship_row(source: str, target: str, kind: str, predicate: str | None, method: str,

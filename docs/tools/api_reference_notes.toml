@@ -527,7 +527,7 @@ scope = "Whose entities they are."
 source_id = "The id of the entity the relationship starts from."
 target_id = "The id of the entity it points to."
 relationship_type = "The relationship's name, such as `KNOWS`; matched against the allowed types after it is put in upper case with underscores."
-properties = "Any further properties, stored on the relationship. `id`, `predicate`, `firstSeenAt` and `lastSeenAt` are set by the library and refused here."
+properties = "Additional properties. The library reserves `space`, `createdByAgent`, `id`, `predicate`, `firstSeenAt`, `lastSeenAt`, `method`, `sourceMessages`, `ontologyRevision`, `stage`, `prompt`, `model`, `principalId` and `principalKind` to protect the relationship’s identity, ownership and provenance. Supplying any of these names raises `ValueError` before the online call reads or writes the store."
 ["LongTermMemory.add_relationship".raises]
 LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 VisibilityError = "A direct workspace write with agents enabled requires `curation.direct_writes`."

@@ -208,3 +208,18 @@ async def test_run_start_and_old_and_future_bounds(store, config):
     for i, time in enumerate((NOW - timedelta(days=30), NOW + timedelta(seconds=300)), start=2):
         assert await apply(memory, AGENT, GRANTS, [event(i, cid=f"other-{i}", created_at=time.isoformat())]) == [
             Ack(str(i), "applied")]
+
+
+async def test_relationship_properties_are_checked_before_replaying_references(store, config):
+    memory = await server(store, config)
+    before = await dump(store)
+    args = dict(source_id="a", target_id="b", relationship_type="KNOWS", references={"a": "x", "b": "y"})
+    # A valid property map reaches the missing endpoints. Reserved fields fail at decoding.
+    ordinary = event(1, "long_term.add_relationship", properties={"since": 2024}, **args)
+    assert await apply(memory, AGENT, GRANTS, [ordinary]) == [Ack("1", "rejected", "unknown_identifier")]
+    for name in (*sorted(keys.RESERVED_RELATIONSHIP_PROPERTIES), "journalId", "syncState", "priorSpace",
+                 "sliceId", "pulledAt", "pendingLinks", "curated", "promotedFrom", "identifier", "rev", "parentRevs",
+                 "origin", "by", "scope", "session_id", "agent_id", "user_id", "workspace_id", "team_id"):
+        entry = event(1, "long_term.add_relationship", properties={name: None}, **args)
+        assert await apply(memory, AGENT, GRANTS, [entry]) == [Ack("1", "rejected", "invalid")], name
+    assert await dump(store) == before

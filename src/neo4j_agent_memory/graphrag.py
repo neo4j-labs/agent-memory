@@ -36,7 +36,9 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.api import _require_sync
 from neo4j_agent_memory.checks import check_count
 from neo4j_agent_memory.config import any_stage_enabled
-from neo4j_agent_memory.keys import derived_id, entity_key, normalise_name, relation_type, mint, relationship_id
+from neo4j_agent_memory.keys import (
+    RESERVED_RELATIONSHIP_PROPERTIES, derived_id, entity_key, mint, normalise_name, relation_type, relationship_id,
+)
 from neo4j_agent_memory.memory import Memory
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.search import shown_reason
@@ -52,8 +54,6 @@ __all__ = [
 ]
 
 _HISTORY_ROLES = ("user", "assistant", "system")
-# Relationship properties the core keeps itself, never taken from a graph.
-_RESERVED_EDGE_PROPERTIES = frozenset({"id", "predicate", "firstSeenAt", "lastSeenAt", "method"})
 
 
 def _check_scope(scope: Any, who: str) -> Scope:
@@ -344,7 +344,7 @@ class MemoryKGWriter(KGWriter):
                     continue
                 props = {}
                 for key, value in rel.properties.items():
-                    if key in _RESERVED_EDGE_PROPERTIES or not _edge_value(value):
+                    if key in RESERVED_RELATIONSHIP_PROPERTIES or not _edge_value(value):
                         skipped["relationship_properties"] += 1
                     else:
                         props[key] = value

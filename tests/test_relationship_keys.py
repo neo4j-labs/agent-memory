@@ -5,8 +5,8 @@ import re
 
 import pytest
 
-from neo4j_agent_memory import Memory, SchemaError, Scope, queries as Q
-from neo4j_agent_memory.schema import v2
+from neo4j_agent_memory import Memory, SchemaError, Scope, keys, queries as Q
+from neo4j_agent_memory.schema import slices, v1, v2
 from support.recording import RecordingStore
 
 
@@ -119,3 +119,9 @@ def test_pair_writers_merge_on_endpoints_without_properties():
                         assert (operation, props) == ("MERGE", ""), name
                         written.add(kind)
     assert pairs <= written
+
+
+def test_reserved_properties_cover_every_entity_relationship_in_slices():
+    kinds = (*v1.NAMS_DEFAULT_ALLOWED_RELATIONS, v1.NAMS_FALLBACK_RELATION)
+    fields = {name for kind in kinds for name in slices.RELATIONSHIPS[kind]}
+    assert keys.RESERVED_RELATIONSHIP_PROPERTIES == fields | set(keys.STAMP_PROPERTIES)

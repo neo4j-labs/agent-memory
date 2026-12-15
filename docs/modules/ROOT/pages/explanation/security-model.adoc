@@ -28,6 +28,12 @@ For memory revisions the library records the writing stage and, when available, 
 On an explicit write, the principal comes from the application's session or a writer id supplied by the program.
 This identifies the write. It cannot establish who authored the original text or whether its contents are true.
 
+Only the library sets the provenance of a relationship between entities.
+For example, the extraction stage records which messages support a relationship.
+A caller cannot claim that a relationship came from another user's messages or replace those sources on a shared relationship.
+The xref:reference/namespaces.adoc#api-long-term-add-relationship[reserved property names] apply with agents on or off.
+The reference server rejects a journal entry containing any of those names in the relationship's properties with the reason `invalid`.
+
 *The database* is trusted, together with anyone who can reach it.
 The library's scope is applied by the library's queries; a client that connects to the database directly, with credentials or with the store file, reads every user's memory.
 The database's own access control, and the file system's permissions, are the boundary around the store.

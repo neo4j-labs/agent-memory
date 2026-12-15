@@ -844,7 +844,7 @@ A coroutine: call it with `await`.
 |`+properties+` (keyword only)
 |`+Mapping[str, Any] \| None+`
 |`+None+`
-|Any further properties, stored on the relationship. `id`, `predicate`, `firstSeenAt` and `lastSeenAt` are set by the library and refused here.
+|Additional properties. The library reserves `space`, `createdByAgent`, `id`, `predicate`, `firstSeenAt`, `lastSeenAt`, `method`, `sourceMessages`, `ontologyRevision`, `stage`, `prompt`, `model`, `principalId` and `principalKind` to protect the relationship’s identity, ownership and provenance. Supplying any of these names raises `ValueError` before the online call reads or writes the store.
 
 |===
 
