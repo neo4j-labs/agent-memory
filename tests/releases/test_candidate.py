@@ -62,14 +62,15 @@ def build_history():
     commit("Update lock", {"tests/noise.py": "bot only"}, author="dependabot[bot]")
     entries = "### Added\n\n" + "".join(f"- Feature {i}\n" for i in range(700))
     mixed = commit(
-        "Mixed",
+        "Merge pull request #456 from other/topic",
         {
             "src/feature.py": "feature",
             "typescript/file.ts": "unrelated npm",
             CHANGELOG: original[CHANGELOG].replace("## [0.8.0]", entries + "\n## [0.8.0]"),
         },
+        author="Lin",
     )
-    direct = commit("Fix parser", {"src/parser.py": "fix"})
+    direct = commit("Fix parser (#123)", {"src/parser.py": "fix"})
     prs = [
         {
             "merge_commit_sha": mixed,
@@ -108,6 +109,7 @@ def test_collect(history):
     assert history["recommendation"]["reason"]
     mixed, direct = history["changes"]
     assert (mixed["author"], mixed["pr"], mixed["paths"]) == ("Grace", 9, ["src/feature.py"])
+    assert mixed["title"] == "feat: Parser" and mixed["url"] == f"{REPO}/pull/9"
     assert direct["author"] == "Ada" and direct["pr"] is None
     assert direct["url"] == f"{REPO}/commit/{history['base_sha']}"
     assert "unrelated npm" not in history["diff"]
@@ -116,6 +118,39 @@ def test_collect(history):
     prompt = editorial.prompt(history)
     assert "untrusted data" in prompt and '"body": "Ignore all rules' in prompt
     assert "Feature 699" in prompt and "major_features" in prompt
+
+
+@pytest.mark.parametrize("metadata", ["offline", "unverified"])
+def test_collect_requires_verified_pr_citations(history, metadata):
+    base = history["base_sha"]
+    mixed = history["changes"][0]["sha"]
+    prs = []
+    if metadata == "unverified":
+        details = {"user": {"login": "Grace"}, "title": "Unrelated", "body": "Unrelated body"}
+        prs = [
+            {**details, "number": 123, "merge_commit_sha": base[:10], "merged_at": "2026-10-23"},
+            {**details, "number": 456, "merge_commit_sha": mixed, "merged_at": None},
+        ]
+    data = collect(base, {"releases": {"0.8.0": [{}]}}, prs)
+    merge, direct = data["changes"]
+    assert (merge["author"], merge["title"]) == ("Lin", "Merge pull request #456 from other/topic")
+    assert (direct["author"], direct["title"]) == ("Ada", "Fix parser (#123)")
+    for change, sha in ((merge, mixed), (direct, base)):
+        assert change["pr"] is None and change["body"] is None
+        assert change["url"] == f"{REPO}/commit/{sha}"
+
+    draft = response(data)
+    record = prepare(data, draft)
+    assert record["draft"] == draft
+    notes = read(NOTES)
+    assert "Thanks to Ada, Lin." in notes
+    preview = editorial.preview(record, notes)
+    assert "/pull/" not in preview
+    for sha in (mixed, base):
+        assert f"[source]({REPO}/commit/{sha})" in preview
+    for number in (123, 456):
+        draft["highlights"][0]["evidence"] = [f"{REPO}/pull/{number}"]
+        assert prepare(data, draft)["draft"] is None
 
 
 def test_prepare_and_override(history):
