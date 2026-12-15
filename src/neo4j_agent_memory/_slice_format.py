@@ -25,10 +25,10 @@ COUNTS = {"node": "nodes", "rel": "relationships", "withdrawn": "withdrawn", "re
 GRAPH_VECTORS = frozenset(("structEmbedding", "neighbourhoodEmbedding"))
 # Skill publication releases the procedure. Its training trace and step IDs remain private.
 # Former agent IDs belong to unassigned runs, outside any agent's slice.
-# A team statement keeps the served user locally for erasure.
+# Served users and message ids copied by a merge are private erasure evidence.
 RESERVED = {"syncState", "sliceId", "pulledAt", "journalId", "priorSpace", "pendingLinks",
             "leaderTraceId", "provenanceJson", "summaryGeneration", "summaryInputs", "summaryInputVersion",
-            "formerAgentId", "forUserId"}
+            "formerAgentId", "forUserId", "mergedMessages"}
 
 
 def require(test: Any, detail: str) -> None:

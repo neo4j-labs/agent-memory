@@ -188,9 +188,12 @@ def _validate(h: dict, records: list[dict], relations: set) -> tuple[dict, dict,
 def _erased(props: dict, erased: dict) -> bool:
     space = props.get("priorSpace") or props.get("space", "")
     owner = space[5:] if space.startswith("user:") else props.get("boundUserId") or props.get("userId")
+    owner = props.get("forUserId") or owner
     if owner not in erased:
         return False
-    when = next((props[k] for k in ("createdAt", "saidAt", "revAt", "startedAt") if k in props), None)
+    # A later write can replace an older contribution in place.
+    when = props.get("updatedAt") if props.get("forUserId") else None
+    when = when or next((props[k] for k in ("createdAt", "saidAt", "revAt", "startedAt") if k in props), None)
     return not timestamp(when) or when < erased[owner]
 
 
@@ -254,6 +257,81 @@ def _merge_links(links: dict) -> list:
     return ops
 
 
+async def _retire_relationships(memory: Memory, support: list[dict], erased: dict, held: list[dict]):
+    """A missing endpoint can leave either half of the private support in a saved link."""
+    from neo4j_agent_memory._relationships import surviving_properties
+
+    lost = {c["id"] for c in support if _erased(c, erased)}
+    if not lost:
+        return [], {}, set()
+    affected = {c["entityId"] for c in support if c["id"] in lost}
+    items = {c["id"]: dict(item=c, positions={}, values={}) for c in support if c["entityId"] in affected}
+    links = await memory.store.read(
+        "UNWIND $ids AS id MATCH (c:EntityContribution {id:id})-[r:SUPPORTED_BY|TARGETS]->(e:Entity) "
+        "RETURN id AS lid, e.id AS pid, type(r) AS kind, properties(r) AS props", {"ids": list(items)})
+    ends = defaultdict(dict)
+    for link in [*held, *links]:
+        if link.get("lid") not in items or link["kind"] not in ("SUPPORTED_BY", "TARGETS"):
+            continue
+        c = items[link["lid"]]
+        source = link["kind"] == "SUPPORTED_BY"
+        c["positions" if source else "values"] = link["props"]
+        ends[c["item"]["entityId"]]["sourceId" if source else "targetId"] = link["pid"]
+
+    groups = defaultdict(list)
+    for c in items.values():
+        groups[c["item"]["entityId"]].append(c)
+    ops, changes, endpoints = [], {}, set()
+    for key, contributions in groups.items():
+        keep = [c["item"] for c in contributions if c["item"]["id"] not in lost]
+        patch = surviving_properties(contributions, lost)
+        if keep and any(c.get("journalId") for c in keep):
+            patch["journalId"] = max(keep, key=lambda c: c["updatedAt"]).get("journalId")
+        changes[key] = patch if keep else None
+        if not keep:
+            endpoints.update(ends[key].values())
+        if len(ends[key]) == 2:
+            ops.append((Q.ERASE_RELATION_CHOICE, dict(ends[key], id=key, props=patch, unsupported=not keep)))
+    return ops, changes, endpoints
+
+
+async def _retire_contributions(memory: Memory, local: list[dict], erased: dict, journal: RefreshJournal, held):
+    """Repair local projections before saving links or marking their support for eviction."""
+    from neo4j_agent_memory._relationships import has_other_relationship
+    from neo4j_agent_memory.write.contributions import _choice
+    from neo4j_agent_memory.write.remove_contributions import read_entities
+
+    if not erased:
+        return [], set(), {}
+    support = [r["props"] for r in local if "EntityContribution" in r["labels"]]
+    # The previous attempt may have marked the private support for
+    # eviction but stopped before marking the now unsupported owner.
+    marked = await memory.store.read(
+        "UNWIND $users AS user MATCH (c:EntityContribution {forUserId:user, syncState:'derived'}) "
+        "WHERE c.source IN ['explicit','relationship'] RETURN properties(c) AS item", {"users": list(erased)})
+    support.extend(r["item"] for r in marked if _erased(r["item"], erased))
+    relationships = [c for c in support if c.get("source") == "relationship"]
+    # A relationship can be the only support left after an earlier erasure.
+    ops, changes, ids = await _retire_relationships(memory, relationships, erased, held)
+    owners = {r["props"]["id"]: r["props"] for r in local if "Entity" in r["labels"]}
+    ids.update(c["entityId"] for c in support if c.get("source") != "relationship" and _erased(c, erased))
+    unsupported = set()
+    removed = {i for i, patch in changes.items() if patch is None}
+    for key, row in (await read_entities(memory, ids & owners.keys())).items():
+        keep = [c for c in row["contributions"] if not _erased(c, erased)]
+        if not keep and not row["sources"] and not await has_other_relationship(memory, row["key"], removed=removed):
+            unsupported.add(key)
+            continue
+        if len(keep) == len(row["contributions"]):
+            continue
+        if owners[key].get("journalId") in journal.discard:
+            entry = max(keep, key=lambda c: c["updatedAt"], default={}).get("journalId")
+            owners[key]["journalId"] = entry
+            ops.append(("MATCH (e:Entity {id:$id}) SET e.journalId=$entry", {"id": key, "entry": entry}))
+        ops.extend(await _choice(memory, row["key"], row, keep))
+    return ops, unsupported, changes
+
+
 async def _preserve(memory: Memory, records: list[dict], nodes: dict, retired: set, erased: dict,
                     *, expired: bool) -> tuple[list, list]:
     """Keep unacknowledged local work. A missing cache entry alone is never a withdrawal."""
@@ -267,7 +345,12 @@ async def _preserve(memory: Memory, records: list[dict], nodes: dict, retired: s
     held = {(p["identifier"], rev) for row in local if "identifier" in (p := row["props"])
             for rev in (None, p.get("rev"))}
     retired.update(await forgetting.forgotten(memory, held))
-    lost, replaced = _preserve_nodes(local, nodes, retired, erased, journal, expired=expired)
+    held_links = await saved_links(memory)
+    for row in local:
+        if saved := row["props"].get("pendingLinks"):
+            held_links.extend(json.loads(saved, object_pairs_hook=_object))
+    repairs, unsupported, changes = await _retire_contributions(memory, local, erased, journal, held_links)
+    lost, replaced = _preserve_nodes(local, nodes, retired, erased, journal, unsupported, expired=expired)
     orphaned = [key for label, key in lost if label == "Entity"]
     if orphaned:
         children = await memory.store.read(
@@ -276,7 +359,9 @@ async def _preserve(memory: Memory, records: list[dict], nodes: dict, retired: s
         for row in children:
             label = Q.primary_label(row["labels"])
             lost.add((label, row["id"]))
-    before, after = await _preserve_links(memory, records, nodes, retired, local, lost, journal, replaced)
+    before, after = await _preserve_links(memory, records, nodes, retired, local, lost, journal, replaced,
+                                          changes, held_links)
+    before.extend(repairs)
     # Mark all victims before removing any edges. Mark children before
     # owners so a retry can still discover them if interrupted here.
     groups = defaultdict(list)
@@ -293,7 +378,7 @@ async def _preserve(memory: Memory, records: list[dict], nodes: dict, retired: s
     return before, after
 
 
-def _preserve_nodes(local, nodes, retired, erased, journal: RefreshJournal, *, expired: bool):
+def _preserve_nodes(local, nodes, retired, erased, journal: RefreshJournal, unsupported, *, expired: bool):
     # A rejected edit and the server's current head can share the unique
     # graph key. Preserve the failed entry for retry/discard, replacing only
     # its quarantined copy and history. Surviving local links may reconnect.
@@ -308,6 +393,7 @@ def _preserve_nodes(local, nodes, retired, erased, journal: RefreshJournal, *, e
         label = Q.primary_label(row["labels"])
         key = Q.snapshot_key(label)
         gone = (p.get("identifier"), None) in retired or (p.get("identifier"), p.get("rev")) in retired
+        gone = gone or (label == "Entity" and p[key] in unsupported)
         evict = expired and (p.get("priorSpace") or p.get("space", "")).startswith("user:")
         if gone or evict or _erased(p, erased) or p.get("journalId") in journal.discard or p.get("journalId") in replaced:
             lost.add((label, p[key]))
@@ -402,15 +488,15 @@ class _LocalLink(_HeldLink):
     deferred: _DeferredLink
 
 
-async def _held_links(memory, local, accepted, *, relationships: bool):
-    if relationships:
+async def _held_links(memory, held_links, accepted, *, relationships: bool, unjournalled, restage: bool):
+    if relationships or unjournalled:
         held = await memory.store.read(
-            "MATCH (a:Entity)-[r]->(b:Entity) WHERE r.syncState='local' "
+            "MATCH (a:Entity)-[r]->(b:Entity) WHERE (r.syncState='local' OR r.id IN $local) "
             "AND (a.syncState='pulled' OR a.journalId IN $accepted) "
             "AND (b.syncState='pulled' OR b.journalId IN $accepted) "
             "RETURN a.id AS source, a.identifier AS src, coalesce(a.priorSpace,a.space) AS srcSpace, "
             "b.id AS target, b.identifier AS dst, coalesce(b.priorSpace,b.space) AS dstSpace, "
-            "type(r) AS type, properties(r) AS props", {"accepted": accepted})
+            "type(r) AS type, properties(r) AS props", {"accepted": accepted, "local": unjournalled})
         for row in held:
             yield _HeldLink.between_held_entities(row), row
     for outgoing in (True, False):
@@ -425,18 +511,15 @@ async def _held_links(memory, local, accepted, *, relationships: bool):
         for row in links:
             link = _HeldLink.from_local(row, outgoing)
             yield link, link.deferred
-    for row in local:
-        if saved := row["props"].get("pendingLinks"):
-            for link in json.loads(saved, object_pairs_hook=_object):
-                yield _HeldLink.from_local(link, link["outgoing"]), None
-    for row in await saved_links(memory):
+    for row in held_links:
         if "outgoing" in row:
-            yield _HeldLink.from_local(row, row["outgoing"]), None
+            yield _HeldLink.from_local(row, row["outgoing"]), row if restage else None
         else:
-            yield _HeldLink.between_held_entities(row), None
+            yield _HeldLink.between_held_entities(row), row if restage else None
 
 
-async def _preserve_links(memory, records, nodes, retired, local, lost, journal: RefreshJournal, replaced):
+async def _preserve_links(memory, records, nodes, retired, local, lost, journal: RefreshJournal, replaced,
+                          changes, held_links):
     ops = []
     accepted = list(journal.accepted | replaced)
     withdrawn = {r["id"] for r in records if r["t"] == "withdrawn"}
@@ -456,12 +539,21 @@ async def _preserve_links(memory, records, nodes, retired, local, lost, journal:
         label = Q.primary_label(row["labels"])
         owners[label, row["props"][Q.snapshot_key(label)]] = row["props"]
     # Save the original endpoint identities before either endpoint is evicted.
-    # A journalled edge can join two pulled entities, with no local node to
-    # hold pendingLinks. The same temporary record works for both cases.
+    # An edge joining two pulled endpoints has nowhere to keep pendingLinks.
+    # With the outbox off only its private contribution marks it as local.
+    unjournalled = [p["entityId"] for (label, _), p in owners.items() if label == "EntityContribution"
+                    and p.get("source") == "relationship" and not p.get("journalId")]
     saved = {}
-    async for link, raw in _held_links(memory, local, accepted, relationships=bool(journal.pending_relationships)):
+    old = {REFRESH_LINK.key(sha256(encoded(r)).hexdigest()) for r in held_links} if changes else set()
+    async for link, raw in _held_links(memory, held_links, accepted, relationships=bool(journal.pending_relationships),
+                                       unjournalled=unjournalled, restage=bool(changes)):
         if isinstance(link, _LocalLink) and (link.owner not in owners or link.owner in lost):
             continue
+        if link.source.key[0] == link.target.key[0] == "Entity" and link.props.get("id") in changes:
+            patch = changes[link.props["id"]]
+            if patch is None:
+                continue
+            link.props.update(patch)
         # Delivery can reject or acknowledge the edge while a refresh is
         # unfinished. A staged copy must never resurrect a retired edge.
         if (entry := link.props.get("journalId")) and entry not in journal.pending_relationships:
@@ -490,6 +582,15 @@ async def _preserve_links(memory, records, nodes, retired, local, lost, journal:
     if saved:
         ops.insert(0, ("UNWIND $rows AS row MERGE (p:PipelineMeta {id:row.id, workspaceId:''}) "
                        "SET p.applying=row.link", {"rows": [dict(id=k, link=v) for k, v in saved.items()]}))
+    # If a previous attempt already saved this edge, replace the old text
+    # before retiring its evidence. All surviving deferred links are staged.
+    if stale := old - saved.keys():
+        ops.append(("UNWIND $rows AS id MATCH (p:PipelineMeta {id:id, workspaceId:''}) DELETE p",
+                    {"rows": sorted(stale)}))
+        for (label, key), props in owners.items():
+            if props.get("pendingLinks"):
+                ops.append((f"MATCH (n:{label} {{{Q.snapshot_key(label)}:$key}}) REMOVE n.pendingLinks",
+                            {"key": key}))
     after = _merge_links(restore)
     # Retire old deferred links only once their restored edges are durable.
     for (label, key), props in owners.items():
