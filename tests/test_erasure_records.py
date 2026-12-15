@@ -74,6 +74,22 @@ async def test_restore_honours_forget_and_withdrawal(store, config, tmp_path, us
         await dest.close()
 
 
+@pytest.mark.parametrize("batch_nodes", [1, None])
+async def test_shared_erasure_rejects_backdated_writes(store, config, batch_nodes):
+    memory = Memory(store, config=config.with_values({"forget.batch_nodes": batch_nodes}))
+    await memory.setup()
+    await memory.forget(Scope(""))
+    assert (await forgetting.erasures(memory, [""]))[""]
+    shared = Scope("", "shared-chat")
+    past = datetime(2001, 1, 1, tzinfo=timezone.utc)
+    with pytest.raises(ScopeError, match="erased"):
+        await memory.short_term.add_message(shared, "user", "past", created_at=past)
+    with pytest.raises(ScopeError, match="erased"):
+        await memory.reasoning.start_trace(shared, "past", started_at=past)
+    assert await memory.short_term.add_message(shared, "user", "new")
+    assert await memory.reasoning.start_trace(shared, "new")
+
+
 async def test_team_forget_and_wipe_permissions(store, config):
     m = Memory(store, config=config.with_values({"agents.enabled": True, "forget.batch_nodes": 2}))
     await m.setup()

@@ -385,6 +385,7 @@ class ReasoningMemory:
             conversation = await ensure_conversation(
                 self._m._read, scope, now, agents=self._m.config.agents.enabled,
             ) if trace_id is None else []
+            candidate = keys.mint("explicit", scope=scope, by=by)
             embedding = (await self._m._embed([text]))[0]
             props = {
                 **placement, "text": text, "chosen": chosen, "alternatives": list(alternatives), "reason": reason, "outcome": outcome,
@@ -395,7 +396,6 @@ class ReasoningMemory:
             if placement:
                 user["userId"] = None
             one = {**user, "id": decision_id}
-            candidate = keys.mint("explicit", scope=scope, by=by)
             if placed:
                 candidate["space"] = space
                 if held:

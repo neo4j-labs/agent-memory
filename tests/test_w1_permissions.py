@@ -244,6 +244,41 @@ async def test_review_and_publication_permissions(store, config):
             assert await dump(store) == before, role
 
 
+@pytest.mark.parametrize("by", ["", "  \t"])
+async def test_blank_by_refused_before_writing(store, config, by):
+    memory = await enabled(store, config.with_values({"agents.enabled": True, "curation.enabled": True}))
+    scope = Scope("U", "c", agent_id="A")
+    fact = await memory.long_term.add_fact(scope, "parcel", "needs", "tracking", statement_id="held")
+    await memory.agents.create(W, "A", name="Delivery")
+    sid = await draft(memory, "A")
+    before = await dump(store)
+    calls = [
+        (memory.long_term.add_fact, (scope, "ticket", "needs", "reply"), {}),
+        (memory.long_term.add_fact, (scope, "parcel", "needs", "tracking"), {"statement_id": "held"}),
+        (memory.long_term.add_entity, (scope, "parcel", "Object"), {}),
+        (memory.reasoning.record_decision, (scope,), {"chosen": "reply"}),
+        (memory.agents.create, (W, "B"), {"name": "Delivery"}),
+        (memory.ontologies.create, (W, "tracking"), {"name": "Tracking", "source": "test",
+                                                    "schema": '{"node_types":[{"label":"Parcel"}]}'}),
+        (memory.verdicts.record, (scope,), {"value": "success"}),
+        (memory.skills.publish, (W, sid), {"audience": "workspace"}),
+        (memory.skills.unpublish, (W, sid), {}),
+        (memory.review.release, (W, [fact.id]), {}),
+        (memory.review.unmerge, (W, "missing"), {}),
+        (memory.curation.promote, (W, []), {}),
+        (memory.curation.remove, (W, []), {}),
+        (memory.review.decide_many, (W,), {"min_similarity": .8, "decision": "reject"}),
+        (memory.forget_memory, (scope, fact.identifier), {"reason": "legal"}),
+        (memory.short_term.delete_message, (scope, "missing"), {}),
+        (memory.forget, (scope,), {}),
+        (memory.forget, (Scope("U"),), {}),
+    ]
+    for method, args, kwargs in calls:
+        with pytest.raises(ValueError, match="by"):
+            await method(*args, **kwargs, by=by)
+    assert await dump(store) == before
+
+
 async def checked(store, method, *args, **kwargs):
     """Use a valid payload for both calls, changing only the forged principal."""
     before = await dump(store)

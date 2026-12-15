@@ -60,7 +60,8 @@ Choose a `reason` of `user_request`, `legal`, `retention_expiry` or `error`.
 It is required for `forget_memory()`.
 Conversation, message and user deletion default to `user_request`.
 The curation and entity removal operations default to `error`.
-A program can supply a writer id with `by`.
+A program can supply the requester's id with `by` or omit it when unknown.
+An empty or whitespace-only `by` raises `ValueError` before anything is written.
 A session records its own principal and rejects `by`.
 
 Forgetting the current revision does not promote an older version.
@@ -183,12 +184,16 @@ live-cypher::example$cypher/forget-and-delete-user-level.cypher[]
 `forget()` removes what any write stage or `learn()` wrote for the scope, whether or not that feature is on now: distilled statements, summaries, stage progress, learned skills, and the results of the graph analyses for the user, which the next `flush()` computes again.
 It returns nothing; an unknown or already forgotten scope is not an error.
 
-By default, forgetting a whole user writes a job before deleting anything. While that job is pending, public reads return their empty result (search legs are `skipped` with reason `the user is being forgotten`), and public writes raise `ScopeError` with `this user is being forgotten; write again after forget() returns`.
+Forgetting a whole user saves the request time, reason and requester, when known, before deleting anything.
+While that job is pending, public reads return their empty result (search legs are `skipped` with reason `the user is being forgotten`), and public writes raise `ScopeError` with `this user is being forgotten; write again after forget() returns`.
 Before deleting progress the job waits for other workers to release the user's flush leases or for those leases to expire.
 The same `Memory` discards its own in-flight work for the user without waiting for model calls.
 Calling `forget()` for the same user resumes its job.
 `neo4j_agent_memory.engine.reclaim(memory)` finishes every pending job and returns how many it finished.
-Completion clears the progress marker and keeps the job record as evidence of erasure.
+Both paths use the original request for every remaining tombstone and for the final erasure record.
+A retry cannot change the reason or requester, even if the original call used the defaults.
+If an older job has no saved request, recovery uses `user_request` with no requester.
+Completion clears the progress marker and the pending request fields.
 
 == Know what remains
 
@@ -196,9 +201,14 @@ Each forgotten memory or revision leaves a xref:reference/glossary.adoc#glossary
 It records the public identifier, the revision for a revision-only deletion, the origin, the space, the reason, the time and the caller when known.
 It contains no memory text, memory kind or internal memory id.
 A tombstone for a personal memory retains the user id in its local `user:<id>` space key.
-The completed erasure record also retains the user id, the time, the reason and the requester when known.
+The completed erasure record retains the user id, the request time, the reason and the requester when known.
+After completion, another whole-user `forget()` starts a new request.
+When it finishes, its time, reason and requester replace the previous values together.
+Omitting `by` on the new request clears the previous requester.
 These records survive a workspace wipe.
-A new write for that user with a supplied time earlier than the erasure is refused with `ScopeError`.
+A message or trace dated before the erasure raises `ScopeError`.
+You can write a new message or start a new trace without supplying a date.
+With agents off, the same rules apply after erasing the shared partition with `forget(Scope(""))`.
 
 When deleting a message or conversation removes earlier revisions from a statement that survives, each removed revision leaves its own tombstone.
 Forgetting a conversation also clears the user's community summaries.
@@ -247,8 +257,7 @@ Bounded whole-user erasure does not wait for the flush lock.
 Setting `forget.batch_nodes` to `None` uses the same lock as `flush()` and `learn()`.
 The library first records a job marker so a peer cannot publish new results while it finds dependent memories.
 It then commits all data deletion, tombstones and completion in one transaction.
-Finish pending jobs before changing to this mode. If interrupted, retry the same whole-user forget to clear the marker.
-This mode bypasses automatic job recovery and leaves the previous data readable until deletion commits.
+If interrupted, retry the same whole-user `forget()` or call `engine.reclaim(memory)` in either mode.
 Forgetting a conversation and deleting an individual message also use one transaction under that lock.
 A read-only memory refuses both with `ReadOnlyError`.
 On a store with no schema record, `forget()` raises `SchemaError` before deleting anything. Call `setup()` first.

@@ -431,7 +431,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|The requester id, if known. A session uses its own principal.
+|Optional requester id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -591,7 +591,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|An optional writer id from the program. A session supplies its own principal and refuses this argument.
+|Optional writer id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -636,7 +636,7 @@ A coroutine: call it with `await`.
 |The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
-|`name` or `entity_type` is empty once normalised, or the clock returned a naive `datetime`.
+|`name` or `entity_type` is empty once normalised, or the clock returned a naive `datetime`. An empty or whitespace-only `by` also raises this error.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
 |The caller cannot write a workspace entity directly.
@@ -995,7 +995,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|An optional writer id from the program. A session supplies its own principal and refuses this argument.
+|Optional writer id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -1028,7 +1028,7 @@ A coroutine: call it with `await`.
 |The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
-|The two ids are the same, either entity was already merged, or the clock returned a naive `datetime`.
+|The two ids are the same, either entity was already merged, or the clock returned a naive `datetime`. An empty or whitespace-only `by` also raises this error.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
 |The session lacks a required grant, the program used a wide scope, or its shared scope requires `curation.direct_writes`.
@@ -1099,7 +1099,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|An optional writer id from the program. A session supplies its own principal and refuses this argument.
+|Optional writer id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -1141,7 +1141,7 @@ A coroutine: call it with `await`.
 |The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
-|`statement_id` is empty or blank, longer than 1,024 characters, or holds a lone surrogate; or the clock returned a naive `datetime`.
+|`statement_id` is empty or blank, longer than 1,024 characters, or holds a lone surrogate; or the clock returned a naive `datetime`. An empty or whitespace-only `by` also raises this error.
 
 |===
 
@@ -1209,7 +1209,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|An optional writer id from the program. A session supplies its own principal and refuses this argument.
+|Optional writer id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -1248,7 +1248,7 @@ A coroutine: call it with `await`.
 |The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
-|`statement_id` is empty or blank, longer than 1,024 characters, or holds a lone surrogate; or the clock returned a naive `datetime`.
+|`statement_id` is empty or blank, longer than 1,024 characters, or holds a lone surrogate; or the clock returned a naive `datetime`. An empty or whitespace-only `by` also raises this error.
 
 |===
 
@@ -2130,7 +2130,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|An optional writer id from the program. A session supplies its own principal and refuses this argument.
+|Optional writer id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -2169,7 +2169,7 @@ A coroutine: call it with `await`.
 |The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
-|`chosen` is empty; an id names something of the wrong kind, a merged entity, or the decision itself; `decision_id` is empty or blank, names a decision a write stage wrote, is longer than 1,024 characters or holds a lone surrogate; or the clock returned a naive `datetime`.
+|`chosen` is empty; an id names something of the wrong kind, a merged entity, or the decision itself; `decision_id` is empty or blank, names a decision a write stage wrote, is longer than 1,024 characters or holds a lone surrogate; or the clock returned a naive `datetime`. An empty or whitespace-only `by` also raises this error.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
 |The session cannot write to the destination or read a supplied source.
@@ -2222,7 +2222,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|An optional writer id from the program. A session supplies its own principal and refuses this argument.
+|Optional writer id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -2258,7 +2258,7 @@ A coroutine: call it with `await`.
 |The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
-|`decision_id` is empty or blank, longer than 1,024 characters or holds a lone surrogate, names a statement of another kind, or names a decision a write stage wrote; or the clock returned a naive `datetime`.
+|`decision_id` is empty or blank, longer than 1,024 characters or holds a lone surrogate, names a statement of another kind, or names a decision a write stage wrote; or the clock returned a naive `datetime`. An empty or whitespace-only `by` also raises this error.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
 |The scope or session cannot write at this level.
@@ -2656,7 +2656,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Optional trusted program attribution. A session supplies its own principal.
+|Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -2730,7 +2730,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Optional trusted program attribution. A session supplies its own principal.
+|Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -2810,7 +2810,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Optional trusted program attribution. A session supplies its own principal.
+|Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -2884,7 +2884,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Optional trusted program attribution. A session supplies its own principal.
+|Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -2988,7 +2988,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Optional trusted program attribution. A session supplies its own principal.
+|Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -3244,7 +3244,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Actor id for a trusted program. A session supplies its own principal and refuses this argument.
+|Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |`+level+` (keyword only)
 |`+str+`
@@ -3298,7 +3298,7 @@ A coroutine: call it with `await`.
 |The store has an incompatible schema version or draft.
 
 |`ValueError`
-|The item or evidence changed, the decision is invalid, or the wording choice or edit is missing or invalid.
+|The item or evidence changed, the decision is invalid, or the wording choice or edit is missing or invalid. An empty or whitespace-only `by` also raises this error.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
 |The scope is shared or the caller lacks the required permissions.
@@ -3351,7 +3351,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Actor id for a trusted program. A session supplies its own principal and refuses this argument.
+|Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -3384,7 +3384,7 @@ A coroutine: call it with `await`.
 |The store has an incompatible schema version or draft.
 
 |`ValueError`
-|An id, schema, decision or argument value is invalid.
+|An id, schema, decision or argument value is invalid. An empty or whitespace-only `by` also raises this error.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
 |The caller lacks the required read or share permission.
@@ -3431,7 +3431,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Actor id for a trusted program. A session supplies its own principal and refuses this argument.
+|Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -3450,7 +3450,7 @@ A coroutine: call it with `await`.
 |An argument has the wrong type.
 
 |`ValueError`
-|The entity has no merge into a live survivor.
+|The entity has no merge into a live survivor. An empty or whitespace-only `by` also raises this error.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
 |The caller lacks the required read or share permission.
@@ -3497,7 +3497,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Actor id for a trusted program. A session supplies its own principal and refuses this argument.
+|Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -3764,7 +3764,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Actor id for a trusted program. A session supplies its own principal and refuses this argument.
+|Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -3847,7 +3847,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Actor id for a trusted program. A session supplies its own principal and refuses this argument.
+|Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -4467,7 +4467,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Optional actor. A session supplies its principal and refuses this argument.
+|Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -4544,7 +4544,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Optional actor. A session supplies its principal and refuses this argument.
+|Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |===
 
@@ -4652,7 +4652,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Editor id in a trusted program. A session supplies its principal.
+|Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |`+conversation_id+` (keyword only)
 |`+str \| None+`
@@ -6481,7 +6481,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Editor id in a trusted program. A session supplies its principal.
+|Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |`+slug+` (keyword only)
 |`+str \| None+`
@@ -6569,7 +6569,7 @@ A coroutine: call it with `await`.
 |`+by+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Editor id in a trusted program. A session supplies its principal.
+|Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`.
 
 |`+**changes+`
 |`+Any+`

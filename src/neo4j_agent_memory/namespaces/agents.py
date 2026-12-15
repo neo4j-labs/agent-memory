@@ -8,7 +8,7 @@ from neo4j_agent_memory._local_policy import local_read, local_unsupported
 from neo4j_agent_memory import keys
 from neo4j_agent_memory.errors import IdConflictError, NotFoundError, VisibilityError
 from neo4j_agent_memory.models import Agent, CriteriaRevision, camel
-from neo4j_agent_memory.namespaces._args import _text_arg
+from neo4j_agent_memory.namespaces._args import _by_arg, _text_arg
 from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.queries import Workbench as W
 from neo4j_agent_memory.scope import Scope, _SessionScope
@@ -100,7 +100,7 @@ class AgentsMemory:
 
     async def _save(self, scope: Scope, agent_id: str, values: dict, by: str | None, *, create: bool) -> Agent:
         agent_id = required_id(agent_id, "agent_id")
-        by = _text_arg(by, "by")
+        by = _by_arg(by)
         self._m._writable()
         async with self._m._serial("workbench:agents"):
             old = await agent_record(self._m, agent_id)

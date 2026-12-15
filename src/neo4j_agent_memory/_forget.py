@@ -207,7 +207,8 @@ class ForgetJobs:
             hide()
             await self.wait_for_leases(user)
             if rows[0]["at"] is None:
-                await self._open_job(job, context)
+                # A legacy job predates saved requests. Never credit the retrying caller.
+                await self._open_job(job, dict(context, reason="user_request", by=None, by_kind=None))
                 rows = await self.store.read(Q.FORGET_JOB_REQUEST, self._job_params(job))
                 if not rows:
                     return False
@@ -233,8 +234,10 @@ class ForgetJobs:
         key = self._key(user)
         rows = await self.store.read(Q.FORGET_WRITE_ADMISSION, key)
         current = rows[0] if rows else {}
-        generation = current.get("generation", 0) + (current.get("nextStatement") is None)
-        job = EraseJob(key, generation)
+        generation = current.get("generation", 0)
+        if current.get("nextStatement") is not None:
+            return EraseJob(key, generation)
+        job = EraseJob(key, generation + 1)
         await self._open_job(job, context)
         return job
 

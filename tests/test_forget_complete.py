@@ -290,21 +290,47 @@ async def test_learn_after_forget_rebuilds(store):
     assert [kind for kind, _ in await user_reflections(store, "u1")][0] == "period"
 
 
-async def test_forget_twice_changes_nothing(store):
+@pytest.mark.parametrize("batch_nodes", [1, None])
+async def test_forget_twice_changes_nothing(store, batch_nodes):
     await fill(store, "u1", "c")
-    off = Memory(store, Embedder(), BASE)
+    off = Memory(store, Embedder(), BASE.with_values({"forget.batch_nodes": batch_nodes}), clock=ticking(T0))
     for scope in (Scope("u1", conversation_id="c1"), Scope("u1")):
-        await off.forget(scope)
+        await off.forget(scope, reason="legal", by="dpo-officer")
         once = await dump(store)
-        await off.forget(scope)
+        await off.forget(scope, reason="error", by="supervisor")
         after = await dump(store)
         if not scope.conversation_id:
             def erasure(nodes):
                 return next(n["props"] for n in nodes if n["props"].get("id") == "forget:u1")
             first_job, second_job = erasure(once["nodes"]), erasure(after["nodes"])
-            assert second_job.pop("erasedAt")["$datetime"] >= first_job.pop("erasedAt")["$datetime"]
+            assert (first_job.pop("erasureReason"), first_job.pop("erasedBy")) == ("legal", "dpo-officer")
+            assert (second_job.pop("erasureReason"), second_job.pop("erasedBy")) == ("error", "supervisor")
+            assert second_job.pop("erasedAt")["$datetime"] > first_job.pop("erasedAt")["$datetime"]
             assert second_job.pop("eraseGeneration") == first_job.pop("eraseGeneration") + 1
         assert after == once
+
+
+@pytest.mark.parametrize("batch_nodes", [1, None])
+async def test_requester_kind_survives_recovery_and_clears_on_new_request(store, batch_nodes):
+    from test_forget_user_batched import erasure_record
+
+    memory = Memory(store, config=BASE.with_values({"forget.batch_nodes": batch_nodes}), clock=ticking(T0))
+    await memory.setup()
+    scope = Scope("alice")
+    await memory.long_term.add_fact(scope, "alice", "likes", "tea")
+    await store.write(Q.FORGET_JOB_START_REQUEST, {
+        "jobId": "forget:alice", "jobGeneration": 1, "at": T0,
+        "reason": "legal", "by": "dpo-officer", "byKind": "human",
+    })
+    await memory.forget(scope)
+    record = await erasure_record(store, "alice")
+    assert (record["erasedBy"], record["erasedByKind"]) == ("dpo-officer", "human")
+    assert "eraseRequestedByKind" not in record
+    assert await store.read("MATCH (t:Tombstone) RETURN t.forgottenByKind AS kind", {}) == [{"kind": "human"}]
+    await memory.forget(scope)
+    latest = await erasure_record(store, "alice")
+    assert latest["erasedAt"] > record["erasedAt"] and latest["erasureReason"] == "user_request"
+    assert "erasedBy" not in latest and "erasedByKind" not in latest
 
 
 async def test_forget_takes_the_flush_lock(store):

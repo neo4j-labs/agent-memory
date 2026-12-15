@@ -35,7 +35,8 @@ def actor(scope: Scope, by: str | None, reason: str) -> tuple[str | None, str | 
             raise ValueError("by cannot be supplied through a session")
         principal = scope._session.principal
         return principal.id, principal.kind
-    if by is not None and (not isinstance(by, str) or not by):
+    keys.check_by(by)
+    if by is not None and not isinstance(by, str):
         raise ValueError("by must be a non-empty string")
     return by, None
 

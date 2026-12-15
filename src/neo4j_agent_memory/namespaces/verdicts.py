@@ -11,7 +11,7 @@ from neo4j_agent_memory import keys
 from neo4j_agent_memory._scope_filter import RUN_SPACE
 from neo4j_agent_memory.errors import IdConflictError, NotFoundError, VisibilityError
 from neo4j_agent_memory.models import Verdict
-from neo4j_agent_memory.namespaces._args import _text_arg
+from neo4j_agent_memory.namespaces._args import _by_arg, _text_arg
 from neo4j_agent_memory.namespaces._ids import caller_id, required_id
 from neo4j_agent_memory.namespaces.runs import run_id
 from neo4j_agent_memory.namespaces._run_read import user_reads
@@ -109,7 +109,7 @@ class VerdictsMemory:
             score = float(score)
         actor = scope._session.principal if isinstance(scope, _SessionScope) else None
         props = dict(id=caller_id(verdict_id, "verdict_id") or keys.new_id(), source="human", value=value,
-                     score=score, rationale=_text_arg(rationale, "rationale"), by=actor.id if actor else _text_arg(by, "by"),
+                     score=score, rationale=_text_arg(rationale, "rationale"), by=actor.id if actor else _by_arg(by),
                      byKind=actor.kind if actor else None)
         async with self._m._serial("verdict:" + props["id"]):
             if verdict_id is not None:

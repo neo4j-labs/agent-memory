@@ -14,7 +14,7 @@ from neo4j_agent_memory.checks import check_count
 from neo4j_agent_memory.config import any_stage_enabled
 from neo4j_agent_memory.errors import AgentMemoryError, NotFoundError, ScopeError, VisibilityError
 from neo4j_agent_memory.keys import (
-    RESERVED_RELATIONSHIP_PROPERTIES, derived_id, entity_key, mint, normalise_name, relation_type, sanitise_relation,
+    RESERVED_RELATIONSHIP_PROPERTIES, check_by, derived_id, entity_key, mint, normalise_name, relation_type, sanitise_relation,
 )
 from neo4j_agent_memory.models import Entity, Fact, Preference, Relationship, SearchResult
 from neo4j_agent_memory.namespaces._conversations import ensure_conversation
@@ -353,6 +353,7 @@ class LongTermMemory:
         self._m._writable()
         space = scope._statement_space(self._m.config, level, preference=rule is PREFERENCE)
         placement = scope._statement_properties(space) if self._m.config.agents.enabled else {}
+        check_by(by)  # A replay can return before minting a new revision.
         statement_id = caller_id(statement_id, "statement_id")
         async with self._m._scoped_write(scope) as commit:
             given = {**props, "conversationId": scope.conversation_id}
