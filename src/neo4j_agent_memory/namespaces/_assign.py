@@ -11,6 +11,7 @@ from neo4j_agent_memory.forgetting import withdrawal_op
 from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.namespaces.agents import agent_record, workspace
 from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.spaces import sole_supporting_user
 from neo4j_agent_memory.write.contributions import reassign
 
 if TYPE_CHECKING:
@@ -86,8 +87,7 @@ async def _moves(memory: Memory, scope: Scope, previous: str, agent: str, users:
                     + _identity.update("n", kind, changed="true")
                     + "SET n.space = $space, n.agentId = $agentId")
             if label in ("Statement", "Observation", "Reflection"):
-                owners = {users[run] for run in support}
-                params["binding"] = next(iter(owners)) if len(owners) == 1 else None
+                params["binding"] = sole_supporting_user({users[run] for run in support})
                 if label == "Statement":
                     text += ", n.boundUserId = $binding"
                     moved.append(row["id"])

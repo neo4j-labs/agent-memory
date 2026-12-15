@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, AbstractSet
 
 from neo4j_agent_memory.errors import ConfigError, ScopeError, VisibilityError
 from neo4j_agent_memory.scope import Grant, Scope, SessionContext, _SessionScope, _string, _validate_space
@@ -20,6 +20,11 @@ class ReadableSpace:
     space: str
     part: str | None
     bound_to: tuple[str, ...] = ()
+
+
+def sole_supporting_user(users: AbstractSet[str | None]) -> str | None:
+    """Bind an agent item only when its evidence identifies a single user."""
+    return next(iter(users)) if len(users) == 1 else None
 
 
 def _access(spaces: tuple[ReadableSpace, ...], space: str):
