@@ -152,6 +152,36 @@ async def test_sessions_check_retirement_before_any_data_access(workbench, monke
     await user_session(first).runs.start()
 
 
+async def test_setup_after_peer_deletion_does_not_reserve_a_recreated_id(workbench):
+    owner, w = workbench, Scope.workspace()
+    await owner.agents.create(w, "a", name="Original")
+    await owner.agents.delete(w, "a")
+    peer = Memory(owner.store, config=owner.config)
+    await peer.setup()
+    with pytest.raises(ScopeError, match="^the agent is retired$"):
+        await user_session(peer).runs.start()
+    await owner.wipe(w, keep_workbench=False)
+    await owner.agents.create(w, "a", name="Replacement")
+    await user_session(peer).runs.start()
+
+    # Even a no-op registration confirms the replacement to the original deleter.
+    await peer.agents.delete(w, "a")
+    await peer.setup()
+    with pytest.raises(ScopeError, match="^the agent is retired$"):
+        user_session(peer)
+    await owner.wipe(w, keep_workbench=False)
+    replacement = await owner.agents.create(w, "a", name="Another")
+    assert await peer.agents.create(w, "a", name="Another") == replacement
+    await user_session(peer).runs.start()
+
+    # Re-running setup also rechecks deletions made by this instance.
+    await peer.agents.delete(w, "a")
+    await owner.wipe(w, keep_workbench=False)
+    await owner.agents.create(w, "a", name="Reopened")
+    await peer.setup()
+    await user_session(peer).runs.start()
+
+
 async def test_peer_process_observes_retirement_and_recreation(neo4j_store):
     m = Memory(neo4j_store, config=MemoryConfig().with_values({"agents.enabled": True, "context.statements": True}))
     await m.setup()
@@ -204,6 +234,7 @@ async def _worker(identifier):
         assert await m.lookup(Scope.workspace(), identifier)
         with pytest.raises(ScopeError, match="the agent is retired"):
             await m.runs.start(Scope("u", "other", agent_id="a"))
+        await m.setup()  # The peer reopens while the old id is still retired.
         print("retired", flush=True)
         assert input() == "created"
         await user_session(m).runs.start()

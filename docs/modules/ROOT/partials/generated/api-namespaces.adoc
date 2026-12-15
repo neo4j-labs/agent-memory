@@ -5092,15 +5092,6 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
-|xref:reference/errors.adoc#api-configerror[`ConfigError`]
-|The requested feature is disabled.
-
-|`TypeError`
-|An argument has the wrong type.
-
-|`ValueError`
-|An id, time or argument value is invalid.
-
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
 |The caller lacks permission for this operation.
 
@@ -5146,9 +5137,6 @@ A coroutine: call it with `await`.
 [cols="2,7",options="header"]
 |===
 |Error |When
-
-|xref:reference/errors.adoc#api-configerror[`ConfigError`]
-|The requested feature is disabled.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The referenced agent or run is missing or inaccessible.

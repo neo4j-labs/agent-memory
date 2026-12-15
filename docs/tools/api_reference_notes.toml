@@ -70,7 +70,7 @@ returns = "A `MemorySession` with the scoped calls of this memory and its namesp
 ["Memory.session".params]
 context = "The `SessionContext` supplied by your application."
 ["Memory.session".raises]
-ScopeError = "The session names another store or an agent this memory already knows is retired."
+ScopeError = "The session names another store or an agent retired by this memory."
 TypeError = "`context` is not a `SessionContext`."
 
 ["Memory.setup"]
@@ -2761,9 +2761,6 @@ returns = "Sets ordered by creation time."
 ["RunSetsMemory.list".params]
 scope = "The caller\u2019s scope."
 ["RunSetsMemory.list".raises]
-ConfigError = "The requested feature is disabled."
-TypeError = "An argument has the wrong type."
-ValueError = "An id, time or argument value is invalid."
 VisibilityError = "The caller lacks permission for this operation."
 
 ["RunSetsMemory.get"]
@@ -2774,7 +2771,6 @@ returns = "The named set."
 scope = "The caller\u2019s scope."
 run_set_id = "Id of the set."
 ["RunSetsMemory.get".raises]
-ConfigError = "The requested feature is disabled."
 NotFoundError = "The referenced agent or run is missing or inaccessible."
 TypeError = "An argument has the wrong type."
 ValueError = "An id, time or argument value is invalid."

@@ -93,8 +93,8 @@ class Memory:
             llm = _check_llm(llm)
         self.store = store
         self.origin: str | None = None
-        # Synchronous session() can reject agents retired here or seen at setup.
-        # Do not persist call results: a peer can wipe and recreate an id.
+        # Only local deletes are known to synchronous session(). A snapshot at
+        # setup would reject ids that a peer subsequently wipes and recreates.
         self._retired_agents: set[str] = set()
         self.embedder = embedder
         self.config = config if config is not None else MemoryConfig()
@@ -238,8 +238,8 @@ class Memory:
             from neo4j_agent_memory._expiry import check
 
             await check(self, maintenance=True)
-        if self.config.agents.enabled:
-            retired = await self._read("MATCH (a:Agent {status: 'deleted'}) RETURN a.id AS id", {})
+        if self._retired_agents:
+            retired = await self._read(Q.RETIRED_AGENTS, {"agentIds": sorted(self._retired_agents)})
             self._retired_agents = {row["id"] for row in retired}
         return status
 

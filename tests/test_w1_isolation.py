@@ -228,6 +228,19 @@ async def test_isolation(store, config, tmp_path):
     assert await dump(store) == before
 
 
+def agent_checks(store, monkeypatch):
+    read = store.read
+    checked = []
+
+    async def track(statement, params):
+        if statement == Q.RETIRED_AGENTS:
+            checked.append(params["agentIds"])
+        return await read(statement, params)
+
+    monkeypatch.setattr(store, "read", track)
+    return checked
+
+
 async def test_exact_agent_spaces_follow_peer_retirement(store, config, monkeypatch):
     cfg = config.with_values({"agents.enabled": True, "context.statements": True})
     owner, peer = Memory(store, config=cfg), Memory(store, config=cfg)
@@ -244,15 +257,7 @@ async def test_exact_agent_spaces_follow_peer_retirement(store, config, monkeypa
     reviewer = peer.session(bind(peer, W, grants_workspace()))
     query = "tokPrivateA tokPrivateB"
 
-    read = store.read
-    checked = []
-
-    async def track(statement, params):
-        if statement == Q.RETIRED_AGENTS:
-            checked.append(params["agentIds"])
-        return await read(statement, params)
-
-    monkeypatch.setattr(store, "read", track)
+    checked = agent_checks(store, monkeypatch)
 
     async def check(target, args, expected, exact=()):
         checked.clear()
@@ -282,3 +287,51 @@ async def test_exact_agent_spaces_follow_peer_retirement(store, config, monkeypa
     await check(peer.session(bind(peer, Scope("U"), grants_user("U"))), (), "")
     await check(peer, (W,), "AB")
     await check(reviewer, (), "AB")
+
+
+async def test_run_sets_follow_peer_retirement(store, config, monkeypatch):
+    cfg = config.with_values({"agents.enabled": True})
+    owner, peer = Memory(store, config=cfg), Memory(store, config=cfg)
+    await owner.setup()
+    await peer.setup()
+    sets = {}
+    for agent in ("A", "B"):
+        await owner.agents.create(W, agent, name=agent)
+        await owner.runs.start(Scope("U", agent, agent_id=agent))
+        sets[agent] = await owner.run_sets.create(W, name=agent, agent_id=agent, conversation_ids=[agent])
+    a, b = sets["A"].id, sets["B"].id
+    scope = Scope("U", agent_id="A")
+    grants = (*grants_user("U"), Grant("agent:A", "read"))
+    exact = peer.session(bind(peer, Scope("U"), grants))
+    mixed = peer.session(bind(peer, Scope("U"), (*grants, Grant("agent:B", "read"))))
+    reviewer = peer.session(bind(peer, W, grants_workspace()))
+    checked = agent_checks(store, monkeypatch)
+    for target, args in ((peer, (scope,)), (exact, ())):
+        checked.clear()
+        assert (await target.run_sets.compare(*args, a, a)).left.runs == 1
+        assert checked == [["A"]]
+
+    await owner.agents.delete(W, "A")
+    for target, args in ((peer, (scope,)), (peer, (Scope.agent("A"),)), (exact, ())):
+        checked.clear()
+        for method, ids in (("list", ()), ("get", (a,)), ("compare", (a, a))):
+            with pytest.raises(VisibilityError):
+                await getattr(target.run_sets, method)(*args, *ids)
+        assert checked == [["A"]] * 3
+
+    checked.clear()
+    assert await mixed.run_sets.list() == [sets["B"]]
+    with pytest.raises(NotFoundError):
+        await mixed.run_sets.get(a)
+    with pytest.raises(NotFoundError):
+        await mixed.run_sets.compare(b, a)
+    assert checked == [["A", "B"]] * 3
+    with pytest.raises(VisibilityError):
+        await mixed.run_sets.create(name="forbidden", agent_id="A", conversation_ids=[])
+
+    checked.clear()
+    for target, args in ((peer, (W,)), (reviewer, ())):
+        assert {item.id for item in await target.run_sets.list(*args)} == {a, b}
+        assert (await target.run_sets.get(*args, a)).held_elsewhere == 1
+        assert (await target.run_sets.compare(*args, a, b)).left.runs == 1
+    assert not checked

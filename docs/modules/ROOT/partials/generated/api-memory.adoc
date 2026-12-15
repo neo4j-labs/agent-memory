@@ -223,7 +223,7 @@ Binds a user's conversation and a principal to a view of this memory. Call direc
 |Error |When
 
 |xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
-|The session names another store or an agent this memory already knows is retired.
+|The session names another store or an agent retired by this memory.
 
 |`TypeError`
 |`context` is not a `SessionContext`.

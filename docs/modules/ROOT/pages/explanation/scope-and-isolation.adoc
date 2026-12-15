@@ -109,7 +109,7 @@ The table uses five program scopes. A session with the corresponding grants has 
 
 The table assumes agent a is active.
 After xref:how-to/manage-agents.adoc[retirement], neither A nor C can read its private memory.
-An exact `agent:a` grant also loses access.
+An exact `agent:a` grant also loses access, including the ability to list, read or compare the agent’s run sets.
 D and sessions with an `agent:*` read grant retain review access, subject to the same user bindings.
 A session that names the retired agent as its acting agent cannot make calls, even with a wildcard grant.
 The library checks the acting agent and exact agent spaces together in one indexed read per call, so a deletion in another process takes effect on the next call.

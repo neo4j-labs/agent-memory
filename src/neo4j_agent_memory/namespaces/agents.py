@@ -109,6 +109,9 @@ class AgentsMemory:
                 if create:
                     raise IdConflictError("a deleted agent id cannot be reused")
                 raise ValueError("cannot update a deleted agent")
+            # A peer may have wiped and recreated an id we retired. Even an
+            # identical create retry has now verified the old deletion is gone.
+            self._m._retired_agents.discard(agent_id)
             if not old and not create:
                 raise NotFoundError(f"unknown agent {agent_id}")
             previous = old["criteriaRevision"] if old else 0
@@ -133,9 +136,6 @@ class AgentsMemory:
                     marker = dict(agentId=agent_id, kind="criteria_changed", label="Criteria changed", at=now, createdAt=now)
                     ops.append((W.MARKER, {"id": keys.new_id(), "props": marker}))
             await self._m._write_metadata(ops)
-            if create:
-                # Another Memory may have wiped the workbench since our setup.
-                self._m._retired_agents.discard(agent_id)
             return _agent({**(old or {}), "id": agent_id, **changed})
 
     @local_read
