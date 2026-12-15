@@ -393,6 +393,7 @@ def verify(package, monkeypatch):
 
 def test_placeholder_skip_in_isolated_pytest_report(package):
     for path in (
+        "scripts/docs_listings.py",
         "tests/__init__.py",
         "tests/docs/__init__.py",
         "tests/docs/utils/__init__.py",

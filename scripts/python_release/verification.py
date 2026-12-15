@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from enum import Enum, auto
 from pathlib import Path
 
-from tests.docs.utils.extract_code import ExampleIncludes, code_blocks, expand_example_includes
+from scripts.docs_listings import ExampleIncludes, code_blocks, expand_example_includes
 
 from .consumers import update_pins
 from .docs_plan import ROOT, EditPlan, MissingPrerequisite

@@ -151,7 +151,7 @@ def test_include_extractor_respects_markdown_fences(tmp_path):
 
 @pytest.mark.parametrize("fence", ["----", "-----", "--------"])
 def test_code_blocks_recognizes_matching_asciidoc_fences(fence, tmp_path):
-    from tests.docs.utils.extract_code import code_blocks
+    from scripts.docs_listings import code_blocks
 
     page = tmp_path / "lesson.adoc"
     interior = "---" if fence == "----" else "----"
@@ -280,7 +280,7 @@ def test_snippet_syntax_check_catches_compile_phase_errors(tmp_path, code, messa
 
 
 def test_tagged_example_includes_select_real_regions(tmp_path):
-    from tests.docs.utils.extract_code import expand_example_includes
+    from scripts.docs_listings import expand_example_includes
 
     pages = tmp_path / "modules/ROOT/pages"
     pages.mkdir(parents=True)
@@ -306,7 +306,7 @@ def test_tagged_example_includes_select_real_regions(tmp_path):
 )
 def test_syntax_checker_reads_every_registered_example(target, source):
     """The snippet checker and Antora must read identical Python and JSON resources."""
-    from tests.docs.utils.extract_code import expand_example_includes
+    from scripts.docs_listings import expand_example_includes
 
     root = Path(__file__).resolve().parents[2]
     page = root / "docs/modules/ROOT/pages/how-to/team-memory-in-your-editor.adoc"
@@ -347,7 +347,7 @@ def test_registered_example_is_expanded_during_snippet_collection(registered_exa
 
 @pytest.mark.parametrize("line", ["   ", "x = 1"], ids=["blank", "authored"])
 def test_include_evidence_with_snapshot(registered_example, line):
-    from tests.docs.utils.extract_code import (
+    from scripts.docs_listings import (
         ExampleIncludes,
         ExampleRegion,
         expand_example_includes,
@@ -375,7 +375,7 @@ def test_include_evidence_with_snapshot(registered_example, line):
 
 @pytest.mark.parametrize("code", [" \n", "x = 1\n"], ids=["blank", "authored"])
 def test_include_evidence_without_directives(registered_example, code):
-    from tests.docs.utils.extract_code import ExampleIncludes, expand_example_includes
+    from scripts.docs_listings import ExampleIncludes, expand_example_includes
 
     page, _, _ = registered_example
     includes = ExampleIncludes()
@@ -384,7 +384,7 @@ def test_include_evidence_without_directives(registered_example, code):
 
 
 def test_registered_example_supports_tags_and_rejects_invalid_includes(registered_example):
-    from tests.docs.utils.extract_code import ExampleIncludes, expand_example_includes
+    from scripts.docs_listings import ExampleIncludes, expand_example_includes
 
     page, _, source = registered_example
     assert (
@@ -404,7 +404,7 @@ def test_registered_example_supports_tags_and_rejects_invalid_includes(registere
 
 
 def test_include_registers_source_before_read(registered_example):
-    from tests.docs.utils.extract_code import ExampleIncludes, expand_example_includes
+    from scripts.docs_listings import ExampleIncludes, expand_example_includes
 
     page, _, source = registered_example
     includes = ExampleIncludes()
@@ -424,7 +424,7 @@ def test_include_registers_source_before_read(registered_example):
 
 
 def test_registered_examples_preserve_include_path_boundaries(registered_example):
-    from tests.docs.utils.extract_code import expand_example_includes
+    from scripts.docs_listings import expand_example_includes
 
     page, manifest, _ = registered_example
 
