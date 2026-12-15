@@ -153,7 +153,7 @@ def test_release_rehearsal(rehearsal_merge, rehearsal_publisher, monkeypatch, tm
     assert not update_pins(Path.cwd(), record["version"], check=True)
     print(f"Proposed draft {docs.branch(TAG)} → main (pin preview only)")
     print(git("diff", "--", "README.md"))
-    preview = docs.compose(
+    preview, _ = docs.compose(
         context, None, {"pins": {"status": "passed", "checks": ["pin check only"]}}
     )
     assert "Version updates" in preview and "Document parser." in preview

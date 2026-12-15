@@ -5,7 +5,6 @@ import os
 import subprocess
 import sys
 import zipfile
-from functools import partial
 from pathlib import Path
 
 import pytest
@@ -253,11 +252,23 @@ def edit(key, path, before, after, **options):
 
 @pytest.fixture
 def verify(package, monkeypatch):
+    from tests.releases.docs_support import FEATURE, INDEX
+
     monkeypatch.chdir(package.root)
     write(package.root / "README.md", "existing")
     write(package.root / "examples/demo.py", "pass")
-    render = partial(docs_followup.render, evidence={"changes": [URL]})
-    return partial(verify_changes, package, render=render)
+    write(package.root / docs_followup.NAV, "Start\n")
+    write(package.root / INDEX, "Guides\n")
+
+    def check(changes, pins=()):
+        context = {
+            "evidence": {"changes": [URL], "features": [{"text": FEATURE, "evidence": [URL]}]},
+            "pins": {path: Path(path).read_bytes().decode() for path in pins},
+            "inherited": [],
+        }
+        return verify_changes(package, changes, context)
+
+    return check
 
 
 def test_verification_runs_program_and_omits_failed_dependencies(package, verify):
@@ -330,9 +341,14 @@ def test_checkout_shadow_and_wrong_version(package, verify):
 
 
 @pytest.mark.parametrize("raises", [False, True], ids=["rejection", "exception"])
-def test_staging_restores_original_bytes_and_removes_new_file(package, monkeypatch, raises):
+def test_staging_restores_original_bytes_and_removes_new_file(package, monkeypatch, raises, verify):
+    from tests.releases.docs_support import new_lesson
+
+    lesson = new_lesson("new")
+    lesson["files"][0]["after"] = "print(1)"
+    lesson["files"].append({"path": "README.md", "before": "existing\r\n", "after": "updated"})
     page = package.root / "README.md"
-    program = package.root / "examples/new.py"
+    program = package.root / docs_followup.ROOT / "examples/new.py"
     original = b"existing\r\n"
     page.write_bytes(original)
 
@@ -344,22 +360,18 @@ def test_staging_restores_original_bytes_and_removes_new_file(package, monkeypat
         return [{"check": "docs", "status": "failed", "detail": "broken link"}]
 
     monkeypatch.setattr(package, "gates", gates)
-    verify = partial(
-        verify_changes,
-        package,
-        [{"id": "lesson", "group": "new"}],
-        render=lambda _: {"README.md": "updated", "examples/new.py": "print(1)"},
-    )
     if raises:
         with pytest.raises(RuntimeError, match="interrupted"):
-            verify()
+            verify([lesson])
     else:
-        assert verify()[0]["status"] == "failed"
+        assert verify([lesson])[0]["status"] == "failed"
     assert page.read_bytes() == original
     assert not program.exists()
 
 
-def test_final_failure_rechecks_survivors_in_order(package):
+def test_final_failure_rechecks_survivors_in_order(package, verify):
+    from tests.releases.docs_support import INDEX, new_lesson
+
     root = package.root
     page = root / "README.md"
     write(page, "neo4j-agent-memory==0.8.0")
@@ -372,14 +384,15 @@ def test_final_failure_rechecks_survivors_in_order(package):
         "b": setup + 'assert a or Path(__file__).with_name("c.py").exists(), "need A or C"',
         "c": setup + 'print("A present", a)',
     }
-    changes = [
-        {"id": key, "group": "new", "files": {f"examples/{key}.py": program}}
-        for key, program in programs.items()
-    ]
-    changes.append(
-        {"id": "d", "group": "new", "depends_on": ["b"], "files": {"examples/d.py": "print(4)"}}
-    )
-    rows = verify_changes(package, changes, render=lambda change: change["files"], pins=pins)
+    changes = []
+    for key, program in programs.items():
+        lesson = new_lesson(key)
+        lesson["files"][0]["after"] = program
+        changes.append(lesson)
+    dependent = new_lesson("d", depends_on=["b"])
+    dependent["files"][0]["after"] = "print(4)"
+    changes.append(dependent)
+    rows = verify(changes, pins=pins)
     assert [(row["id"], row["status"]) for row in rows] == [
         ("pins", "passed"),
         ("a", "failed"),
@@ -393,7 +406,13 @@ def test_final_failure_rechecks_survivors_in_order(package):
     assert [check["check"].split()[0] for check in b["checks"]] == ["probe", "run"]
     assert d["paths"] == []
     assert d["checks"][1:] == [{"check": "prerequisites", "status": "unavailable", "detail": "b"}]
-    assert c["paths"] == ["examples/c.py"]
+    examples = docs_followup.ROOT + "examples/"
+    assert c["paths"] == [
+        examples + "c.py",
+        docs_followup.ROOT + "pages/how-to/c.adoc",
+        docs_followup.NAV,
+        INDEX,
+    ]
     assert [check["check"].split()[0] for check in c["checks"]] == [
         "probe",
         *(["run", "pins", "pytest", "docs"] * 2),
@@ -401,8 +420,8 @@ def test_final_failure_rechecks_survivors_in_order(package):
     assert all("A present False" in c["checks"][i]["detail"] for i in (1, 5))
     assert (root / "checks").read_text().splitlines() == ["checked"] * 6
     assert page.read_bytes() == b"neo4j-agent-memory==0.9.0"
-    assert list((root / "examples").iterdir()) == [root / "examples/c.py"]
-    assert (root / "examples/c.py").read_text() == programs["c"]
+    assert list((root / examples).iterdir()) == [root / examples / "c.py"]
+    assert (root / examples / "c.py").read_text() == programs["c"]
 
 
 def test_final_recheck_and_stale_pins(package, verify):
