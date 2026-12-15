@@ -11,13 +11,10 @@ async def main() -> None:
 
     # tag::open[]
     store = await RelateStore.open("./memory.rl")  # created if it does not exist
-    memory = Memory(store)
-    try:
+    async with Memory(store) as memory:
         status = await memory.setup()
         print("schema:", status.action, "in", store.path)
         await memory.remember(chat, [{"role": "user", "content": "I'm planning a trip to Lisbon in May."}])
-    finally:
-        await memory.close()  # closes the store and releases the file
     # end::open[]
 
     # tag::reopen[]

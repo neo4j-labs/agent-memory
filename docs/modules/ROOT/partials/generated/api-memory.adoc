@@ -1118,7 +1118,7 @@ A coroutine: call it with `await`.
 async def memory.close() -> None
 ----
 
-Closes the store. After it, every call that reaches the store raises `StoreError`. Closing twice does nothing.
+Closes the store. Leaving an `async with Memory(store) as memory:` block calls this method even when the block raises. Entering the block returns the memory and leaves `setup()` to the caller. After close, every call that reaches the store raises `StoreError`. Closing twice does nothing.
 
 A coroutine: call it with `await`.
 

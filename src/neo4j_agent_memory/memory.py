@@ -496,6 +496,12 @@ class Memory:
     async def close(self) -> None:
         await self.store.close()
 
+    async def __aenter__(self) -> Memory:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        await self.close()
+
     # --- internals -----------------------------------------------------------------
 
     async def _refuse_forgetting(self, scope: Scope, supplied: datetime | None = None) -> None:
