@@ -831,6 +831,32 @@ def test_refresh_deleted_line(release, service, monkeypatch, change):
         assert not (release[0] / "intent.json").exists()
 
 
+@pytest.mark.parametrize("reverse", [True, False], ids=["reversed", "addition"])
+def test_refresh_verified_order(release, service, monkeypatch, reverse):
+    steps = "Run setup\nCall API"
+    pr = published_draft(
+        release, service, monkeypatch, [edit("steps", GUIDE, "Obsolete advice", steps)]
+    )
+    before = docs.snapshot(pr)
+    runner = Path.cwd()
+    original = git("show", f"{service.head}:{GUIDE}")
+    assert original == f"= Heading\n{steps}\nRetained text\n"
+    proposed = "Call API\nRun setup\nNew note" if reverse else "Run setup\nNew note\nCall API"
+    run(release, monkeypatch, [edit("note", GUIDE, steps, proposed)])
+    expected = original.replace(steps, proposed)
+    assert (runner / GUIDE).read_text() == expected
+    if reverse:
+        assert docs.snapshot(pr) == before and service.head == before["head"]
+        assert git("-C", str(runner), "show", f"{service.head}:{GUIDE}") == original
+        assert not service.pushes and not service.writes
+        assert not (release[0] / "intent.json").exists()
+        assert "drop verified changes" in (release[0].parent / "summary").read_text()
+    else:
+        assert service.pushes == [service.head] and service.head != before["head"]
+        assert service.writes == [("PATCH", pr["body"])]
+        assert git("show", f"{service.head}:{GUIDE}") == expected
+
+
 def test_refresh_rechecks_inherited_program(release, service, monkeypatch):
     program = "examples/second.py"
     example = edit(

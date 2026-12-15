@@ -494,11 +494,19 @@ def retains_changes(prior, base, head):
         progress = True
         before = git("show", f"{base}:{path}") if git("ls-tree", base, "--", path) else ""
         original = Counter(before.splitlines())
-        verified = Counter(previous.splitlines())
-        current = Counter(text.splitlines())
+        previous_lines = previous.splitlines()
+        current_lines = text.splitlines()
+        verified = Counter(previous_lines)
+        current = Counter(current_lines)
         added = verified - original
         deleted = original - verified
         if added & (verified - current) or deleted & (current - verified):
+            return False
+        # A verified fix can reorder existing steps without changing any counts.
+        # Compare the shared lines in order, allowing new material between them.
+        if [line for line in previous_lines if line in current] != [
+            line for line in current_lines if line in verified
+        ]:
             return False
     return progress
 
