@@ -6,7 +6,7 @@ Readers can run notebooks 01–03 from [PR #554][pr] against the current 1.0 API
 
 ## Starting point and scope
 
-The reviewed [notebook revision][examples] contains all three stories. The [1.0 revision][base] contains the fixes. Update `examples/notebooks` against `v1.0-graphrag-gds` before executing the examples. Keep the unrelated ontology commits from the original checkout out of the notebook diff.
+The reviewed [notebook revision][examples] contains all three stories. The [1.0 revision][base] contains the fixes. The design branch starts from the [merge preview][preview] of these two revisions. Compare the notebook work against that preview to isolate the refresh.
 
 Preserve the support tickets, the Neo4j graph comparison and the three agents working offline. Limit related edits to their helpers, the examples guide and the pages that describe how the notebooks use Neo4j. Leave notebook 00, the library, schema, CI runner and unrelated how-tos alone.
 
@@ -27,12 +27,12 @@ Use `review.pending(dana)` to find the Tom and Thomas Becker pair. If pending, c
 
 - **Refresh ([#483][refresh]).** The library validates the slice and installs it in bounded transactions. Explain retrying an interrupted pull while ordinary access is suspended. Keep the small example readable and the final three-item budget for salience ranking. Large vectors and interrupted refreshes have dedicated library tests.
 - **HTTP ([#545][http]).** This issue is open. The reviewed revision ships `neo4j_agent_memory.nams.NamsRemote` under the `nams` extra. Keep it and the in-process reference server. Remove speculation about future imports. Preserve the offline interval, denied writes, grant change and retry.
-- **Curation ([#495][curation]).** Keep the unique Blender B9 entity. Identify exactly one lid-seal proposal with two distinct supporting facts from support and research. Show the supporting agents and reasons for human review. Explicit facts alone supply no trusted message evidence. Avoid fixed totals for unrelated proposals. Check visibility in all three caches after each decision.
+- **Curation ([#495][curation]).** Keep the unique Blender B9 entity. Identify exactly one lid-seal proposal with two distinct supporting facts from support and research. Show the supporting agents and reasons for human review. Explicit facts alone supply no trusted message evidence. Avoid fixed totals for unrelated proposals. Keep the team → workspace → team sequence to show the effect of a withdrawal on billing. Pat approves the representative for team care. Identify its author from `item_id` and `support` and show that the other fact remains private. Promote the team item to the workspace and demote it to the team. Check visibility in all three caches after each decision. Direct workspace approval would merge the two facts and skip the team decision.
 - **Erasure ([#490][erase], [#491][team]).** Show the Seal S-12 entity and its description centrally and in the refreshed caches before erasure. After forgetting Alice and pulling again, check both disappear everywhere. Identify the entity separately from the independent spare-part fact mentioning S-12. Check the Alice-linked team rule disappears even for research, Bob's content remains, and billing's pending write is rejected as `forgotten` and removed. An explicit team fact can follow its served user even without a conversation.
 
 ## Neo4j setup in 02 and 03
 
-Remove both copies of `reset_neo4j` and all raw database clearing. Use `setup()` on an empty disposable database. The supported `Memory.reset()` requires exclusive access to an initialized writable store. It removes library data and schema while retaining the origin, erasures, tombstones and withdrawals. Never reset a local sync cache. Align the warnings in `examples/README.md`, `connect-neo4j.adoc` and `graph-legs.adoc` with the chosen rerun behavior.
+Remove both copies of `reset_neo4j` and all raw database clearing. Start with an empty disposable database and `setup()`. Make reset an explicit opt-in, off by default. Stop before seeding an existing store unless the reader has chosen to reset it. This protects existing work and allows reuse when the embedding dimensions change. After a reset, call `setup()` with the selected embedding settings before writing. The supported `Memory.reset()` requires exclusive access to an initialized writable store. It removes library data and schema while retaining the origin, erasures, tombstones and withdrawals. Never reset a local sync cache. Align the warnings in `examples/README.md`, `connect-neo4j.adoc` and `graph-legs.adoc` with this opt-in behavior.
 
 ## Verification during implementation
 
@@ -46,11 +46,11 @@ Follow the [examples guide][guide] for saved real-model outputs in a separate re
 - [Reset][reset-tests], [driver ownership and notifications][sessions] and [pair decisions][pairs] cover store use and review.
 - [Replayed explicit facts][facts] uses the same Blender B9 example. [Promotion and demotion][moves] distinguish the two publication paths. [Refresh][slices] covers interrupted batches and local erasure.
 
-## Open decisions
+## Verification question for implementation
 
-1. For a second Neo4j run, the recommendation is an explicit reset option, off by default. Automatic reset risks deleting existing memory. Requiring a fresh database every time prevents reuse after an embedding change. Verify repeat runs of 03 with retained erasure evidence.
-2. The recommended curation path keeps the team → workspace → team sequence. Team approval moves the proposal's representative alone. Identify it from `item_id` and `support`. Direct workspace approval instead merges both sources and demotion restores both. A separate example could show both paths.
+Can 03 repeat the complete story after an opt-in Neo4j reset with existing erasure records? Test that scenario on the same disposable database, using fresh local files and the real clock. Distinguish retained deletion evidence from live content in the assertions. If a clean replay requires a fresh database, document the limit and preserve the deletion evidence.
 
+[preview]: https://github.com/neo4j-labs/agent-memory/commit/751781e4ff7ad31623935f7e859a81d05b7a3d5f
 [pr]: https://github.com/neo4j-labs/agent-memory/pull/554
 [fixes]: https://github.com/neo4j-labs/agent-memory/pull/569
 [examples]: https://github.com/neo4j-labs/agent-memory/tree/23e1d3f84b51c228c9d6dcb681ebd98ef9a86651/examples
