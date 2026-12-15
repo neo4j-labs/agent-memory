@@ -382,15 +382,11 @@ def _matched_lines(span):
     return source, before, after, matches
 
 
-def _contributors(owners, span):
+def _track_insertions(owners, span, start, end, delta):
     """Track each edit's surviving ranges in this file and commit."""
-    start, end = _affected(span)
-    delta = len(span.after) - len(span.before)
     source, _, _, matches = _matched_lines(span)
     origin = span.start - len(span.prefix)
     for key, ranges in list(owners.items()):
-        if not ranges:  # A pure deletion contributes no inserted bytes.
-            continue
         remaining = _outside(ranges, start, end, delta)
         # A contribution may be part of a line moved by a larger replacement.
         for left, right in ranges:
@@ -407,33 +403,84 @@ def _contributors(owners, span):
             del owners[key]
     # A later edit can wrap these lines and insert notes between them.
     # Keep their positions independently so each surviving line still counts.
-    inserted = span.after[start - span.start : end + delta - span.start]
-    owners[span.key] = [
-        (start + line.start(), start + line.end()) for line in re.finditer(r"[^\n]+", inserted)
-    ]
+    if start < end + delta:
+        inserted = span.after[start - span.start : end + delta - span.start]
+        owners[span.key] = [
+            (start + line.start(), start + line.end())
+            for line in re.finditer(r"[^\n]+|\n", inserted)
+        ]
 
 
-def _net_changes(pinned, published, owners):
-    """Locate only the additions, removals and reordering visible in the draft."""
+def _contributors(spans):
+    """Locate inserted text in the final file and pure deletions in the parent."""
+    owners = {}
+    removals = {}
+    shifts = []
+    for span in spans:
+        if span.content == spans[0].original:
+            # A cancelled prefix cannot own a later edit at the same position.
+            owners.clear()
+            removals.clear()
+            shifts.clear()
+            continue
+        start, end = _affected(span)
+        delta = len(span.after) - len(span.before)
+        _track_insertions(owners, span, start, end, delta)
+        if start == end + delta:
+            # Map a deletion back through prior coordinate shifts. Text added
+            # within this group never belonged to the parent.
+            ranges = [(start, end)]
+            for shift in reversed(shifts):
+                ranges = _outside(ranges, *shift)
+            if ranges:
+                removals[span.key] = ranges
+        shifts.append((start, end + delta, -delta))
+    return owners, removals
+
+
+def _align(lines, other, offsets, owners):
+    """Keep the diff from pairing an extra copy with the original occurrence."""
+    extra = Counter(lines) - Counter(other)
+    repeated = set(other).intersection(extra)
+    candidates = defaultdict(list)
+    for index, line in enumerate(lines):
+        if line in repeated and any(
+            a < offsets[index + 1] and b > offsets[index]
+            for ranges in owners.values()
+            for a, b in ranges
+        ):
+            candidates[line].append(index)
+    aligned = lines.copy()
+    for line, indices in candidates.items():
+        # If a copy was restored, let its surrounding lines disambiguate it.
+        if len(indices) == extra[line]:
+            for index in indices:
+                aligned[index] = object()
+    return aligned
+
+
+def _net_changes(spans):
+    """Locate the net changes and their owners across one path's resolved edits."""
+    if not spans:
+        return [], set(), set()
+    pinned = spans[0].original or ""
+    published = spans[-1].content
+    owners, removals = _contributors(spans)
     before = pinned.splitlines(keepends=True)
     after = published.splitlines(keepends=True)
+    original = list(accumulate(map(len, before), initial=0))
     offsets = list(accumulate(map(len, after), initial=0))
-    # When a verified insertion duplicates an existing line, the diff could
-    # align the inserted copy with the original. Use the plan's surviving
-    # coordinates to disambiguate just those extra occurrences.
-    contributions = [span for ranges in owners.values() for span in ranges]
-    repeated = set(before).intersection(Counter(after) - Counter(before))
-    aligned = after.copy()
-    for index, line in enumerate(after):
-        if line in repeated and any(
-            a < offsets[index + 1] and b > offsets[index] for a, b in contributions
-        ):
-            aligned[index] = None
-
+    diff = SequenceMatcher(
+        None,
+        _align(before, after, original, removals),
+        _align(after, before, offsets, owners),
+        autojunk=False,
+    )
+    keys = set()
     removed = defaultdict(list)
     inserted = defaultdict(list)
     ranges = []
-    for tag, i, j, a, b in SequenceMatcher(None, before, aligned, autojunk=False).get_opcodes():
+    for tag, i, j, a, b in diff.get_opcodes():
         if tag == "equal":
             continue
         for line in before[i:j]:
@@ -451,11 +498,16 @@ def _net_changes(pinned, published, owners):
         # surviving edits actually contributed, leaving untouched gaps editable.
         start, end = offsets[a] + prefix, offsets[b] - suffix
         if start < end:
-            ranges.extend(
-                (max(left, start), min(right, end))
-                for left, right in contributions
-                if left < end and right > start
-            )
+            for key, pieces in owners.items():
+                for left, right in pieces:
+                    if left < end and right > start:
+                        keys.add(key)
+                        ranges.append((max(left, start), min(right, end)))
+        start, end = original[i] + prefix, original[j] - suffix
+        if start < end:
+            for key, pieces in removals.items():
+                if any(left < end and right > start for left, right in pieces):
+                    keys.add(key)
 
     # A move appears as a deletion and insertion. The lines it crossed also
     # participate in the verified order, even if the diff aligned them as equal.
@@ -464,28 +516,26 @@ def _net_changes(pinned, published, owners):
         ranges.append((min(positions), max(positions)))
 
     deleted = Counter(pinned.splitlines()) - Counter(published.splitlines())
-    return ranges, {line for line in deleted if line.strip()}
+    return ranges, {line for line in deleted if line.strip()}, keys
 
 
 def retains_changes(plan, prior):
     """Protect the published diff while advancing through fresh proposals only."""
     protected = {}
     deleted = {}
-    owners = defaultdict(dict)
+    inherited = defaultdict(list)
     for span in plan.replacements():
         path = span.path
         if path not in prior:
             continue
         if span.inherited:
-            _contributors(owners[path], span)
+            inherited[path].append(span)
             continue
         if path not in protected:
             # The first new replacement starts at the byte-verified inherited boundary.
             if span.original != prior[path]:
                 return False
-            protected[path], deleted[path] = _net_changes(
-                plan.pinned[path] or "", prior[path], owners[path]
-            )
+            protected[path], deleted[path], _ = _net_changes(inherited[path])
 
         delta = len(span.after) - len(span.before)
         source, before, after, matches = _matched_lines(span)
@@ -548,14 +598,12 @@ def compose(context, edits, results):
     proposed = list(edits or [])
     plan = replay(context, proposed, results)
     staged = {group: {} for group in GROUPS}
-    owners = {group: defaultdict(dict) for group in GROUPS}
+    changes = {group: defaultdict(list) for group in GROUPS}
     if plan.pins and results["pins"]["status"] == "passed":
         staged["pins"].update(plan.pins)
-        for path, text in plan.pins.items():
-            owners["pins"][path]["pins"] = [(0, len(text))]
     for span in plan.replacements():
         staged[span.group][span.path] = span.content
-        _contributors(owners[span.group][span.path], span)
+        changes[span.group][span.path].append(span)
     if context["pins"]:
         proposed.insert(
             0,
@@ -587,7 +635,13 @@ def compose(context, edits, results):
         changed = git("diff", "--cached", "--name-only", "-z").split("\0")[:-1]
         if not changed:
             continue
-        keys = {key for path in changed for key in owners[group][path]}
+        keys = set()
+        if group == "pins":
+            keys.add("pins")
+        else:
+            for path in changed:
+                _, _, contributors = _net_changes(changes[group][path])
+                keys.update(contributors)
         git(
             "-c",
             "user.name=github-actions[bot]",

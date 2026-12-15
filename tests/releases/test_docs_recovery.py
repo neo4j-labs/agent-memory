@@ -521,6 +521,83 @@ def test_report_surviving_edits(release, monkeypatch, initial, replacement, surv
     assert section.count(f"[source]({URL}) · Passed") == 1 + survives
 
 
+@pytest.mark.parametrize(
+    ("operations", "survivors"),
+    [
+        (
+            [
+                ("remove", "Step\nCall API", "Call API"),
+                ("restore", "Call API", "Step\nCall API"),
+                ("revise", "Run setup", "Check version"),
+            ],
+            ["revise"],
+        ),
+        (
+            [("remove", "Step\nCall API", "Call API"), ("restore", "Call API", "Step\nCall API")],
+            [],
+        ),
+        ([("remove", "Step\nCall API", "Call API")], ["remove"]),
+        (
+            [
+                ("remove", "Step\nCall API", "Call API"),
+                ("restore", "Call API", "Step\nCall API"),
+                ("replace", "Step\nCall API", "New step\nCall API"),
+            ],
+            ["replace"],
+        ),
+        (
+            [
+                ("other", "Step\nRun setup", "Run setup"),
+                ("remove", "Step\nCall API", "Call API"),
+                ("restore", "Call API", "Step\nCall API"),
+            ],
+            ["other"],
+        ),
+        (
+            [("remove", "Step\nCall API\n", ""), ("restore", "Step\nRun", "Call API\nStep\nRun")],
+            ["remove"],
+        ),
+        (
+            [
+                ("insert", "Call API", "Call API\nTemporary"),
+                ("undo", "Temporary\n", ""),
+                ("revise", "Run setup", "Check version"),
+            ],
+            ["revise"],
+        ),
+    ],
+    ids=["restored", "cancelled", "deleted", "replaced", "duplicate", "partial", "temporary"],
+)
+@pytest.mark.parametrize(
+    "release", [{STEPS: "= Steps\nStep\nCall API\nStep\nRun setup\n"}], indirect=True
+)
+def test_report_net_deletions(release, monkeypatch, operations, survivors):
+    parent = git("show", f"HEAD:{STEPS}")
+    expected = parent
+    for _, before, after in operations:
+        expected = expected.replace(before, after)
+    edits = [edit(key, STEPS, before, after) for key, before, after in operations]
+    prs, results = run(release, monkeypatch, edits)
+    assert all(results[key]["status"] == "passed" for key, _, _ in operations)
+    assert git("show", f"HEAD^:{STEPS}") == parent
+    assert git("show", f"HEAD:{STEPS}") == expected
+    body = prs[0]["body"].split("\n", 1)[1]
+    assert (release[0].parent / "summary").read_text().endswith(body + "\n" + URL + "\n")
+    if not survivors:
+        assert git("log", "--format=%s", f"{TAG}..HEAD").splitlines() == [f"{TAG}: Version updates"]
+        assert "## Existing content" not in body and "Explain " not in body
+        return
+    sha = git("rev-parse", "--short", "HEAD").strip()
+    section = body.split(f"## Existing content ({sha})\n\n")[1].split("\n\n")[0]
+    lines = section.splitlines()
+    assert len(lines) == len(survivors)
+    for line, key in zip(lines, survivors, strict=True):
+        assert (
+            line
+            == f"- `{key}` — Explain {key} [source]({URL}) · Passed `docs, pins, probe, pytest`"
+        )
+
+
 def test_refresh_renamed_fix_with_more_material(release, service, monkeypatch):
     pr = published_draft(release, service, monkeypatch, [setup_fix("repair")])
     run(
