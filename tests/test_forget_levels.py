@@ -344,3 +344,172 @@ async def test_forget_erases_reassigned_statement_despite_cross_agent_restatemen
         await memory.lookup(Scope.workspace(), moved["id"])
     assert await store.read("MATCH (s:Statement) RETURN s.space AS space, s.boundUserId AS user, count(*) AS n",
                             {}) == [{"space": "agent:a", "user": "u1", "n": 2}]
+
+
+async def _merge_pair(memory, source, target, method):
+    if method == "direct":
+        await memory.long_term.merge_duplicate_entities(Scope("v"), source.id, target.id)
+    else:
+        # A pending pair with an explicit survivor. Confirmation exercises the
+        # resolver's transfer of the member description, vector and Alias rows.
+        await memory.store.write(
+            "MATCH (s:Entity {id:$source}), (t:Entity {id:$target}) "
+            "SET s.origin='extract' CREATE (s)-[:SAME_AS {status:'pending', createdAt:$now}]->(t)",
+            {"source": source.id, "target": target.id, "now": memory._now()})
+        [pair] = await memory.review.pending(Scope.workspace())
+        await memory.review.decide(Scope.workspace(), pair.id, "confirm")
+    assert (await memory.long_term.get_entity(Scope.workspace(), source.id)).merged_into == target.id
+
+
+@pytest.mark.parametrize("method", ["confirm", "direct"])
+@pytest.mark.parametrize("erase", ["source", "target"])
+@pytest.mark.parametrize("batch", ["default", "interrupt"])
+async def test_forget_merged_entity(store, config, monkeypatch, method, erase, batch):
+    from neo4j_agent_memory import engine
+    from test_write_extract import Embedder
+
+    if batch == "interrupt":
+        config = config.with_values({"forget.batch_nodes": 1})
+    embedder = Embedder()
+    memory = Memory(store, embedder, config.with_values({"agents.enabled": True}))
+    await memory.setup()
+    a, b, workspace = Scope("u", agent_id="a"), Scope("v", agent_id="a"), Scope.workspace()
+    add = memory.long_term.add_entity
+    private = await add(a, "Private Name", "company", description="Private transfer")
+    public = await add(b, "Public Name", "company", description="Public text" if erase == "target" else None)
+    await add(b, "PUBLIC NAME", "company")
+    source, target = (private, public) if erase == "source" else (public, private)
+    fact = await memory.long_term.add_fact(b, "Transit", "runs", "daily", level="agent")
+    await store.write("MATCH (s:Statement {id:$fact}), (e:Entity {id:$entity}) CREATE (s)-[:ABOUT]->(e)",
+                      {"fact": fact.id, "entity": source.id})
+    await _merge_pair(memory, source, target, method)
+    get = memory.long_term.get_entity_by_name
+    merged = await get(workspace, "Private Name")
+    assert merged.id == target.id
+    aliases = "MATCH (a:Alias) RETURN a.norm AS norm"
+    copied = method == "confirm" and erase == "source"
+    if copied:
+        assert merged.description == "Private transfer"
+        assert embedder.texts[-1] == "Public Name: Private transfer"
+        assert await store.read(aliases, {}) == [{"norm": "private name"}]
+    [lost] = await store.read("MATCH (c:EntityContribution {forUserId:'u'}) RETURN c.rev AS rev", {})
+    embedder.texts.clear()
+
+    async def check_repair():
+        assert await get(workspace, "Private Name") is None
+        live = await get(workspace, "PUBLIC NAME")
+        assert live.id == public.id and live.identifier == public.identifier and live.merged_into is None
+        assert live.aliases == ("PUBLIC NAME",) and live.description == public.description
+        if erase == "source":
+            assert live.rev != merged.rev
+            assert await store.read("MATCH (e:Entity) RETURN e.parentRevs AS parents", {}) == [
+                {"parents": [merged.rev]}]
+        assert not await store.read(aliases, {})
+        assert await store.read("MATCH (s:Fact)-[:ABOUT]->(e:Entity) RETURN s.id AS fact, e.id AS entity", {}) == [
+            {"fact": fact.id, "entity": public.id}]
+        assert "Private transfer" not in str(await dump(store))
+        assert {(r["id"], r["rev"]) for r in await references(store)} == {
+            (private.identifier, lost["rev"]), (private.identifier, None)}
+        if copied:
+            assert embedder.texts == ["Public Name"]
+            [row] = await store.read("MATCH (e:Entity) RETURN e.embedding AS vector", {})
+            assert row["vector"] == pytest.approx(Embedder().embed_query("Public Name"))
+
+    if batch == "interrupt":
+        write = memory._forget.write_erasure
+
+        async def interrupt(job, ops, **kwargs):
+            await write(job, ops, **kwargs)
+            if any(q == Q.TOMBSTONE_RECORD for q, _ in ops):
+                raise RuntimeError("after retiring the contribution")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(memory._forget, "write_erasure", interrupt)
+            with pytest.raises(RuntimeError, match="after retiring"):
+                await memory.forget(Scope("u"))
+        await check_repair()
+        assert await engine.reclaim(memory) == 1
+    else:
+        await memory.forget(Scope("u"))
+    await check_repair()
+
+
+@pytest.mark.parametrize("method", ["confirm", "direct"])
+async def test_forget_prunes_spellings_added_after_merge(memory, store, method):
+    a, b = Scope("u", agent_id="a"), Scope("v", agent_id="a")
+    add = memory.long_term.add_entity
+    source = await add(a, "PRIVATE NAME", "company")
+    target = await add(b, "Public Name", "company")
+    await _merge_pair(memory, source, target, method)
+    await add(a, "Private Name", "company")
+    await add(b, "PUBLIC NAME", "company")
+    get = memory.long_term.get_entity_by_name
+    assert (await get(b, "Private Name")).id == target.id
+
+    await memory.forget(Scope("u"))
+    assert await get(b, "Private Name") is None
+    assert (await get(b, "Public Name")).aliases == ("PUBLIC NAME",)
+    assert not await store.read("MATCH (a:Alias) RETURN a.norm AS norm", {})
+
+
+@pytest.mark.parametrize("nested", [False, True])
+async def test_forget_rechooses_merged_member_while_preserving_other_support(store, config, nested):
+    from test_write_extract import Embedder
+
+    embedder = Embedder()
+    now = datetime.now(timezone.utc)
+    memory = Memory(store, embedder, config.with_values({"agents.enabled": True, "curation.direct_writes": True}),
+                    clock=lambda: now)
+    await memory.setup()
+    a, b = Scope("u", agent_id="a"), Scope("v", agent_id="a")
+    add = memory.long_term.add_entity
+    member = await add(b, "Supported", "company", description="Other user")
+    now += timedelta(seconds=1)
+    await add(a, "Supported", "company", description="Private transfer")
+    target = await add(Scope(""), "Official", "company")
+    await memory.remember(Scope("v", "run-v", agent_id="a"), said("Supported"))
+    await store.write("MATCH (e:Entity {id:$id}), (m:Message {id:'m1'}) CREATE (m)-[:MENTIONS]->(e)",
+                      {"id": member.id})
+    if nested:
+        middle = await add(b, "Middle", "company")
+        await _merge_pair(memory, member, middle, "confirm")
+        await _merge_pair(memory, middle, target, "confirm")
+    else:
+        await _merge_pair(memory, member, target, "confirm")
+    assert (await memory.long_term.get_entity(b, target.id)).description == "Private transfer"
+    embedder.texts.clear()
+    await memory.forget(Scope("u"))
+    live = await memory.long_term.get_entity_by_name(b, "Supported")
+    assert live.id == target.id and live.description == "Other user"
+    assert (await memory.long_term.get_entity(b, member.id)).description == "Other user"
+    names = {"Supported", "Official", "Middle"} if nested else {"Supported", "Official"}
+    assert set(embedder.texts) == {f"{name}: Other user" for name in names}
+    assert "Private transfer" not in str(await dump(store))
+    rows = await store.read("MATCH (a:Alias)-[:ALIAS_OF]->(e:Entity {id:$id}) RETURN a.norm AS norm, e.mentionCount AS n",
+                            {"id": target.id})
+    assert {(r["norm"], r["n"]) for r in rows} == {(n.lower(), 1) for n in names - {"Official"}}
+    assert await store.read("MATCH (c:EntityContribution {source:'admin'}) RETURN c.entityId AS id", {}) == [
+        {"id": target.id}]
+    assert len(await references(store)) == 1
+
+
+async def test_forget_repointed_member_scrubs_intermediate_copies_and_keeps_admin(store, config):
+    memory = Memory(store, config=config.with_values({"agents.enabled": True, "curation.direct_writes": True}))
+    await memory.setup()
+    add = memory.long_term.add_entity
+    a, b = Scope("u", agent_id="a"), Scope("v", agent_id="a")
+    member = await add(a, "Private Name", "company", description="Private transfer")
+    middle = await add(b, "Middle", "company")
+    target = await add(Scope(""), "Official", "company", description="Administrator")
+    await _merge_pair(memory, member, middle, "confirm")
+    await _merge_pair(memory, middle, target, "confirm")
+    assert (await memory.long_term.get_entity_by_name(b, "Private Name")).id == target.id
+    await memory.forget(Scope("u"))
+    assert await memory.long_term.get_entity_by_name(b, "Private Name") is None
+    live = await memory.long_term.get_entity_by_name(b, "Middle")
+    assert live.id == target.id and live.description == "Administrator" and live.aliases == ("Middle",)
+    assert await store.read("MATCH (a:Alias) RETURN a.norm AS norm", {}) == [{"norm": "middle"}]
+    assert "Private transfer" not in str(await dump(store))
+    await memory.review.unmerge(Scope.workspace(), middle.id)
+    restored = await memory.long_term.get_entity(b, middle.id)
+    assert not restored.aliases and restored.description is None

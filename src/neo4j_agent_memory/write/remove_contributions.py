@@ -1,8 +1,8 @@
-"""Retire an already selected set of agent contributions in a single transaction."""
+"""Retire workspace entity contributions and repair their merge groups atomically."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Mapping, Sequence
+from typing import TYPE_CHECKING, AbstractSet, Any, Mapping, Sequence
 
 from neo4j_agent_memory import forgetting, keys, queries as Q
 from neo4j_agent_memory.forgetting import Op
@@ -15,30 +15,6 @@ if TYPE_CHECKING:
 
 _STALE = "entity contribution selection changed"
 
-# Read the actual owner. ENTITY_CONTRIBUTIONS follows mergedInto, which
-# would discard the merged-away entity's identity and provenance here.
-_SUPPORT = (
-    "OPTIONAL MATCH (c:EntityContribution)-[:CONTRIBUTES_TO]->(e) "
-    # Compare timestamps in their stored representation. A driver round trip
-    # can change the zone representation or discard sub-microsecond precision.
-    "WITH e, collect(properties(c)) AS contributions, collect(CASE WHEN c IS NOT NULL THEN "
-    "{id:c.id, rev:c.rev, agent:c.agentId, source:c.source, runs:coalesce(c.runIds,[]), "
-    "description:coalesce(c.description,''), created:coalesce(toString(c.createdAt),''), "
-    "updated:coalesce(toString(c.updatedAt),'')} END) AS versions "
-    "OPTIONAL MATCH (e)-[:MENTIONS|EXTRACTED_FROM]-(m:Message) "
-    "OPTIONAL MATCH (r:Conversation {id:m.conversationId}) "
-    "WITH e, contributions, versions, collect(DISTINCT CASE WHEN m IS NOT NULL THEN "
-    "{id:m.id, run:coalesce(m.conversationId,''), agent:coalesce(r.agentId,m.agentId,'')} END) AS sources "
-    "OPTIONAL MATCH (member:Entity {space:'org:', mergedInto:e.id}) "
-    "WITH e, contributions, versions, sources, collect(CASE WHEN member IS NOT NULL THEN "
-    "{id:member.id, name:member.name, aliases:coalesce(member.aliases,[])} END) AS members "
-)
-_READ = (
-    "UNWIND $ids AS id MATCH (e:Entity {space:'org:', id:id}) " + _SUPPORT +
-    "RETURN e.id AS id, e.identifier AS identifier, e.rev AS rev, e.key AS key, e.space AS space, "
-    "e.name AS name, e.aliases AS aliases, e.description AS description, e.mergedInto AS mergedInto, "
-    "contributions, versions, sources, members"
-)
 # A run reassignment can change a contribution without writing the entity.
 # Lock both in a stable order before checking their state in the same batch.
 _LOCK = (
@@ -50,7 +26,7 @@ _LOCK = (
 # set, including unselected sources used for re-choosing, under the write lock.
 # As in curation.commit, a conflicting store key aborts the entire batch.
 _CHECK = (
-    "UNWIND $ids AS id MATCH (e:Entity {space:'org:', id:id}) " + _SUPPORT +
+    "UNWIND $ids AS id MATCH (e:Entity {space:'org:', id:id}) " + Q._entity_support +
     "WITH e, $expected[e.id] AS old, versions, sources, members "
     "WHERE e.identifier=old.identifier AND e.key=old.key AND e.rev=old.rev "
     "AND coalesce(e.mergedInto,'')=coalesce(old.mergedInto,'') "
@@ -60,20 +36,12 @@ _CHECK = (
     "WITH count(e) AS found FOREACH (_ IN CASE WHEN found=size($ids) THEN [] ELSE [1] END | "
     "CREATE (:PipelineMeta {id:'store', workspaceId:''}))"
 )
-_REPOINT = (
-    "UNWIND $ids AS id MATCH (e:Entity {id:id, space:'org:'})<-[:ABOUT]-(f:Statement:Fact) "
-    "WHERE f.space STARTS WITH 'agent:' "
-    "MATCH (t:Entity {id:e.mergedInto, space:'org:'}) WHERE t.mergedInto IS NULL AND NOT t.id IN $ids "
-    "MERGE (f)-[:ABOUT]->(t)"
-)
-_RESTORE_MEMBERS = (
-    "UNWIND $ids AS id MATCH (s:Entity {mergedInto:id, space:'org:'}) "
-    "REMOVE s.mergedInto, s.mergedAt"
-)
 
 
-async def _entities(memory: Memory, ids: set[str]) -> dict[str, dict]:
-    rows = await memory._read(_READ, {"ids": sorted(ids)})
+async def read_entities(memory: Memory, ids: set[str]) -> dict[str, dict]:
+    if not ids:
+        return {}
+    rows = await memory._read(Q.ERASE_ENTITY, {"ids": sorted(ids)})
     for row in rows:
         # collect() has no guaranteed order. A rollback for an unrelated
         # failure must not be mistaken for a stale selection on re-read.
@@ -82,24 +50,103 @@ async def _entities(memory: Memory, ids: set[str]) -> dict[str, dict]:
     return {row["id"]: row for row in rows}
 
 
-def _prune_aliases(target: dict, gone: set[str], context: dict) -> list[Op]:
-    """Follow the unmerge rule for names introduced by removed members."""
-    remove, keep = set(), {target["name"]}
-    for member in target["members"]:
-        names = remove if member["id"] in gone else keep
-        names.update([member["name"], *member["aliases"]])
-    remove -= keep
-    if not remove:
-        return []
-    params = {**Scope("").params(), "targetId": target["id"]}
-    aliases = [name for name in target["aliases"] or () if name not in remove]
-    norms = {keys.normalise_name(name) for name in remove} - {keys.normalise_name(name) for name in [*keep, *aliases]}
-    ops = [(Q.UNMERGE_TARGET_ALIASES, {
-        **params, **keys.mint("choose"), "aliases": aliases, "now": context["at"],
-    })]
-    if norms:
-        ops.append((Q.DELETE_UNMERGED_ALIASES, {**params, "norms": sorted(norms)}))
+def _removed_norms(entities: dict[str, dict], gone: set[str], kept: dict) -> set[str]:
+    # Merges flatten mergedInto. A name can have been copied onto another
+    # member before both reached the current target. Only surviving identities
+    # independently support their own name and its alternate surface forms.
+    supported = {keys.normalise_name(entities[i]["name"]) for i in kept if entities[i]["name"]}
+    retired = {keys.normalise_name(name) for i in gone
+               for name in [entities[i]["name"], *(entities[i]["aliases"] or ())] if name}
+    return retired - supported
+
+
+async def _repair(memory: Memory, row: dict, choices: list[dict] | None, removed_norms: set[str],
+                  context: dict) -> list[Op]:
+    """Replace aliases and the chosen description together in one revision."""
+    aliases = row["aliases"] or []
+    # New spellings written after a merge appear only on the live entity.
+    pruned = [a for a in aliases if keys.normalise_name(a) not in removed_norms] if removed_norms else aliases
+    if pruned == aliases:
+        pruned = None
+    ops = []
+    if choices is not None:
+        ops.extend(await _choice(memory, row["key"], row, choices, aliases=pruned))
+    if removed_norms:
+        params = {**Scope("").params(), "targetId": row["id"]}
+        if not ops and pruned is not None:
+            ops.append((Q.UNMERGE_TARGET_ALIASES, {
+                **params, **keys.mint("choose"), "aliases": pruned, "now": context["at"],
+            }))
+        ops.append((Q.DELETE_UNMERGED_ALIASES, {**params, "norms": sorted(removed_norms)}))
     return ops
+
+
+async def retire_entities(memory: Memory, entities: dict[str, dict], remaining: dict[str, list[dict] | None],
+                          context: dict, *, lost_messages: AbstractSet[str] = frozenset()) -> list[list[Op]]:
+    """Plan one atomic batch per affected live identity, including its merged members.
+
+    Pass read_entities rows and each affected id's post-erasure contributions.
+    [] retains an entity supported by mentions or relationships. None retires it.
+    Extend entities with the rows used for repair so selection checks cover them too.
+    """
+    targets = {entities[i]["mergedInto"] or i for i in remaining}
+    entities.update(await read_entities(memory, targets - entities.keys()))
+    members = {m["id"] for i in targets for m in entities[i]["members"]}
+    entities.update(await read_entities(memory, members - entities.keys()))
+    batches = []
+    for target_id in sorted(targets):
+        target = entities[target_id]
+        group = [target_id, *(m["id"] for m in target["members"])]
+        gone = {i for i in group if i in remaining and remaining[i] is None}
+        kept = {i: remaining.get(i, entities[i]["contributions"]) for i in group if i not in gone}
+        mentions = {i: {s["id"] for s in entities[i]["sources"]} - lost_messages for i in kept}
+        ops, records = [], []
+        removed_ids = []
+        for i in group:
+            if i not in remaining:
+                continue
+            row = entities[i]
+            current = {c["id"]: c for c in kept.get(i, [])}
+            for c in row["contributions"]:
+                if c["id"] not in current:
+                    removed_ids.append(c["id"])
+                    records.append({**row, "revision": c["rev"]})
+                elif c.get("runIds") != current[c["id"]].get("runIds"):
+                    ops.append((Q.ERASE_CONTRIBUTION_RUNS, {"id": c["id"], "runs": current[c["id"]]["runIds"]}))
+        if removed_ids:
+            ops.append((Q.CONTRIBUTIONS_DELETE, {"ids": removed_ids}))
+
+        removed_norms = _removed_norms(entities, gone, kept) if gone and kept else set()
+        for i, contributions in kept.items():
+            row = entities[i]
+            choices = contributions if i in remaining and row["contributions"] else None
+            # Resolution fills an empty description. An intermediate target
+            # can still hold the copy even though mergedInto was flattened.
+            if row["description"] and not any(c.get("description") for c in contributions):
+                inherited = [m for m in group[1:] if m != i and
+                           (i == target_id or entities[m]["name"] in (row["aliases"] or ()))]
+                copies = {m for m in inherited if entities[m]["description"] == row["description"]}
+                if copies:
+                    choices = ([c for m in inherited for c in kept.get(m, [])]
+                               if copies.intersection(remaining) else None)
+            ops.extend(await _repair(memory, row, choices, removed_norms, context))
+            if len(group) > 1 or len(mentions[i]) != len(row["sources"]):
+                count = len(set().union(*mentions.values())) if i == target_id else len(mentions[i])
+                ops.append((Q.ERASE_MENTIONS, {"key": row["key"], "count": count}))
+        if gone:
+            if target_id in gone and len(group) > 1:
+                ops.append((Q.ERASE_RESTORE_MEMBERS, {"target": target_id}))
+            if kept:
+                survivor = target_id if target_id in kept else min(kept)
+                ops.append((Q.ERASE_ENTITY_FACTS, {"ids": sorted(gone), "target": survivor}))
+            for i in sorted(gone):
+                ops.extend(forgetting.remove_ops("Entity", entities[i]["identifier"]))
+                records.append(entities[i])
+        if records:
+            ops.append(forgetting.record_op(records, **context))
+        if ops:
+            batches.append(ops)
+    return batches
 
 
 async def remove_selected(memory: Memory, agent_id: str, selected: Sequence[Mapping[str, Any]], *,
@@ -117,43 +164,31 @@ async def remove_selected(memory: Memory, agent_id: str, selected: Sequence[Mapp
         c["agentId"] != agent_id or c["source"] == "admin" or not c.get("rev") for c in selected
     ):
         raise ValueError("expected distinct contributions from the selected agent")
-    entities = await _entities(memory, {c["entityId"] for c in selected})
+    entities = await read_entities(memory, {c["entityId"] for c in selected})
     current = [(e["id"], c) for e in entities.values() for c in e["contributions"] if c["id"] in wanted]
     if (len(current) != len(wanted) or {c["id"] for _, c in current} != wanted.keys()
             or any(c != wanted[c["id"]] or c["entityId"] != owner for owner, c in current)):
         raise ValueError(_STALE)
 
-    gone = set()
-    tombstones = []
-    ops: list[Op] = [(Q.CONTRIBUTIONS_DELETE, {"ids": sorted(wanted)})]
+    remaining = {}
     for entity in entities.values():
         removed = [c for c in entity["contributions"] if c["id"] in wanted]
         kept = [c for c in entity["contributions"] if c["id"] not in wanted]
         runs = {run for c in removed for run in c.get("runIds") or ()}
-        tombstones.extend({**entity, "revision": c["rev"]} for c in removed)
         # A different run can mention the entity without contributing a description.
-        if kept or any(s["agent"] != agent_id or s["run"] not in runs for s in entity["sources"]):
-            ops.extend(await _choice(memory, entity["key"], entity, kept))
-        else:
-            gone.add(entity["id"])
-            tombstones.append(entity)
-    if gone:
-        targets = {entities[i]["mergedInto"] for i in gone if entities[i]["mergedInto"]} - gone
-        if missing := targets - entities.keys():
-            entities.update(await _entities(memory, missing))
-        for target in sorted(targets & entities.keys()):
-            ops.extend(_prune_aliases(entities[target], gone, context))
-        ops.extend([(_REPOINT, {"ids": sorted(gone)}), (_RESTORE_MEMBERS, {"ids": sorted(gone)})])
-        for item in sorted(gone):
-            ops.extend(forgetting.remove_ops("Entity", entities[item]["identifier"]))
-    ops.append(forgetting.record_op(tombstones, **context))
+        other = any(s["agent"] != agent_id or s["run"] not in runs for s in entity["sources"])
+        if not kept and not other:
+            other = bool(await memory._read(Q.ERASE_OTHER_RELATIONS, {"key": entity["key"], "user": None, "run": None}))
+        remaining[entity["id"]] = kept if kept or other else None
+    batches = await retire_entities(memory, entities, remaining, context)
+    ops = [op for batch in batches for op in batch]
     fields = ("identifier", "key", "rev", "mergedInto", "versions", "sources", "members")
     expected = {i: {field: e[field] for field in fields} for i, e in entities.items()}
     ids = sorted(entities)
     try:
         await memory._write_metadata([(_LOCK, {"ids": ids}), (_CHECK, {"ids": ids, "expected": expected}), *ops])
     except Exception:
-        if await _entities(memory, set(entities)) != entities:
+        if await read_entities(memory, set(entities)) != entities:
             raise ValueError(_STALE) from None
         raise
     return len(wanted)
