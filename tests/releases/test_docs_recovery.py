@@ -702,6 +702,49 @@ def test_report_net_deletions(release, monkeypatch, operations, survivors):
         )
 
 
+@pytest.mark.parametrize("case", ["addition", "rename-only", "changed-dependency"])
+def test_refresh_renamed_dependencies(release, service, monkeypatch, case):
+    advice = edit("b", GUIDE, "Obsolete advice", "Follow setup", depends_on=["a"])
+    pr = published_draft(release, service, monkeypatch, [setup_fix("a"), advice])
+    before = docs.snapshot(pr)
+    dependency = "a" if case == "changed-dependency" else "x"
+    proposals = [
+        setup_fix("x"),
+        dict(advice, id="y", summary="Explain y", depends_on=[dependency]),
+    ]
+    if case == "addition":
+        proposals.append(edit("z", GUIDE, "Retained text", "More advice", depends_on=["y"]))
+
+    _, results = run(release, monkeypatch, proposals)
+    intent = release[0] / "intent.json"
+    if case == "changed-dependency":
+        # The old name no longer identifies an accepted prerequisite.
+        assert list(results) == ["pins", "x", "_prior_1", "y"]
+        assert results["_prior_1"]["status"] == "passed"
+        assert results["y"]["status"] == "unavailable" and results["y"]["reason"] == "a"
+    else:
+        expected = ["x", "y", "z"] if case == "addition" else ["x", "y"]
+        assert list(results) == ["pins", *expected]
+        assert all(row["status"] == "passed" for row in results.values())
+
+    if case != "addition":
+        assert docs.snapshot(pr) == before and service.head == before["head"]
+        assert not service.pushes and not service.writes and not intent.exists()
+        return
+
+    assert json.loads(intent.read_text())["edits"] == [
+        dict(proposals[0], depends_on=[]),
+        *proposals[1:],
+    ]
+    assert service.pushes == [pr["head"]["sha"]]
+    assert service.writes == [("PATCH", pr["body"])]
+    assert "Run setup before the released API" in git("show", "HEAD:README.md")
+    assert git("show", f"HEAD:{GUIDE}") == "= Heading\nFollow setup\nMore advice\n"
+    for key in ("x", "y", "z"):
+        assert pr["body"].count(f"- `{key}` — Explain {key} ") == 1
+    assert "_prior_" not in pr["body"]
+
+
 def test_refresh_renamed_fix_with_more_material(release, service, monkeypatch):
     pr = published_draft(release, service, monkeypatch, [setup_fix("repair")])
     run(
