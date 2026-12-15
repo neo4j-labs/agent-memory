@@ -125,58 +125,72 @@ def _locked(path, version):
     return [p["version"] for p in packages if p["name"] == SDK] == [version]
 
 
-def update_pins(root: Path, version: str, *, check=False) -> list[str]:
-    """Return changed paths. In check mode report stale files without writing."""
+def _plan_pins(root: Path, version: str):
+    """Schedule dependent work even when regenerating a lock may leave it unchanged."""
     cap = next_minor(version)
-    changed = []
-    locks = set()
+    rewrites = {}
+    candidates = set()
     for path in _targets(root):
         file = root / path
         if file.is_symlink():
             raise ValueError(f"unexpected symlink: {path}")
         if path.name == "uv.lock":
             if SDK in file.read_text():
-                locks.add(path)
+                candidates.add(path)
             continue
         with file.open(newline="") as source:
             before = source.read()
         if path.name == "pyproject.toml" and PIN.search(before):
-            locks.add(path.with_name("uv.lock"))
+            candidates.add(path.with_name("uv.lock"))
         after = _rewrite(path, before, version, cap)
         if before != after:
-            changed.append(str(path))
-            if not check:
-                file.write_text(after, newline="")
-    for path in sorted(locks):
+            rewrites[path] = after
+
+    locks = []
+    for path in sorted(candidates):
         lock = root / path
         if lock.is_symlink():
             raise ValueError(f"unexpected symlink: {path}")
         if (
-            str(path.with_name("pyproject.toml")) in changed
+            path.with_name("pyproject.toml") in rewrites
             or not lock.exists()
             or not _locked(lock, version)
         ):
-            if check:
-                changed.append(str(path))
-                continue
-            # Keep dev sources and uv's existing resolutions for unrelated packages.
-            before = lock.read_bytes() if lock.exists() else None
-            subprocess.run(["uv", "lock"], cwd=lock.parent, check=True)
-            if not _locked(lock, version):
-                raise ValueError(f"{path} did not resolve {SDK} {version}")
-            if before != lock.read_bytes():
-                changed.append(str(path))
+            locks.append(path)
+
     export = root / DOCKER
-    if (root / GOOGLE).exists():
-        before = export.read_text() if export.exists() else ""
-        exact = f"{SDK}=={version}"
-        if exact not in before.splitlines() or str(DOCKER.with_name("uv.lock")) in changed:
-            if check:
-                changed.append(str(DOCKER))
-            else:
-                subprocess.run(["make", "docker-requirements"], cwd=root / GOOGLE, check=True)
-                if exact not in export.read_text().splitlines():
-                    raise ValueError(f"stale export: {DOCKER}")
-                if before != export.read_text():
-                    changed.append(str(DOCKER))
-    return sorted(changed)
+    if export.is_symlink():
+        raise ValueError(f"unexpected symlink: {DOCKER}")
+    refresh_export = (root / GOOGLE).exists() and (
+        DOCKER.with_name("uv.lock") in locks
+        or not export.exists()
+        or f"{SDK}=={version}" not in export.read_text().splitlines()
+    )
+    return rewrites, locks, refresh_export
+
+
+def update_pins(root: Path, version: str, *, check=False) -> list[str]:
+    """Report planned paths in check mode, or apply and report only byte changes."""
+    rewrites, locks, refresh_export = _plan_pins(root, version)
+    generated = locks + ([DOCKER] if refresh_export else [])
+    if check:
+        return sorted(str(path) for path in [*rewrites, *generated])
+
+    before = {
+        path: (root / path).read_bytes() if (root / path).exists() else None for path in generated
+    }
+    for path, text in rewrites.items():
+        (root / path).write_text(text, newline="")
+    for path in locks:
+        # Keep dev sources and uv's existing resolutions for unrelated packages.
+        lock = root / path
+        subprocess.run(["uv", "lock"], cwd=lock.parent, check=True)
+        if not _locked(lock, version):
+            raise ValueError(f"{path} did not resolve {SDK} {version}")
+    if refresh_export:
+        subprocess.run(["make", "docker-requirements"], cwd=root / GOOGLE, check=True)
+        if f"{SDK}=={version}" not in (root / DOCKER).read_text().splitlines():
+            raise ValueError(f"stale export: {DOCKER}")
+
+    changed = [path for path in generated if before[path] != (root / path).read_bytes()]
+    return sorted(str(path) for path in [*rewrites, *changed])
