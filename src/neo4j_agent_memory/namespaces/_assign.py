@@ -72,7 +72,8 @@ async def _moves(memory: Memory, scope: Scope, previous: str, agent: str, users:
                     from neo4j_agent_memory.write.resolve import merge_ops
 
                     shared = Scope("")
-                    merge, _ = await merge_ops(memory, shared, row, target, params, params["now"])
+                    merge, _ = await merge_ops(memory, shared, row, target, params, params["now"],
+                                               workspace_merge=False)
                     ops.extend(merge)
                     if row["description"] and not target["description"]:
                         ops.append((Q.RESOLVE_TARGET_DESCRIPTION, {

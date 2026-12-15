@@ -604,7 +604,8 @@ class ResolveStage:
             identity = (mint("resolve", self.same_name if best.held else self.prompt, run.model)
                         if reviewed_by == "judge" else mint("resolve"))
         now = memory._now()
-        ops, alias_count = await merge_ops(memory, scope, source, target, identity, now)
+        ops, alias_count = await merge_ops(memory, scope, source, target, identity, now,
+                                           workspace_merge=memory.config.agents.enabled)
         if review is not None:
             # A human decision keeps the exact evidence and confidence of the pending pair.
             props = {**review, "status": "confirmed", "mergedAt": now, "reviewedAt": now}
@@ -697,10 +698,12 @@ class ResolveStage:
 
 
 async def merge_ops(memory: Memory, scope: Scope, source: Mapping[str, Any], target: Mapping[str, Any],
-                    identity: Mapping[str, Any], now: Any) -> tuple[list[tuple[str, dict[str, Any]]], int]:
+                    identity: Mapping[str, Any], now: Any, *,
+                    workspace_merge: bool) -> tuple[list[tuple[str, dict[str, Any]]], int]:
     """Copy relations and aliases, then retain provenance on the merged-away entity.
 
-    Used by resolution and by assignment when the destination key is already held.
+    Assignment also uses the shared scope for agent-local key collisions.
+    Only workspace merges copy private support and edges to merged endpoints.
     The caller commits these operations atomically with the enclosing decision.
     """
     params = scope.params()
@@ -718,15 +721,15 @@ async def merge_ops(memory: Memory, scope: Scope, source: Mapping[str, Any], tar
         copies.append(copy)
         messages = row["properties"].get("sourceMessages")
         if messages:
-            if memory.config.agents.enabled:
+            if workspace_merge:
                 copy["sourceMessages"] = list(messages)
             sources.append({**copy, "sourceMessages": list(messages)})
-    merge_target = target["id"] if memory.config.agents.enabled else None
+    merge_target = target["id"] if workspace_merge else None
     ops = relationship_batch(scope, now, copies, merge_target=merge_target)
     if sources:
         ops.append((Q.MERGED_RELATION_SOURCES_WRITE, {**params, "relationships": sources}))
     merge = {**params, **identity, "sourceId": source["id"], "targetId": target["id"], "canonicalName": None, "now": now}
-    if memory.config.agents.enabled:
+    if workspace_merge:
         ops.extend(await support_ops(memory, copies, now, merged=merge))
     ops += [(Q.ENTITY_MERGE, merge), (Q.ENTITY_MERGE_REPOINT, merge)]
     target_norm = _norm_name(target)
