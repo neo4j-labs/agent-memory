@@ -407,14 +407,15 @@ def test_final_snippet_matches_retained_program(
         assert git("show", f"HEAD:{name}") == (verified / name).read_text()
     assert git("show", f"HEAD:{docs.NAV}") == "Getting started\n"
     assert results["independent"]["status"] == "passed"
-    assert "run " + program in results["revise"]["checks"]
     if matching:
+        assert "run " + program in results["revise"]["checks"]
         assert results["snippet"]["status"] == results["revise"]["status"] == "passed"
         assert block.format(updated) in git("show", f"HEAD:{path}")
         assert git("show", f"HEAD:{program}") == updated + "\n"
     else:
         assert results["snippet"]["status"] == "unavailable"
         assert results["revise"]["status"] == "invalid"
+        assert results["revise"]["checks"] == ["probe", "render"]
         assert "supply a runnable program" in prs[0]["body"]
         assert "supply an exact unique source excerpt" in prs[0]["body"]
         assert before in git("show", f"HEAD:{path}")
