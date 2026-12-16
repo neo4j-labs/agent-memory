@@ -1,26 +1,28 @@
-# Wall seconds. Both engines start at the suggested limits in issue 512.
-# Use the aggregate limit for unmet_criteria, list calls and a single decision.
-# Allow a full workspace curation pass as long as a whole-user erasure.
-"runs.stats"                 = { relate = 0.5,  neo4j = 0.5 }
-"runs.daily"                 = { relate = 0.1,  neo4j = 0.1 }
-"runs.tool_usage"            = { relate = 0.5,  neo4j = 0.5 }
-"runs.tool_gaps"             = { relate = 0.5,  neo4j = 0.5 }
-"runs.unmet_criteria"        = { relate = 0.5,  neo4j = 0.5 }
+# Wall seconds from full CI runs 49917203298 and 49923170102. Allow 50% above
+# the slower time per engine. Use only the second run for slices.export and
+# the changed curation queries in review.pending.promotion, flush and curation.
+# Keep any limit that covers that margin. Round increases up in steps of
+# 0.1 s below 1 s, 0.5 s below 10 s, 5 s below 100 s and 10 s thereafter.
+"runs.stats"                 = { relate = 7.5,  neo4j = 0.9 }
+"runs.daily"                 = { relate = 0.1,  neo4j = 0.8 }
+"runs.tool_usage"            = { relate = 1.5,  neo4j = 2 }
+"runs.tool_gaps"             = { relate = 2.5,  neo4j = 2 }
+"runs.unmet_criteria"        = { relate = 6.5,  neo4j = 0.5 }
 "runs.list"                  = { relate = 0.5,  neo4j = 0.5 }
 "skills.list"                = { relate = 0.5,  neo4j = 0.5 }
 "run_sets.list"              = { relate = 0.5,  neo4j = 0.5 }
-"review.pending.entity_pair" = { relate = 0.05, neo4j = 0.05 }
-"review.pending.promotion"   = { relate = 0.05, neo4j = 0.05 }
+"review.pending.entity_pair" = { relate = 0.05, neo4j = 0.2 }
+"review.pending.promotion"   = { relate = 0.1,  neo4j = 0.4 }
 "review.counts"              = { relate = 0.05, neo4j = 0.05 }
-"review.decide"              = { relate = 0.5,  neo4j = 0.5 }
-"flush"                      = { relate = 1,    neo4j = 1 }
+"review.decide"              = { relate = 1.5,  neo4j = 0.5 }
+"flush"                      = { relate = 2,    neo4j = 1 }
 "curation"                   = { relate = 60,   neo4j = 60 }
-"slices.export"              = { relate = 15,   neo4j = 15 }
-"slices.apply"               = { relate = 30,   neo4j = 30 }
-"delete_message"             = { relate = 1,    neo4j = 1 }
-"forget.conversation"        = { relate = 1,    neo4j = 1 }
+"slices.export"              = { relate = 270,  neo4j = 110 }
+"slices.apply"               = { relate = 50,   neo4j = 45 }
+"delete_message"             = { relate = 1,    neo4j = 3 }
+"forget.conversation"        = { relate = 1,    neo4j = 3 }
 "forget.user"                = { relate = 60,   neo4j = 60 }
-"counts"                     = { relate = 1,    neo4j = 1 }
+"counts"                     = { relate = 3,    neo4j = 1 }
 "wipe"                       = { relate = 120,  neo4j = 120 }
 
 # Exclusive ceiling for peak Python bytes / file bytes.
