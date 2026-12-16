@@ -81,6 +81,7 @@ def test_config_values_have_dotted_names():
         "curation.max_auto_per_agent_per_day": 50,
         "curation.max_review_per_agent_per_day": 50,
         "curation.redact": None,
+        "curation.redact_version": "1",
         "skills.coverage_min": 0.6,
         "agents.max_items_per_day": None,
         "embedding.model": None,
@@ -504,6 +505,15 @@ def test_config_with_values_changes_only_what_is_named():
     changed = base.with_values({"search.vector": False, "embedding.dimensions": 384})
     assert changed.search == SearchConfig(vector=False) and changed.embedding == EmbeddingConfig(dimensions=384)
     assert base == MemoryConfig()  # frozen; the original is untouched
+
+
+def test_curation_and_slice_settings_round_trip():
+    defaults = MemoryConfig()
+    choices = {"curation.redact_version": "policy-2", "slices.max_non_workspace_items": 100}
+    changed = defaults.with_values(choices)
+    assert changed.to_dict() == defaults.to_dict() | choices
+    assert defaults.with_values(changed.to_dict()) == changed
+    assert changed.with_values(defaults.to_dict()) == defaults
 
 
 @pytest.mark.parametrize("name", ["search.nope", "nope.vector", "search", "to_dict.x"])
