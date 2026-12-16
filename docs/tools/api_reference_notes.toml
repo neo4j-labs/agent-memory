@@ -3190,9 +3190,10 @@ returns = "Completes after writing a content-free tombstone in the deletion tran
 scope = "The reader whose access to check."
 identifier = "The public identifier returned by a memory read."
 reason = "One of `user_request`, `legal`, `retention_expiry` or `error`."
-rev = "Optional revision id. Without it the entire identifier is retired."
+rev = "Optional revision id. If a peer edits a decision before deletion commits, the selected revision is erased and the new one remains. Omit this parameter to retire the entire identifier."
 by = "Optional requester id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`."
 ["Memory.forget_memory".raises]
+StoreError = "The store returned an invalid result while checking the selected revision."
 SchemaError = "The store lacks a valid schema record."
 UpgradeRequiredError = "Forgetting a memory by identifier requires the current schema version."
 NotFoundError = "The identifier is unknown or unreadable. A repeat is acknowledged only in a space the caller can read and forget."

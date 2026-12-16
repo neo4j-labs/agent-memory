@@ -268,7 +268,6 @@ class ShortTermMemory:
         self._m._writable()
         from neo4j_agent_memory import forgetting
         from neo4j_agent_memory._erase_levels import across_levels
-        from neo4j_agent_memory._write_batch import CommitCondition, WriteOutcome
         forgetting.actor(scope, by, reason)
         find_params: dict[str, Any] = {**scope.params(), "messageId": message_id}
         # Check the run's agent only after finding the message in this user's conversation.
@@ -283,6 +282,7 @@ class ShortTermMemory:
                     await check_agent(self._m._read, scope, Q.CONVERSATION_AGENT, scope.params())
                 context = await forgetting.deletion_context(self._m, scope, reason, by)
                 row = found[0]
+                condition = await forgetting.flush_progress(self._m, scope, row["conversationId"], message=row)
                 params = {**find_params, "conversationId": row["conversationId"], "messageIndex": row["index"],
                           "conversationFound": True, **await self._drawn_summaries(scope, row)}
                 batches = await across_levels(
@@ -292,9 +292,6 @@ class ShortTermMemory:
                     self._m, scope, params, context, [op for batch in batches for op in batch],
                     touch_inputs=bool(row["summarySources"]),
                 )
-                condition = (CommitCondition((Q.REFLECTION_INPUT_GUARD, {
-                    "conversationId": row["conversationId"], "inputVersion": row["inputVersion"], "sliceId": row["slice"],
-                }), WriteOutcome.PRECONDITION_FAILED) if row["inputVersion"] is not None else None)
                 if await commit(ops, condition=condition):
                     break
             buffer = self._m._retrievals

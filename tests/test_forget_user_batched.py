@@ -441,11 +441,12 @@ async def test_conversation_forget_checks_admission_before_committing_one_batch(
 
     *reads, batch = recording.calls
     assert all(call[0] == "read" for call in reads)
-    admission = (Q.FORGET_WRITE_ADMISSION, Q.FORGET_CONVERSATION_FOUND, Q.META_READ)
+    admission = (Q.FORGET_WRITE_ADMISSION, Q.ERASE_PROGRESS, Q.FORGET_CONVERSATION_FOUND, Q.META_READ)
     assert [call[1] for call in reads if call[1] in admission] == list(admission)
     assert batch[0] == "write_batch"
     assert [query for query, _ in batch[1]] == [
         abort_on_refusal(Q.FORGET_WRITE_GUARD, WRITE_GUARD_REASONS),
+        abort_on_refusal(Q.ERASE_PROGRESS_GUARD, WRITE_GUARD_REASONS),
         Q.ERASE_RELATION_SOURCES["run"], Q.ERASE_SETS, Q.ERASE_VERDICTS,
         *Q.forget_statements(scope)]
 

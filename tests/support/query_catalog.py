@@ -224,6 +224,8 @@ SAMPLES = {
     "erasePage": 0,
     "runs": ["c-alice"],
     "batchRows": [],
+    "cursorIds": ["stage:distill:c-alice"],
+    "stageProgress": [],
     "inputVersion": 0,
     "sliceId": None,
     "localSummary": False,

@@ -57,7 +57,7 @@ async def test_the_fixed_list_and_nothing_else_with_every_value_off(store):
 
     assert [cypher for cypher, _ in batch[1]] == [
         abort_on_refusal(Q.FORGET_WRITE_GUARD, WRITE_GUARD_REASONS),
-        abort_on_refusal(Q.REFLECTION_INPUT_GUARD, WRITE_GUARD_REASONS),
+        abort_on_refusal(Q.DELETE_MESSAGE_GUARD, WRITE_GUARD_REASONS),
         Q.ERASE_RELATION_SOURCES["message"], *Q.delete_message_statements(Scope("u1")),
     ]
     params = batch[1][3][1]

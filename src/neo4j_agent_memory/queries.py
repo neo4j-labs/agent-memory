@@ -1186,12 +1186,14 @@ FLUSH_GUARD_RESULT = _FLUSH_GUARD_LOCKS + (
     + _FLUSH_GUARD_CLEANUP + " RETURN outcome"
 )
 FLUSH_GUARD = abort_on_refusal(FLUSH_GUARD_RESULT, WRITE_GUARD_REASONS)
-FLUSH_RELEASE = (
-    "UNWIND $ids AS id MATCH (p:PipelineMeta {id: id, workspaceId: ''}) "
-    "SET p.id = p.id WITH p WHERE p.leaseHolder = $leaseHolder "
+_RELEASE_CLAIM = (
     "REMOVE p.leaseHolder, p.leaseUntil WITH p "
     "WHERE p.updatedAt IS NULL AND p.lockedAt IS NULL AND p.throughIndex IS NULL AND p.runConfig IS NULL "
     "DELETE p"
+)
+FLUSH_RELEASE = (
+    "UNWIND $ids AS id MATCH (p:PipelineMeta {id: id, workspaceId: ''}) "
+    "SET p.id = p.id WITH p WHERE p.leaseHolder = $leaseHolder " + _RELEASE_CLAIM
 )
 FLUSH_USER_LEASES = scoped(" UNION ALL ".join(
     f"MATCH (p:PipelineMeta) WHERE p.workspaceId = '' AND p.id STARTS WITH '{prefix}' AND {_in_user('p')} "
@@ -2133,12 +2135,17 @@ REFLECTION_SET_OBSERVATIONS = _stage(
 REFLECTION_INPUT_VERSION = (
     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version, c.sliceId AS slice"
 )
-REFLECTION_INPUT_GUARD = (
+_LOCK_SUMMARY_INPUTS = (
     "OPTIONAL MATCH (c:Conversation {id:$conversationId}) "
     "FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) "
-    "WITH CASE WHEN c IS NOT NULL AND coalesce(c.summaryInputs,0)=$inputVersion "
-    "AND (c.sliceId=$sliceId OR (c.sliceId IS NULL AND $sliceId IS NULL)) "
-    "THEN 'committed' ELSE 'changed' END AS outcome RETURN outcome"
+)
+_SAME_SUMMARY_INPUTS = (
+    "c IS NOT NULL AND coalesce(c.summaryInputs,0)=$inputVersion "
+    "AND (c.sliceId=$sliceId OR (c.sliceId IS NULL AND $sliceId IS NULL))"
+)
+REFLECTION_INPUT_GUARD = (
+    _LOCK_SUMMARY_INPUTS + "WITH CASE WHEN " + _SAME_SUMMARY_INPUTS +
+    " THEN 'committed' ELSE 'changed' END AS outcome RETURN outcome"
 )
 OBSERVATION_SOURCE_GUARD = (
     "OPTIONAL MATCH (c:Conversation {id:$conversationId}) "
@@ -3365,6 +3372,32 @@ RETIRED_AGENTS = (
 )
 
 
+# Flush commits a window with its cursor. Compare progress under the same user
+# lock, before deleting any dependencies. A claim alone is not progress.
+_ERASE_PROGRESS = (
+    "UNWIND $cursorIds AS id MATCH (p:PipelineMeta {id:id, workspaceId:''}) "
+    f"WHERE {_in_user('p')} AND p.conversationId=$conversationId "
+    "AND (p.throughIndex IS NOT NULL OR p.unitState IS NOT NULL) "
+    "WITH p ORDER BY p.id "
+    "WITH {id:p.id, position:coalesce(p.throughIndex,-1), last:coalesce(p.throughId,''), "
+    "total:coalesce(p.throughCount,0), state:coalesce(p.unitState,'')} AS checkpoint "
+)
+ERASE_PROGRESS = scoped(_ERASE_PROGRESS + "RETURN checkpoint")
+_CHECK_PROGRESS = _ERASE_PROGRESS + "WITH collect(checkpoint) AS progress "
+ERASE_PROGRESS_GUARD = scoped(
+    _CHECK_PROGRESS + "WITH CASE WHEN progress=$stageProgress THEN 'committed' ELSE 'changed' END AS outcome RETURN outcome"
+)
+DELETE_MESSAGE_GUARD = scoped(
+    _CHECK_PROGRESS + _LOCK_SUMMARY_INPUTS +
+    "WITH CASE WHEN progress=$stageProgress AND (" + _SAME_SUMMARY_INPUTS + ") "
+    "THEN 'committed' ELSE 'changed' END AS outcome RETURN outcome"
+)
+ERASE_STATEMENT_HEAD_GUARD = scoped(
+    "MATCH (s:Statement {identifier:$identifier}) SET s.rev=s.rev WITH s WHERE s.rev=$rev AND s.space=$space "
+    "WITH CASE WHEN count(s)=1 THEN 'committed' ELSE 'changed' END AS outcome RETURN outcome", exact=True,
+)
+
+
 # A whole-user forget is hidden by one small PipelineMeta job before its statements run. The
 # existing (id, workspaceId) uniqueness constraint serves both the lookup and the job write.
 FORGET_ADMISSION = (
@@ -4131,11 +4164,15 @@ DELETE_MESSAGE_RETENTION_REPAIR = (
 # 10. Every stage cursor of the conversation at or past the message counted it: one fewer, so its
 # throughCount again equals MESSAGES_THROUGH_COUNT and a message arriving behind it is noticed.
 # A message with no index is counted by no cursor ($messageIndex null matches none).
+# Revoke outstanding claims even before the first checkpoint. Their model
+# inputs can include the deleted message as a target or as context.
 DELETE_MESSAGE_CURSORS = scoped(
     f"MATCH (p:PipelineMeta) WHERE {_CURSOR} AND p.stage IS NOT NULL AND p.conversationId = $conversationId "
-    f"AND {_in_user('p')} AND p.throughIndex IS NOT NULL AND coalesce(p.throughCount, 0) > 0 "
+    f"AND {_in_user('p')} "
+    "FOREACH (_ IN CASE WHEN p.throughIndex IS NOT NULL AND coalesce(p.throughCount, 0) > 0 "
     "AND (p.throughIndex > $messageIndex OR (p.throughIndex = $messageIndex AND p.throughId >= $messageId)) "
-    "SET p.throughCount = p.throughCount - 1"
+    "THEN [1] ELSE [] END | SET p.throughCount = p.throughCount - 1) "
+    "WITH p WHERE p.leaseHolder IS NOT NULL " + _RELEASE_CLAIM
 )
 
 

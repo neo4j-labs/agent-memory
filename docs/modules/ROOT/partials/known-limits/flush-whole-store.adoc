@@ -8,7 +8,9 @@ Per-user after-pass analyses run for a user scope, but not for a conversation sc
 `flush()` or `flush(None)` remains unscoped: with every write stage and analysis step off, the default, it reads nothing; once one is on, each pass scans every message in the store to find what is pending and processes every user's pending work.
 When one user's window fails, it raises `ProcessingError` for the whole call after finishing the rest.
 Flushers coordinate by leases on each stage's conversation and each step's user or space.
-While `result.deferred` is true, repeat with the same scope. Wait between calls if `result.held` lists work another worker claimed.
+Deleting a message or conversation can cancel a window another worker has already started.
+That worker discards the output and can report the lost claim in `result.held` with `result.deferred` set.
+While `result.deferred` is true, repeat with the same scope if it still exists. Wait between calls if `result.held` lists work another worker claimed.
 Keep clocks aligned and allow enough time in `flush.lease_seconds` for a pass. Expiry during a long call can result in repeated model calls.
 A store per user, such as one Relate file each, keeps an unscoped flush to that user.
 ====
