@@ -1,41 +1,19 @@
 """Validate the ADR Markdown without opening a database."""
 
 import re
-import shutil
 from datetime import date
 from pathlib import Path
 
 import pytest
 
-from adr_markdown import parse_note, reason_text
+from adr_markdown import read_note
 
 NOTES = Path(__file__).resolve().parents[1] / "docs/adr/ADR"
 
-# Only these decisions at 20645c86 lack both fields and a Reason. Remove with #509.
-LEGACY = set("""
-0001 0002 0003 0004 0005 0006 0007 0008 0009 0012 0013 0014 0016 0025 0026 0047 0053 0059 0062 0065
-0066 0069 0073 0074 0075 0076 0077 0078 0080 0081 0082 0083 0084 0085 0088 0089 0091 0092 0093 0094
-0095 0097 0098 0099 0100 0101 0102 0103 0105 0106 0108 0109 0110 0111 0112 0113 0114 0117 0118 0121
-0122 0123 0124 0125 0128 0129 0136 0141 0143 0144 0147 0153 0154 0157 0158 0163 0164 0165 0166 0167
-0168 0169 0170 0171 0172 0173 0174 0175 0176 0177 0178 0179 0180 0181 0182 0183 0184 0185 0186 0187
-0188 0189 0190 0191 0192 0193 0194 0195 0196 0197 0198 0200 0201 0202 0203 0204 0205 0206 0207 0208
-0210 0212 0213 0214 0215 0216 0217 0218 0219 0220 0221 0222 0223 0224 0225 0226 0227 0228 0229 0230
-0231 0232 0233 0234 0235 0236 0237 0238 0239 0240 0241 0242 0243 0244 0245 0246 0247 0248 0249 0250
-0251 0252 0253 0254 0255 0256 0257 0258 0259 0260 0261 0262 0263 0264 0265 0266 0267 0268 0269 0270
-0271 0273 0274 0275 0277 0278 0279 0280 0281 0282 0283 0284 0285 0286 0287 0288 0289 0290 0291 0292
-0300 0301 0304 0305 0306 0308 0336 0337 0338 0339 0340 0341 0342 0343 0344 0345 0346 0347 0348 0349
-0350 0351 0352 0353 0354 0355 0356 0357 0358 0359 0360 0361 0362 0363 0364
-""".split())
-
 
 def check_decision(path: Path, fields: dict, body: str) -> None:
-    keys = fields.keys() & {"decided", "decided_by"}
     if fields["status"] == "proposed":
-        assert not keys, f"{path}: decision fields on a proposal"
-        return
-
-    reason = reason_text(body)
-    if path.stem in LEGACY and not keys and reason is None:
+        assert not fields.keys() & {"decided", "decided_by"}, f"{path}: decision fields on a proposal"
         return
 
     decided = fields.get("decided")
@@ -46,15 +24,17 @@ def check_decision(path: Path, fields: dict, body: str) -> None:
         except ValueError as error:
             raise AssertionError(f"{path}: invalid decided date {decided!r}") from error
     assert fields.get("decided_by") in {"maintainer", "not recorded"}, f"{path}: invalid decided_by"
-    assert reason, f"{path}: missing or empty ## Reason"
+
+    visible = re.sub(r"<!--.*?(?:-->|\Z)", "", body, flags=re.S)
+    reason = re.search(r"^## Reason[ \t]*\n(.*?)(?=^#|\Z)", visible, re.M | re.S)
+    assert reason and re.search(r"\w", reason[1]), f"{path}: missing or empty ## Reason"
 
 
 def check_vault(directory: Path) -> None:
     statuses = {}
-    effective, pending = set(), set()
+    effective = set()
     for path in sorted(directory.glob("*.md")):
-        text = path.read_text(encoding="utf-8")
-        fields, body = parse_note(path, text)
+        fields, body = read_note(path)
         name, status = fields["name"], fields["status"]
         assert name not in statuses, f"{path}: duplicate ID {name}"
         assert name == path.stem and re.fullmatch(r"[0-9]{4}", name), f"{path}: invalid name {name}"
@@ -64,7 +44,18 @@ def check_vault(directory: Path) -> None:
         statuses[name] = status
         check_decision(path, fields, body)
 
-        for target in re.findall(r"\[\[ADR/([^\]]*)\]\]", text):
+        for relation in ("REFINES", "DEPENDS_ON", "SUPERSEDES"):
+            links = fields.get(relation, [])
+            assert isinstance(links, list), f"{path}: {relation} must be a list"
+            for link in links:
+                match = isinstance(link, str) and re.fullmatch(r"\[\[ADR/([0-9]{4})\]\]", link)
+                assert match, f"{path}: invalid {relation} link {link!r}"
+                target = match[1]
+                assert (directory / f"{target}.md").is_file(), f"{path}: missing {relation} target {target}"
+                if relation == "SUPERSEDES" and status in {"accepted", "superseded"}:
+                    effective.add(target)
+
+        for target in re.findall(r"\[\[ADR/([^\]]*)\]\]", body):
             assert re.fullmatch(r"[0-9]{4}", target) and (directory / f"{target}.md").is_file(), (
                 f"{path}: broken wiki link to {target}"
             )
@@ -76,21 +67,9 @@ def check_vault(directory: Path) -> None:
                     f"{path}: broken relative ADR link to {link}"
                 )
 
-        for link in fields.get("SUPERSEDES", []):
-            match = re.fullmatch(r"\[\[ADR/([0-9]{4})\]\]", link)
-            assert match, f"{path}: invalid SUPERSEDES link {link}"
-            if status in {"accepted", "superseded"}:
-                effective.add(match[1])
-            else:
-                pending.add((name, match[1]))
-
     assert statuses, "empty vault"
-    for target in effective:
-        assert statuses[target] == "superseded", f"{target}: accepted replacement requires superseded"
-    # The maintainer accepted 0453 in #509. Its status in the vault still awaits that correction.
-    for source, target in pending - {("0453", "0352")}:
-        if target not in effective:
-            assert statuses[target] != "superseded", f"{target}: replacement {source} has not been accepted"
+    superseded = {name for name, status in statuses.items() if status == "superseded"}
+    assert superseded == effective, "superseded IDs must match effective SUPERSEDES targets"
 
 
 def test_adr_vault():
@@ -106,8 +85,7 @@ decided: "2026-12-13"
 decided_by: maintainer
 area: storage
 availability: planned
-REFINES:
-  - "[[ADR/0001]]"
+REFINES: ["[[ADR/0001]]"]
 ---
 
 ## Decision
@@ -124,10 +102,38 @@ See the maintainer's ruling.
 """
 
 
+PREVIOUS = """---
+type: ADR
+name: "0001"
+title: "Earlier decision"
+status: accepted
+decided: "not recorded"
+decided_by: not recorded
+area: storage
+availability: historical
+---
+
+## Reason
+
+No reason recorded.
+"""
+
+REPLACEMENT = DECISION.replace("REFINES:", "SUPERSEDES:")
+SUPERSEDED = PREVIOUS.replace("status: accepted", "status: superseded")
+PROPOSAL = REPLACEMENT.split("## Reason")[0].replace(
+    'status: accepted\ndecided: "2026-12-13"\ndecided_by: maintainer', "status: proposed"
+)
+
+
+def write_vault(directory: Path, note: str = DECISION, previous: str = PREVIOUS) -> None:
+    (directory / "0000.md").write_text(note, encoding="utf-8")
+    (directory / "0001.md").write_text(previous, encoding="utf-8")
+
+
 @pytest.mark.parametrize(
     ("original", "replacement", "error"),
     [
-        ("[[ADR/0001]]", "[[ADR/9999]]", "broken wiki link"),
+        ("Refine", "See [[ADR/9999]] and refine", "broken wiki link"),
         ("(0001.md)", "(../ADR/9999.md#decision)", "broken relative ADR link"),
         ("type: ADR", "type: Decision", "invalid type"),
         ('name: "0000"', 'name: "000"', "invalid name"),
@@ -143,32 +149,85 @@ See the maintainer's ruling.
         ("## Reason\n\nNo reason recorded.", "<!--\n## Reason\n\nHidden reason.\n-->", "empty ## Reason"),
         ("No reason recorded.", "   ", "empty ## Reason"),
         ("No reason recorded.", "<!-- TODO -->", "empty ## Reason"),
-        ("REFINES:", "SUPERSEDES:", "accepted replacement requires superseded"),
+        ("REFINES:", "SUPERSEDES:", "superseded IDs must match"),
     ],
 )
 def test_invalid_note(tmp_path, original, replacement, error):
-    notes = shutil.copytree(NOTES, tmp_path / "ADR")
-    (notes / "0000.md").write_text(DECISION.replace(original, replacement), encoding="utf-8")
+    write_vault(tmp_path, DECISION.replace(original, replacement))
     with pytest.raises(AssertionError, match=error):
-        check_vault(notes)
+        check_vault(tmp_path)
+
+
+@pytest.mark.parametrize("relation", ["REFINES", "DEPENDS_ON", "SUPERSEDES"])
+@pytest.mark.parametrize(
+    ("value", "error"),
+    [
+        ('"[[ADR/0001]]"', "must be a list"),
+        ("[1234]", "invalid {relation} link"),
+        ('["[[ADR:9999]]"]', "invalid {relation} link"),
+        ('["[[ADR/０００１]]"]', "invalid {relation} link"),
+        ('["[[ADR/9999]]"]', "missing {relation} target"),
+    ],
+)
+def test_invalid_relationship(tmp_path, relation, value, error):
+    note = DECISION.replace('REFINES: ["[[ADR/0001]]"]', f"{relation}: {value}")
+    write_vault(tmp_path, note)
+    with pytest.raises(AssertionError, match=error.format(relation=relation)):
+        check_vault(tmp_path)
+
+
+@pytest.mark.parametrize("status", ["accepted", "superseded", "rejected"])
+@pytest.mark.parametrize(
+    ("remove", "error"),
+    [
+        (r"^decided: .+$", "missing or unquoted decided"),
+        (r"^decided_by: .+$", "invalid decided_by"),
+        (r"^## Reason$", "empty ## Reason"),
+        (r"^decided.*$|^## Reason$", "missing or unquoted decided"),
+    ],
+)
+def test_historical_note_requires_decision(tmp_path, status, remove, error):
+    previous = PREVIOUS.replace("status: accepted", f"status: {status}")
+    note = REPLACEMENT if status == "superseded" else DECISION
+    write_vault(tmp_path, note, re.sub(remove, "", previous, flags=re.M))
+    with pytest.raises(AssertionError, match=error):
+        check_vault(tmp_path)
+
+
+@pytest.mark.parametrize("key", ["decided", "decided_by"])
+def test_proposal_rejects_either_decision_field(tmp_path, key):
+    write_vault(tmp_path, PROPOSAL.replace("status: proposed", f"status: proposed\n{key}: not recorded"))
+    with pytest.raises(AssertionError, match="decision fields on a proposal"):
+        check_vault(tmp_path)
 
 
 def test_duplicate_id(tmp_path):
-    notes = shutil.copytree(NOTES, tmp_path / "ADR")
-    shutil.copyfile(notes / "0001.md", notes / "9999.md")
-    with pytest.raises(AssertionError, match="duplicate ID 0001"):
-        check_vault(notes)
+    write_vault(tmp_path, previous=DECISION)
+    with pytest.raises(AssertionError, match="duplicate ID 0000"):
+        check_vault(tmp_path)
 
 
-def test_proposal_does_not_supersede(tmp_path):
-    notes = shutil.copytree(NOTES, tmp_path / "ADR")
-    proposal = DECISION.replace("REFINES:", "SUPERSEDES:").replace(
-        'status: accepted\ndecided: "2026-12-13"\ndecided_by: maintainer', "status: proposed"
-    )
-    (notes / "0000.md").write_text(proposal.split("## Reason")[0], encoding="utf-8")
-    check_vault(notes)
-    previous = notes / "0001.md"
-    text = previous.read_text(encoding="utf-8")
-    previous.write_text(text.replace("status: accepted", "status: superseded"), encoding="utf-8")
-    with pytest.raises(AssertionError, match="replacement 0000 has not been accepted"):
-        check_vault(notes)
+@pytest.mark.parametrize(
+    "note", [PROPOSAL, REPLACEMENT.replace("status: accepted", "status: rejected")], ids=["proposed", "rejected"]
+)
+def test_unaccepted_replacement_has_no_effect(tmp_path, note):
+    write_vault(tmp_path, note)
+    check_vault(tmp_path)
+    write_vault(tmp_path, note, SUPERSEDED)
+    with pytest.raises(AssertionError, match="superseded IDs must match"):
+        check_vault(tmp_path)
+
+
+def test_superseded_requires_replacement(tmp_path):
+    write_vault(tmp_path, REPLACEMENT, SUPERSEDED)
+    check_vault(tmp_path)
+    write_vault(tmp_path, DECISION, SUPERSEDED)
+    with pytest.raises(AssertionError, match="superseded IDs must match"):
+        check_vault(tmp_path)
+
+
+def test_supersession_chain(tmp_path):
+    write_vault(tmp_path, REPLACEMENT.replace("status: accepted", "status: superseded"), SUPERSEDED)
+    latest = REPLACEMENT.replace('name: "0000"', 'name: "0002"').replace("0001", "0000")
+    (tmp_path / "0002.md").write_text(latest, encoding="utf-8")
+    check_vault(tmp_path)

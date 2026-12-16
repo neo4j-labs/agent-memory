@@ -67,12 +67,3 @@ def test_header_must_be_a_mapping(checker, header):
 def test_invalid_yaml_identifies_note(checker):
     with pytest.raises(AssertionError, match=r"0001\.md: invalid YAML"):
         checker("---\nname: [\n---\n")
-
-
-def test_quoted_proposal_does_not_need_a_reason(checker):
-    checker(NOTE.split("## Reason")[0].replace("status: accepted", 'status: "proposed"'))
-
-
-def test_comment_alone_does_not_match_an_empty_missing_set(checker):
-    with pytest.raises(AssertionError, match="Missing-reason query"):
-        checker(NOTE.split("## Reason")[0] + "## Reason\n<!-- TODO -->\n")

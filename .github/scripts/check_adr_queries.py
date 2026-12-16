@@ -5,7 +5,7 @@ import shlex
 import subprocess
 from pathlib import Path
 
-from adr_markdown import parse_note, reason_text
+from adr_markdown import read_note
 
 VAULT = Path("docs/adr")
 PREFIX = "relate query --database docs/adr --snapshot-format markdown --read-only --mode jsonl".split()
@@ -18,16 +18,11 @@ def query(command: str) -> list[dict]:
     return [json.loads(line) for line in output.splitlines()]
 
 
-def read_vault() -> tuple[dict[str, dict], set[str]]:
+def read_vault() -> dict[str, dict]:
     notes = {}
-    missing = set()
     for path in (VAULT / "ADR").glob("*.md"):
-        text = path.read_text(encoding="utf-8")
-        fields, body = parse_note(path, text)
-        notes[path.stem] = fields
-        if fields["status"] != "proposed" and not reason_text(body):
-            missing.add(path.stem)
-    return notes, missing
+        notes[path.stem], _ = read_note(path)
+    return notes
 
 
 def main() -> None:
@@ -35,7 +30,7 @@ def main() -> None:
     examples = guide.split("```bash\n", 1)[1].split("```", 1)[0].strip().split("\n\n")
     note, inbound, planned, missing = map(query, examples)
 
-    notes, expected = read_vault()
+    notes = read_vault()
     assert len(note) == 1 and note[0]["a.body"].startswith("# ADR 0236 "), "missing ADR 0236"
     assert inbound, "no links to ADR 0236"
     for row in inbound:
@@ -45,8 +40,7 @@ def main() -> None:
     for row in planned:
         assert notes[row["a.name"]]["availability"] == "planned", row
 
-    actual = {row["a.name"] for row in missing}
-    assert actual == expected, f"Missing-reason query disagrees with Markdown for {actual ^ expected}"
+    assert not missing, f"Decided ADRs missing reasons: {missing}"
     print(f"ADR 0236, {len(inbound)} incoming links, {len(planned)} planned, {len(missing)} missing reasons")
 
 
