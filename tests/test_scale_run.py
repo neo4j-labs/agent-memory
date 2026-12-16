@@ -55,7 +55,7 @@ def test_full_run_fails_after_reporting_every_operation(tmp_path, monkeypatch, c
         operations["slices.export"].update(peak_bytes=199, bytes=100)
         return dict(operations=operations)
 
-    monkeypatch.setattr(scale_run, "benchmark", slow_daily)
+    monkeypatch.setattr(scale_run, "run_workload", slow_daily)
     path = tmp_path / "overrun.json"
     assert scale_run.main(["--engine", "relate", "--size", "full", "--output", str(path)]) == 1
     report = json.loads(path.read_text())

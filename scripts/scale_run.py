@@ -155,7 +155,7 @@ async def erase(memory, measure, sizes, n):
     assert removed >= counts.nodes - retained.nodes and await forgetting.forgotten(memory, tombstones) == tombstones
 
 
-async def benchmark(backend, size, directory):
+async def run_workload(backend, size, directory):
     n = 1 if size == "smoke" else 100
     now = datetime.now(UTC)
     meter = MeteredStore(fresh_neo4j_store() if backend == "neo4j" else await RelateStore.open(directory / "server.rl"))
@@ -207,7 +207,7 @@ def main(argv=None):
     if args.engine == "neo4j" and not (os.getenv("NAM_TEST_NEO4J_URI") and os.getenv("NAM_TEST_NEO4J_PASSWORD")):
         parser.error("set NAM_TEST_NEO4J_URI and NAM_TEST_NEO4J_PASSWORD for a disposable Neo4j database")
     with tempfile.TemporaryDirectory() as directory:
-        report = asyncio.run(benchmark(args.engine, args.size, Path(directory)))
+        report = asyncio.run(run_workload(args.engine, args.size, Path(directory)))
     for name, op in report["operations"].items():
         print(f"{name:28} {op['seconds']:9.4f} s  {op['statements']:5} statements  {op['rows']:7} rows")
     overruns = report["overruns"] = []
