@@ -137,7 +137,7 @@ jobs:
         timeout-minutes: 4
         run: .github/scripts/install_relate_cli.sh
       - name: Check the read-only queries in the ADR guide
-        run: python3 .github/scripts/check_adr_queries.py
+        run: uv run --locked --extra relate python .github/scripts/check_adr_queries.py
       - name: Build the site (fails on warnings and broken xrefs)
         working-directory: docs
         run: npm run build
