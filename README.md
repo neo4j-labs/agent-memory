@@ -23,7 +23,7 @@ uv sync --extra relate        # or: pip install -e ".[relate]"
 | `starlette` (>=0.47, <2) and `uvicorn` (>=0.30, <1), the `server` extra | A reference sync server for one workspace. |
 | A model provider, optional | Whatever neo4j-graphrag's provider classes need, through its own extras, for example `pip install "neo4j-graphrag[openai]"`. |
 
-Importing `neo4j_agent_memory` loads neither `neo4j` nor `relate`; each store imports its engine when it is created.
+Each store imports its engine when it is created. You can read `neo4j_agent_memory.__version__` or use `from neo4j_agent_memory import __version__` to get the installed distribution version without loading either engine or the optional HTTP packages. The wheel includes the `py.typed` marker so type checkers can use the library's annotations.
 
 For hosted REST calls install the `nams` extra and import `MemoryClient` from `neo4j_agent_memory`. See the [optional HTTP client](docs/modules/ROOT/pages/how-to/connect-hosted-service.adoc).
 For an agent synchronizing a local cache, `neo4j_agent_memory.nams.NamsRemote` implements
@@ -723,7 +723,7 @@ NAM_TEST_NEO4J_URI=bolt://localhost:7687 NAM_TEST_NEO4J_PASSWORD=... NAM_TEST_RE
 
 Passing means the Relate run passes and the second run passes both engine halves with nothing skipped on Neo4j.
 
-`make help` lists the supported development targets. `make test-library`, `make test-tck`, `make test-langchain`, `make test-pydantic-ai` and `make test-examples` run the corresponding suites through the CI runner below. `make docs` builds the documentation site, and the `ts-*` targets delegate to the TypeScript client's own npm scripts. There are no example-application, Ruff, mypy or publishing targets in 1.0.
+`make help` lists the supported development targets. `make test-library`, `make test-tck`, `make test-langchain`, `make test-pydantic-ai` and `make test-examples` run the corresponding suites through the CI runner below. `make docs` builds the documentation site, and the `ts-*` targets delegate to the TypeScript client's own npm scripts. Run the [static checks](#continuous-integration) directly with the CI script.
 
 Without `NAM_TEST_NEO4J_URI`, plain pytest runs the embedded Relate cases and skips the Neo4j cases before creating a driver. The reason is `NAM_TEST_NEO4J_URI is not set`. Set `NAM_TEST_REQUIRE_NEO4J=1` to fail on a missing URI or an unreachable server. Authentication errors always fail.
 
@@ -737,7 +737,7 @@ GitHub Actions, in `.github/workflows/`. CI is advisory: no branch protection de
 
 | When | What runs |
 |---|---|
-| Every pull request into `main` or `v1.0-graphrag-gds` | `ci.yml` runs Python 3.13 on embedded Relate. Two jobs split the library tests, and the compliance kit, LangChain and Pydantic AI adapters, example notebooks, and `docs / site` each run in their own job. The Neo4j cases skip by design. |
+| Every pull request into `main` or `v1.0-graphrag-gds` | `ci.yml` runs Python 3.13 on embedded Relate. Two jobs split the library tests, and the compliance kit, LangChain and Pydantic AI adapters, example notebooks, `Python / static checks` and `docs / site` each run in their own job. The Neo4j cases skip by design. |
 | A pull request into either branch labelled `ci:neo4j` | `ci-neo4j.yml` runs three library shards in parallel, each with its own Neo4j 2026.10.2 service with GDS. A fourth service runs the compliance kit, adapters and example notebooks in sequence. All four jobs set `NAM_TEST_REQUIRE_NEO4J=1`. Without the label, the Neo4j jobs are skipped. |
 | Every push to `main` or `v1.0-graphrag-gds` | Both workflows run. A newer push to `v1.0-graphrag-gds` cancels the previous push run of each workflow. |
 | Nightly (`nightly.yml`, 03:23 UTC) | Both workflows, plus the library suite on embedded Relate on Python 3.11 and 3.14, when `main` has had a commit in the last 24 hours; otherwise only the one-minute check that finds it idle. |
@@ -749,7 +749,13 @@ Each library shard publishes its JUnit report with per-test timings. The library
 
 A job fails on any failed or erroring test, when no test passed, and when a test skips without a listed allowance. Each allowance in `.github/scripts/run_suite.sh` names a skip reason, which must match in full, and the tests it may cover. The Neo4j skip of a Relate run is allowed only on tests of the Neo4j half. For the library suite and the two framework adapters, every test of the Relate half must pass, and with Neo4j every test of both halves must pass; the one exception is a library test that relies on Python 3.12's `isinstance` behaviour, which may skip below Python 3.12. A small pytest plugin, `.github/scripts/nam_ci_backends.py`, records which half each test belongs to. The compliance kit has no halves: there, every test must pass. `.github/scripts/check_junit.py` makes the check from pytest's JUnit output. `test_check_junit.py` checks it on made-up results before every suite.
 
-The same suites run locally with the same script, one at a time (each project's environment is built from its `uv.lock` with `uv sync --locked`):
+The `Python / static checks` job runs mypy on `src/neo4j_agent_memory`, runs Ruff on `src/` and `tests/`, and builds a wheel to verify that `neo4j_agent_memory/py.typed` is present and empty. The script installs the pinned development tools and all library extras from `uv.lock`. Each exception in `pyproject.toml` names the module or file and explains why the rule is relaxed there. Run the job locally from the repository root.
+
+```bash
+UV_PYTHON=3.13 .github/scripts/check_static.sh
+```
+
+Run the test suites one at a time with `run_suite.sh`. It builds each project's environment from its `uv.lock` with `uv sync --locked`.
 
 ```bash
 UV_PYTHON=3.13 .github/scripts/run_suite.sh library relate   # or tck, langchain, pydantic-ai, examples

@@ -6,6 +6,7 @@
 
 What the public API is (the line this script draws, in `inventory()`):
 
+- the installed package version, `neo4j_agent_memory.__version__`;
 - `Memory`: its constructor, the attributes its constructor sets without a leading underscore,
   and its methods without a leading underscore;
 - the public functions of `neo4j_agent_memory.engine`, on the Memory page;
@@ -343,6 +344,9 @@ def _namespaces() -> dict[str, type]:
 
 def inventory() -> dict[str, list[Entry]]:
     pages: dict[str, list[Entry]] = {page: [] for page in PAGES}
+
+    pages["memory"].append(Entry("__version__", "constant", "memory", anchor("version"), nam.__version__,
+                                 title="__version__", access="neo4j_agent_memory"))
 
     # memory: the Memory class, its constructor, attributes and verbs.
     memory = Entry("Memory", "class", "memory", anchor("memory"), nam.Memory, title="Memory")
@@ -827,7 +831,7 @@ class Renderer:
             shown = repr(value)
         else:
             shown = f"a read-only mapping of {len(value)} tool names to their specifications"
-        return [f"[#{entry.anchor}]", f"== `{entry.title}`", "", f"From `{entry.access}`. Value: {code(shown)}.", "",
+        return [f"[#{entry.anchor}]", f"== {code(entry.title)}", "", f"From `{entry.access}`. Value: {code(shown)}.", "",
                 self.text(entry.key, note), ""]
 
     def tool(self, entry: Entry) -> list[str]:

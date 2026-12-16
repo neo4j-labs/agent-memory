@@ -246,7 +246,7 @@ class ExtractStage:
         self._chosen: dict[str, ExtractStage] = {}
         self._extractors: dict[str, ExtractStage] = {}
         if memory.config.agents.enabled:
-            if config.schema is not None and not getattr(memory, "_warned_schema", False):
+            if config.schema is not None and not memory._warned_schema:
                 logging.getLogger(__name__).warning("agents.enabled ignores extract.schema. Assign an ontology instead.")
                 memory._warned_schema = True
             config = replace(config, schema=revision.schema if revision else None,
@@ -644,7 +644,7 @@ class ExtractStage:
                 chosen = set(order)
                 run.count("relations_unattributed")
             messages = [m for m in order if m in chosen]
-            seen = [times[m] for m in messages if times.get(m) is not None]
+            seen = [at for m in messages if (at := times.get(m)) is not None]
             relation_id = relationship_id(source.live, kind, predicate, target.live)
             if relation_id in rows:  # the same relation again in this window
                 row = rows[relation_id]

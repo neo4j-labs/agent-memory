@@ -171,7 +171,14 @@ __all__ = [
 ]
 
 
+__version__: str
+
+
 def __getattr__(name: str):
+    if name == "__version__":
+        from neo4j_agent_memory.remote import LIBRARY_VERSION
+
+        return LIBRARY_VERSION
     if name == "MemoryClient":
         from neo4j_agent_memory.nams import MemoryClient
 

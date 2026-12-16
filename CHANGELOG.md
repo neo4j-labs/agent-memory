@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The wheel ships `py.typed` for type checkers. Read the installed version
+  through `neo4j_agent_memory.__version__` without loading a database engine.
+  Run CI's mypy, Ruff and wheel checks with `.github/scripts/check_static.sh`.
 - `neo4j_agent_memory.testing`: deterministic stand-in models for tests and
   examples (`ScriptedEmbedder`, `scripted_embedding`, `ScriptedLLM`), with a
   default reply for every structured output a write stage asks for. Not for
