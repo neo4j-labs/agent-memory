@@ -387,10 +387,9 @@ async def flush_progress(memory: Memory, scope: Scope, conversation: str, *,
                          message: dict | None = None) -> CommitCondition:
     """Capture progress before selecting owners, even when this caller has every stage off."""
     from neo4j_agent_memory.config import WRITE_STAGES
-    from neo4j_agent_memory.write.cursors import cursor_id
 
     params = {"conversationId": conversation, "userId": scope.user_id or None,
-              "cursorIds": [cursor_id(stage, conversation) for stage in WRITE_STAGES]}
+              "cursorIds": [keys.cursor_id(stage, conversation) for stage in WRITE_STAGES]}
     rows = await memory._read(Q.ERASE_PROGRESS, params)
     guard = Q.ERASE_PROGRESS_GUARD
     if message is not None and message["inputVersion"] is not None:

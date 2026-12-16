@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 import uuid
 
-from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
+from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION, STAGE_CURSOR_ID_PREFIX
 from neo4j_agent_memory.scope import Scope
 
 # Fixed namespace for the core's deterministic (version 5) UUIDs.
@@ -32,6 +32,10 @@ _ESCAPED = re.compile("%(25|7C)")
 def derived_id(*parts: str) -> str:
     """A UUID that is the same every time for the same parts."""
     return str(uuid.uuid5(ID_NAMESPACE, "\x1f".join(parts)))
+
+
+def cursor_id(stage: str, conversation_id: str) -> str:
+    return f"{STAGE_CURSOR_ID_PREFIX}{stage}:{conversation_id}"
 
 
 def review_item_id(source_id: str, target_id: str) -> str:

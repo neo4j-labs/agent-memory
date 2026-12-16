@@ -15,7 +15,7 @@ from neo4j_agent_memory.write.skills import _redact_draft
 from support import skill_scenarios as skills
 from support.curation_scenarios import W, differing, evidence, reviewer, scripted
 from support.recording import dump, unchanged
-from support.sync_cases import RUN, pair
+from support.sync_cases import RUN, pair as pair
 from test_curation_moves import A, setup
 
 
