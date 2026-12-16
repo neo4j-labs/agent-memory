@@ -23,6 +23,7 @@ dev = [
     "mypy==2.5.0",
     "pytest>=8",
     "pytest-asyncio>=1.0",
+    "pytest-cov==7.1.0",
     "ruff==0.17.7",
 ]
 # The notebooks in examples/ (examples/README.md): the kernel and the runner, the OpenAI provider
@@ -46,6 +47,11 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/neo4j_agent_memory"]
+
+# Shards and the reporting job can have different checkout paths.
+[tool.coverage.run]
+source = ["src/neo4j_agent_memory"]
+relative_files = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
