@@ -746,9 +746,10 @@ GitHub Actions runs the workflows in `.github/workflows/`. CI is advisory. The P
 |---|---|
 | Pull request opened, updated or reopened into `main` or `v1.0-graphrag-gds` | `ci.yml` runs the library on embedded Relate with Python 3.11, 3.13 and 3.14. Only 3.13 splits it across two shards and runs the compliance kit, LangChain and Pydantic AI adapters, example notebooks, `Python / static checks` and `docs / site` in separate jobs. |
 | A pull request into either branch labelled `ci:neo4j` | `ci-neo4j.yml` adds three Python 3.13 library shards, each with its own Neo4j 2026.10.2 service with GDS. A fourth service runs the compliance kit, adapters and example notebooks in sequence. All four jobs set `NAM_TEST_REQUIRE_NEO4J=1`. Adding the label starts a run. |
-| Push to `main` or `v1.0-graphrag-gds` | Both workflows run on 3.13. A newer push to `v1.0-graphrag-gds` cancels the previous push run of each workflow. |
-| Nightly at 03:23 UTC, once registered | `nightly.yml` runs both workflows and the 3.11 and 3.14 Relate library jobs if `main` has had a commit in the last 24 hours. Otherwise only the activity check runs. |
-| Manual dispatch, once registered | Both workflows run regardless of activity. Select `pythons` to add 3.11 and 3.14. |
+| A pull request into either branch labelled `ci:scale` | `scale.yml` runs the full workload on Relate and a dedicated Neo4j service with GDS. Adding the label starts a run. |
+| Push to `main` or `v1.0-graphrag-gds` | `ci.yml` and `ci-neo4j.yml` run on 3.13. Pushes to `v1.0-graphrag-gds` also run `scale.yml`. A newer push to `v1.0-graphrag-gds` cancels the previous push run of each of the two CI workflows. |
+| Nightly at 03:23 UTC, once registered | `nightly.yml` runs all three workflows and the 3.11 and 3.14 Relate library jobs if `main` has had a commit in the last 24 hours. Otherwise only the activity check runs. |
+| Manual dispatch, once registered | All three workflows run regardless of activity. Select `pythons` to add 3.11 and 3.14. |
 
 To opt a pull request into the Neo4j half, add the label: `gh pr edit <number> --add-label ci:neo4j`. It then runs on each later push too, until the label is removed. A pull request into any branch other than `main` or `v1.0-graphrag-gds` runs no Python CI.
 
@@ -781,3 +782,18 @@ npm ci && npm run build && npm run test:browser   # needs uv and Google Chrome; 
 ```
 
 `relate` mode points `NAM_TEST_NEO4J_URI` at a closed port, so no database is touched. `neo4j` mode needs `NAM_TEST_NEO4J_URI` and `NAM_TEST_NEO4J_PASSWORD` to name a disposable Neo4j database with GDS. Never run two suites against one database at the same time.
+
+### Scale workload
+
+The library suite runs a smoke test on each selected backend. Use the scale script from the repository root to reproduce it or run the full workload. The script seeds a fresh workspace with stand-in models, checks the inventory and agent totals, times 21 operations and wipes the workspace last.
+
+```bash
+uv run --locked --extra relate python scripts/scale_run.py --engine relate --size smoke --output smoke.json
+uv run --locked --extra relate python scripts/scale_run.py --engine relate --size full --output scale-relate.json
+```
+
+**The Neo4j run deletes all data and schema objects in the selected test database before seeding.** Use only an exclusive disposable Neo4j 2026.x instance with GDS. Set `NAM_TEST_NEO4J_URI` and `NAM_TEST_NEO4J_PASSWORD` as described [above](#development), then run the same command with `--engine neo4j` and a separate output path. Both engines apply their exported file to an empty local Relate store.
+
+Full runs fail if any operation exceeds its [time budget](scripts/scale_budgets.toml) or peak Python memory during export reaches twice the file size. The JSON includes every operation's time, statements and rows returned by reads. Seeding time is separate. The `scale-relate` and `scale-neo4j` artifacts include these results even on a budget miss.
+
+Add `ci:scale` to opt a pull request into full runs. The smoke test ignores the timing and memory budgets. Maintainers manage the label, decide whether to require these checks and review the initial limits against the first full CI measurements on both engines.
