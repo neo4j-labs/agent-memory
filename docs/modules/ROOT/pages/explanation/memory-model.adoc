@@ -205,6 +205,7 @@ Entities are intentionally shared within this workspace, so use separate databas
 Facts require corroboration or human approval.
 The summaries stay within one agent.
 
+[#skill-publication]
 === Skill publication
 
 A requested skill starts as a draft in its owning agent's space.
@@ -215,6 +216,14 @@ Publication enables recall, and choosing the workspace audience moves the same c
 Withdrawing that publication records the space it left and returns it to its agent.
 This single current version differs from the separate copies described in sections 5.1 through 5.3 of the protocol.
 The library tracks the sources of each version separately during xref:explanation/forgetting-and-retention.adoc#shared-erasure[erasure].
+
+A skill distilled from several users' runs can reach readers who cannot read every source run.
+Publishing it to the agent or workspace departs from section 5.2, rule 3 of the Open Memory Protocol runtime draft, which limits a derived memory to the audience of its narrowest input.
+Have a person review the procedure for private details before publication.
+Your application enforces that review policy.
+The library checks that a session can read the skill's current space and has `share` on the destination.
+A trusted program must use `Scope.workspace()`.
+Neither path requires a human principal.
 See xref:how-to/distill-skills.adoc[].
 
 == Related
