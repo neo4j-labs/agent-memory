@@ -1,2 +1,2 @@
-mkdir -p ~/nam-tutorials/knowledge-graph
-cd ~/nam-tutorials/knowledge-graph
+mkdir -p ~/agent-memory-tutorials/knowledge-graph
+cd ~/agent-memory-tutorials/knowledge-graph

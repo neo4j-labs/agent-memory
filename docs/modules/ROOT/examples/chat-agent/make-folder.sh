@@ -1,2 +1,2 @@
-mkdir -p ~/nam-tutorials/chat-agent
-cd ~/nam-tutorials/chat-agent
+mkdir -p ~/agent-memory-tutorials/chat-agent
+cd ~/agent-memory-tutorials/chat-agent

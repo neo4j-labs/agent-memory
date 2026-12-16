@@ -2,7 +2,7 @@
 
 Graph-native memory for AI agents, on Neo4j or on embedded Relate. An agent stores conversations, entities, facts, preferences, reasoning traces and decisions in a property graph, and reads them back as search hits or as a block of context sized to a token budget. It works with no model at all; an embedder adds vector search, and an LLM adds processing stages that turn raw messages into statements, entities and summaries. Models come from [neo4j-graphrag](https://github.com/neo4j/neo4j-graphrag-python).
 
-**Python 1.0 is unreleased.** This branch includes W0 Foundations, [W1 Workbench core](https://github.com/neo4j-labs/agent-memory/milestone/2), [W2 Curation](https://github.com/neo4j-labs/agent-memory/milestone/3) and [W3 Local sync](https://github.com/neo4j-labs/agent-memory/milestone/4). The deterministic core runs on both engines and is tested against the [agent memory compliance kit](https://github.com/neo4j-labs/agent-memory-tck). The workbench, model-driven processing, extra context sections, retention and graph analytics are opt-in. Schema version 2 no longer carries a draft number.
+**Python 1.0 is unreleased.** The workbench lets you review agent runs, curate shared memory and sync local stores for offline work. The deterministic core runs on both engines and is tested against the [agent memory compliance kit](https://github.com/neo4j-labs/agent-memory-tck). The workbench, model-driven processing, extra context sections, retention and graph analytics are opt-in. Schema version 2 no longer carries a draft number.
 
 The Python library offers asynchronous and synchronous APIs, memory tools, neo4j-graphrag integrations and separate LangChain and Pydantic AI adapters. The [TypeScript client](typescript/) targets the hosted Neo4j Agent Memory Service (NAMS) and has its own release cycle.
 
@@ -212,7 +212,7 @@ The values on the right are built and tested with fake models; none is on in `Me
 
 ```mermaid
 flowchart TB
-    callers["Callers: agent frameworks, adapters, compliance kit, benchmark harnesses"]
+    callers["Callers: agent frameworks, adapters, compliance kit"]
     facade["Memory: the verbs, and the short_term, long_term, reasoning and retention namespaces"]
     stages["Stages: the write stages run by flush(), and search legs, fusion and context assembly"]
     models["Models: a neo4j-graphrag Embedder and LLM, both optional"]
@@ -605,7 +605,7 @@ By default `context.skills=None` follows `agents.enabled`. Set `context.skills=F
 | `MemoryKGWriter(memory, scope)` | `KGWriter` | Writes a KG-builder pipeline's graph as one user's explicit entities and relationships. |
 | `MemoryEntityResolver(memory, scope)` | `EntityResolver` | Runs the core's entity resolution over one user's entities, and writes the merges it decides. |
 
-The writer and the resolver need a `Scope` with no conversation and the core's `Memory` (or a `SyncMemory` over one). **`MemoryEntityResolver` runs the resolve stage whether `resolve.enabled` is on or off**: constructing and running it is the choice to resolve. It uses the configuration's `resolve.*` values, by default the stage's default thresholds, which no paid benchmark run has validated, and the merges it decides are written to the store.
+The writer and the resolver need a `Scope` with no conversation and the core's `Memory` (or a `SyncMemory` over one). **`MemoryEntityResolver` runs the resolve stage whether `resolve.enabled` is on or off**: constructing and running it is the choice to resolve. It uses the `resolve.*` settings and writes merges to the store. The default thresholds have not been validated against real model output.
 
 The history and the retrievers take a synchronous memory:
 
@@ -695,7 +695,7 @@ When recovering an older graph snapshot, supply the current store or a newer gra
 
 | Document | What it holds |
 |---|---|
-| `docs/modules/` (built from `docs/`; how to build and write it: `docs/README.md`) | The public developer documentation of 1.0, an Antora site organised as tutorials, how-to guides, reference and explanation, with live Cypher blocks over a sample graph. Built locally and in CI only; not published. |
+| `docs/modules/` (built from `docs/`; how to build and write it: `docs/README.md`) | The public developer documentation of 1.0, an Antora site organised as tutorials, how-to guides, reference and explanation, with live Cypher blocks over a sample graph. Read the [GitHub Pages preview](https://neo4j-labs.github.io/agent-memory/). |
 | [Architecture](DESIGN.md) | The current rewrite design and its boundaries. |
 | [Architecture decisions](docs/adr/README.md) | Numbered records and the Relate vault workflow. |
 | [Conformance](conformance/README.md) | How to run the compliance kit against the core. |
@@ -714,7 +714,7 @@ make install   # uv sync --extra relate --extra tck --extra nams --extra server
 make test      # embedded Relate only; the Neo4j half skips
 ```
 
-Run the W0 Foundations regression selection with the `w0_exit` marker:
+Use the `w0_exit` marker to check that results match the recordings with optional features switched off. The selection also tests fulltext search crowding, replay safety for repeated writes and query plans for scoped statements.
 
 ```bash
 NAM_TEST_NEO4J_URI=bolt://127.0.0.1:1 uv run pytest -m w0_exit      # Relate half

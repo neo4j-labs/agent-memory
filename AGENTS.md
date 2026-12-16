@@ -6,7 +6,7 @@ Guidance for coding agents working in this repository. Source code and tests are
 
 This branch contains the unreleased **neo4j-agent-memory 1.0** Python rewrite. Its public entry point is `Memory`, configured by `MemoryConfig` and backed by `Neo4jStore` or embedded `RelateStore`. The 0.8 `MemoryClient` / `MemorySettings` API, bundled Python integrations, MCP server, CLI and 0.8 example applications are not part of this implementation. Do not reintroduce them or cite their documentation. The root `examples/` folder holds Jupyter notebooks for 1.0 (`examples/README.md`). Version 1.0 uses the name `MemoryClient` for its optional HTTP-only REST client. Keep `nams` and `server` imports lazy, and exercise requests with mock transports or an in-process ASGI application.
 
-The branch implements W0 Foundations, W1 Workbench core, W2 Curation and W3 Local sync. Read `README.md` for the current API, `DESIGN.md` for the architecture, and `docs/README.md` before changing the public site.
+The library supports workbench memory, curation of shared items and offline work with local stores that sync with a server. Read `README.md` for the current API, `DESIGN.md` for the architecture, and `docs/README.md` before changing the public site.
 
 ## Layout
 
