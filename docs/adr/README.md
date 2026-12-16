@@ -90,6 +90,6 @@ No reason recorded.
 
 ### Check the vault
 
-Run `uv run --locked --extra relate pytest -q tests/test_adr_vault.py` for the Markdown checks. With the Relate CLI on your path, run `python3 .github/scripts/check_adr_queries.py` from the repository root to check the four queries above.
+Run `uv run --locked --extra relate pytest -q tests/test_adr_vault.py tests/test_adr_queries.py` for the Markdown and query checks. With the Relate CLI on your path, run `uv run --locked --extra relate python .github/scripts/check_adr_queries.py` from the repository root to check the four queries above.
 
 Edit Markdown when the vault is closed. Use read-only Relate for checks and avoid committing its generated indexes, log, locks or database state. See the [Relate vault documentation](https://relatedb.ai/docs/guides/storage/obsidian-vault/) for how frontmatter links become relationships.
