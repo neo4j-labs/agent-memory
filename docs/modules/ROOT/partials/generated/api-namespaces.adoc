@@ -6970,7 +6970,7 @@ A coroutine: call it with `await`.
 |`+budget+` (keyword only)
 |`+SliceBudget \| None+`
 |`+None+`
-|Optional limits on workspace nodes and encoded bytes. An explicit budget overrides the configured limits for a direct export.
+|Optional limits on workspace nodes and encoded bytes. An explicit budget overrides the workspace limits for a direct export. The separate `slices.max_non_workspace_items` ceiling always applies.
 
 |`+pinned+` (keyword only)
 |`+Sequence[str]+`
@@ -6997,7 +6997,7 @@ A coroutine: call it with `await`.
 |Error |When
 
 |xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
-|The store has no origin. Run setup on the server first.
+|The store has no origin, the export is from a local cache, or the required nodes exceed `slices.max_non_workspace_items`. For a size refusal, select fewer users or raise the server ceiling.
 
 |xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
 |The server has no schema record.

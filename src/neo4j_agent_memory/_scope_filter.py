@@ -201,6 +201,11 @@ def vector_label(cypher: str) -> str | None:
     return vector[2] if vector else None
 
 
+def selected_spaces(var: str, label: str) -> str:
+    """Seek a batch of exact, already authorized slice spaces before projecting payloads or links."""
+    return f"UNWIND $spaces AS s MATCH ({var}:{label} {{space:s}}) WITH {var}"
+
+
 def distinct_spaces(label: str) -> str:
     """Expand wildcard grants only for the index about to be searched."""
     return f"MATCH (n:{label}) WHERE n.space STARTS WITH $prefix RETURN DISTINCT n.space AS space ORDER BY space"
