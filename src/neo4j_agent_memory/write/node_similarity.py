@@ -125,9 +125,9 @@ async def offered_pairs(memory: Memory, user: str, config: Any) -> list[tuple[st
     nodes, edges = bipartite(entities, await memory._read(Q.COMMUNITY_MENTION_LINKS, params),
                              await memory._read(Q.COMMUNITY_ABOUT_LINKS, params),
                              await memory._read(Q.COMMUNITY_RELATIONS, params))
+    analyse.check_entities(NODE_SIMILARITY, nodes, entities, message="a pair reached an entity of another user")
     if len(nodes) < 2 or not edges:
         return []
-    assert set(nodes) <= {row["id"] for row in entities}, "a pair reached an entity of another user"
     bounds = memory.config.analytics
     async with projected_named(memory.store, Q.GdsGraph.PROJECT_BIPARTITE, {"edges": edges},
                                timeout=bounds.timeout_seconds, grace=bounds.grace_seconds) as graph:

@@ -36,7 +36,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Literal, Mapping, Sequence, cast
 
 from pydantic import BaseModel, ConfigDict
 
@@ -1095,8 +1095,7 @@ async def learn(memory: Memory, scope: Scope) -> FlushResult:
 async def _learn_user(run: StageRun, scope: Scope) -> None:
     memory = run.memory
     config = memory.config.learn
-    assert run.model is not None
-    digest = settings_digest(memory, run.model)
+    digest = settings_digest(memory, cast(str, run.model))  # LearnStage always calls a model
     params = scope.params()
     traces, unjudged, skipped_judged = await _read_traces(memory, scope, config)
     skills = await memory._read(Q.LEARN_SKILLS, params)
@@ -1191,8 +1190,7 @@ async def _grounding_pass(run: StageRun, scope: Scope, plans: Sequence[Plan], ev
     if config.later_runs == "leader":  # ADR 0108, the default
         owner = _later_run_owners(everything, config)
     for p in live:
-        skill = p.skill
-        assert skill is not None
+        skill = cast(dict[str, Any], p.skill)  # filtered to published skills above
         distilled_at = skill.get("distilledAt")
         members = set(skill.get("members") or ())
         incomparable: list[Any] = []

@@ -36,7 +36,6 @@ from pydantic import BaseModel, ConfigDict
 
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._write_batch import CommitCondition, Op, WriteOutcome
-from neo4j_agent_memory.config import SUMMARIZE_PROMPTS
 from neo4j_agent_memory.keys import derived_id, mint, new_id
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.spaces import sole_supporting_user
@@ -101,7 +100,6 @@ Rules:
 5. Do not add anything that is not in the input."""
 
 PROMPT_SETS = {"summarize-v1": {"observe": OBSERVE_V1, "reflect": REFLECT_V1, "period": PERIOD_V1, "recurring": RECURRING_V1}}
-assert tuple(PROMPT_SETS) == SUMMARIZE_PROMPTS
 
 OBSERVATION_PAGE = 1000
 
@@ -659,7 +657,8 @@ class SummarizeStage:
         memory, config = run.memory, self.config
         if memory.config.agents.enabled:
             params = {"agentId": user.removeprefix("agent:"), "space": user}
-            assert starts is not None
+            if starts is None:
+                raise RuntimeError("agent summaries require conversation starts")
             owners = {row["id"]: row["userId"] for row in starts}
             nodes = [row for row in await memory._read(Q.AGENT_SUMMARIES, params)
                      if row["conversationId"] in owners and row["userId"] == owners[row["conversationId"]]]

@@ -1,4 +1,4 @@
-"""The analytics, PageRank, model-call and snapshot modules stay off the heavy import path.
+"""The analytics, model-call and snapshot modules stay off the heavy import path.
 
 A fresh interpreter, because this test process has already imported `neo4j`."""
 
@@ -11,7 +11,7 @@ import sys
 SCRIPT = r"""
 import asyncio, json, os, sys, tempfile
 
-from neo4j_agent_memory import Scope, analytics, model_calls, pagerank, snapshot
+from neo4j_agent_memory import analytics, model_calls, snapshot
 from neo4j_agent_memory.stores import RelateStore
 
 
@@ -22,8 +22,6 @@ async def main():
         await store.write("CREATE (:Statement:Fact {id: 's1', userId: 'u'})-[:ABOUT]->(:Entity {id: 'e1', userId: 'u'})", {})
         found = await analytics.GdsAnalytics.detect(store)
         assert not found.available
-        ranked = await pagerank.rank_for_user(store, Scope("u"), ["s1"])
-        assert ranked.ranked[0][0] == "s1"
     finally:
         await store.close()
     calls = model_calls.ModelCaller(model_calls.FileCache(os.path.join(folder, "cache")))
@@ -31,7 +29,7 @@ async def main():
 
 
 asyncio.run(main())
-heavy = ("neo4j", "neo4j_graphrag", "graphdatascience", "pandas", "pyarrow")
+heavy = ("neo4j", "neo4j_graphrag", "graphdatascience", "pandas", "pyarrow", "numpy", "scipy")
 loaded = sorted({m.split(".")[0] for m in sys.modules if any(m == h or m.startswith(h + ".") for h in heavy)})
 print(json.dumps({"loaded": loaded}))
 """

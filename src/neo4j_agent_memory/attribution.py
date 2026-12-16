@@ -1,4 +1,7 @@
-"""Internal workbench attribution through the current owners of runs."""
+"""Internal workbench attribution through the current owners of runs.
+
+These queries stay internal until the workbench needs a public call (#418).
+"""
 
 from __future__ import annotations
 

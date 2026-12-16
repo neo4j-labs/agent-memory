@@ -29,6 +29,7 @@ try:
 except ImportError as exc:
     raise ImportError("Install neo4j-agent-memory[server] to run the reference server") from exc
 
+from neo4j_agent_memory._file_io import file_call
 from neo4j_agent_memory._slice_export import remote_budget
 from neo4j_agent_memory._slice_format import string as valid_identity
 from neo4j_agent_memory.config import AgentsConfig, EmbeddingConfig, MemoryConfig
@@ -115,23 +116,26 @@ def _error(status: int, message: str) -> JSONResponse:
 
 
 async def _pull(session: Any, selection: PullRequest, budget: SliceBudget, audit: dict[str, Any]) -> Response:
-    directory = TemporaryDirectory()
+    directory = await asyncio.to_thread(TemporaryDirectory)
     path = Path(directory.name) / "slice.jsonl"
     try:
         info = await session.slices.export(users=selection.users, personal_vectors=selection.personal_vectors,
                                            pinned=selection.pinned, budget=budget, path=path)
         audit.update(nodes=info.nodes, relationships=info.relationships, withdrawn=len(info.withdrawn))
     except BaseException:
-        directory.cleanup()
+        await asyncio.to_thread(directory.cleanup)
         raise
 
     async def chunks():
         try:
-            with path.open("rb") as file:
-                while chunk := file.read(64 * 1024):
+            file = await asyncio.to_thread(path.open, "rb")
+            try:
+                while chunk := await file_call(file.read, 64 * 1024):
                     yield chunk
+            finally:
+                await asyncio.to_thread(file.close)
         finally:
-            directory.cleanup()
+            await asyncio.to_thread(directory.cleanup)
 
     return StreamingResponse(chunks(), media_type="application/x-ndjson")
 

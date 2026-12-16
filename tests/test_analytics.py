@@ -142,8 +142,7 @@ async def test_a_user_with_nothing_to_project_is_a_named_error(neo4j_store):
 
 
 # The graph-analytics steps' own outputs (`STRUCT_SIMILAR` and `SUGGESTED_RELATION`) are not
-# edges of the memory: neither the GDS topology projection nor the in-process fallback's edge
-# reads count them, as the spreading projection does not.
+# edges of the memory. The GDS topology and spreading projections both exclude them.
 
 
 async def small_user_graph(store) -> None:
@@ -172,13 +171,3 @@ async def test_the_topology_projection_leaves_out_the_graph_analytics_outputs(ne
     assert await counts() == before
     await neo4j_store.write("MATCH (b {id: 'b'}), (c {id: 'c'}) CREATE (b)-[:RELATED_TO]->(c)", {})
     assert (await counts())[1] == 8  # an edge of a memory type added the same way is projected
-
-
-async def test_the_fallback_edge_reads_leave_out_the_graph_analytics_outputs(store):
-    from neo4j_agent_memory.pagerank import fetch_user_graph
-
-    await small_user_graph(store)
-    before = await fetch_user_graph(store, Scope("alice"))
-    assert sorted(before.edges) == [("a", "b"), ("a", "s"), ("m", "s")]
-    await add_own_outputs(store)
-    assert sorted((await fetch_user_graph(store, Scope("alice"))).edges) == sorted(before.edges)

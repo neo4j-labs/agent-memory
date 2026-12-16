@@ -34,7 +34,9 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Iterable, Mapping, Sequence, TypeVar
 
 from neo4j_agent_memory.errors import ConfigError
-from neo4j_agent_memory.model_calls import _NO_CALL, Usage, _possibly_billed, cache_key, estimate_tokens
+from neo4j_agent_memory.model_calls import (
+    _NO_CALL, Usage, _cache_get, _cache_set, _possibly_billed, cache_key, estimate_tokens,
+)
 
 T = TypeVar("T")
 
@@ -100,18 +102,16 @@ async def with_retries(call: Callable[[], Awaitable[T]], attempts: int, backoff:
     """`call()` tried up to `attempts` times (`flush.attempts`): after a ModelCallError or OutputError,
     `on_failure` sees it and the next try waits `backoff * 2 ** (n - 1)` seconds; the last failure
     is raised. Any other exception propagates at once."""
-    error: CallFailure | None = None
     for attempt in range(1, attempts + 1):
         try:
             return await call()
         except (ModelCallError, OutputError) as failure:
-            error = failure
             if on_failure is not None:
                 on_failure(failure)
-            if attempt < attempts:
-                await asyncio.sleep(backoff * 2 ** (attempt - 1))
-    assert error is not None
-    raise error
+            if attempt == attempts:
+                raise
+            await asyncio.sleep(backoff * 2 ** (attempt - 1))
+    raise ValueError("attempts must be positive")
 
 
 async def gather_calls(calls: Iterable[Awaitable[T]]) -> list[T | CallFailure]:
@@ -335,8 +335,8 @@ async def metered_call(
 
     cache = memory.calls.cache if memory.calls is not None else None
     key = cache_key("chat", model, request) if salvage is not None and cache is not None else None
-    if key is not None and cache.get(key) is None:
-        hit = cache.get(key + SALVAGE_MARK)
+    if key is not None and await _cache_get(cache, key) is None:
+        hit = await _cache_get(cache, key + SALVAGE_MARK)
         if hit is not None:  # served as ModelCaller serves a hit on the request's key
             memory.calls.ledger.record(stage, model, None, cached=True)
             reply = hit if isinstance(hit, Mapping) else {"content": None}
@@ -360,7 +360,7 @@ async def metered_call(
         if error is not None:
             raise OutputError(error)
         if salvaged and key is not None:
-            cache.set(key + SALVAGE_MARK, reply)
+            await _cache_set(cache, key + SALVAGE_MARK, reply)
     else:  # a cache hit: validated again, so an entry cached under an older rule cannot pass unread
         reply = result if isinstance(result, Mapping) else {"content": None}
         value, error, _ = read(reply.get("content"), result)

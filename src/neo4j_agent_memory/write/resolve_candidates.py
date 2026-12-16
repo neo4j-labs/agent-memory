@@ -10,7 +10,7 @@ from __future__ import annotations
 import unicodedata
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
-from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping, Sequence, cast
 
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._render import is_user
@@ -292,10 +292,10 @@ class CandidateScorer:
                                    facts: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
         from neo4j_agent_memory.write.properties import DESCRIPTIVE
 
-        assert self.classes is not None  # read only with `resolve.properties`, which sets it
+        classes = cast("Classes", self.classes)  # only called with resolve.properties
         pairs = sorted({(row["predicate"], " ".join(row["object"].split()).lower()) for row in facts
                         if isinstance(row.get("predicate"), str) and isinstance(row.get("object"), str)
-                        and self.classes.of(kind, row["predicate"]) != DESCRIPTIVE})
+                        and classes.of(kind, row["predicate"]) != DESCRIPTIVE})
         if not pairs:
             return []
         query = Q.RESOLVE_PROPERTY_CANDIDATES_SHARED if scope.shared else Q.RESOLVE_PROPERTY_CANDIDATES_USER
@@ -310,7 +310,7 @@ class CandidateScorer:
 
         if not scored:
             return scored
-        assert self.classes is not None  # read only with `resolve.properties`, which sets it
+        classes = cast("Classes", self.classes)  # only called with resolve.properties
         config = self.config
         rows = [*own, *await self.facts(memory, scope, sorted(s.id for s in scored))]
         facts = facts_by_entity(rows)
@@ -320,7 +320,7 @@ class CandidateScorer:
         for s in scored:
             theirs = facts.get(s.id, {})
             if mine and theirs:
-                c = compare(kind, mine, theirs, self.classes, identifying_weight=config.identifying_weight,
+                c = compare(kind, mine, theirs, classes, identifying_weight=config.identifying_weight,
                             descriptive_weight=config.descriptive_weight,
                             exact=(exact.get(entity_id, {}), exact.get(s.id, {})))
                 if c.blocked:

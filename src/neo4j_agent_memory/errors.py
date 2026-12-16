@@ -117,6 +117,13 @@ class ProcessingError(AgentMemoryError):
     a window failed, or some messages have no `index` and no stage can reach them.
     `result` is the `FlushResult` of the call (ADR 0076)."""
 
+    @classmethod
+    def _for_stage(cls, stage: str, message: str) -> ProcessingError:
+        """Give a single-stage failure the same report shape as flush()."""
+        from neo4j_agent_memory.models import FlushResult, StageReport
+
+        return cls(FlushResult(stages=(StageReport(stage=stage, failed=(message,)),)))
+
     def __init__(self, result: FlushResult) -> None:
         self.result = result
         parts = []

@@ -908,29 +908,6 @@ def for_user(scope: Scope, *, user: str, shared: str) -> str:
     return shared if scope.shared else user
 
 
-# --- In-process analytics: one user's edges ------------------------------------------
-#
-# The subgraph the PageRank fallback ranks: Statements, Entities and Messages
-# with the userId, and the relationships between them. One query per source
-# label so each starts from a label and userId index. Run for one user only.
-
-
-def _user_edges(label: str) -> str:
-    return (
-        f"MATCH (s:{label} {{userId: $userId}})-[r]->(t) "
-        "WHERE (t:Statement OR t:Entity OR t:Message) AND t.userId = $userId "
-        # The graph analyses' own outputs are not edges of the memory (as in the spreading projection).
-        "AND NOT type(r) IN ['STRUCT_SIMILAR', 'SUGGESTED_RELATION'] "
-        "RETURN s.id AS source, labels(s) AS sourceLabels, t.id AS target, labels(t) AS targetLabels"
-    )
-
-
-USER_EDGES_FROM_STATEMENT = _user_edges("Statement")
-USER_EDGES_FROM_ENTITY = _user_edges("Entity")
-USER_EDGES_FROM_MESSAGE = _user_edges("Message")
-USER_EDGE_QUERIES = (USER_EDGES_FROM_STATEMENT, USER_EDGES_FROM_ENTITY, USER_EDGES_FROM_MESSAGE)
-
-
 # --- Snapshot and restore (plain Cypher; used for Neo4j, portable) -------------------
 #
 # Nodes are exported label by label in keyset pages, each node under the first
@@ -1024,8 +1001,8 @@ class Gds:
 
     # One user's Statement, Entity and Message nodes and the relationships among them,
     # undirected. An isolated node projects with a null target and a null relationship type.
-    # The graph analyses' own outputs are not edges of the memory, as in USER_EDGE_QUERIES (the
-    # in-process fallback) and the spreading projection: a suggested relation is never a fact.
+    # As in the spreading projection, omit the graph analyses' own outputs.
+    # A suggested relation is never a fact.
     PROJECT_TOPOLOGY = (
         "CYPHER 25 "
         "CALL () { MATCH (s:Statement|Entity|Message {userId: $userId}) RETURN s } "

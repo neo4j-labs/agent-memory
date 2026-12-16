@@ -104,9 +104,9 @@ async def compute(memory: Memory, user: str, config: Any) -> dict[str, float]:
     entities = await memory._read(Q.COMMUNITY_GRAPH_ENTITIES, params)
     nodes, _, edges = bridge_graph(entities, await memory._read(Q.BRIDGE_ENTITY_CONVERSATIONS, params),
                                    await memory._read(Q.COMMUNITY_RELATIONS, params))
+    analyse.check_entities(BETWEENNESS, nodes, entities, message="a node reached an entity of another user")
     if not nodes:
         return {}
-    assert set(nodes) <= {row["id"] for row in entities}, "a node reached an entity of another user"
     bounds = memory.config.analytics
     if config.sampling_size is None:
         cypher, values = Q.GdsGraph.BETWEENNESS_STREAM, {}

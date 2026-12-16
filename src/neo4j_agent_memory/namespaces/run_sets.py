@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from collections import Counter
@@ -153,12 +154,16 @@ class RunSetsMemory:
         """Create a private JSON Lines file, refusing existing paths and numbers-only reads."""
         item, runs = await self._members(scope, run_set_id, agents=None)
         verdicts = await history(self._m, item.conversation_ids)
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            for run in runs:
-                v = choose(verdicts[run.id])
-                record = dict(run_id=run.id, task=run.task, first_user_message=run.first_user_message,
-                              outcome=run.outcome, success=run.success,
-                              effective_verdict=dict(value=v.value, score=v.score, source=v.source) if v else None)
-                stream.write(json.dumps(record, ensure_ascii=False) + "\n")
-        return len(runs)
+
+        def write() -> int:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                for run in runs:
+                    v = choose(verdicts[run.id])
+                    record = dict(run_id=run.id, task=run.task, first_user_message=run.first_user_message,
+                                  outcome=run.outcome, success=run.success,
+                                  effective_verdict=dict(value=v.value, score=v.score, source=v.source) if v else None)
+                    stream.write(json.dumps(record, ensure_ascii=False) + "\n")
+            return len(runs)
+
+        return await asyncio.to_thread(write)

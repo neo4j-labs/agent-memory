@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping, Sequence
 from neo4j_agent_memory.write.llm import UserForgotten
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._write_batch import Op
-from neo4j_agent_memory.errors import AnalyticsUnavailableError, ConfigError
+from neo4j_agent_memory.errors import AnalyticsUnavailableError, ConfigError, ProcessingError
 from neo4j_agent_memory.models import StageReport
 from neo4j_agent_memory.schema.v1 import ANALYSIS_ID_PREFIX
 from neo4j_agent_memory.write.discovery import FlushSelection
@@ -106,8 +106,17 @@ def after_pass_steps(memory: Memory) -> list[Any]:
         from neo4j_agent_memory.write.retention import RetentionStep
 
         steps.append(RetentionStep(memory))
-    assert [s.name for s in steps] == sorted((s.name for s in steps), key=ORDER.index)
+    names = [s.name for s in steps]
+    if names != sorted(names, key=ORDER.index):
+        raise RuntimeError(f"analysis steps are out of order: {names}")
     return steps
+
+
+def check_entities(step: str, nodes: Sequence[str], entities: Sequence[Mapping[str, Any]], *,
+                   message: str = "an edge reached an entity of another user") -> None:
+    """Reject a graph containing any entity outside the rows read for this user."""
+    if not set(nodes) <= {row["id"] for row in entities}:
+        raise ProcessingError._for_stage(step, message)
 
 
 def needs_gds(step: Any) -> str | None:
