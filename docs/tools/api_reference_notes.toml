@@ -19,6 +19,9 @@
 
 # --- Memory ----------------------------------------------------------------------------------
 
+["__version__"]
+text = "The installed distribution version. Reading `+neo4j_agent_memory.__version__+` loads neither database engine nor the optional HTTP packages. The wheel includes `py.typed` so type checkers can use its annotations."
+
 [Memory]
 text = "Use a `Memory` over one graph store. A trusted program selects memory with a `Scope`. A session supplies this scope and enforces the grants from the application. A program can also call `flush(None)` to process the whole store."
 [Memory.attributes]

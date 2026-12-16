@@ -34,6 +34,25 @@ concurrency:
     || (github.event_name == 'push' && github.ref == 'refs/heads/v1.0-graphrag-gds') }}
 
 jobs:
+  static:
+    name: Python / static checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      UV_PYTHON: "3.13"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        timeout-minutes: 5
+        with:
+          version: "0.11.29"
+          enable-cache: true
+          cache-suffix: static
+      - name: Check types, lint and verify the wheel
+        run: .github/scripts/check_static.sh
+
   relate:
     name: relate / ${{ matrix.shard && format('library (shard {0})', matrix.shard) || matrix.suite }}
     runs-on: ubuntu-24.04

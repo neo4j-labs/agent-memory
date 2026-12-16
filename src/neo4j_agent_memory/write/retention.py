@@ -202,7 +202,7 @@ def states(inputs: Inputs, config: RetentionConfig) -> dict[str, Decision]:
             continue
         times = [t for _, t in links if t is not None]
         superseded_at = min(times) if times else None
-        if restated[i] is not None and (superseded_at is None or restated[i] > superseded_at):
+        if (restated_at := restated[i]) is not None and (superseded_at is None or restated_at > superseded_at):
             continue  # restated after its replacement: not superseded
         if not any(valid_cover(t) for t, _ in links):
             continue
@@ -343,7 +343,7 @@ class RetentionStep:
         memory = run.memory
         fingerprint = self.run_config()
         buffer = memory._retrievals if memory._retrievals is not None else None
-        over = int(getattr(memory, "_retrievals_dropped", 0) or 0)
+        over = memory._retrievals_dropped
         if over:
             run.drop("retrievals_over_buffer", over)
             memory._retrievals_dropped = 0
@@ -395,8 +395,9 @@ class RetentionStep:
         memory, config = run.memory, self.config
         params = {"userId": user}
         record_id = analyse.record_id(RETENTION, user)
-        record = (await memory._read(Q.RETENTION_RECORD_READ, {"recordId": record_id}) or [None])[0]
-        rows = {kind: [] for kind in LABEL}
+        records = await memory._read(Q.RETENTION_RECORD_READ, {"recordId": record_id})
+        record = records[0] if records else None
+        rows: dict[str, list[dict[str, Any]]] = {kind: [] for kind in LABEL}
         rows["message"] = await memory._read(Q.RETENTION_MESSAGES, params)
         rows["statement"] = await memory._read(Q.RETENTION_STATEMENTS, params)
         rows["observation"] = await memory._read(Q.RETENTION_OBSERVATIONS, params)

@@ -15,7 +15,7 @@ from contextlib import asynccontextmanager
 from types import MappingProxyType
 from functools import partial
 from datetime import datetime, timezone
-from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, Sequence, TYPE_CHECKING, TypeVar
+from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, Sequence, TYPE_CHECKING, TypeVar, cast
 
 from neo4j_agent_memory import context as _context
 from neo4j_agent_memory import queries as Q
@@ -31,7 +31,7 @@ from neo4j_agent_memory.config import MemoryConfig, any_flush_work
 from neo4j_agent_memory.embedding import check_embedder, embed_texts
 from neo4j_agent_memory.errors import ConfigError, ReadOnlyError, ScopeError
 from neo4j_agent_memory.model_calls import ModelCaller
-from neo4j_agent_memory.models import Counts, Context, FlushResult, Message, SearchResult
+from neo4j_agent_memory.models import Counts, Context, FlushResult, LookupResult, Message, SearchResult
 from neo4j_agent_memory.schema import SchemaStatus
 from neo4j_agent_memory.schema import manager as _schema
 from neo4j_agent_memory.scope import Scope, SessionContext, _SessionScope
@@ -114,6 +114,8 @@ class Memory:
         # duplicate a node on Neo4j. The statements sent are unchanged; writers in other
         # Memory objects or processes are not covered (DESIGN.md section 6.5).
         self._keyed: tuple[asyncio.AbstractEventLoop, dict[str, list[Any]]] | None = None
+        self._pagerank_gds: tuple[bool, str | None] | None = None
+        self._warned_schema = False
         # Retention (ADR 0113): the retrievals context()
         # recorded since the last flush, per user, made only while retention.record_retrievals and
         # retention.enabled are on; the retention step of the next flush writes them.
@@ -447,7 +449,7 @@ class Memory:
             if scope._wide == "agent":
                 context = await forgetting.deletion_context(self, scope, reason, by)
                 async with self._flush_lock():
-                    await erase_agent(self, scope.agent_id, context)
+                    await erase_agent(self, cast(str, scope.agent_id), context)
                 return
             if not scope.user_id:
                 raise VisibilityError("use wipe to empty the workspace")
@@ -498,8 +500,10 @@ class Memory:
         params["conversationFound"] = found
         from neo4j_agent_memory import forgetting
         from neo4j_agent_memory._erase_levels import across_levels
-        ops = [(statement, {**params, "rows": []} if statement == Q.CLEAR_SCOPE_COMMUNITY_SUMMARIES else params)
-               for statement in Q.forget_statements(scope)]
+        ops: list[Op] = [
+            (statement, {**params, "rows": []} if statement == Q.CLEAR_SCOPE_COMMUNITY_SUMMARIES else params)
+            for statement in Q.forget_statements(scope)
+        ]
         if context is None:
             context = await forgetting.deletion_context(self, scope, "user_request", None)
         # An explicit entity contribution can name a conversation without
@@ -526,7 +530,7 @@ class Memory:
         self._check_write_admitted(not await self._forget.hidden(scope.user_id, supplied))
 
     @staticmethod
-    def _check_write_admitted(admitted: bool) -> None:
+    def _check_write_admitted(admitted: bool | WriteOutcome) -> None:
         if not admitted:
             raise ScopeError("this user is being forgotten; write again after forget() returns")
 
@@ -676,7 +680,7 @@ class Memory:
             return [None] * len(texts)
         wanted = [i for i, text in enumerate(texts) if text]
         vectors = await embed_texts(
-            self.embedder, [texts[i] for i in wanted], self.config.embedding.dimensions,
+            self.embedder, [cast(str, texts[i]) for i in wanted], self.config.embedding.dimensions,
             calls=self.calls, model=self.config.embedding.model, stage="ingest",
             max_bytes=self.config.embedding.max_input_bytes, timeout=self.config.embedding.timeout_seconds,
         )

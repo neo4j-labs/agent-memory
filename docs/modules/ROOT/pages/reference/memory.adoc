@@ -26,6 +26,8 @@ xref:reference/errors.adoc[] lists the library's errors.
 *Off by default.* With the default configuration, no call but the embedder's (when you pass one) reaches a model: `flush()` has no stage to run and returns at once, `learn()` returns an empty result, and `context()` builds one section of message excerpts.
 Each further feature is switched on by a value in xref:reference/configuration.adoc[the configuration]; each entry below says what it needs.
 
+include::partial$generated/api-memory.adoc[tag=__version__]
+
 == Create a memory
 
 The constructor takes the store; everything else is optional.
