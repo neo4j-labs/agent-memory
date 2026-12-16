@@ -1,14 +1,14 @@
 [NOTE]
 .Known limit
 ====
-When `flush` reaches the enabled curation stage, or `engine.run_stage` runs it directly, the stage checks statements across the store for agent candidates and curated workspace facts.
-Even a scoped pass checks links to supporting messages, the runs' verdicts and all open and rejected proposals.
-With `curation.redact` set, it also reads live agent observations and reflections and runs the hook on eligible summaries in scope.
-A scope limits which groups are reconsidered while preserving all their evidence.
+An incremental curation pass checks the indexed agent and workspace spaces and the private progress records in the store.
+The store still checks revisions, graph links and evidence counts to detect changes.
+The stage loads changed groups with all their evidence and comparable workspace facts, even when the flush selects just one agent.
+A first or forced full pass and a scoring policy change can load every group and its open or rejected proposals.
+With a redaction hook these passes can read every agent observation and reflection.
 
-A manual `review.decide` to promote a fact to the workspace repeats the statement comparison.
-`curation.promote` compares selected team items with curated workspace facts.
-An automatic promotion that creates a new workspace item refreshes the list of curated facts.
-The extra reads preserve the comparison and review rules.
-If reviews can wait, group writes before flushing so the same history is read less often.
+Manual workspace promotion through `review.decide` or `curation.promote` checks the selected members against current workspace facts.
+Resolving explicit names can inspect workspace aliases.
+Searching for unlinked facts and matching subject and predicate can examine all live curated facts in the store.
+An automatic move that creates a workspace fact reads back that fact's new revision.
 ====

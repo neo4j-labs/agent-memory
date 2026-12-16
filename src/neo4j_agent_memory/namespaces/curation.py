@@ -10,14 +10,14 @@ from typing import TYPE_CHECKING, Any, Sequence
 
 from neo4j_agent_memory._local_policy import local_unsupported
 from neo4j_agent_memory._lookup import _visible
-from neo4j_agent_memory._scope_filter import SpaceFilter, seek_ids
+from neo4j_agent_memory._scope_filter import SpaceFilter, scoped, seek_ids
 from neo4j_agent_memory import forgetting, keys, queries as Q, revisions
 from neo4j_agent_memory.errors import ConflictError, HookError, NotFoundError, StaleError, VisibilityError
 from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.scope import Scope, _SessionScope
 from neo4j_agent_memory.search import _used
 from neo4j_agent_memory.spaces import _check_record, check
-from neo4j_agent_memory.write.curation import LABELS, WORDING_FIELDS, redact_text, wordings_differ
+from neo4j_agent_memory.write.curation import LABELS, REDACTION_CHANGED, WORDING_FIELDS, redact_text, wordings_differ
 from neo4j_agent_memory.write.distill import speaker_reference
 
 if TYPE_CHECKING:
@@ -108,8 +108,19 @@ def _supersede(earlier: str, later: str, decision: dict, *, undo: bool) -> list[
     return [op, (Q.RECONCILE_VALID_UNTIL, {"userId": None, "statementIds": [earlier]})]
 
 
+_INVALIDATE = scoped(
+    "MATCH (p:Proposal {id:$id, status:'proposed'}) WHERE p.inputs=$inputs "
+    "SET p.reason=$reason, p.band='review' REMOVE p.reviewText "
+    "WITH p MATCH (m:PipelineMeta {id:$key, workspaceId:''}) SET m.skipped='retry'", exact=True)
+
+
 async def _failure(memory: Memory, proposal: dict, reason: str) -> None:
     # Never write a hook's exception text. It can include the rejected input.
+    if "reviewText" in proposal and reason.startswith("redaction"):
+        key = f"curate:{LABELS[proposal['kind']]}:{proposal['itemId']}"
+        await memory._write_metadata([(_INVALIDATE, dict(id=proposal["id"], inputs=proposal["inputs"],
+                                                        reason=reason, key=key))])
+        return
     await memory._write_metadata([(
         "MATCH (p:Proposal {id:$id, status:'proposed'}) SET p.reason=$reason, p.band='review'",
         {"id": proposal["id"], "reason": reason},
@@ -216,11 +227,15 @@ _ABORT = ("WITH count(*) AS found FOREACH (_ IN CASE WHEN found=1 THEN [] ELSE [
           "CREATE (:PipelineMeta {id:'store', workspaceId:''}))")
 
 
+_PENDING = scoped(
+    "MATCH (p:Proposal {id:$id, status:'proposed'}) "
+    "WHERE p.inputs=$inputs AND p.supportRevs=$revs AND p.supportIds=$ids "
+    "AND (p.reviewText=$text OR (p.reviewText IS NULL AND $text IS NULL)) " + _ABORT, exact=True)
+
+
 def _pending(proposal: dict) -> Op:
-    return ("MATCH (p:Proposal {id:$id, status:'proposed'}) "
-            "WHERE p.inputs=$inputs AND p.supportRevs=$revs AND p.supportIds=$ids " + _ABORT,
-            dict(id=proposal["id"], inputs=proposal["inputs"], revs=proposal["supportRevs"],
-                 ids=proposal["supportIds"]))
+    return _PENDING, dict(id=proposal["id"], inputs=proposal["inputs"], revs=proposal["supportRevs"],
+                          ids=proposal["supportIds"], text=proposal.get("reviewText"))
 
 
 def _check_wording(item: dict, edited: bool) -> None:
@@ -254,9 +269,8 @@ async def _redacted(memory: Memory, item: dict, proposal: dict, replacement: dic
         await _failure(memory, proposal, failure)
         raise
     if "reviewText" in proposal and fields.get("content") != proposal["reviewText"]:
-        reason = "redaction changed, refresh the review queue"
-        await _failure(memory, proposal, reason)
-        raise StaleError(reason) from None
+        await _failure(memory, proposal, REDACTION_CHANGED)
+        raise StaleError(REDACTION_CHANGED) from None
     if hook is not None and item["itemKind"] == "fact":
         _check_wording(fields, edited)
     if replacement or any(value != item.get(name) for name, value in fields.items()):
@@ -344,9 +358,10 @@ async def move(memory: Memory, scope: Scope, proposal: dict, *, target: str,
         raise ValueError("choose a wording or supply edited text")
     members = {item["id"]: item for item in items}
     if target == "org:" and proposal["kind"] == "fact" and not automatic:
-        from neo4j_agent_memory.write.curation import _catalogue, equivalence
+        from neo4j_agent_memory.write.curation import _comparable, _statements, equivalence
 
-        candidates, curated = await _catalogue(memory)
+        candidates = await _statements(memory, "Statement", members)
+        curated = await _comparable(memory, candidates)
         candidate = candidates.get(proposal["itemId"])
         key = equivalence(candidate) if candidate and candidate["entities"] else None
         if candidate and not candidate["sourced"]:

@@ -1,0 +1,27 @@
+"""All curation discovery and administration shapes for the EXPLAIN gate."""
+
+from neo4j_agent_memory.namespaces import curation as moves
+from neo4j_agent_memory.write import curation, curation_cursor as cursor
+
+
+def curation_targets():
+    params = dict(full=False, end="curate:Statement;", prefix="curate:Statement:", config="v", review="review", auto="auto",
+                  groups=["group"], tokens=["token"], rows=[{"id": "id"}], keys=["id"])
+    for (kind, narrow), text in cursor.DROPS.items():
+        yield "CURATION_DROPS", kind + (" scoped" if narrow else ""), text, {
+            **params, "agent": "a", "viewer": "u", "run": "r", "wide": False}
+    for name in ("CHANGES", "GONE", "RELATED"):
+        for kind, text in getattr(cursor, name).items():
+            yield "CURATION_" + name, kind, text, params
+    for name in ("SAVE", "REMOVE"):
+        yield "CURATION_" + name, "as written", getattr(cursor, name), params
+
+    params.update(ids=["id"], entities=["id"], names=["name"], slots=[{"subject": "s", "predicate": "p"}], strip=[","])
+    for name in ("_STATEMENTS", "_OWNERS", "_SUMMARIES", "_PENDING"):
+        for kind, text in getattr(curation, name).items():
+            yield "CURATION" + name, kind, text, params
+    for name in ("_ABOUT", "_LINKED", "_UNLINKED"):
+        yield "CURATION" + name, "as written", getattr(curation, name), params
+    params.update(id="id", inputs="{}", revs=["r"], reason="redaction failed", text="safe", key="id")
+    for name in ("_PENDING", "_INVALIDATE"):
+        yield "PUBLICATION" + name, "as written", getattr(moves, name), params

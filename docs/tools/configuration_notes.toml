@@ -741,6 +741,7 @@ reopen_delta = "A rejected claim can return to review once its score changes by 
 direct_writes = "Allow trusted programs and sessions with workspace write permission to bypass curation and redaction for workspace writes. Requires `agents.enabled`."
 max_auto_per_agent_per_day = "Maximum automatic promotions per agent per UTC day. Zero requires human approval. Human decisions consume no allowance."
 max_review_per_agent_per_day = "Maximum new reviews per supporting agent per UTC day admitted below `curation.review_at` because of `structured_fact`, `about` or `sources`. Zero excludes these admissions. Pending refreshes and proposals meeting the threshold are exempt. Excess proposals count as `review_cap` drops and a later flush retries them."
+redact_version = "The summary redaction policy version. Change it when the hook or the rules it uses change so curation reprocesses the summaries."
 redact = "A synchronous function that accepts and returns text. It runs before publication and before storing skill drafts. Without it, observations and reflections are excluded from proposals."
 
 [accepts."curation.enabled"]

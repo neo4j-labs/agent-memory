@@ -469,3 +469,78 @@ async def test_review_cap_rolls_back_every_charge_when_one_agent_loses_the_last_
     assert not await memory.review.pending(W, kind="promotion")
     assert await store.read("MATCH (q:PipelineMeta) WHERE q.id STARTS WITH 'curation-review:' "
                             "RETURN q.id AS id, q.used AS used", {}) == [{"id": other, "used": 1}]
+
+
+async def test_narrow_pass_retains_other_groups_and_retries_interrupted_work(store, config, monkeypatch):
+    from neo4j_agent_memory.write import curation
+
+    memory = await scripted(store, config)
+    for agent in "ab":
+        await memory.long_term.add_fact(Scope("u", agent_id=agent), agent, "likes", "travel", level="agent")
+    assert (await engine.run_stage(memory, "curation", Scope.agent("a"))).written == {"proposals": 1}
+    assert not (await engine.run_stage(memory, "curation", Scope.agent("a"))).written
+    [first] = await memory.review.pending(W, kind="promotion")
+    assert first.support[0]["agent_id"] == "a"
+    assert await reviewer(memory, grants_workspace()).pending(kind="promotion") == [first]
+    with pytest.raises(VisibilityError):
+        await reviewer(memory, SOURCE).pending(kind="promotion")
+
+    async def interrupted(*args, **kwargs):
+        raise RuntimeError("interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(curation, "_write", interrupted)
+        with pytest.raises(RuntimeError, match="interrupted"):
+            await memory.flush()
+    assert (await memory.flush()).stage("curation").written == {"proposals": 1}
+    assert not (await engine.run_stage(memory, "curation", W)).written
+    assert len(await memory.review.pending(W, kind="promotion")) == 2
+
+
+async def test_only_changed_group_fetches_evidence_and_proposals(store, config):
+    from neo4j_agent_memory import queries as Q
+    from neo4j_agent_memory.write import curation
+    from support.recording import RecordingStore
+
+    recording = RecordingStore(store)
+    memory = await scripted(recording, config)
+    scope = Scope("u", agent_id="a")
+    first, second = [await memory.long_term.add_fact(scope, name, "is", "open", level="agent")
+                     for name in ("Harbor", "Pier")]
+    await memory.flush()
+    await store.write("MATCH (s:Statement {id:$id}) SET s.rev='edited', s.text='changed'", {"id": first.id})
+    recording.calls.clear()
+    await memory.flush()
+    for query in (curation._PENDING["Statement"], Q.ERASE_SUPPORT_MESSAGES[False]):
+        assert [call[2]["ids"] for call in recording.calls if call[:2] == ["read", query]] == [[first.id]]
+    assert not (await engine.run_stage(memory, "curation", W)).written
+    assert {p.item_id for p in await memory.review.pending(W, kind="promotion")} == {first.id, second.id}
+
+
+async def test_group_changes_on_merge_move_and_comparison_removal(store, config):
+    memory, first = await pair(store, config, **{"curation.review_at": .2})
+    await memory.review.decide(W, first.id, "promote")
+    await evidence(memory, "third", "c")
+    await memory.flush()
+    [match] = await memory.review.pending(W, kind="promotion")
+    assert match.target_id == first.item_id
+    await memory.curation.demote(W, [first.item_id], "withdraw")
+    await memory.flush()
+    [joined] = await memory.review.pending(W, kind="promotion")
+    assert not joined.target_id and len(joined.support) == 3
+    await memory.forget(Scope("lee"))
+    await memory.flush()
+    [recounted] = await memory.review.pending(W, kind="promotion")
+    assert {s["agent_id"] for s in recounted.support} == {"a", "c"}
+    assert not (await engine.run_stage(memory, "curation", W)).written
+    assert await memory.review.pending(W, kind="promotion") == [recounted]
+
+
+async def test_repeat_review_cap_count_follows_selected_agent_and_user(store, config):
+    memory = await scripted(store, config, extra={"curation.max_review_per_agent_per_day": 0})
+    for agent in "abc":
+        await memory.long_term.add_fact(Scope("user" + agent, agent_id=agent), agent, "is", "open", level="agent")
+    assert (await memory.flush()).stage("curation").dropped == {"review_cap": 3}
+    for scope in (Scope.agent("a"), Scope("userb")):
+        assert (await engine.run_stage(memory, "curation", scope)).dropped == {"review_cap": 1}
+    assert not (await engine.run_stage(memory, "curation", Scope.agent("other"))).dropped

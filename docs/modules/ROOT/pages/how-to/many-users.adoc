@@ -85,7 +85,7 @@ Check how much history each operation examines, even when it returns only a few 
 | Matching pairs for sorting or counting. A decision looks up a single pair. Bulk review returns every eligible pair. Stale promotions can require more pages of proposals and support checks.
 
 | `flush` with curation enabled, the curation stage of `engine.run_stage`, `review.decide` for promotion, `curation.promote`
-| Statements across the store and curated facts. Scoring also reads evidence, open and rejected proposals and, with redaction enabled, agent summaries.
+| Indexed inputs and progress records for change detection. A full pass loads all eligible groups, their evidence, open or rejected proposals and comparable facts. Manual comparisons can inspect all curated facts for matching names and slots.
 
 | `slices.export`
 | Budgeted groups plus a page of up to 128 records, pins, links, deletion records and all required user, agent, team and metadata nodes. The server can refuse excess required nodes with `slices.max_non_workspace_items`.

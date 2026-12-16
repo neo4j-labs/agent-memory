@@ -684,3 +684,17 @@ the backfill. It checks all pairs for missing endpoint ids, duplicate directed
 pairs and inconsistent ids before filling missing ids in batches. The review
 indexes are installed last. Retry with the same configuration after an
 interruption. The schema version remains 2. See [ADR 0475](../../../docs/adr/ADR/0475.md).
+
+### Incremental curation (ADR 0473)
+
+Version 2 uses the existing `PipelineMeta(id, workspaceId)` constraint for
+private curation records. The id is `curate:<kind>:<id>` with empty
+`workspaceId`. Kinds are `Statement`, `Observation`, `Reflection`, `Curated`
+and `Entity`. Existing cursor fields hold the input id (`throughId`),
+structural state (`unitState`), dependency digests (`digest`), group digest
+(`runHash`), scoring fingerprint (`runConfig`) and pending work or a UTC
+allowance day (`skipped`). A private redaction policy digest in
+`Proposal.inputs` validates a summary's `reviewText`. A missing digest
+requires revalidation on the next pass. The cursors rebuild from current
+inputs. There is no DDL change, migration or backfill. The stage reuses the
+existing space indexes including `idx_observation_space`.

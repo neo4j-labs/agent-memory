@@ -102,6 +102,7 @@ async def _promotion_rows(memory: Memory, scope: Scope, proposals: list[dict]) -
     result = []
     for p in proposals:
         inputs = json.loads(p["inputs"])
+        inputs.pop("redaction", None)
         label = LABELS[p["kind"]]
 
         def quoted(i: str, field: str = "text") -> str | None:
@@ -205,7 +206,7 @@ class ReviewMemory:
                 rows = await self._m._read(Q.REVIEW_PROMOTIONS, {"skip": offset, "limit": remaining})
                 if not rows:
                     break
-                live.extend(await current(self._m, [row["proposal"] for row in rows]))
+                live.extend(await current(self._m, [row["proposal"] for row in rows], show_changed=True))
                 if len(rows) < remaining:
                     break
                 offset += len(rows)
