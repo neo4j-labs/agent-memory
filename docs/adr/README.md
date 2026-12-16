@@ -1,6 +1,6 @@
 # Architecture decision records
 
-This Relate Markdown vault records design decisions for the Python 1.0 rewrite. [DESIGN.md](../../DESIGN.md) describes the architecture through Workbench core. Source and tests establish current behavior.
+This Relate Markdown vault records design decisions for the Python 1.0 rewrite. [DESIGN.md](../../DESIGN.md) describes the architecture of this branch, including workbench memory, curation and local sync. Source and tests establish current behavior.
 
 ## Find a decision
 
