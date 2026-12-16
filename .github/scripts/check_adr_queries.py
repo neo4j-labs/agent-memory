@@ -1,12 +1,11 @@
 """Run the guide's four read-only commands against the tracked Markdown vault."""
 
 import json
-import re
 import shlex
 import subprocess
 from pathlib import Path
 
-import yaml
+from adr_markdown import parse_note, reason_text
 
 VAULT = Path("docs/adr")
 PREFIX = "relate query --database docs/adr --snapshot-format markdown --read-only --mode jsonl".split()
@@ -24,14 +23,10 @@ def read_vault() -> tuple[dict[str, dict], set[str]]:
     missing = set()
     for path in (VAULT / "ADR").glob("*.md"):
         text = path.read_text(encoding="utf-8")
-        assert text.startswith("---\n"), f"{path}: missing frontmatter"
-        header, body = text[4:].split("\n---\n", 1)
-        fields = yaml.safe_load(header)
+        fields, body = parse_note(path, text)
         notes[path.stem] = fields
-        if fields["status"] != "proposed":
-            reason = re.search(r"^## Reason[ \t]*\n(.*?)(?=^#|\Z)", body, re.M | re.S)
-            if not reason or not re.search(r"\w", re.sub(r"<!--.*?-->", "", reason[1], flags=re.S)):
-                missing.add(path.stem)
+        if fields["status"] != "proposed" and not reason_text(body):
+            missing.add(path.stem)
     return notes, missing
 
 
