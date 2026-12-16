@@ -5,8 +5,8 @@ import random
 
 import pytest
 
-from neo4j_agent_memory import Memory, Scope, engine
-from support.curation_scenarios import W, evidence, scripted
+from neo4j_agent_memory import Memory, Scope, VisibilityError, engine
+from support.curation_scenarios import W, evidence, reviewer, scripted
 from support.scale_metrics import MeteredStore
 
 
@@ -25,7 +25,7 @@ async def test_unchanged_flush_row_bound(store, config, hook):
         "curation.max_review_per_agent_per_day": 2,
     }))
     await memory.setup()
-    rows = []
+    expected_rows = 3 if hook else 1
     for start, end in ((1, 100), (101, 10_000)):
         for offset in range(start, end + 1, 500):
             await store.write(
@@ -42,13 +42,92 @@ async def test_unchanged_flush_row_bound(store, config, hook):
         report = (await memory.flush()).stage("curation")
         assert not report.written and len(calls) == before
         assert report.dropped == {"review_cap": (end - 2) * (3 if hook else 1)}
-        rows.append(meter.rows)
+        assert meter.rows == expected_rows
     await store.write(
         "UNWIND range(1,5000) AS i CREATE (:Statement:Fact {id:'personal'+toString(i), "
         "space:'user:sam',userId:'sam'})", {})
     meter.reset()
     await memory.flush()
-    assert meter.rows == rows[1] <= rows[0]
+    assert meter.rows == expected_rows
+
+
+async def test_about_discovery_and_full_pass_follow_only_direct_links(store, config):
+    memory = await scripted(store, config)
+    await store.write(
+        "UNWIND ['bare','mixed','speaker'] AS id "
+        "CREATE (:Statement:Fact {id:id, rev:'v', space:'agent:a', agentId:'a', "
+        "subject:id, predicate:'is', object:'open', text:id})", {})
+    await store.write(
+        "MATCH (s:Statement {id:'mixed'}), (p:Statement {id:'speaker'}) "
+        "CREATE (c:Statement:Fact {id:'shared', rev:'v', space:'org:', curated:true, "
+        "subject:'mixed', predicate:'is', object:'open', text:'shared'}) "
+        "CREATE (e:Entity {id:'place', space:'org:', name:'Harbor'}), "
+        "(u:Entity {id:'person', space:'user:sam', name:'private', type:' Person ', normName:' USER '}) "
+        "CREATE (s)-[:ABOUT]->(e), (s)-[:ABOUT]->(e), (c)-[:ABOUT]->(e), "
+        "(s)-[:ABOUT]->(:Entity {id:'private', space:'user:sam', name:'private'}), "
+        "(s)-[:ABOUT]->(:Other {id:'wrong', space:'org:'}), "
+        "(p)-[:ABOUT]->(u), (u)-[:ABOUT]->(s), (e)-[:ABOUT]->(u)", {})
+
+    assert (await memory.flush()).stage("curation").written == {"proposals": 2}
+    rows = await memory.review.pending(W, kind="promotion")
+    assert {p.item_id: p.target_id for p in rows} == {"bare": "", "mixed": "shared"}
+    assert await reviewer(memory).review.pending(kind="promotion") == rows
+    assert "private" not in repr(rows)
+    with pytest.raises(VisibilityError):
+        await reviewer(memory, ()).review.pending(kind="promotion")
+
+    async def stamps():
+        return {r["id"]: r["state"] for r in await store.read(
+            "MATCH (m:PipelineMeta) WHERE m.id STARTS WITH 'curate:Statement:' "
+            "OR m.id STARTS WITH 'curate:Curated:' RETURN m.throughId AS id, m.unitState AS state", {})}
+
+    before = await stamps()
+    assert before["mixed"] == before["bare"] + ["place"]
+    assert before["shared"][1:] == before["mixed"][1:]
+    assert not (await engine.run_stage(memory, "curation", W)).written
+    assert await memory.review.pending(W, kind="promotion") == rows
+    assert await stamps() == before
+
+    # Losing eligibility must drop the old cursor even with no revision change.
+    await store.write(
+        "MATCH (s:Statement {id:'mixed'}), (u:Entity {id:'person'}), "
+        "(b:Statement {id:'bare'}), (c:Statement {id:'shared'}) "
+        "CREATE (s)-[:ABOUT]->(u) SET b.space='team:t' DETACH DELETE c", {})
+    await memory.flush()
+    assert await stamps() == {}
+
+
+async def test_relate_about_reads_do_not_grow_with_unlinked_entities(tmp_path, config):
+    # EXPLAIN can pass with an indexed lookup of *every* workspace entity per fact.
+    from neo4j_agent_memory.stores import RelateStore
+    from support.recording import RecordingStore
+    from test_workspace import profile
+
+    def node_reads(plan):
+        own = (plan.get("actual") or {}).get("node_reads", 0)
+        return own + sum(node_reads(child) for child in plan.get("children", ()))
+
+    store = await RelateStore.open(tmp_path / "store.rl")
+    recording = RecordingStore(store)
+    config = config.with_values({"agents.enabled": True, "curation.enabled": True})
+    async with Memory(recording, config=config) as memory:
+        await memory.setup()
+        await store.write(
+            "CREATE (:Statement:Fact {id:'a', rev:'v', space:'agent:a', agentId:'a', text:'one'}), "
+            "(:Statement:Fact {id:'b', rev:'v', space:'org:', curated:true, text:'two'})", {})
+        await memory.flush()
+        recording.calls.clear()
+        await engine.run_stage(memory, "curation", W)
+        lookups = [call for call in recording.calls if call[0] == "read" and "[:ABOUT" in call[1]]
+
+        async def costs():
+            return [node_reads((await profile(store, query, params))[1]) for _, query, params in lookups]
+
+        before = await costs()
+        assert any(before)
+        await store.write(
+            "UNWIND range(1, 500) AS i CREATE (:Entity {id:toString(i), space:'org:'})", {})
+        assert await costs() == before
 
 
 async def _snapshot(store):

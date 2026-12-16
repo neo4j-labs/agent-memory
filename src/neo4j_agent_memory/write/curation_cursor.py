@@ -27,12 +27,14 @@ if TYPE_CHECKING:
 LIVE = "n.mergedInto IS NULL AND n.validUntil IS NULL AND n.supersededById IS NULL "
 PRIVATE = "n.space = 'agent:' + n.agentId AND " + LIVE
 CURATED = "n:Fact AND n.space='org:' AND n.curated=true AND " + LIVE
+# Use *1..1 for ABOUT from a bound statement here and in curation._ABOUT.
+# Otherwise Relate can scan all candidate entities once per statement.
 STATEMENT = (
     "(n:Fact OR n:Decision) AND NOT n:Preference AND n.userId IS NULL "
     "AND NOT coalesce(n.aboutSpeaker, false) AND NOT coalesce(n.kind,'') IN ['preference','instruction'] "
     "AND NOT toLower(trim(coalesce(n.subject,''))) IN ['user','the user'] "
     "AND NOT toLower(trim(coalesce(n.object,''))) IN ['user','the user'] "
-    "AND NOT EXISTS { MATCH (n)-[:ABOUT]->(e:Entity) WHERE "
+    "AND NOT EXISTS { MATCH (n)-[:ABOUT*1..1]->(e:Entity) WHERE "
     "toLower(trim(e.type)) = 'person' AND toLower(trim(coalesce(e.normName,e.name))) = 'user' } "
 )
 
@@ -59,7 +61,7 @@ def _changes(kind: str) -> str:
         # Verdicts are append-only. Counts change on source erasure and
         # reassignment too. Never retrieve a verdict or message in discovery.
         match += (
-            "OPTIONAL MATCH (n)-[:ABOUT]->(e:Entity {space:'org:'}) "
+            "OPTIONAL MATCH (n)-[:ABOUT*1..1]->(e:Entity {space:'org:'}) "
             "WITH n, collect(DISTINCT e.id) AS entities "
             "OPTIONAL MATCH (n)-[:EXTRACTED_FROM]->(m:Message) "
             "OPTIONAL MATCH (m)<-[:HAS_MESSAGE]-(c:Conversation) "
