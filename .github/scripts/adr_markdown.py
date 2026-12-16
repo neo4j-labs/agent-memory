@@ -20,8 +20,8 @@ def parse_note(path: Path, text: str) -> tuple[dict, str]:
 
 def reason_text(body: str) -> str | None:
     """Distinguish absent legacy sections from empty ones."""
-    reason = re.search(r"^## Reason[ \t]*\n(.*?)(?=^#|\Z)", body, re.M | re.S)
+    visible = re.sub(r"<!--.*?(?:-->|\Z)", "", body, flags=re.S)
+    reason = re.search(r"^## Reason[ \t]*\n(.*?)(?=^#|\Z)", visible, re.M | re.S)
     if not reason:
         return None
-    text = re.sub(r"<!--.*?-->", "", reason[1], flags=re.S)
-    return text if re.search(r"\w", text) else ""
+    return reason[1] if re.search(r"\w", reason[1]) else ""
