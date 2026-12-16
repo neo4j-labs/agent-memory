@@ -24,7 +24,7 @@ jobs:
     services:
       neo4j:
         # An empty image skips the service for the embedded job.
-        image: ${{ matrix.engine == 'neo4j' && 'neo4j:2026.10.2-community' || '' }}
+        image: ${{ matrix.engine == 'neo4j' && 'mirror.gcr.io/library/neo4j@sha256:eedb3acecd599df040cc3eef195f7b2bc723876b12dbef87de470989a3104bf0' || '' }}
         ports:
           - 7687:7687
         env:
