@@ -9,6 +9,21 @@ appear in minor versions with a callout in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **`PoleType` is exported from the package root.** It lists the hosted ontology
+  service's accepted values: `PERSON`, `ORGANIZATION`, `LOCATION`, `EVENT`,
+  `OBJECT`, and `CUSTOM`.
+
+### Changed
+
+- **`EntityTypeDef.poleType` now uses `PoleType` instead of `string`, catching
+  invalid or lowercase values at compile time.** **Breaking type change:**
+  callers holding a value as `string` must narrow it to `PoleType`; valid
+  literal values behave identically at runtime. `RelationshipDef.source` and
+  `target` now document that each must exactly match an entity label from the
+  same schema; wildcards such as `"*"` are not supported.
+
 ## 0.6.0 — 2026-10-22
 
 Each entry below names the problem it fixes and the code that changed; the
