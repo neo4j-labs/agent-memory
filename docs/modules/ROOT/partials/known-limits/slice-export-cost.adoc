@@ -1,0 +1,12 @@
+[NOTE]
+.Known limit
+====
+Before applying the workspace budget, `slices.export` reads matching nodes across twelve labels, including their full properties and vectors, and gathers links.
+It reads the named users' runs with this agent regardless of the budget.
+Read or write access to `team:*` also makes the server search all nodes for team spaces.
+
+Even for a small file, time and memory use grow with the readable graph.
+The export holds the flush lock on that `Memory` during selection and file writing.
+The file still respects grants and the workspace budget with its pin exceptions.
+Name only the users needed offline, grant specific teams where possible and schedule large exports between flushes.
+====

@@ -284,6 +284,8 @@ Stop other writers first.
 The operation deletes nodes in batches while holding this memory's flush lock.
 Repeat it after an interruption to finish.
 
+include::partial$known-limits/counts-and-wipe-cost.adoc[]
+
 This example checks that a customer's order survives in the same database.
 
 [source,python]

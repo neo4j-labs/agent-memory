@@ -1,0 +1,14 @@
+[NOTE]
+.Known limit
+====
+`runs.stats`, `runs.daily`, `runs.unmet_criteria`, `runs.step_vocabulary` and `runs.observations` build summaries for every matching run, including its message and tool counts and verdict history.
+Even a short `daily` chart reads the full history before grouping by day.
+`runs.tool_usage`, `runs.tool_gaps` and `runs.similar` work in pages but still visit every matching run.
+At workspace scope that can mean every run in the store.
+
+`runs.list` builds summaries only for the returned page.
+Choosing that page across users can still examine all conversations, even for one agent.
+The agent filter treats a missing agent id and an empty one alike, so it cannot use a simple index lookup on the agent id.
+The extra work leaves the results and access checks unchanged.
+Select one user or agent when that answers the question, and refresh large reports less often.
+====

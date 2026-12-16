@@ -64,6 +64,56 @@ include::partial$known-limits/fulltext-scores.adoc[]
 
 include::partial$known-limits/names-shared-across-users.adoc[]
 
+=== With agents enabled
+
+Check how much history each operation examines, even when it returns only a few items.
+
+[cols="2,3"]
+|===
+| Call | What the work depends on
+
+| `runs.stats`, `runs.daily`, `runs.tool_usage`, `runs.tool_gaps`, `runs.unmet_criteria`, `runs.step_vocabulary`, `runs.similar`, `runs.observations`, `runs.list`
+| Run history for the selected agent or workspace. Listing summarizes one page, but finding it can examine other agents' runs.
+
+| `skills.list`, `run_sets.list`, `verdicts.record`
+| Skills returned, readable sets and their members, or entities with contributions from the run.
+
+| `runs.assign`
+| The previous agents' memories and the links to their supporting runs.
+
+| `review.pending`, `review.history`, `review.counts`, `review.decide`, `review.decide_many`
+| Pending and decided workspace pairs. Listing promotions depends on open proposals and their support.
+
+| `flush` with curation enabled, the curation stage of `engine.run_stage`, `review.decide` for promotion, `curation.promote`
+| Statements across the store and curated facts. Scoring also reads evidence, open and rejected proposals and, with redaction enabled, agent summaries.
+
+| `slices.export`
+| The readable graph before budgeting, including vectors and the named users' runs with this agent.
+
+| `slices.apply` on Relate
+| The complete file and prepared writes must fit in memory. The cache installs them in bounded transactions.
+
+| `memory.counts`, `memory.wipe`
+| Database size, including other applications' data. A wipe repeats the search for each batch.
+
+| `forget`, `short_term.delete_message`
+| The affected runs, user bindings and memories reached through their evidence, including shared items.
+|===
+
+include::partial$known-limits/run-aggregates-cost.adoc[]
+
+include::partial$known-limits/workbench-per-row-reads.adoc[]
+
+include::partial$known-limits/reassignment-cost.adoc[]
+
+include::partial$known-limits/review-queue-cost.adoc[]
+
+include::partial$known-limits/curation-pass-cost.adoc[]
+
+include::partial$known-limits/slice-export-cost.adoc[]
+
+include::partial$known-limits/counts-and-wipe-cost.adoc[]
+
 == Scope processing to the work you own
 
 Pass the authenticated user's scope to `flush()` when a worker should process only that user, or add a conversation id to bound it further.
@@ -149,6 +199,23 @@ Before a store holds as many users as you expect, measure these with that many u
 * *Search quality.* The share of searches that come back empty for questions you know the answer to, and the share with a `crowded` fulltext leg, as above.
 * *Processing.* With a write stage on, how long each unscoped `flush()` takes when little is pending; that time includes the cost of reading the whole store. Measure a scoped flush separately against the selected user's data.
 * *The database.* On Neo4j, its own query log and metrics show which statements read the most; they are the library's, not yours to tune, but they tell you when one database has outgrown its users.
+
+With agents enabled, use a disposable test store for changes and deletions.
+Vary one input at a time and keep the caller's grants fixed.
+
+* *Run reports.* Time the aggregates above and the first and later pages of `runs.list` as the selected agent's history grows. Repeat with more runs for other agents and the same `days` for `runs.daily`.
+* *Extra reads.* Count database calls for `skills.list`, `run_sets.list` and `verdicts.record` as you add skills, sets and entities supported by the run.
+* *Reassignment.* Time `runs.assign` for a fixed group of runs as the old agent's other memories grow.
+* *Review.* Time `review.pending`, `review.history`, `review.counts`, `review.decide` and `review.decide_many` with a fixed pending queue and a growing decision history. Measure `review.pending` for promotions separately as open proposals accumulate.
+* *Curation.* Time a scoped `flush`, curation through `engine.run_stage` and manual promotions through `review.decide` and `curation.promote`. Track the number of statements, proposals, redaction calls and automatic promotions.
+* *Sync.* Keep the workspace budget fixed. Measure time and peak memory for `slices.export` and `slices.apply` separately as you add workspace vectors or longer user histories.
+* *Inventory and deletion.* Time `memory.counts` and `memory.wipe` with different amounts of unrelated data. On a fresh copy, measure `forget` and `short_term.delete_message` with different amounts of shared evidence.
+
+[#measured-costs]
+== Measured costs
+
+No full run on a store of 10,000 statements has been published yet.
+The published measurements will identify the date, code revision and database engines used.
 
 == Give a tenant its own database
 

@@ -41,6 +41,8 @@ Unreadable text appears as `None`.
 Approval requires read access to every supporting item.
 Leave a proposal pending if you cannot verify it.
 
+include::partial$known-limits/review-queue-cost.adoc[]
+
 When `wordings_differ` is true, automatic promotion is blocked even at a high score.
 Compare each agent's `subject`, `predicate`, `object` and `text` in `support`.
 To approve, pass exactly one of these keyword arguments to `review.decide()`.
@@ -61,6 +63,8 @@ The default promotion destination is the workspace.
 The `level="team"` option uses the deciding session's `team_id`.
 An unresolved conflict between revisions prevents promotion.
 To run just the scoring stage from a trusted program, call `engine.run_stage(memory, "curation", Scope.workspace())` using `neo4j_agent_memory.engine`.
+
+include::partial$known-limits/curation-pass-cost.adoc[]
 
 == Limit new reviews below the score threshold
 

@@ -31,6 +31,8 @@ The difference is the right value minus the left.
 Reassigned members still count and appear under `held_elsewhere`.
 Erased members leave the sample and increment `erased_members` on the set.
 
+include::partial$known-limits/workbench-per-row-reads.adoc[]
+
 == Export a sample
 
 A workspace reader can export all members.

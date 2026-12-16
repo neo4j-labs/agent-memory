@@ -43,6 +43,8 @@ For a remote pull, the cache sends the pins and verifies the reply automatically
 Leave `personal_vectors` off to omit the named users' embeddings.
 To use vector search locally, supply an embedder compatible with the server's embedding settings.
 
+include::partial$known-limits/slice-export-cost.adoc[]
+
 == Diagnose a refusal
 
 A successful apply deletes the slice file.

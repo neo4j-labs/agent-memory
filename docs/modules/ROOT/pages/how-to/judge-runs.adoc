@@ -34,6 +34,8 @@ It needs permission to read that run and share in its user space.
 The session supplies the reviewer identity.
 Requesting a model assessment requires write permission in the run's user space.
 
+include::partial$known-limits/workbench-per-row-reads.adoc[]
+
 == Process the request
 
 Supply a model to `Memory`, set `outcome.runs` and call `flush()`.

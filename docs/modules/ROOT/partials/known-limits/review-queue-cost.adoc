@@ -1,0 +1,11 @@
+[NOTE]
+.Known limit
+====
+With agents enabled, `review.pending` for entity pairs, `review.history`, `review.counts` and `review.decide_many` read all live pending pairs and all decided `SAME_AS` pairs in the workspace.
+A successful `review.decide` for a pair reads them both before and after the decision.
+For promotions, `review.pending` checks open proposals and their support before applying `limit`.
+
+The results still respect the filters, but even a short list can get slower as decisions accumulate or more proposals await review.
+Avoid polling the queue for each request.
+Use `review.decide_many` only when the same decision applies to every pending pair at or above the chosen threshold.
+====
