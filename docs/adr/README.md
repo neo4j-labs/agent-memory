@@ -11,7 +11,7 @@ This Relate Markdown vault records design decisions for the Python 1.0 rewrite. 
 - [Principal sessions](ADR/0285.md) · [Permissions](ADR/0287.md) · [Public identifiers](ADR/0288.md) · [Concurrent revisions](ADR/0300.md)
 - [Milestone sequence](ADR/0222.md) · [Workbench](ADR/0284.md) · [Curation](ADR/0177.md) · [Local sync](ADR/0183.md)
 
-Browse all [numbered notes](ADR/) or query the vault from the repository root with Relate 1.6 or later. Open it read-only on a fresh checkout. The four queries show ADR 0236, its incoming links, planned work and decisions missing a reason. The last query should return no rows once all decisions have reasons.
+Browse all [numbered notes](ADR/) or query the vault from the repository root with Relate 1.6 or later. Open it read-only on a fresh checkout. The four queries show ADR 0236, its incoming links, planned work and decisions missing a reason. The last query should return no rows.
 
 ```bash
 relate query --database docs/adr --snapshot-format markdown --read-only --mode jsonl \
@@ -62,6 +62,8 @@ REFINES:
 ### Decisions
 
 An accepted, rejected or superseded note records the original decision. Use a quoted calendar date in `YYYY-MM-DD` format for `decided`, or `"not recorded"` if the date is unknown. Set `decided_by` to `maintainer` or `not recorded`. In `## Reason`, give the supplied reason. If none was recorded, write exactly `No reason recorded.` Leave context, alternatives and consequences optional.
+
+For ADRs 0001–0335, the [maintainer declined to supply a historical list](https://github.com/neo4j-labs/agent-memory/issues/509#issuecomment-7758930067) and instructed contributors to “Use `not recorded` for missing decision dates and deciders.”
 
 ```markdown
 ---
