@@ -12,6 +12,7 @@ import unicodedata
 from collections import Counter, defaultdict
 from contextlib import AsyncExitStack, nullcontext
 from datetime import datetime, timezone
+from heapq import heappop, heappush
 from typing import TYPE_CHECKING, Callable, Sequence
 
 from neo4j_agent_memory import keys, queries as Q
@@ -397,14 +398,20 @@ async def _catalogue(memory: Memory, cursor: Cursor) -> tuple[dict[str, dict], l
 
     dirty = await cursor.discover("Statement")
     await cursor.related("Statement", tokens=cursor.comparisons)
+    comparisons = list(curated.values())
+    return await _expand_groups(memory, cursor, dirty, comparisons), comparisons
+
+
+async def _expand_groups(memory: Memory, cursor: Cursor, dirty, curated: list[dict]) -> dict[str, dict]:
+    """Load all members of newly touched groups and their other comparisons."""
     candidates = await _statements(memory, "Statement", dirty)
     groups = {fingerprint({"group": _group_key(i)}) for i in candidates.values()}
     extra = await cursor.related("Statement", groups=groups | cursor.previous)
     candidates.update(await _statements(memory, "Statement", extra))
     tokens = {t for item in candidates.values() for t in dependencies(item)}
     extra = await cursor.related("Curated", tokens=tokens)
-    curated.update(await _statements(memory, "Curated", extra))
-    return candidates, list(curated.values())
+    curated.extend((await _statements(memory, "Curated", extra)).values())
+    return candidates
 
 
 # Manual approval cannot rely on a prior pass. Look up linked facts directly.
@@ -799,25 +806,49 @@ async def execute(memory: Memory, scope: Scope | None, budget: FlushBudget | Non
     config = memory.config.curation
     cursor = Cursor(memory, full)
     candidates, curated = await _catalogue(memory, cursor)
-    pending = await _pending(memory, "Statement", candidates)
+    pending = {}
     summaries = await _summaries(run, scope, cursor, pending)
     hidden = await _excluded(memory)
-    verdicts = await _evidence(memory, candidates, hidden=hidden) if candidates else {}
-    owners = await _owner_index(memory, "Statement", candidates) if candidates else {}
-    groups = defaultdict(list)
-    # Stable order across incremental and full passes. An earlier automatic
-    # move can change the comparisons and quota of the next group.
-    ordered = sorted(candidates.values(), key=lambda row: (row["agentId"], row["id"]))
-    for item in [*ordered, *summaries]:
-        key = _group_key(item)
-        groups[key].append(item)
-        cursor.record(LABELS[item["kind"]], item["id"], tokens=dependencies(item),
-                      group=fingerprint({"group": key}), skipped="retry")
-    agents = sorted({item["agentId"] for items in groups.values() for item in items})
-    spent = await _today(memory, agents) if agents else Counter()
+    verdicts, owners = {}, {}
+    agents = []
+    spent = Counter()
     review_day = None
     review_spent = Counter()
-    for items in groups.values():
+    queue = []
+
+    async def enqueue(statements, summaries=(), *, after=()):
+        nonlocal review_day
+        if statements:
+            pending.update(await _pending(memory, "Statement", statements))
+            verdicts.update(await _evidence(memory, statements, hidden=hidden))
+            owners.update(await _owner_index(memory, "Statement", statements))
+        groups = defaultdict(list)
+        ordered = sorted(statements.values(), key=lambda row: (row["agentId"], row["id"]))
+        for item in [*ordered, *summaries]:
+            groups[_group_key(item)].append(item)
+        new_agents = set()
+        for pos, (key, items) in enumerate(groups.items()):
+            # A full pass visits each group at its first (agent, id), then summaries.
+            # A new workspace fact only affects comparisons later in that order.
+            first = items[0]
+            order = (1, pos) if "content" in first else (0, first["agentId"], first["id"])
+            if order <= after:
+                continue
+            heappush(queue, (order, items))
+            group = fingerprint({"group": key})
+            for item in items:
+                new_agents.add(item["agentId"])
+                cursor.record(LABELS[item["kind"]], item["id"], tokens=dependencies(item),
+                              group=group, skipped="retry")
+        new_agents.difference_update(agents)
+        if new_agents:
+            agents.extend(sorted(new_agents))
+            spent.update(await _today(memory, sorted(new_agents)))
+            review_day = None
+
+    await enqueue(candidates, summaries)
+    while queue:
+        order, items = heappop(queue)
         if not any(_selected(scope, item) for item in items):
             continue
         if not run.checkpoint():
@@ -939,7 +970,12 @@ async def execute(memory: Memory, scope: Scope | None, budget: FlushBudget | Non
             run.count("promoted")
             if not target:
                 # A move mints a revision and may replace the searchable text.
-                curated.extend((await _statements(memory, "Curated", [head["id"]])).values())
+                moved = await _statements(memory, "Curated", [head["id"]])
+                for fact in moved.values():
+                    curated.append(fact)
+                    extra = await cursor.related("Statement", tokens=dependencies(fact))
+                    if extra:
+                        await enqueue(await _expand_groups(memory, cursor, extra, curated), after=order)
         cursor.cover(items, cursor.auto if "daily_cap" in inputs["blocked"] else None)
     await cursor.finish()
     # Include prior same-day drops even when no group needed to be scored.

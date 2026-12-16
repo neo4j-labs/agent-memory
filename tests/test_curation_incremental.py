@@ -114,3 +114,23 @@ async def test_mixed_sequence_matches_full_pass(store, config):
     # replay, including the private quotas and erasure generations.
     await store.write("MATCH (n) DETACH DELETE n", {})
     assert incremental == await _sequence(store, config, full=True)
+
+
+async def test_automatic_promotion_updates_unchanged_comparison_in_same_pass(store, config):
+    memory = await scripted(store, config, extra={"curation.review_at": .2, "curation.promote_at": .6})
+    for agent in "abcd":
+        await evidence(memory, "user-" + agent, agent, denial=agent in "cd")
+    await memory.flush()
+    before = await memory.review.pending(W, kind="promotion")
+    assert len(before) == 2 and all(not row.target_id for row in before)
+
+    for agent in "ab":
+        await memory.verdicts.record(W, conversation_id="run-" + agent, value="success")
+    report = (await memory.flush()).stage("curation")
+    assert report.written["promoted"] == 1
+    [denial] = await memory.review.pending(W, kind="promotion")
+    assert denial.inputs["contradicts_curated"] == 1
+    assert denial.inputs["agent_ids"] == ["c", "d"]
+    assert denial.target_id == next(row.item_id for row in before if row.inputs["agent_ids"] == ["a", "b"])
+    assert not (await engine.run_stage(memory, "curation", W)).written
+    assert await memory.review.pending(W, kind="promotion") == [denial]
