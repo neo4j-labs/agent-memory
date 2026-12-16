@@ -489,9 +489,9 @@ when captured from a response header.
 |`MemoryError` |Base class of the SDK's named errors; does not cover every failure.
 |`ConnectionError` |Wraps fetch `TypeError` failures. Explicit `connect()` also wraps timeouts and HTTP 5xx.
 |`AuthenticationError` |HTTP 401 or 403; `statusCode` says which.
-|`TransportError` |Other non-success statuses, including 400, 404, 429 and 5xx on ordinary requests; carries `statusCode`, `responseBody` and optional `requestId`. Also used for missing route parameters before HTTP.
+|`TransportError` |Other non-success statuses, including 400, 429 and 5xx on ordinary requests; carries `statusCode`, `responseBody` and optional `requestId`. Also used for missing route parameters before HTTP.
 |`ValidationError` |Selected client-side argument checks. Has no `details` field.
-|`NotFoundError` |Exported compatibility class; ordinary REST 404 responses use `TransportError`.
+|`NotFoundError` |HTTP 404 on ordinary requests; carries an optional `requestId`.
 |`NotSupportedError` |No implementation on the selected transport; raised before HTTP.
 |===
 

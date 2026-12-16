@@ -13,13 +13,13 @@ anchor:_the_requestid_field[]
 
 == 1. Preserve status and correlation information
 
-Ordinary REST 401/403 responses raise `AuthenticationError`. Other unsuccessful
-HTTP statuses, including 400/404/429/500, raise `TransportError`, with
-`statusCode`, `responseBody` and an optional `requestId`. Quote the request id in
-support reports when present; do not log credentials or raw bodies indiscriminately.
+Ordinary REST 401/403 responses raise `AuthenticationError`. HTTP 404 raises
+`NotFoundError` with an optional `requestId`. Other unsuccessful HTTP statuses,
+including 400/429/500, raise `TransportError`, with `statusCode`, `responseBody`
+and an optional `requestId`. Quote the request id in support reports when
+present; do not log credentials or raw bodies indiscriminately.
 
 `ValidationError` and `NotSupportedError` describe selected failures before HTTP.
-`NotFoundError` exists for compatibility but is not the normal REST 404 mapping.
 There is no `RateLimitError` or `ValidationError.details`.
 
 anchor:_choosing_what_to_catch[]

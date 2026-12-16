@@ -137,12 +137,21 @@ describe("LongTermMemory.addEntity merged resolution", () => {
     expect(t.request.mock.calls[0]?.[1]).toMatchObject({ type: "PERSON", entity_type: "PERSON" });
   });
 
+  it("falls back when the transport throws NotFoundError", async () => {
+    const t = mockTransport((method) => {
+      if (method === "add_entity") return MERGED_WIRE;
+      throw new NotFoundError("entity not found");
+    });
+    const entity = await new LongTermMemory(t as never).addEntity("Alice Smith", "person");
+    expect(entity).toMatchObject({ id: ENTITY_ID, name: "Alice Smith", type: "person" });
+    expect(entity.metadata?.nams_resolution).toHaveProperty("fallback", true);
+  });
+
   it.each([
     new AuthenticationError("credentials expired", { requestId: "auth-request" }),
     new ConnectionError("network unavailable"),
     new TransportError("rate limited", 429),
     new TransportError("server failure", 500),
-    new NotFoundError("not a REST 404"),
     new NotSupportedError("unsupported transport"),
     new ValidationError("invalid request"),
     new DOMException("timed out", "TimeoutError"),
