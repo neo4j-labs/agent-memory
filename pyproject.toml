@@ -47,6 +47,8 @@ packages = ["src/neo4j_agent_memory"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Match the script imports used by the library CI runner.
+pythonpath = [".github/scripts"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = [
