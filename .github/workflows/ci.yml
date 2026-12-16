@@ -133,6 +133,11 @@ jobs:
         run: |
           uv sync --locked --extra relate
           npm ci --prefix docs --no-audit --no-fund
+      - name: Install the pinned Relate CLI for the ADR vault
+        timeout-minutes: 4
+        run: .github/scripts/install_relate_cli.sh
+      - name: Check the read-only queries in the ADR guide
+        run: python3 .github/scripts/check_adr_queries.py
       - name: Build the site (fails on warnings and broken xrefs)
         working-directory: docs
         run: npm run build
