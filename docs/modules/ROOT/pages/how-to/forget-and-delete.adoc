@@ -271,6 +271,8 @@ include::partial$known-limits/forget-one-transaction.adoc[]
 With agents enabled, use `counts` to inspect the workspace before emptying it.
 It counts each library node once, excluding `PipelineMeta`, and reports each library label on it separately.
 It includes relationships with two library endpoints and the library's indexes, including those that enforce constraints.
+Neo4j uses stored label counts. Relate visits each label's nodes to count them.
+Both engines check overlapping labels and outgoing relationships on library nodes.
 
 Check the xref:reference/graph-schema.adoc#labels[labels the library writes] before sharing a database.
 Any one of these labels makes a node eligible for deletion, even if another application created it.
@@ -281,8 +283,11 @@ Use `Scope.workspace()` in a trusted program.
 For sessions, `counts()` requires `share` on `org:` and `wipe()` requires both `read` and `forget` on `org:`.
 The workbench member grants allow counting. The administrator grants in `grants_workspace_admin()` allow both calls.
 Stop other writers first.
-The operation deletes nodes in batches while holding this memory's flush lock.
-Repeat it after an interruption to finish.
+The operation holds this memory's flush lock and skips labels kept in full, including `Tombstone` and `Withdrawal`.
+Each batch deletes from one label in one transaction.
+The query reads up to `forget.batch_nodes` rows (10,000 when set to `None`) plus any retained rows of that label.
+A node with several labels disappears in the first batch that reaches it.
+If a wipe stops early, run it again to finish.
 
 include::partial$known-limits/counts-and-wipe-cost.adoc[]
 
