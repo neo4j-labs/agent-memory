@@ -277,12 +277,10 @@ def approve(inputs, directory, source):
     record, _, proof, _ = restore(source["run"], inputs["tag"], directory, source)
     repo = int(os.environ["GITHUB_REPOSITORY_ID"])
     pr, tag, sha = record["pr"], record["tag"], record["sha"]
-    pull = github_api.request(f"pulls/{pr}")
+    pull = gate.release_pull(pr, sha, repo)
     ci = gate.ci_run(repo, tag, sha)
     if (
-        not gate.eligible(pull, repo)
-        or pull["merge_commit_sha"] != sha
-        or pull["body"].splitlines()[0] != f"<!-- python-release:{proof['preparation']} -->"
+        pull["body"].splitlines()[0] != f"<!-- python-release:{proof['preparation']} -->"
         or not gate.tag_exists(tag, sha)
         or gate.creation_attempt(repo, proof["merge_run"], tag, pr, sha) != proof["tag_attempt"]
         or not ci
@@ -322,6 +320,12 @@ def reviewed_build(release, directory, original):
         f"[Python CI]({release['ci']['html_url']})\n\nPassed — {CHECKS}\n\n"
         f"Reviewed notes · SHA-256 {record['notes_sha256']}\n\n{text}\n"
     )
+    if record["pr"] == gate.RECOVERY_PR:
+        report(
+            f"Recovery of [PR #{gate.RECOVERY_PR}]({REPO}/pull/{gate.RECOVERY_PR}). "
+            f"[Review the automation changes since the release merge]"
+            f"({REPO}/compare/{gate.RECOVERY_MERGE}...{sha}) before approving.\n"
+        )
     return record, text, source
 
 

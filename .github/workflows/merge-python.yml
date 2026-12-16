@@ -1,6 +1,12 @@
 name: Tag reviewed Python release
 
 on:
+  workflow_dispatch:
+    inputs:
+      recover:
+        description: Type python-v0.9.0 to recover PR 584 from the repair merge on main
+        required: true
+        type: string
   pull_request:
     branches: [main]
     types: [closed]
@@ -10,23 +16,27 @@ permissions: {}
 jobs:
   inspect:
     if: >-
-      github.event.pull_request.merged == true &&
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+       inputs.recover == 'python-v0.9.0') ||
+      (github.event_name == 'pull_request' && github.event.pull_request.merged == true &&
       github.event.pull_request.head.repo.id == github.event.repository.id &&
       github.event.pull_request.head.ref == 'release/python' &&
-      startsWith(github.event.pull_request.body, '<!-- python-release:')
+      startsWith(github.event.pull_request.body, '<!-- python-release:'))
     runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: read
       actions: read
     outputs:
+      pr: ${{ steps.inspect.outputs.pr }}
+      sha: ${{ steps.inspect.outputs.sha }}
       tag: ${{ steps.inspect.outputs.tag }}
       create: ${{ steps.inspect.outputs.create }}
     steps:
       - &checkout
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - id: inspect
@@ -35,7 +45,7 @@ jobs:
         run: python3 -m scripts.python_release.merge_gate inspect
 
   create:
-    name: Create ${{ needs.inspect.outputs.tag }} for PR ${{ github.event.number }} at ${{ github.event.pull_request.merge_commit_sha }}
+    name: Create ${{ needs.inspect.outputs.tag }} for PR ${{ needs.inspect.outputs.pr }} at ${{ needs.inspect.outputs.sha }}
     needs: inspect
     if: needs.inspect.outputs.create == 'true'
     concurrency: &serialize

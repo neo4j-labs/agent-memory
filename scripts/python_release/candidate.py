@@ -190,7 +190,13 @@ def install(files: dict[Path, str]) -> None:
         rollback.pop_all()
 
 
-def check(main: str, version: str | None = None, *, proposed: dict[str, str] | None = None) -> dict:
+def check(
+    main: str,
+    version: str | None = None,
+    *,
+    proposed: dict[str, str] | None = None,
+    repair_paths: frozenset[str] = frozenset(),
+) -> dict:
     """Compare the proposed or checked-out candidate with pre-merge main."""
     ensure_paths()
     require_sha(main)
@@ -212,7 +218,7 @@ def check(main: str, version: str | None = None, *, proposed: dict[str, str] | N
     fork = git("merge-base", main, "HEAD").strip()
     changed = set(git("diff", "--no-renames", "--name-only", fork).splitlines())
     changed.update(git("ls-files", "--others", "--exclude-standard").splitlines())
-    if changed - set(PATHS) or record["notes_path"] != NOTES:
+    if changed - set(PATHS) - repair_paths or record["notes_path"] != NOTES:
         raise ValueError("unexpected candidate paths")
     for path, expected in metadata(base, approved).items():
         if content(path) != expected:

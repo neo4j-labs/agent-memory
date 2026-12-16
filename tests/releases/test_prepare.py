@@ -50,6 +50,7 @@ def github(history, monkeypatch):
             }
         assert args[:2] == ["gh", "api"]
         if "--paginate" in args:
+            assert args[args.index("-H") + 1] == "X-GitHub-Api-Version: 2022-11-28"
             assert "--slurp" in args
             if "state=closed" in args[-1]:
                 return json.dumps([[], [merged]])

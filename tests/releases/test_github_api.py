@@ -33,7 +33,8 @@ def test_json_request(transport, method):
     assert req.full_url == f"https://api.github.com/repos/neo4j-labs/agent-memory/{path}"
     assert req.get_method() == method
     assert req.get_header("Authorization") == "Bearer workflow-token"
-    assert req.get_header("X-github-api-version") == "2026-03-10"
+    version = "2022-11-28" if method == "GET" else "2026-03-10"
+    assert req.get_header("X-github-api-version") == version
     assert req.get_header("Content-type") == "application/json"
     assert req.data is None if method == "GET" else json.loads(req.data) == data
     transport.run.assert_not_called()
@@ -59,3 +60,22 @@ def test_rejected_requests(transport):
     transport.run.side_effect = subprocess.CalledProcessError(1, "gh")
     with pytest.raises(subprocess.CalledProcessError):
         github_api.request("pulls/123", {"body": "update"}, method="PATCH")
+
+
+@pytest.mark.parametrize("path", ["pulls/584", "commits/abc/pulls"])
+def test_merge_identity_uses_pr_version(transport, path):
+    def respond(request, timeout):
+        # Only the old API exposes the merge SHA required by the gate and approval.
+        legacy = request.get_header("X-github-api-version") == "2022-11-28"
+        payload = {"merge_commit_sha": "a" * 40} if legacy else {}
+        return io.BytesIO(json.dumps(payload).encode())
+
+    transport.urlopen.side_effect = respond
+    assert github_api.request(path)["merge_commit_sha"] == "a" * 40
+
+
+def test_dispatch_keeps_run_id_api(transport):
+    transport.urlopen.return_value = io.BytesIO(b'{"workflow_run_id": 42}')
+    result = github_api.request("actions/workflows/ci-python.yml/dispatches", {"ref": "main"})
+    assert result["workflow_run_id"] == 42
+    assert transport.urlopen.call_args.args[0].get_header("X-github-api-version") == "2026-03-10"

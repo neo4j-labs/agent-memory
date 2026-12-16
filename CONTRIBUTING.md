@@ -422,6 +422,38 @@ Keep links to the following evidence with the run summary.
   ready and merging. If nothing verified, check the run summary for pending
   items and retry after correcting them. No empty PR is created.
 
+#### Recover Python 0.9.0 after PR #584
+
+The original merge [660c1850](https://github.com/neo4j-labs/agent-memory/commit/660c18501081a35822962cd3b08f0dac4ea82aaa)
+contains a publisher that cannot read GitHub's merge SHA. The publisher runs
+from the tag, so this one release must tag the reviewed repair merge instead.
+Merging the repair alone does not start publication.
+
+1. Confirm that the repair from `codex/python-release-recovery` is the tip of
+   `main`, that Python CI passed on that commit, and that both `python-v0.9.0`
+   and the PyPI version are absent. Run recovery before merging other changes.
+2. Start **Tag reviewed Python release** on `main` with `recover` set to
+   `python-v0.9.0`, or run the following command once.
+
+   ```sh
+   gh workflow run merge-python.yml --repo neo4j-labs/agent-memory \
+     --ref main -f recover=python-v0.9.0
+   ```
+
+3. Verify the tag points to the repair merge. The workflow checks the original
+   PR marker, seven reviewed files, package contents, restricted repair diff
+   and exact commit CI before tagging. Review the comparison in **Publish
+   Python** and follow the normal approval and verification checklist above.
+4. If interrupted, rerun the **same recovery run** to preserve the Create job
+   proof. After publisher dispatch, use the resume procedure below with
+   `PR=584`, the repair merge SHA and the recovery run ID and creation attempt.
+   Stop if main drifted before dispatch, a tag conflicts or proof is missing.
+   Never create a tag manually or rerun the original failed #584 workflow.
+
+PR reads use the GitHub REST version that still returns `merge_commit_sha`.
+Migrate these reads before [its retirement on March 10, 2028](https://docs.github.com/en/rest/about-the-rest-api/api-versions).
+Keep workflow dispatch on the newer API for its run ID response.
+
 #### Resume a release
 
 Use the original dispatch values from the merge run. Set `TAG` to

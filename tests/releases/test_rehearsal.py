@@ -249,7 +249,10 @@ def test_workflow_connections():
     assert list(triggers["prepare"]) == ["workflow_dispatch"]
     version = triggers["prepare"]["workflow_dispatch"]["inputs"]["version"]
     assert version["type"] == "string" and not version["required"]
-    assert triggers["merge"] == {"pull_request": {"branches": ["main"], "types": ["closed"]}}
+    assert set(triggers["merge"]) == {"pull_request", "workflow_dispatch"}
+    assert triggers["merge"]["pull_request"] == {"branches": ["main"], "types": ["closed"]}
+    recovery = triggers["merge"]["workflow_dispatch"]["inputs"]
+    assert list(recovery) == ["recover"] and recovery["recover"]["required"]
     merge = flows["merge"]["jobs"]
     assert merge["create"]["permissions"]["contents"] == "write"
     assert merge["dispatch"]["permissions"]["actions"] == "write"
