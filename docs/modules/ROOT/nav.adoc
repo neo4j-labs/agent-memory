@@ -4,6 +4,7 @@
 ** SDKs
 *** xref:sdks/python.adoc[Python SDK — neo4j-agent-memory]
 *** xref:sdks/typescript.adoc[TypeScript SDK — @neo4j-labs/agent-memory]
+*** xref:sdks/nams-ai-provider.adoc[NAMS AI provider — @neo4j-labs/nams-ai-provider]
 
 ** xref:tutorials/index.adoc[Tutorials]
 *** Offline Python
@@ -31,6 +32,7 @@
 **** xref:tutorials/conversation-memory-typescript.adoc[Recall after a restart]
 **** xref:tutorials/knowledge-graph-typescript.adoc[Inspect extracted entities]
 **** xref:tutorials/mcp-server-typescript.adoc[Connect Claude Desktop through MCP]
+**** xref:tutorials/nams-chat-typescript.adoc[Run a chat app that remembers you]
 
 ** xref:how-to/index.adoc[How-to guides]
 

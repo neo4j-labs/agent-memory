@@ -18,7 +18,7 @@ lands in the prompt is not a mystery.
 On every turn, the provider queries five sources in parallel:
 
 * *Current conversation* — `searchMessages(query, { sessionId: convId })` against the active conversation.
-* *Long-term entities* — `searchEntities(query, { limit: 5 })` over the workspace's Neo4j entity graph (facts, preferences, patterns).
+* *Long-term entities* — `searchEntities(query, { limit: 5 })` over the current user's entities in the workspace's Neo4j graph (facts, preferences, patterns). Set `workspaceGraph: true` to also search shared entities, the ones that belong to no user.
 * *Reasoning traces* — `listSteps(convId)`, filtered to steps whose `actionTaken` is `"direct response"` and that carry a `reasoning` field, capped at 6.
 * *Cross-session messages* — up to `crossSessionLimit` (default 5) of the user's other recent conversations, 2 requests each (`searchMessages` plus `listSteps`, so a relevant reasoning step from a past session counts too).
 * *Graph* — relationships around the long-term entities that matched. See below; this is the one source that depends on another source's results, so it cannot run in the very first batch.

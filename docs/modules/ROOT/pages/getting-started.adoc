@@ -45,7 +45,7 @@ Provider dependencies are explicit extras. The Python `[all]` bundle does not in
 anchor:_basic_install[]anchor:_basic_usage[]anchor:_storing_conversation_messages[]anchor:_geocoding_locations_optional[]anchor:_error_handling[]
 
 * xref:reference/configuration.adoc[Configuration] and xref:reference/environment-variables.adoc[environment variables] describe the actual settings, aliases and precedence.
-* xref:sdks/python.adoc[Python SDK] and xref:sdks/typescript.adoc[TypeScript SDK] describe installation and public entry points.
+* xref:sdks/python.adoc[Python SDK], xref:sdks/typescript.adoc[TypeScript SDK] and xref:sdks/nams-ai-provider.adoc[NAMS AI provider] (for the Vercel AI SDK and eve) describe installation and public entry points.
 * xref:how-to/integrations/index.adoc[Python framework integrations] and xref:how-to/typescript/integrations-overview.adoc[TypeScript integrations] help connect an existing agent.
 * xref:tutorials/mcp-server.adoc[Python MCP tutorial] and xref:tutorials/mcp-server-typescript.adoc[TypeScript MCP tutorial] expose memory through supported tools.
 

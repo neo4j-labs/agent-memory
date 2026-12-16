@@ -461,6 +461,11 @@ them.
 | `number`
 | `2`
 | Matched entities whose relationships are read back, 1 request each. `0` disables graph expansion. At most 5 relationships are taken from any one entity.
+
+| `workspaceGraph`
+| `boolean`
+| `false`
+| Also recall shared entities, the ones that belong to no user. That includes entities saved before version 0.4.0, which stored no user. Another user's entities are never recalled.
 |===
 
 [[nams-scope]]

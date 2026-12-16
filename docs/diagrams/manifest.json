@@ -477,10 +477,10 @@
       ],
       "owner": "documentation maintainers",
       "status": "exported-and-visually-reviewed",
-      "source_sha256": "d13b3709c2825b4ce44ae2a4aee829f2775c660badb6c16d456f03b66ba739a9",
-      "output_sha256": "33e9d5fb9305b522923ea4cb947fea503d50247527fe0e8ce9868364a697dab3",
+      "source_sha256": "20d3198bc4ee6273879fe24388b0f1e8824315693fa5493373c26a5eefc6f312",
+      "output_sha256": "e4e6072dfd35f9c19d464e0628fac82b6551d192d03a0630fcaeeb0cfcf6a84c",
       "exporter": "@excalidraw/excalidraw 0.18.1; scripts/export_diagrams.mjs",
-      "reviewed_on": "2026-09-18",
+      "reviewed_on": "2026-12-16",
       "referring_documents": []
     },
     {

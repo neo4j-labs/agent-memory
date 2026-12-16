@@ -76,7 +76,7 @@ The first five ship as subpath exports; the NAMS AI provider is a separate npm p
 | LangChain JS | `@neo4j-labs/agent-memory/integrations/langchain` | xref:how-to/typescript/langchain.adoc[LangChain JS]
 | Mastra | `@neo4j-labs/agent-memory/integrations/mastra` | xref:how-to/typescript/mastra.adoc[Mastra]
 | AWS Strands | `@neo4j-labs/agent-memory/integrations/strands` | xref:how-to/typescript/strands.adoc[Strands]
-| NAMS AI provider | `@neo4j-labs/nams-ai-provider` (separate package) | xref:how-to/typescript/nams-ai-provider.adoc[Choose a NAMS AI provider mode]
+| NAMS AI provider | `@neo4j-labs/nams-ai-provider` (separate package) | xref:sdks/nams-ai-provider.adoc[NAMS AI provider]
 |===
 
 == Source and releases

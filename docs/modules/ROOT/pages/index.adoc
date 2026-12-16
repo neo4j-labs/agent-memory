@@ -50,7 +50,7 @@ async with MemoryClient(settings) as client:
 ----
 Abridged; see xref:tutorials/first-agent-memory.adoc[Build your first memory context] for the full program.
 
-xref:getting-started.adoc[Setup and learning paths] · xref:sdks/python.adoc[Python SDK] · xref:sdks/typescript.adoc[TypeScript SDK] · https://github.com/neo4j-labs/agent-memory[GitHub]
+xref:getting-started.adoc[Setup and learning paths] · xref:sdks/python.adoc[Python SDK] · xref:sdks/typescript.adoc[TypeScript SDK] · xref:sdks/nams-ai-provider.adoc[Vercel AI SDK provider] · https://github.com/neo4j-labs/agent-memory[GitHub]
 
 [#_three_memory_types_one_graph]
 // Retain former section URLs at the current related topic.

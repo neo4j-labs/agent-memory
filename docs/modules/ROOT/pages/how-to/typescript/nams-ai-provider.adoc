@@ -127,8 +127,8 @@ All four modes take the same `NamsConfig`. `apiKey` is required, and nothing
 in the package reads an environment variable for you — pass
 `process.env.MEMORY_API_KEY` explicitly. No environment variable selects the
 mode either; it is chosen entirely in code. `endpoint` defaults to the hosted
-service, and `workspaceId`, `crossSessionLimit`, `graphExpansionLimit`, and
-`logger` are optional. The
+service, and `workspaceId`, `crossSessionLimit`, `graphExpansionLimit`,
+`workspaceGraph`, and `logger` are optional. The
 xref:reference/nams-ai-provider.adoc#_namsconfig[API reference] lists every
 field and default, plus the mode-specific options (`maxMemories`,
 `persistInteractions`, `sessionLimit`, `graceSteps`, hook `timeout`, and the
@@ -147,6 +147,8 @@ lifecycle hooks.
 
 == See also
 
+* xref:sdks/nams-ai-provider.adoc[NAMS AI provider package overview]
+* xref:tutorials/nams-chat-typescript.adoc[Tutorial: Run a chat app that remembers you]
 * xref:how-to/typescript/nams-ai-provider-provider-mode.adoc[Wrap a model in provider mode]
 * xref:how-to/typescript/nams-ai-provider-middleware-mode.adoc[Wrap a model in middleware mode]
 * xref:how-to/typescript/nams-ai-provider-tools-mode.adoc[Expose memory as tools]

@@ -1,0 +1,115 @@
+= NAMS AI provider — @neo4j-labs/nams-ai-provider
+:page-product: agent-memory
+:page-pagination:
+:description: Add persistent Neo4j memory to Vercel AI SDK and eve agents with the @neo4j-labs/nams-ai-provider package: install, quick start, guides and example apps.
+
+`@neo4j-labs/nams-ai-provider` adds persistent memory to agents built with the
+https://ai-sdk.dev[Vercel AI SDK] or https://eve.dev[eve]. It is a separate npm
+package on top of the xref:sdks/typescript.adoc[TypeScript SDK], and it stores
+memory in the hosted xref:reference/rest-api.adoc[NAMS] service only. It has no
+Bolt mode.
+
+include::partial$labs-disclaimer.adoc[]
+
+== Install
+
+[source,bash]
+----
+npm install @neo4j-labs/nams-ai-provider@0.5.0 @neo4j-labs/agent-memory@0.6.0 ai@^7 zod@^4
+----
+
+Requires Node.js 22.23.4 or newer. The package is ESM-only, so your project
+needs `"type": "module"` in `package.json`. The eve entry point needs Node.js 24
+or newer.
+
+== Quick start
+
+Get an API key from https://memory.neo4jlabs.com[memory.neo4jlabs.com] and set
+`MEMORY_API_KEY`. This example also needs `npm install @ai-sdk/openai@^4` and an
+`OPENAI_API_KEY`:
+
+[source,typescript]
+----
+import { createNamsProvider } from '@neo4j-labs/nams-ai-provider';
+import { openai } from '@ai-sdk/openai';
+import { generateText } from 'ai';
+
+const nams = createNamsProvider({
+  apiKey: process.env.MEMORY_API_KEY ?? '',
+  baseProvider: openai,
+  scope: { userId: 'alice' },
+});
+
+const { text } = await generateText({
+  model: nams.languageModel('gpt-5-mini'),
+  prompt: 'What do you remember about me?',
+});
+console.log(text);
+----
+
+The wrapped model loads Alice's relevant memories before each call and saves the
+turn afterwards. This is provider mode, one of four.
+
+== Guides
+
+Start with xref:how-to/typescript/nams-ai-provider.adoc[Choose a NAMS AI provider mode],
+which compares the four AI SDK modes. Each guide below has a complete program.
+
+[cols="1,2,2", options="header"]
+|===
+| Integration | Who handles memory | Guide
+
+| Provider
+| The wrapped model, on every call
+| xref:how-to/typescript/nams-ai-provider-provider-mode.adoc[Wrap a model in provider mode]
+
+| Middleware
+| The same wrapper, around a model you already have
+| xref:how-to/typescript/nams-ai-provider-middleware-mode.adoc[Wrap a model in middleware mode]
+
+| Tools
+| The model, by calling `query_memory` and `store_memory`
+| xref:how-to/typescript/nams-ai-provider-tools-mode.adoc[Expose memory as tools]
+
+| Hooks
+| Your own code, before and after each generation
+| xref:how-to/typescript/nams-ai-provider-hooks-mode.adoc[Control memory with lifecycle hooks]
+
+| eve
+| eve, through a memory slot
+| xref:how-to/typescript/nams-ai-provider-eve.adoc[Add NAMS memory to an eve agent]
+|===
+
+If you only need the current conversation's context, the TypeScript SDK's own
+xref:how-to/typescript/vercel-ai.adoc[Vercel AI SDK middleware] does that without
+a second package.
+
+== Example apps
+
+To see all four modes in one app, follow
+xref:tutorials/nams-chat-typescript.adoc[Run a chat app that remembers you (TypeScript)].
+
+The https://github.com/neo4j-labs/neo4j-agent-integrations/tree/main/vercel-agent[`neo4j-agent-integrations`]
+repository has three projects that install the published packages:
+
+* https://github.com/neo4j-labs/neo4j-agent-integrations/tree/main/vercel-agent/vercel_Nams_demo[Next.js chat app]: the app used in the tutorial, with a mode picker and a reasoning panel.
+* https://github.com/neo4j-labs/neo4j-agent-integrations/tree/main/vercel-agent/notebook[Node.js scripts]: five small scripts, from a plain Neo4j query to an agent that runs in any of the four modes.
+* https://github.com/neo4j-labs/neo4j-agent-integrations/tree/main/vercel-agent/vercel-eve[eve research agent]: an eve agent with a NAMS memory slot and a cross-session recall eval.
+
+This repository has two more that run against the current source:
+
+* https://github.com/neo4j-labs/agent-memory/tree/main/typescript/examples/nams-ai-provider[`typescript/examples/nams-ai-provider/`]: the programs shown in the four mode guides.
+* https://github.com/neo4j-labs/agent-memory/tree/main/typescript/examples/nextjs-memory-chat[`typescript/examples/nextjs-memory-chat/`]: a Next.js chat with an entity-graph rail. See xref:how-to/typescript/nextjs-memory-chat.adoc[its guide].
+
+== Source and releases
+
+* Package: https://www.npmjs.com/package/@neo4j-labs/nams-ai-provider[`@neo4j-labs/nams-ai-provider` on npm]
+* Source: https://github.com/neo4j-labs/agent-memory/tree/main/typescript/packages/vercel-ai-provider[`typescript/packages/vercel-ai-provider/`]
+* Release tags: `nams-ai-provider-v*`, independent of the SDK's `typescript-v*` tags
+* Changelog: https://github.com/neo4j-labs/agent-memory/blob/main/typescript/packages/vercel-ai-provider/CHANGELOG.md[typescript/packages/vercel-ai-provider/CHANGELOG.md]
+
+== See also
+
+* xref:reference/nams-ai-provider.adoc[NAMS AI provider API reference]
+* xref:explanation/nams-ai-provider-retrieval.adoc[How the NAMS AI provider retrieves memory]
+* xref:sdks/typescript.adoc[TypeScript SDK]

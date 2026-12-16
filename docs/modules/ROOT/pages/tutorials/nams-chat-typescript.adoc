@@ -1,0 +1,254 @@
+= Run a chat app that remembers you (TypeScript)
+:page-product: agent-memory
+:page-pagination:
+:description: Run a Next.js chat app built with the Vercel AI SDK, watch it recall a fact after a restart, and compare its NAMS memory modes with memory turned off.
+:page-role: code-nocollapse
+:source-highlighter: rouge
+
+We will run a small Next.js chat app built with the https://ai-sdk.dev[Vercel AI SDK],
+tell it something, restart it, and see that it still knows. Then we will turn
+memory off to see the difference, and switch to a mode where the model's memory
+calls are visible.
+
+The memory is stored in the hosted Neo4j Agent Memory Service (NAMS). All the
+memory code comes from one npm package,
+xref:sdks/nams-ai-provider.adoc[`@neo4j-labs/nams-ai-provider`].
+
+== Before you begin
+
+* Git and Node.js 22.23.4 or later with npm.
+* A `MEMORY_API_KEY` from https://memory.neo4jlabs.com[memory.neo4jlabs.com].
+  Use a dedicated test workspace, because some records stay after cleanup.
+* An `OPENAI_API_KEY`. Each message makes at least one paid model call.
+
+== Step 1: Get the app
+
+The app is in the `neo4j-agent-integrations` repository. It installs the
+published npm packages, so there is no SDK to build:
+
+[source,bash]
+----
+git clone https://github.com/neo4j-labs/neo4j-agent-integrations.git
+cd neo4j-agent-integrations/vercel-agent/vercel_Nams_demo
+npm install
+cp .env.local.example .env.local
+----
+
+Edit `.env.local`:
+
+* Set `MEMORY_API_KEY` and `OPENAI_API_KEY`.
+* Clear the value of `NAMS_EXTRACTION_MODEL`. The template sets it, and it adds a
+  model call for each fact saved in tools mode.
+
+Git ignores `.env.local`. Run all the remaining commands from this directory.
+
+== Step 2: Tell the app something
+
+Start the app:
+
+[source,bash]
+----
+npm run dev
+----
+
+It asks two questions. Press Enter for both, which turns memory on and selects
+`provider` mode:
+
+[listing]
+----
+Memory on? [Y/n]:
+
+NAMS memory mode:
+  1) provider   A wrapper around the AI model. Adds memories before each answer and saves the turn after.
+  2) middleware The same wrapper, placed on a model you already have.
+  3) tools      The AI model calls query_memory and store_memory itself. Memory calls show in the chat.
+  4) hooks      This app's code loads the saved chat before each answer and saves every turn after.
+Choose 1-4 or a name [provider]:
+
+[dev] NAMS_MODE=provider
+----
+
+Open http://localhost:3000. The header shows *Memory: provider*. Send:
+
+[listing]
+----
+My favorite color is blue.
+----
+
+Find these lines in the terminal:
+
+[listing]
+----
+[chat]   restored 0 earlier turns from NAMS
+[chat] Done | steps=1 queries=0 stores=0 elapsed=...ms
+----
+
+Nothing was restored, because this is a new user. `queries` and `stores` count
+memory tool calls. They are 0 because in provider mode the model wrapper reads
+and saves memory, not the model.
+
+== Step 3: Restart and ask
+
+Press Ctrl+C in the terminal. Run `npm run dev` again and press Enter for both
+questions. Reload the page: the chat window is empty. Send:
+
+[listing]
+----
+What's my favorite color?
+----
+
+The answer should be blue, although its wording varies. In the terminal, the
+`restored` count is now above 0.
+
+The browser sent only the new question. The server had restarted, so it held
+nothing either. The earlier turn came from NAMS.
+
+The app recognizes us by a random ID that it keeps in the browser's
+`localStorage` and passes to NAMS as the `userId`. Clearing the site's data makes
+us a new user.
+
+== Step 4: Turn memory off
+
+Restart the app, and this time answer `n` to `Memory on?`. The header shows
+*Memory off*. Ask the same question again:
+
+[listing]
+----
+What's my favorite color?
+----
+
+The app can no longer answer it. In this mode it neither loads nor saves
+anything, so each message is answered on its own.
+
+== Step 5: Watch the model use memory
+
+Restart the app, press Enter to turn memory on, then type `3` for `tools`. Send:
+
+[listing]
+----
+I'm planning a trip to Lisbon in May. Please remember that.
+----
+
+When the reply finishes, click the *Reasoning Trace* bar above it. Each step
+shows the action the agent took, including its `query_memory` and `store_memory`
+calls. The terminal counts the same calls:
+
+[listing]
+----
+[chat] Done | steps=3 queries=1 stores=1 elapsed=...ms
+----
+
+Your numbers can differ, because in this mode the model decides what to save. The
+app makes it read memory first with `enforceQueryMemory()`.
+
+Now ask `What's my favorite color?` once more. It still knows: every mode uses the
+same NAMS memory, so we can switch without losing anything.
+
+== Step 6: See how the app selects a mode
+
+Open `app/api/chat/route.ts`. This excerpt is the difference between the
+first two modes and the rest:
+
+[source,typescript]
+----
+const resolvedModel = mode === 'provider'
+  ? createNamsProvider({ ...memoryConfig, baseProvider: openai, scope }).languageModel(MODEL_ID)
+  : mode === 'middleware'
+    ? createNams(memoryConfig).wrap(openai(MODEL_ID), scope)
+    : openai(MODEL_ID);
+----
+
+Provider and middleware modes put memory inside the model, so the rest of the
+route doesn't need to know about it. Tools and hooks modes use the plain model:
+tools mode adds the two memory tools to the agent, and hooks mode saves the turn
+from the route's `onEnd` callback.
+
+To choose a mode for your own app, see
+xref:how-to/typescript/nams-ai-provider.adoc[Choose a NAMS AI provider mode].
+
+== Step 7: Clean up
+
+Get your user ID from the browser. Open the developer tools console on the app's
+page and run:
+
+[source,javascript]
+----
+localStorage.getItem('nams-session-id')
+----
+
+Stop the app, then save this file in the app's directory:
+
+.Save as `cleanup.mjs`
+[source,javascript]
+----
+import { MemoryClient } from '@neo4j-labs/agent-memory';
+
+const userId = process.argv[2];
+if (!userId) {
+  console.error('Usage: node --env-file=.env.local cleanup.mjs <user ID>');
+  process.exit(1);
+}
+
+const memory = new MemoryClient({
+  endpoint: 'https://memory.neo4jlabs.com/v1',
+  apiKey: process.env.MEMORY_API_KEY,
+  workspaceId: process.env.MEMORY_WORKSPACE_ID || undefined,
+});
+
+// Check the owner again before deleting: never remove another user's conversation.
+const mine = async () =>
+  (await memory.shortTerm.listConversations({ userId })).filter(c => c.userId === userId);
+
+for (const { id } of await mine()) {
+  await memory.shortTerm.deleteConversation(id);
+  console.log(`Deleted conversation ${id}`);
+}
+console.log(`Conversations left: ${(await mine()).length}`);
+await memory.close();
+----
+
+Run it with the ID from the console:
+
+[source,bash]
+----
+node --env-file=.env.local cleanup.mjs '<your user ID>'
+----
+
+It prints each deleted conversation, then `Conversations left: 0`.
+
+This removes the conversation and its messages. The entities NAMS extracted, the
+fact saved in tools mode and the reasoning steps can stay in the workspace. See
+xref:reference/backend-capabilities.adoc#hosted-cleanup[Hosted cleanup and retained resources].
+
+== If something goes wrong
+
+[cols="1,2",options="header"]
+|===
+|What you see |What to do
+
+|`MEMORY_API_KEY is not set`
+|Add the key to `.env.local` and restart the app.
+
+|The app doesn't remember you
+|Check that the header shows a memory mode, and that you're using the same browser without having cleared its site data.
+
+|The model doesn't call the memory tools in tools mode
+|Check that the terminal shows `tools=2` or more. If it does, set `OPENAI_MODEL` in `.env.local` to a larger model.
+
+|`I ran out of steps`
+|The agent used all 10 steps without answering. Ask a simpler question or use a larger model.
+|===
+
+== What we built
+
+* A chat app that recalls a fact after a restart, with nothing stored on the server.
+* A comparison of the same question with memory on and off.
+* A view of the model's own memory calls in tools mode.
+
+== Next steps
+
+* xref:how-to/typescript/nams-ai-provider.adoc[Choose a NAMS AI provider mode] for your own application.
+* xref:how-to/typescript/nams-ai-provider-tools-mode.adoc#_merge_tools_from_an_mcp_server[Merge tools from an MCP server], so that the agent can also query your Neo4j database. The app supports this too: set its MCP variables in `.env.local`.
+* xref:how-to/typescript/nextjs-memory-chat.adoc[Build a Next.js chat app with a memory rail] that shows the entity graph next to the chat.
+* xref:explanation/nams-ai-provider-retrieval.adoc[How the NAMS AI provider retrieves memory].
+* https://github.com/neo4j-labs/neo4j-agent-integrations/tree/main/vercel-agent/vercel_Nams_demo[App source and full settings list] in `neo4j-agent-integrations`.

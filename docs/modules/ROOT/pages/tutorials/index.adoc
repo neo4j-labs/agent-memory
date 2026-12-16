@@ -96,7 +96,7 @@ anchor:_before_you_start[]
 anchor:_tutorial_philosophy[]
 anchor:_getting_help[]
 
-This route uses Node.js 22.9 or newer, the maintained source project and its locked dependencies, and a NAMS test workspace/data key. It retains the source build setup described on each page, so every lesson runs against current source. Preserve the checkout's private state between phases and use each lesson's disposition checks.
+This route uses Node.js 22.9 or newer, the maintained source project and its locked dependencies, and a NAMS test workspace/data key. It retains the source build setup described on each page, so the lessons run against current source. The chat app lesson is the exception: its app is in the `neo4j-agent-integrations` repository and installs the published npm packages. Preserve the checkout's private state between phases and use each lesson's disposition checks.
 
 [cols="2,1,3",options="header"]
 |===
@@ -121,6 +121,10 @@ This route uses Node.js 22.9 or newer, the maintained source project and its loc
 |xref:tutorials/mcp-server-typescript.adoc[Connect Claude Desktop to memory with a TypeScript MCP server]
 |Optional desktop branch
 |macOS, Claude Desktop with local MCP support, and the ability to retain exact tool results for cleanup
+
+|xref:tutorials/nams-chat-typescript.adoc[Run a chat app that remembers you (TypeScript)]
+|Optional app branch
+|Node.js 22.23.4 or newer; OpenAI model access; a clone of `neo4j-agent-integrations`
 |===
 
 == Plan the run
