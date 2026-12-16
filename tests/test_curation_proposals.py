@@ -5,7 +5,7 @@ import json
 import pytest
 
 from neo4j_agent_memory import (
-    ConfigError, Grant, Memory, Principal, Scope, ScopeError, SessionContext, VisibilityError, engine,
+    ConfigError, Grant, Memory, Principal, Scope, ScopeError, SessionContext, StaleError, VisibilityError, engine,
 )
 from neo4j_agent_memory.spaces import grants_workspace
 from support.recording import dump
@@ -93,8 +93,11 @@ async def test_support_change_invalidates_prior_review_id(store, config):
     await store.write("MATCH (s:Statement {id:$id}) SET s.rev='updated', s.text='different'",
                       {"id": row.support[1]["id"]})
     assert not await memory.review.pending(W, kind="promotion")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError) as error:
         await memory.review.decide(W, row.id, "promote")
+    assert isinstance(error.value, StaleError)
+    with pytest.raises(StaleError):
+        await reviewer(memory, grants_workspace()).decide(row.id, "promote")
     await memory.flush()
     [updated] = await memory.review.pending(W, kind="promotion")
     assert updated.id != row.id and updated.support[1]["text"] == "different"
@@ -199,11 +202,14 @@ async def test_unresolved_conflict_stays_in_review(store, config, index):
     memory, proposed = await pair(store, config)
     [item] = await store.read("MATCH (s:Statement {id:$id}) RETURN s.identifier AS identifier",
                               {"id": proposed.support[index]["id"]})
-    assert await revise(memory, "Fact", item["identifier"], {
+    peer = Memory(store, config=memory.config)
+    await peer.setup()
+    assert await revise(peer, "Fact", item["identifier"], {
         "rev": "second", "parentRevs": [], "text": "A distinct claim",
     }) == "branched"
-    with pytest.raises(ValueError, match="conflicting revisions"):
+    with pytest.raises(ValueError, match="conflicting revisions") as error:
         await memory.review.decide(W, proposed.id, "promote")
+    assert isinstance(error.value, StaleError)
     [retained] = await memory.review.pending(W, kind="promotion")
     assert retained.id == proposed.id and retained.status == "proposed" and "conflicting" in retained.reason
     assert not await store.read("MATCH (s:Statement {space:'org:'}) RETURN s.id", {})
@@ -222,12 +228,14 @@ async def test_listing_requires_workspace_read_even_with_source_access(store, co
     assert (await view.decide(proposed.id, "reject")).status == "rejected"
 
 
-@pytest.mark.parametrize("change", ["erasing", "competing", "rescored"])
+@pytest.mark.parametrize("change", ["erasing", "promote", "reject", "rescored"])
 async def test_rejection_checks_the_current_decision_and_support(store, config, monkeypatch, change):
     from neo4j_agent_memory import queries as Q
     from neo4j_agent_memory.namespaces import review
 
     memory, proposed = await pair(store, config)
+    peer = Memory(store, config=memory.config)
+    await peer.setup()
     original = review._promotion_rows
 
     async def race(*args):
@@ -235,16 +243,28 @@ async def test_rejection_checks_the_current_decision_and_support(store, config, 
         monkeypatch.setattr(review, "_promotion_rows", original)
         if change == "erasing":
             await store.write(Q.FORGET_JOB_START, {"jobId": "forget:lee"})
+        elif change in ("promote", "reject"):
+            # Promotion changes the revision at commit. Rejection leaves the
+            # revision intact but the decision read back belongs to the peer.
+            await peer.review.decide(W, proposed.id, change, by="another reviewer")
         else:
-            update = ("p.status='rejected', p.decidedBy='another reviewer'" if change == "competing"
-                      else "p.inputs='{}'")
-            await store.write("MATCH (p:Proposal {id:$id}) SET " + update, {"id": proposed.id})
+            await store.write("MATCH (p:Proposal {id:$id}) SET p.inputs='{}'", {"id": proposed.id})
         return rows
 
     monkeypatch.setattr(review, "_promotion_rows", race)
-    with pytest.raises(ValueError, match="no longer pending"):
+    with pytest.raises(ValueError, match="no longer pending") as error:
         await memory.review.decide(W, proposed.id, "reject", by="late reviewer")
+    assert isinstance(error.value, StaleError)
     assert not await store.read("MATCH (p:Proposal {decidedBy:'late reviewer'}) RETURN p.id", {})
+
+
+async def test_reviewer_without_source_grant_gets_only_the_space_kind(store, config):
+    from support.curation_scenarios import reviewer as unbound
+
+    memory, proposed = await pair(store, config)
+    with pytest.raises(VisibilityError) as error:
+        await unbound(memory, ORG).review.decide(proposed.id, "promote")
+    assert vars(error.value) == {"permission": "read", "space": "agent"}
 
 
 async def test_unreadable_wording_is_hidden_and_blocks_any_approval(store, config):
@@ -349,9 +369,12 @@ async def test_explicit_alias_resolution_uses_only_live_entities_and_rechecks_ap
     await memory.flush()
     [row] = await memory.review.pending(W, kind="promotion")
     assert row.wordings_differ and row.inputs["blocked"] == ["sources", "wording", "users", "trusted"]
-    await memory.long_term.add_entity(a, "Kitchen Mixer", "organization")
-    with pytest.raises(ValueError, match="refresh"):
+    peer = Memory(store, config=memory.config)
+    await peer.setup()
+    await peer.long_term.add_entity(a, "Kitchen Mixer", "organization")
+    with pytest.raises(ValueError, match="refresh") as error:
         await memory.review.decide(W, row.id, "promote", wording=row.item_id)
+    assert isinstance(error.value, StaleError)
     await memory.flush()
     rows = await memory.review.pending(W, kind="promotion")
     assert len(rows) == 2 and all(len(p.support) == 1 for p in rows)

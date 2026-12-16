@@ -45,6 +45,7 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._quote import collapse, quote_block, quote_line
 from neo4j_agent_memory._relationships import copied_properties, merge_copies, relationship_batch, support_ops
 from neo4j_agent_memory.context import excerpt, query_terms
+from neo4j_agent_memory.errors import ConflictError
 from neo4j_agent_memory.keys import alias_id, derived_id, key_parts, normalise_name, mint, relationship_id, review_item_id
 from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
 from neo4j_agent_memory.scope import Scope
@@ -772,11 +773,11 @@ async def unmerge(memory: Memory, scope: Scope, source_id: str, *, review: dict[
         params = scope.params()
         rows = await memory._read(Q.RESOLVE_ENTITY, {**params, "entityId": source_id})
         if not rows or not rows[0]["mergedInto"]:
-            raise ValueError(f"entity {source_id} is not a merged entity in this scope")
+            raise ConflictError(f"entity {source_id} is not a merged entity in this scope")
         source = rows[0]
         found = await memory._read(Q.RESOLVE_ENTITY, {**params, "entityId": source["mergedInto"]})
         if not found or found[0]["mergedInto"]:
-            raise ValueError(f"entity {source_id} was merged into {source['mergedInto']}, which is not a live entity")
+            raise ConflictError(f"entity {source_id} was merged into {source['mergedInto']}, which is not a live entity")
         target = found[0]
         now = memory._now()
         identity = identity or mint("review", scope=scope)

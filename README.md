@@ -404,8 +404,11 @@ Store, schema, configuration and processing errors are `AgentMemoryError`s. A ca
 
 | Error | Raised when |
 |---|---|
-| `ConfigError` (also a `ValueError`) | A configuration value is invalid or unknown, or a stage cannot run with the models given. |
-| `VisibilityError` | The operation requires another permission or a different scope. Exact reads can instead hide unreadable items with `NotFoundError`. |
+| `ConfigError` (also a `ValueError`) | A configuration value is invalid or unknown, a required hook is missing, or a stage cannot run with the models given. |
+| `StaleError` (a `ConflictError`) | An item, revision or its evidence changed. Catch this first, refresh the data and retry only if the action still applies. |
+| `ConflictError` (also a `ValueError`) | Stored state prevents the operation, for example an agent was deleted. Stop and choose a different action. |
+| `HookError` (also a `ValueError`) | Check `hook` for the configuration name. Fix the redaction function so it returns text. The error omits the hook's exception and data. |
+| `VisibilityError` | The operation requires another permission or a different scope. A failed grant check sets `permission`. `space` gives an already known key or pattern, a safe kind, or `None`. Both fields default to `None`. An unreadable id gives the same result as a missing id. |
 | `QuotaError` | An agent exceeds its configured daily limit. |
 | `LocalStoreError` | A slice fails validation, a refresh is unfinished, the local cache has expired or a local operation is outside its scope. |
 | `RemoteError` | An HTTP request fails or the remote service returns an invalid response. Check `status` for the HTTP status code when available. |

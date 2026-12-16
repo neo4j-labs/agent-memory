@@ -15,7 +15,7 @@ from neo4j_agent_memory.namespaces._args import _text_arg
 from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.namespaces._run_read import batches
 from neo4j_agent_memory.scope import Scope, _SessionScope
-from neo4j_agent_memory.spaces import ReadableSpace, _access, check, readable
+from neo4j_agent_memory.spaces import ReadableSpace, _access, _check_record, check, readable
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -231,7 +231,7 @@ class SkillsMemory:
             skill = row["skill"]
             space = "org:" if audience == "workspace" else "agent:" + skill["agentId"]
             if isinstance(scope, _SessionScope):
-                check(scope, "share", space if audience else skill["space"])
+                _check_record(scope, "share", space if audience else skill["space"])
             identity = keys.mint("publish", scope=scope, by=by)
             if audience is None and skill.get("status") != "published":
                 return self._info(spaces, row)

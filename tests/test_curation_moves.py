@@ -4,7 +4,7 @@ from datetime import timedelta
 
 import pytest
 
-from neo4j_agent_memory import Grant, Memory, NotFoundError, Principal, Scope, SessionContext, VisibilityError
+from neo4j_agent_memory import Grant, Memory, NotFoundError, Principal, Scope, SessionContext, StaleError, VisibilityError
 from neo4j_agent_memory._slice_format import read
 from neo4j_agent_memory.spaces import grants_user_agent
 from support.curation_scenarios import differing
@@ -60,9 +60,11 @@ async def test_approval_rechecks_explicit_alias_before_merging_into_workspace_ta
     await memory.flush()
     [row] = await memory.review.pending(W, kind="promotion")
     assert row.target_id == owner.id
-    await memory.long_term.add_entity(A, "Museum", "organization")
-    with pytest.raises(ValueError, match="workspace comparison changed"):
+    peer = await setup(store, config)
+    await peer.long_term.add_entity(A, "Museum", "organization")
+    with pytest.raises(ValueError, match="workspace comparison changed") as error:
         await memory.review.decide(W, row.id, "promote")
+    assert isinstance(error.value, StaleError)
     assert not (await props(store, other.id)).get("mergedInto")
 
 
@@ -153,7 +155,8 @@ async def test_hook_failure_never_leaks_exception_or_charges_a_quota(store, conf
     memory = await scripted(store, config, extra={"curation.redact": broken, "curation.promote_at": .6})
     for agent in "ab":
         await evidence(memory, "user" + agent, agent, verdict="success")
-    await memory.flush()
+    result = await memory.flush()
+    assert result.complete and result.stage("curation").dropped == {"review": 1}
     [row] = await memory.review.pending(W, kind="promotion")
     assert "redaction" in row.reason and "secret detail" not in row.reason
     with pytest.raises(ValueError, match="redaction"):
@@ -326,8 +329,10 @@ async def test_changed_summary_hook_cannot_publish_unreviewed_text(store, config
     row = (await memory.review.pending(W, kind="promotion"))[0]
     assert row.text == "safe"
     worker = await setup(store, config, **{"curation.redact": lambda text: text})
-    with pytest.raises(ValueError, match="redaction changed"):
+    with pytest.raises(ValueError, match="redaction changed") as error:
         await worker.review.decide(W, row.id, "promote")
+    assert isinstance(error.value, StaleError)
+    assert (await worker.review.pending(W, kind="promotion"))[0].reason == str(error.value)
     assert not await store.read("MATCH (n:Observation {space:'org:'}) RETURN n", {})
 
 
@@ -401,6 +406,9 @@ async def test_bulk_demotion_checks_all_teams_before_withdrawing(store, config):
                    for action in ("share", "read"))
     before = await dump(store)
     since = items["org"].said_at
+    with pytest.raises(VisibilityError) as denied:
+        await reviewer(memory, grants[:2]).curation.demote_by_agent("b", since)
+    assert vars(denied.value) == {"permission": "share", "space": "team"}
     for missing in grants:
         restricted = reviewer(memory, tuple(g for g in grants if g != missing))
         with pytest.raises(VisibilityError):

@@ -19,7 +19,7 @@ from neo4j_agent_memory.remote import JournalOperation
 from neo4j_agent_memory.schema.sync_records import REPLAY_RECEIPT
 from neo4j_agent_memory.scope import Grant, Principal, SessionContext, _SessionScope, _literal_id
 from neo4j_agent_memory.session import _authorize, _bind, _session_scope
-from neo4j_agent_memory.spaces import _allows, check
+from neo4j_agent_memory.spaces import _allows, _check_record, check
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -465,7 +465,7 @@ async def _one(memory, principal, grants, entry, admission):
                     continue
                 if not _allows(session.scope._session, "read", row["space"]):
                     raise Reject("unknown_identifier")
-                check(session.scope, "forget", row["space"])
+                _check_record(session.scope, "forget", row["space"])
             return "duplicate"
     if identity:
         for revision in (identity["rev"], *identity["parentRevs"]):

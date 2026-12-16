@@ -102,13 +102,7 @@ def _redact_draft(result: learn.Validated, hook) -> None:
     Grounding references, claim identifiers and structured metrics stay intact.
     """
     def apply(value: str) -> str:
-        try:
-            text = hook(value)
-        except Exception:
-            raise ValueError("curation.redact failed on a skill draft") from None
-        if not isinstance(text, str):
-            raise ValueError("curation.redact must return text")
-        return text
+        return curation.redact_text(hook, value, "curation.redact failed on a skill draft")
 
     for obj, fields in [
         (result, ("name", "description", "intent")),

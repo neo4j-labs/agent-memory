@@ -13,14 +13,14 @@ from neo4j_agent_memory import keys
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._quote import quote_block, quote_line
 from neo4j_agent_memory.checks import check_count
-from neo4j_agent_memory.errors import ConfigError, NotFoundError, ScopeError, VisibilityError
+from neo4j_agent_memory.errors import ConfigError, NotFoundError, ScopeError, StaleError, VisibilityError
 from neo4j_agent_memory.models import ReleaseResult, ReviewItem
 from neo4j_agent_memory.namespaces._args import _by_arg, _text_arg
 from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.namespaces.agents import workspace
 from neo4j_agent_memory.schema.manager import require_schema_record
 from neo4j_agent_memory.scope import Scope, _SessionScope
-from neo4j_agent_memory.spaces import check, readable
+from neo4j_agent_memory.spaces import _check_record, check, readable
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -243,9 +243,9 @@ class ReviewMemory:
         from neo4j_agent_memory.write.curation import current
 
         if isinstance(scope, _SessionScope):
-            check(scope, "read", "agent:" + proposal["agentId"])
+            _check_record(scope, "read", "agent:" + proposal["agentId"])
         if proposal["status"] != "proposed" or not await current(self._m, [proposal]):
-            raise ValueError("review item is no longer pending")
+            raise StaleError("review item is no longer pending")
         [item] = await _promotion_rows(self._m, scope, [proposal])
         if item.text is None:
             raise VisibilityError("read permission required on the proposed item")
@@ -264,7 +264,7 @@ class ReviewMemory:
                  "props": props},
             )
             if not await commit(self._m, proposal, [reject]):
-                raise ValueError("review item is no longer pending")
+                raise StaleError("review item is no longer pending")
         else:
             from neo4j_agent_memory.namespaces.curation import move
 
@@ -285,7 +285,7 @@ class ReviewMemory:
         if updated is None:
             raise NotFoundError("unknown review item")
         if decision == "reject" and any(updated.get(k) != v for k, v in props.items()):
-            raise ValueError("review item is no longer pending")
+            raise StaleError("review item is no longer pending")
         return (await _promotion_rows(self._m, scope, [updated]))[0]
 
     @local_unsupported
@@ -316,7 +316,7 @@ class ReviewMemory:
         async with self._m._flush_lock():
             item = await self._pair(scope, item_id)
             if item.status != "pending" or not await self._apply(scope, item, decision, by, reason):
-                raise ValueError("review item is no longer pending")
+                raise StaleError("review item is no longer pending")
             return await self._pair(scope, item_id)
 
     async def _apply(self, scope: Scope, item: ReviewItem, decision: str, by: str | None, reason: str | None) -> bool:

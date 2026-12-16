@@ -12,7 +12,7 @@ from neo4j_agent_memory._local_policy import (
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.checks import check_count
 from neo4j_agent_memory.config import any_stage_enabled
-from neo4j_agent_memory.errors import AgentMemoryError, NotFoundError, ScopeError, VisibilityError
+from neo4j_agent_memory.errors import AgentMemoryError, ConflictError, NotFoundError, ScopeError, VisibilityError
 from neo4j_agent_memory.keys import (
     check_by, derived_id, entity_key, mint, normalise_name, relation_type, sanitise_relation,
 )
@@ -192,7 +192,7 @@ class LongTermMemory:
                 # The write skips a merged-away end, where the edge would be invisible; say why instead.
                 merged_into = (await self._get_entity(scope, entity_id)).merged_into
                 if merged_into:
-                    raise ValueError(f"entity {entity_id} was merged into {merged_into}; relate {merged_into} instead")
+                    raise ConflictError(f"entity {entity_id} was merged into {merged_into}; relate {merged_into} instead")
             await self._write_relationships(scope, commit, [(source_id, target_id, kind, predicate, "explicit", props)],
                                             writer=writer)
             rows = await self._m._read(
@@ -254,7 +254,7 @@ class LongTermMemory:
                 raise ValueError("cannot merge an entity into itself")
             for entity_id in (source_id, target_id):
                 if (await self._get_entity(scope, entity_id)).merged_into:
-                    raise ValueError(f"entity {entity_id} has already been merged")
+                    raise ConflictError(f"entity {entity_id} has already been merged")
             rows = await self._m._read(
                 Q.ENTITY_RELATIONSHIPS,
                 {**scope.params(), "entityId": source_id, "relationTypes": [*self._allowed, NAMS_FALLBACK_RELATION]},

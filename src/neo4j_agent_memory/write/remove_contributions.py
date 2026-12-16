@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, AbstractSet, Any, Mapping, NamedTuple, Sequenc
 
 from neo4j_agent_memory import forgetting, keys, queries as Q
 from neo4j_agent_memory._relationships import has_other_relationship, merge_copies, undo_support
+from neo4j_agent_memory.errors import StaleError
 from neo4j_agent_memory.forgetting import Op
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.write.contributions import _choice
@@ -260,7 +261,7 @@ async def remove_selected(memory: Memory, agent_id: str, selected: Sequence[Mapp
     current = [(e["id"], c) for e in entities.values() for c in e["contributions"] if c["id"] in wanted]
     if (len(current) != len(wanted) or {c["id"] for _, c in current} != wanted.keys()
             or any(c != wanted[c["id"]] or c["entityId"] != owner for owner, c in current)):
-        raise ValueError(_STALE)
+        raise StaleError(_STALE)
 
     remaining = {}
     for entity in entities.values():
@@ -281,6 +282,6 @@ async def remove_selected(memory: Memory, agent_id: str, selected: Sequence[Mapp
         await memory._write_metadata([(_LOCK, {"ids": ids}), (_CHECK, {"ids": ids, "expected": expected}), *ops])
     except Exception:
         if await read_entities(memory, set(entities)) != entities:
-            raise ValueError(_STALE) from None
+            raise StaleError(_STALE) from None
         raise
     return len(wanted)

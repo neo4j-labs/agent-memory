@@ -2,7 +2,7 @@
 
 import pytest
 
-from neo4j_agent_memory import Memory, NotFoundError, Scope, VisibilityError, queries as Q
+from neo4j_agent_memory import Memory, NotFoundError, Scope, StaleError, VisibilityError, queries as Q
 from support.recording import dump
 
 
@@ -156,17 +156,20 @@ async def test_forgetting_published_revision_rechecks_owner_at_commit(store, con
     await memory.review.decide(W, row.id, "promote")
     [current] = await store.read("MATCH (s:Statement {id:$id}) RETURN s.identifier AS id, s.rev AS rev",
                                  {"id": row.item_id})
+    peer = Memory(store, config=memory.config)
+    await peer.setup()
     commit = memory._write_metadata
     after_peer = []
 
     async def race(ops):
-        await store.write("MATCH (s:Statement {id:$id}) SET s.rev='updated'", {"id": row.item_id})
+        await peer.curation.demote(W, [row.item_id], reason="withdraw")
         after_peer.append(await dump(store))
         await commit(ops)
 
     monkeypatch.setattr(memory, "_write_metadata", race)
-    with pytest.raises(ValueError, match="changed"):
+    with pytest.raises(ValueError, match="changed") as error:
         await memory.forget_memory(W, current["id"], rev=current["rev"], reason="legal")
+    assert isinstance(error.value, StaleError)
     assert after_peer == [await dump(store)]
 
 
@@ -259,6 +262,8 @@ async def test_removal_rechecks_the_authorized_group_at_commit(store, config, mo
     link = (Q.CURATION_MERGE_MEMBERS, {"id": owner.id, "ids": [member.id]})
     if change in ("detach", "reassign"):
         await store.write(*link)
+    peer = Memory(store, config=memory.config)
+    await peer.setup()
     commit = memory._write_metadata
     after_peer = []
 
@@ -267,7 +272,7 @@ async def test_removal_rechecks_the_authorized_group_at_commit(store, config, mo
             await store.write("MATCH (n:Statement {id:$id}) SET n.space='agent:a', n.agentId='a', "
                               "n.rev='moved' REMOVE n.curated", {"id": owner.id})
         elif change == "attach":
-            await store.write(*link)
+            await peer._write_metadata([link])
         elif change == "reassign":
             await store.write("MATCH (m:Statement {id:$id}) SET m.space='agent:b', m.agentId='b', m.rev='new'",
                               {"id": member.id})
@@ -278,8 +283,9 @@ async def test_removal_rechecks_the_authorized_group_at_commit(store, config, mo
         await commit(ops)
 
     monkeypatch.setattr(memory, "_write_metadata", race)
-    with pytest.raises(ValueError, match="changed"):
+    with pytest.raises(ValueError, match="changed") as error:
         await memory.curation.remove(Scope.workspace(), [owner.id])
+    assert isinstance(error.value, StaleError)
     assert after_peer == [await dump(store)]
 
 

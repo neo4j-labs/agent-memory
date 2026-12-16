@@ -12,12 +12,12 @@ from neo4j_agent_memory._local_policy import local_unsupported
 from neo4j_agent_memory._lookup import _visible
 from neo4j_agent_memory._scope_filter import SpaceFilter, seek_ids
 from neo4j_agent_memory import forgetting, keys, queries as Q, revisions
-from neo4j_agent_memory.errors import NotFoundError, VisibilityError
+from neo4j_agent_memory.errors import ConflictError, HookError, NotFoundError, StaleError, VisibilityError
 from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.scope import Scope, _SessionScope
 from neo4j_agent_memory.search import _used
-from neo4j_agent_memory.spaces import check
-from neo4j_agent_memory.write.curation import LABELS, WORDING_FIELDS, wordings_differ
+from neo4j_agent_memory.spaces import _check_record, check
+from neo4j_agent_memory.write.curation import LABELS, WORDING_FIELDS, redact_text, wordings_differ
 from neo4j_agent_memory.write.distill import speaker_reference
 
 if TYPE_CHECKING:
@@ -35,8 +35,8 @@ def _workspace(scope: Scope) -> None:
 def _require(scope: Scope, permission: str, space: str) -> None:
     _workspace(scope)
     if isinstance(scope, _SessionScope):
-        check(scope, permission, space)
-        check(scope, "read", space)
+        _check_record(scope, permission, space)
+        _check_record(scope, "read", space)
 
 
 def _ids(ids: Sequence[str]) -> list[str]:
@@ -66,7 +66,7 @@ async def _items(memory: Memory, ids: Sequence[str], *, scope: Scope | None = No
         for row in rows:
             item = row["props"]
             if item["id"] in found:
-                raise ValueError("ambiguous memory id")
+                raise ConflictError("ambiguous memory id")
             kind = next((k for k in LABELS if k.title() in row["labels"]), None)
             found[item["id"]] = dict(item, label=label, itemKind=kind)
     if len(found) != len(wanted):
@@ -114,7 +114,6 @@ async def _failure(memory: Memory, proposal: dict, reason: str) -> None:
         "MATCH (p:Proposal {id:$id, status:'proposed'}) SET p.reason=$reason, p.band='review'",
         {"id": proposal["id"], "reason": reason},
     )])
-    raise ValueError(reason) from None
 
 
 async def check_promotion(memory: Memory, proposal: dict) -> list[dict]:
@@ -123,12 +122,14 @@ async def check_promotion(memory: Memory, proposal: dict) -> list[dict]:
 
     if (proposal["status"] != "proposed" or not await current(memory, [proposal])
             or not await admitted(memory, proposal)):
-        raise ValueError("review item is no longer pending")
+        raise StaleError("review item is no longer pending")
     items = await _items(memory, proposal["supportIds"])
     if [item["rev"] for item in items] != proposal["supportRevs"]:
-        raise ValueError("review item is no longer pending")
+        raise StaleError("review item is no longer pending")
     if any(item.get("conflictId") for item in items):
-        await _failure(memory, proposal, "resolve the conflicting revisions before promotion")
+        reason = "resolve the conflicting revisions before promotion"
+        await _failure(memory, proposal, reason)
+        raise StaleError(reason) from None
     return items
 
 
@@ -205,7 +206,7 @@ async def removal(memory: Memory, items: Sequence[dict], context: dict) -> Async
     except Exception:
         for query, params in checks:
             if await memory._read(query + "RETURN found=$expected AS ok", params) == [{"ok": False}]:
-                raise ValueError("curated item or membership changed before removal") from None
+                raise StaleError("curated item or membership changed before removal") from None
         raise
 
 
@@ -236,11 +237,10 @@ async def _redacted(memory: Memory, item: dict, proposal: dict, replacement: dic
     if replacement:
         _check_wording(candidate, edited)
 
+    failure = "redaction failed during promotion"
+
     def apply(text: str) -> str:
-        result = hook(text) if hook is not None else text
-        if not isinstance(result, str):
-            raise TypeError("curation.redact must return text")
-        return result
+        return redact_text(hook, text, failure) if hook is not None else text
 
     fields = {}
     try:
@@ -250,10 +250,13 @@ async def _redacted(memory: Memory, item: dict, proposal: dict, replacement: dic
                 fields[name] = apply(value)
             elif isinstance(value, (list, tuple)):
                 fields[name] = [apply(s) for s in value]
-    except Exception:
-        await _failure(memory, proposal, "redaction failed during promotion")
+    except HookError:
+        await _failure(memory, proposal, failure)
+        raise
     if "reviewText" in proposal and fields.get("content") != proposal["reviewText"]:
-        await _failure(memory, proposal, "redaction changed, refresh the review queue")
+        reason = "redaction changed, refresh the review queue"
+        await _failure(memory, proposal, reason)
+        raise StaleError(reason) from None
     if hook is not None and item["itemKind"] == "fact":
         _check_wording(fields, edited)
     if replacement or any(value != item.get(name) for name, value in fields.items()):
@@ -350,19 +353,19 @@ async def move(memory: Memory, scope: Scope, proposal: dict, *, target: str,
             if len(members) > 1 and (not key or any(
                 i not in candidates or equivalence(candidates[i]) != key for i in members
             )):
-                raise ValueError("support changed, refresh the review queue")
+                raise StaleError("support changed, refresh the review queue")
             if proposal.get("targetId") and not any(
                 other["id"] == proposal["targetId"] and key and equivalence(other) == key for other in curated
             ):
-                raise ValueError("workspace comparison changed, refresh the review queue")
+                raise StaleError("workspace comparison changed, refresh the review queue")
         if key and any(other["id"] not in (proposal.get("targetId"), proposal.get("supersedesId"))
                        and (other_key := equivalence(other)) and other_key[:-1] == key[:-1] for other in curated):
-            raise ValueError("workspace comparison changed, refresh the review queue")
+            raise StaleError("workspace comparison changed, refresh the review queue")
     ops = await _promotion(memory, scope, proposal, members[proposal["itemId"]], target=target, reason=reason,
                            by=by, automatic=automatic, team_source=False,
                            wording=members[wording] if wording is not None else None, text=text)
     if not await commit(memory, dict(proposal, _publishing=True), ops):
-        raise ValueError("review item is no longer pending")
+        raise StaleError("review item is no longer pending")
 
 
 async def _active(memory: Memory, item: dict) -> dict:
@@ -370,7 +373,7 @@ async def _active(memory: Memory, item: dict) -> dict:
         "MATCH (p:Proposal {itemId:$id, status:'promoted', promotedRev:$rev, targetSpace:$space}) "
         "RETURN properties(p) AS p", {k: item[k] for k in ("id", "rev", "space")})
     if len(rows) != 1 or item.get("conflictId") or item.get("mergedInto") or not item.get("curated"):
-        raise ValueError("demotion requires an unchanged promoted item")
+        raise ConflictError("demotion requires an unchanged promoted item")
     return rows[0]["p"]
 
 
@@ -459,7 +462,7 @@ class CurationMemory:
             for item in items:
                 if (not item["space"].startswith("team:") or not item["itemKind"]
                         or item.get("mergedInto") or item.get("conflictId") or item.get("validUntil")):
-                    raise ValueError("promotion requires current team items")
+                    raise ConflictError("promotion requires current team items")
             proposals = await team_proposals(self._m, items)
             ops = []
             for proposal, item in zip(proposals, items, strict=True):
@@ -469,7 +472,7 @@ class CurationMemory:
                                              by=by, automatic=False, team_source=True))
             checked = [dict(p, _publishing=True) for p in proposals]
             if ops and not await commit_many(self._m, checked, ops):
-                raise ValueError("team item changed before promotion")
+                raise StaleError("team item changed before promotion")
         return len(items)
 
     @local_unsupported
@@ -491,7 +494,7 @@ class CurationMemory:
             groups.append(dict(kind=item["itemKind"], supportIds=[item["id"]], supportRevs=[item["rev"]]))
             ops.extend(await _demotion(self._m, item, decision))
         if ops and not await commit_many(self._m, groups, ops):
-            raise ValueError("item changed before demotion")
+            raise StaleError("item changed before demotion")
         return len(items)
 
     @local_unsupported
@@ -521,7 +524,7 @@ class CurationMemory:
             for item in items:
                 _require(scope, "forget", item["space"])
                 if not item.get("curated") or not item["space"].startswith(("org:", "team:")):
-                    raise ValueError("remove requires a curated item")
+                    raise ConflictError("remove requires a curated item")
             if items:
                 async with removal(self._m, items, context) as ops:
                     await self._m._write_metadata(ops)

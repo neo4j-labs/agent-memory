@@ -5,9 +5,10 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from neo4j_agent_memory import Memory, Scope
+from neo4j_agent_memory import Memory, Scope, StaleError
 from test_curation_precision import BY_ID, run_case
-from test_curation_proposals import W, evidence, scripted
+from test_curation_moves import A, setup
+from test_curation_proposals import W, evidence, pair, scripted
 from write_fakes import ScriptedLLM, item, items_reply
 
 
@@ -56,6 +57,73 @@ async def test_guard_rechecks_support_at_creation(store, config, monkeypatch):
     await memory.flush()
     assert await store.read("MATCH (s:Statement {aboutSpeaker:true}) RETURN count(s) AS n", {}) == [{"n": 1}]
     assert not await store.read("MATCH (p:Proposal) RETURN p", {})
+
+
+def intervene_after(monkeypatch, module, name, action):
+    """Let a second Memory act once after the first has read or prepared its write."""
+    original = getattr(module, name)
+
+    async def race(*args, **kwargs):
+        result = await original(*args, **kwargs)
+        monkeypatch.setattr(module, name, original)
+        await action()
+        return result
+
+    monkeypatch.setattr(module, name, race)
+
+
+@pytest.mark.parametrize("after", ["_promotion_rows", "admitted", "_promotion"])
+async def test_promotion_rechecks_after_another_reviewer_publishes(store, config, monkeypatch, after):
+    from neo4j_agent_memory.namespaces import curation, review
+    from neo4j_agent_memory.write import curation as scoring
+
+    memory, row = await pair(store, config)
+    peer = await setup(store, config)
+
+    async def publish():
+        await peer.review.decide(W, row.id, "promote", by="first")
+
+    module = {"_promotion_rows": review, "admitted": scoring, "_promotion": curation}[after]
+    intervene_after(monkeypatch, module, after, publish)
+    with pytest.raises(StaleError, match="no longer pending"):
+        await memory.review.decide(W, row.id, "promote", by="second")
+    assert await store.read("MATCH (p:Proposal) RETURN p.decidedBy AS who", {}) == [{"who": "first"}]
+
+
+@pytest.mark.parametrize(("after", "message"), [
+    ("_items", "team item is no longer available"),
+    ("_promotion", "team item changed before promotion"),
+    ("_demotion", "item changed before demotion"),
+])
+async def test_team_move_cannot_replace_a_peer_move(store, config, monkeypatch, after, message):
+    from neo4j_agent_memory.namespaces import curation
+
+    memory = await setup(store, config)
+    peer = await setup(store, config)
+    fact = await memory.long_term.add_fact(Scope("u", team_id="t"), "Park", "opens", "daily", level="team")
+    if after == "_demotion":
+        await memory.curation.promote(W, [fact.id])
+
+    async def move(worker):
+        if after == "_demotion":
+            return await worker.curation.demote(W, [fact.id], reason="withdraw")
+        return await worker.curation.promote(W, [fact.id])
+
+    intervene_after(monkeypatch, curation, after, lambda: move(peer))
+    with pytest.raises(StaleError, match=message):
+        await move(memory)
+
+
+async def test_new_comparison_requires_a_fresh_review(store, config):
+    memory = await setup(store, config)
+    peer = await setup(store, config, **{"curation.direct_writes": True})
+    await memory.long_term.add_entity(A, "Park", "place")
+    await memory.long_term.add_fact(A, "Park", "opens", "daily", level="agent")
+    await memory.flush()
+    [row] = await memory.review.pending(W, kind="promotion")
+    await peer.long_term.add_fact(Scope(""), "Park", "opens", "daily")
+    with pytest.raises(StaleError, match="workspace comparison changed"):
+        await memory.review.decide(W, row.id, "promote")
 
 
 async def test_summaries_are_review_only_and_only_after_redaction(store, config):

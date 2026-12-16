@@ -17,7 +17,7 @@ from neo4j_agent_memory.namespaces.runs import run_id
 from neo4j_agent_memory.namespaces._run_read import batches, user_reads
 from neo4j_agent_memory.queries import VERDICT_HISTORY, Workbench
 from neo4j_agent_memory.scope import Scope, _SessionScope
-from neo4j_agent_memory.spaces import _access, check
+from neo4j_agent_memory.spaces import _access, _check_record
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -80,7 +80,7 @@ async def _run(memory: Memory, scope: Scope, cid: str | None, *, action: str) ->
         if _access(spaces, agent) is None:
             raise NotFoundError("run not found")
     if isinstance(scope, _SessionScope) and action in ("share", "write"):
-        check(scope, action, "user:" + user)
+        _check_record(scope, action, "user:" + user)
     elif scope._wide == "workspace" and action == "write":
         raise VisibilityError("write permission required on user space")
     return row

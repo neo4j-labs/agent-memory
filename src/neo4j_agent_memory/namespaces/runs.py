@@ -18,7 +18,7 @@ from neo4j_agent_memory.models import Message, Page, Run, RunSummary, Step, Tran
 from neo4j_agent_memory.namespaces._run_read import RunCursor, RunPage, batches, select_runs, started_at, user_reads
 from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.namespaces.aggregates import RunAggregates, verdict_query
-from neo4j_agent_memory.errors import NotFoundError, ScopeError, VisibilityError
+from neo4j_agent_memory.errors import ConflictError, NotFoundError, ScopeError, VisibilityError
 from neo4j_agent_memory.namespaces._args import _aware, _conversation, _text_arg
 from neo4j_agent_memory.namespaces._conversations import ensure_conversation
 from neo4j_agent_memory.scope import Scope, _SessionScope
@@ -319,9 +319,9 @@ class RunsMemory(RunAggregates):
                 if stored.get("firstAt"):
                     start = min(start, stored["firstAt"])
             if started and stored.get("firstAt") and started > stored["firstAt"]:
-                raise ValueError("started_at is after the first message")
+                raise ConflictError("started_at is after the first message")
             if end and (end < start or (stored.get("lastAt") and end < stored["lastAt"])):
-                raise ValueError("completed_at is before the start or last message")
+                raise ConflictError("completed_at is before the start or last message")
             props = run_edit({}, start, end, previous=fields)
             props.update(updatedAt=now, tokenCount=stored.get("tokens", 0))
             if finish:

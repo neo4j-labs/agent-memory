@@ -4,7 +4,8 @@
 include::partial$unreleased.adoc[]
 
 Every error the library raises itself is a subclass of `AgentMemoryError`, so one `except AgentMemoryError` catches them all.
-Some are also standard Python errors: `ConfigError` and `EmbeddingLengthError` are `ValueError` subclasses, and `NotFoundError` is a `LookupError`, so code that catches those keeps working.
+`ConfigError`, `EmbeddingLengthError`, `ConflictError`, `StaleError` and `HookError` also match `ValueError`.
+`NotFoundError` also matches `LookupError`.
 
 The hierarchy, and under each error the calls that raise it, are generated from the code: an error is listed for a call when the call's source, or a function of the library it calls, raises it.
 Each call's own entry, on xref:reference/memory.adoc[], xref:reference/namespaces.adoc[], xref:reference/stores.adoc[] and xref:reference/tools.adoc[], says when.
@@ -28,6 +29,26 @@ include::partial$generated/api-errors.adoc[tag=RemoteError]
 See xref:how-to/connect-hosted-service.adoc[] for HTTP status handling.
 
 include::partial$generated/api-errors.adoc[tag=ConfigError]
+
+include::partial$generated/api-errors.adoc[tag=ConflictError]
+
+Stop and change the request.
+For example, use the surviving entity when creating a relationship after a merge.
+An id collision on a write still raises `IdConflictError` under `ScopeError`.
+
+include::partial$generated/api-errors.adoc[tag=StaleError]
+
+Catch `StaleError` before `ConflictError`.
+Refresh the review queue or reread the memory and resolve any competing revisions.
+Retry only if the action still applies to what you see.
+
+include::partial$generated/api-errors.adoc[tag=HookError]
+
+Fix the named hook so it returns a string for every input.
+The error omits the hook's input, output and underlying exception.
+Automatic promotion leaves the proposal for human review.
+A skill job records `HookError` in its failure report and saves no draft.
+See xref:how-to/curate-organizational-memory.adoc[] for summary retries.
 
 include::partial$generated/api-errors.adoc[tag=EmbeddingLengthError]
 
@@ -57,7 +78,9 @@ include::partial$generated/api-errors.adoc[tag=VisibilityError]
 A session checks permissions even when agents are off, the default.
 Missing permission for a change raises this error before the change is made.
 A read that asks for a forbidden kind raises it too.
-An individual item outside the readable spaces is absent from the result.
+Use `permission` and `space` to request access when available.
+A wildcard grant alone does not disclose a specific key from a stored record.
+Looking up an unreadable id gives the same result and error fields as a missing id.
 
 include::partial$generated/api-errors.adoc[tag=ScopeError]
 

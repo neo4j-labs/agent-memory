@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 from neo4j_agent_memory._journal_dependencies import References, step_traces
-from neo4j_agent_memory.errors import ConfigError, RemoteError, ScopeError
+from neo4j_agent_memory.errors import ConfigError, ConflictError, RemoteError, ScopeError
 from neo4j_agent_memory.remote import Ack, JournalOperation, JournalSize, JournalRequestLimit, MAX_JOURNAL_ENTRIES
 
 if TYPE_CHECKING:
@@ -311,7 +311,7 @@ class Outbox:
                 "RETURN j.id AS id",
                 {"ids": list(ids)})
             if not set(ids) <= {row["id"] for row in rows}:
-                raise ValueError("only rejected and blocked entries may be retried or discarded")
+                raise ConflictError("only rejected and blocked entries may be retried or discarded")
             params = {"ids": list(ids)}
             if discard:
                 ops = [
