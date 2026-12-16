@@ -66,3 +66,69 @@ def test_curation_caps_are_nonnegative_integers(name):
     for value in (-1, 1.0, True, None):
         with pytest.raises(ConfigError, match=key):
             config.with_values({key: value})
+
+
+def test_redaction_version_is_a_nonempty_string():
+    key = "curation.redact_version"
+    assert MemoryConfig().to_dict()[key] == "1"
+    for invalid in (None, 1, "", "  "):
+        with pytest.raises(ConfigError, match=key):
+            MemoryConfig().with_values({key: invalid})
+
+
+async def test_score_configuration_and_verdict_changes_match_a_full_pass(store, config):
+    from neo4j_agent_memory import engine
+    from support.curation_scenarios import W, evidence, scripted
+
+    memory = await scripted(store, config)
+    await evidence(memory, "sam", "a")
+    await memory.flush()
+    assert not await memory.review.pending(W, kind="promotion")
+    memory = await scripted(store, config, extra={"curation.review_at": .2})
+    for verdict, score in ((None, .24), ("success", .44), ("failure", .24)):
+        if verdict:
+            await memory.verdicts.record(W, conversation_id="run-a", value=verdict)
+        await memory.flush()
+        [row] = await memory.review.pending(W, kind="promotion")
+        assert row.score == pytest.approx(score)
+        assert not (await memory.flush()).stage("curation").written
+        assert not (await engine.run_stage(memory, "curation", W)).written
+        assert await memory.review.pending(W, kind="promotion") == [row]
+    memory = await scripted(store, config)
+    await memory.flush()
+    assert not await memory.review.pending(W, kind="promotion")
+
+
+@pytest.mark.parametrize("review", [True, False])
+async def test_only_cap_blocked_group_retries_after_utc_rollover(store, config, review):
+    from datetime import timedelta
+
+    from neo4j_agent_memory import Scope, engine, queries as Q
+    from neo4j_agent_memory.write.curation import _quota_id
+    from support.curation_scenarios import W, evidence, scripted
+    from support.sync_cases import NOW
+
+    now = NOW
+    memory = await scripted(store, config, clock=lambda: now, extra={
+        "curation.promote_at": .6, "curation.max_review_per_agent_per_day": 1,
+        "curation.max_auto_per_agent_per_day": 1,
+    })
+    await store.write(Q.QUOTA_CHARGE, {"id": _quota_id(now, "a", review=review), "amount": 1, "limit": 1})
+    if review:
+        await memory.long_term.add_fact(Scope("sam", agent_id="a"), "Museum", "opens", "daily", level="agent")
+    else:
+        for agent in "ab":
+            await evidence(memory, "user-" + agent, agent, verdict="success")
+    await memory.flush()
+    pending = await memory.review.pending(W, kind="promotion")
+    if review:
+        assert not pending
+    else:
+        assert pending[0].inputs["blocked"] == ["daily_cap"]
+    assert not (await memory.flush()).stage("curation").written
+    assert not (await engine.run_stage(memory, "curation", W)).written
+    now += timedelta(days=1)
+    result = (await memory.flush()).stage("curation")
+    assert result.written == ({"proposals": 1} if review else {"proposals": 1, "promoted": 1})
+    assert not (await engine.run_stage(memory, "curation", W)).written
+    assert not (await memory.flush()).stage("curation").written

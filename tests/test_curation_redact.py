@@ -141,3 +141,84 @@ async def test_selected_fields_reach_redaction_before_embedding(store, config):
     assert published["text"] == "Harbor Museum opens at 9." and published["object"] == "9"
     assert memory.embedder.texts == [published["text"]]
     assert published["embedding"] == memory.embedder.embed_query(published["text"])
+
+
+async def test_summary_redaction_cache_tracks_revision_and_version(store, config):
+    from neo4j_agent_memory import Memory, engine
+    from support.curation_scenarios import W, evidence, scripted
+
+    calls = []
+    fail = False
+
+    def redact(value):
+        calls.append(value)
+        if fail is None:
+            return None
+        if fail:
+            raise RuntimeError("private exception")
+        return "safe " + str(len(value))
+
+    memory = await scripted(store, config, extra={"summarize.enabled": True, "curation.redact": redact})
+    memory.llm.by_format["Summary"] = lambda _: '{"summary":"private"}'
+    await evidence(memory, "sam", "a")
+    await memory.flush()
+    [initial] = await memory.review.pending(W, kind="promotion")
+    worker = Memory(store, config=config.with_values({"agents.enabled": True, "curation.enabled": True,
+                                                     "curation.redact": redact, "curation.review_at": .39}))
+    await worker.setup()
+    await worker.flush()
+    await engine.run_stage(worker, "curation", W)
+    assert calls == ["private"]
+    await store.write("MATCH (n:Observation) SET n.rev='edited', n.content='changed content'", {})
+    assert not await worker.review.pending(W, kind="promotion")
+    await worker.flush()
+    [edited] = await worker.review.pending(W, kind="promotion")
+    assert calls == ["private", "changed content"] and edited.id != initial.id
+    disabled = Memory(store, config=worker.config.with_values({"curation.redact": None}))
+    await disabled.setup()
+    assert not await disabled.review.pending(W, kind="promotion")
+    revised = Memory(store, config=worker.config.with_values({"curation.redact_version": "policy-2"}))
+    await revised.setup()
+    assert not await revised.review.pending(W, kind="promotion")
+    with pytest.raises(ValueError, match="no longer pending"):
+        await revised.review.decide(W, edited.id, "promote")
+    fail = None
+    with pytest.raises(TypeError, match="must return text"):
+        await revised.flush()
+    fail = True
+    report = (await revised.flush()).stage("curation")
+    assert report.dropped == {"redaction failed": 1} and not await revised.review.pending(W, kind="promotion")
+    assert "private exception" not in repr(await dump(store))
+    fail = False
+    await revised.flush()
+    [fresh] = await revised.review.pending(W, kind="promotion")
+    assert fresh.id != edited.id and calls == ["private"] + ["changed content"] * 4
+    await revised.review.decide(W, fresh.id, "promote")
+    assert calls == ["private"] + ["changed content"] * 5
+    assert await store.read("MATCH (n:Observation {space:'org:'}) RETURN n.content AS text", {}) == [
+        {"text": fresh.text}]
+
+
+async def test_failed_publication_invalidates_summary_redaction_and_retries(store, config):
+    from support.curation_scenarios import W, evidence, scripted
+
+    result = "reviewed"
+
+    def redact(value):
+        if result is None:
+            raise ValueError(value)
+        return result
+
+    memory = await scripted(store, config, extra={"summarize.enabled": True, "curation.redact": redact})
+    memory.llm.by_format["Summary"] = lambda _: '{"summary":"private"}'
+    await evidence(memory, "sam", "a")
+    await memory.flush()
+    [row] = await memory.review.pending(W, kind="promotion")
+    result = None
+    with pytest.raises(ValueError, match="redaction failed"):
+        await memory.review.decide(W, row.id, "promote")
+    assert not await memory.review.pending(W, kind="promotion")
+    result = "new policy result"
+    await memory.flush()
+    [new] = await memory.review.pending(W, kind="promotion")
+    assert new.text == result and new.id != row.id

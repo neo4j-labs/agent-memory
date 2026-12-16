@@ -2274,6 +2274,11 @@ Review and share memories across agents. See xref:explanation/curated-memory.ado
 |a non-negative integer
 |Maximum new reviews per supporting agent per UTC day admitted below `curation.review_at` because of `structured_fact`, `about` or `sources`. Zero excludes these admissions. Pending refreshes and proposals meeting the threshold are exempt. Excess proposals count as `review_cap` drops and a later flush retries them.
 
+|`curation.redact_version`
+|`'1'`
+|a non-empty string
+|The summary redaction policy version. Change it when the hook or the rules it uses change so curation reprocesses the summaries.
+
 |===
 
 [#config-agents]

@@ -62,7 +62,19 @@ Use `"promote"` or `"reject"` and give a `reason`.
 The default promotion destination is the workspace.
 The `level="team"` option uses the deciding session's `team_id`.
 An unresolved conflict between revisions prevents promotion.
-To run just the scoring stage from a trusted program, call `engine.run_stage(memory, "curation", Scope.workspace())` using `neo4j_agent_memory.engine`.
+
+== Control when curation runs
+
+The first enabled flush checks existing agent statements and, with a redaction hook, agent observations and reflections.
+Later flushes reconsider groups when a member is added, revised, merged, moved or forgotten.
+Changes to source evidence, a run verdict, erasure of a supporter, a change in entity resolution or a change to a comparable curated fact can also affect a group.
+The next flush after midnight UTC reconsiders groups blocked by either daily cap.
+A narrow scope selects groups and retains all their evidence.
+Another flush can pick up work outside the scope or left unfinished.
+
+Changes to review and promotion thresholds, the reopening threshold, either daily allowance or the redaction policy trigger recalculation.
+To force a full pass from a trusted program, call `engine.run_stage(memory, "curation", Scope.workspace())` using `neo4j_agent_memory.engine`.
+No daily or periodic full pass runs automatically.
 
 include::partial$known-limits/curation-pass-cost.adoc[]
 
@@ -85,6 +97,11 @@ See xref:explanation/curated-memory.adoc[] for the blocking codes and the separa
 
 Pass a synchronous function from text to text as `curation.redact`.
 Make it safe to run more than once.
+Set `curation.redact_version` to a nonempty policy version string.
+The default is `"1"`.
+Change the version whenever the hook or its policy changes, including rules loaded from another service.
+Use the same version on every worker that applies the policy.
+Restarting a worker or changing the function under the same version keeps previously reviewed summary text.
 The example strips a known case number.
 Use a policy suitable for your data and test it on each field in isolation.
 A name or case number can appear in the subject or object as well as in the complete sentence.
@@ -98,7 +115,10 @@ Demotion brings back the redacted text.
 The hook does not scrub the original messages or the shared entity graph.
 
 Observations and reflections require the hook even to enter review.
-Their review text already reflects its changes.
+The stage reuses successful review text while the content revision and policy version stay the same, even on a full scoring pass.
+A changed revision or policy hides stale review text until it has been processed again.
+The hook runs again before publication.
+If it fails or returns different summary text, publication stops and the summary needs a fresh review.
 If the hook raises while preparing a summary for review, the stage skips that summary for this flush.
 Look for `redaction failed` in the curation report's `dropped` counts.
 Other proposals proceed and the next flush retries the summary.

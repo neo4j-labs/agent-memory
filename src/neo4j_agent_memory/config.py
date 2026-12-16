@@ -1580,6 +1580,7 @@ class CurationConfig:
     max_auto_per_agent_per_day: int = 50
     redact: Callable[[str], str] | None = None
     max_review_per_agent_per_day: int = 50
+    redact_version: str = "1"
 
     def __post_init__(self) -> None:
         _check_bool("curation", "enabled", self.enabled)
@@ -1596,6 +1597,8 @@ class CurationConfig:
                 raise ConfigError(f"curation.{name} must be a non-negative integer")
         if self.redact is not None and not callable(self.redact):
             raise ConfigError("curation.redact must be callable or None")
+        if not isinstance(self.redact_version, str) or not self.redact_version.strip():
+            raise ConfigError("curation.redact_version must be a non-empty string")
 
 
 @dataclass(frozen=True, slots=True)

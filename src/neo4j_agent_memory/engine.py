@@ -63,7 +63,7 @@ async def run_stage(memory: Memory, stage: str, scope: Scope, message_ids: Seque
 
         memory._writable()
         async with memory._flush_lock(), memory._forget.flush():
-            return await execute(memory, scope)
+            return await execute(memory, scope, full=scope._wide == "workspace")
     if stage == "skills" and memory.config.agents.enabled:
         from neo4j_agent_memory.write.skills import execute
 

@@ -102,6 +102,7 @@ async def _promotion_rows(memory: Memory, scope: Scope, proposals: list[dict]) -
     result = []
     for p in proposals:
         inputs = json.loads(p["inputs"])
+        inputs.pop("redaction", None)
         label = LABELS[p["kind"]]
 
         def quoted(i: str, field: str = "text") -> str | None:
