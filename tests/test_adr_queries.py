@@ -1,8 +1,8 @@
 """Compare guide query results with a synthetic Markdown vault, without a Relate process."""
 
-from pathlib import Path
-
 import pytest
+
+import check_adr_queries
 
 NOTE = """---
 name: "0001"
@@ -20,9 +20,6 @@ The old decision needs clarification.
 
 @pytest.fixture
 def checker(tmp_path, monkeypatch):
-    monkeypatch.syspath_prepend(Path(__file__).resolve().parents[1] / ".github/scripts")
-    import check_adr_queries
-
     (tmp_path / "ADR").mkdir()
     (tmp_path / "README.md").write_text("```bash\nnote\n\ninbound\n\nplanned\n\nmissing\n```", encoding="utf-8")
     monkeypatch.setattr(check_adr_queries, "VAULT", tmp_path)
@@ -59,3 +56,23 @@ def test_relationship_must_link_the_reported_target(checker):
 def test_relationship_must_be_a_list(checker):
     with pytest.raises(AssertionError, match="REFINES"):
         checker(NOTE.replace('["[[ADR/0236]]"]', '"[[ADR/0236]]"'))
+
+
+@pytest.mark.parametrize("header", ["", "scalar", "- item", "null"])
+def test_header_must_be_a_mapping(checker, header):
+    with pytest.raises(AssertionError, match=r"0001\.md: .*mapping"):
+        checker(f"---\n{header}\n---\n")
+
+
+def test_invalid_yaml_identifies_note(checker):
+    with pytest.raises(AssertionError, match=r"0001\.md: invalid YAML"):
+        checker("---\nname: [\n---\n")
+
+
+def test_quoted_proposal_does_not_need_a_reason(checker):
+    checker(NOTE.split("## Reason")[0].replace("status: accepted", 'status: "proposed"'))
+
+
+def test_comment_alone_does_not_match_an_empty_missing_set(checker):
+    with pytest.raises(AssertionError, match="Missing-reason query"):
+        checker(NOTE.split("## Reason")[0] + "## Reason\n<!-- TODO -->\n")

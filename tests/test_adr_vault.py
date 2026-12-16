@@ -6,7 +6,8 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-import yaml
+
+from adr_markdown import parse_note, reason_text
 
 NOTES = Path(__file__).resolve().parents[1] / "docs/adr/ADR"
 
@@ -33,8 +34,8 @@ def check_decision(path: Path, fields: dict, body: str) -> None:
         assert not keys, f"{path}: decision fields on a proposal"
         return
 
-    reason = re.search(r"^## Reason[ \t]*\n(.*?)(?=^#|\Z)", body, re.M | re.S)
-    if path.stem in LEGACY and not keys and not reason:
+    reason = reason_text(body)
+    if path.stem in LEGACY and not keys and reason is None:
         return
 
     decided = fields.get("decided")
@@ -45,9 +46,7 @@ def check_decision(path: Path, fields: dict, body: str) -> None:
         except ValueError as error:
             raise AssertionError(f"{path}: invalid decided date {decided!r}") from error
     assert fields.get("decided_by") in {"maintainer", "not recorded"}, f"{path}: invalid decided_by"
-    assert reason and re.search(r"\w", re.sub(r"<!--.*?-->", "", reason[1], flags=re.S)), (
-        f"{path}: missing or empty ## Reason"
-    )
+    assert reason, f"{path}: missing or empty ## Reason"
 
 
 def check_vault(directory: Path) -> None:
@@ -55,9 +54,7 @@ def check_vault(directory: Path) -> None:
     effective, pending = set(), set()
     for path in sorted(directory.glob("*.md")):
         text = path.read_text(encoding="utf-8")
-        assert text.startswith("---\n"), f"{path}: missing frontmatter"
-        header, body = text[4:].split("\n---\n", 1)
-        fields = yaml.safe_load(header)
+        fields, body = parse_note(path, text)
         name, status = fields["name"], fields["status"]
         assert name not in statuses, f"{path}: duplicate ID {name}"
         assert name == path.stem and re.fullmatch(r"[0-9]{4}", name), f"{path}: invalid name {name}"
