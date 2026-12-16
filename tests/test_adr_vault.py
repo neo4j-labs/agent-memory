@@ -25,10 +25,9 @@ def check_decision(path: Path, fields: dict, body: str) -> None:
             raise AssertionError(f"{path}: invalid decided date {decided!r}") from error
     assert fields.get("decided_by") in {"maintainer", "not recorded"}, f"{path}: invalid decided_by"
 
-    reason = re.search(r"^## Reason[ \t]*\n(.*?)(?=^#|\Z)", body, re.M | re.S)
-    assert reason and re.search(r"\w", re.sub(r"<!--.*?-->", "", reason[1], flags=re.S)), (
-        f"{path}: missing or empty ## Reason"
-    )
+    visible = re.sub(r"<!--.*?(?:-->|\Z)", "", body, flags=re.S)
+    reason = re.search(r"^## Reason[ \t]*\n(.*?)(?=^#|\Z)", visible, re.M | re.S)
+    assert reason and re.search(r"\w", reason[1]), f"{path}: missing or empty ## Reason"
 
 
 def check_vault(directory: Path) -> None:
@@ -147,6 +146,7 @@ def write_vault(directory: Path, note: str = DECISION, previous: str = PREVIOUS)
         ("decided_by: maintainer", "", "invalid decided_by"),
         ("decided_by: maintainer", "decided_by: agent", "invalid decided_by"),
         ("## Reason", "## Context", "empty ## Reason"),
+        ("## Reason\n\nNo reason recorded.", "<!--\n## Reason\n\nHidden reason.\n-->", "empty ## Reason"),
         ("No reason recorded.", "   ", "empty ## Reason"),
         ("No reason recorded.", "<!-- TODO -->", "empty ## Reason"),
         ("REFINES:", "SUPERSEDES:", "superseded IDs must match"),
