@@ -94,7 +94,7 @@ Check how much history each operation examines, even when it returns only a few 
 | The complete file and prepared writes must fit in memory. The cache installs them in bounded transactions.
 
 | `memory.counts`, `memory.wipe`
-| Database size, including other applications' data. A wipe repeats the search for each batch.
+| Library labels and outgoing relationships for inventory. A wipe works one label at a time and skips labels kept in full.
 
 | `forget`, `short_term.delete_message`
 | The affected runs, user bindings and memories reached through their evidence, including shared items.

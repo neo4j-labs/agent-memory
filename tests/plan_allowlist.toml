@@ -768,3 +768,63 @@ statement = "SUMMARY_NODES_SHARED"
 engines = ["neo4j"]
 shapes = ["levels-agent", "levels-pending", "levels-user-agent", "levels-workspace"]
 reason = "Summary membership is checked on the connected observation or reflection. Neo4j starts with Conversation across users, since userId cannot select the agent's runs."
+
+[[scan]]
+statement = "WORKSPACE_LABEL_COUNT"
+engines = ["relate"]
+shapes = [
+    "PipelineMeta", "Conversation", "Message", "Entity", "Alias", "ReasoningTrace", "AgentStep", "ToolCall",
+    "Tool", "Observation", "Reflection", "Skill", "SkillVersion", "SkillStep", "SkillComponent",
+    "DistillationRun", "Statement", "Fact", "Preference", "Decision", "Rule", "Community", "EntityPath",
+    "Ontology", "OntologyRevision", "MemoryRevision", "Agent", "CriteriaRevision", "Marker", "EntityContribution",
+    "Tombstone", "Withdrawal", "Verdict", "RunSet", "Proposal", "JournalEntry", "WriteGuardAbort"
+]
+reason = "Relate counts every node of the label. Neo4j uses the count store."
+
+[[scan]]
+statement = "WORKSPACE_LABEL_LINKS"
+engines = ["neo4j", "relate"]
+shapes = [
+    "PipelineMeta", "Conversation", "Message", "Entity", "Alias", "ReasoningTrace", "AgentStep", "ToolCall",
+    "Tool", "Observation", "Reflection", "Skill", "SkillVersion", "SkillStep", "SkillComponent",
+    "DistillationRun", "Statement", "Fact", "Preference", "Decision", "Rule", "Community", "EntityPath",
+    "Ontology", "OntologyRevision", "MemoryRevision", "Agent", "CriteriaRevision", "Marker", "EntityContribution",
+    "Tombstone", "Withdrawal", "Verdict", "RunSet", "Proposal", "JournalEntry", "WriteGuardAbort"
+]
+reason = "Workspace inventory counts every node of the label to correct overlaps and inspect outgoing links of any type."
+
+[[scan]]
+statement = "WORKSPACE_WIPE"
+engines = ["neo4j", "relate"]
+shapes = [
+    "Conversation", "Message", "Entity", "Alias", "PipelineMeta", "ReasoningTrace", "AgentStep", "ToolCall",
+    "Tool", "Observation", "Reflection", "Skill", "SkillVersion", "SkillStep", "SkillComponent",
+    "DistillationRun", "Statement", "Fact", "Preference", "Decision", "Rule", "Community", "EntityPath",
+    "Ontology", "OntologyRevision", "MemoryRevision", "Agent", "CriteriaRevision", "Marker", "EntityContribution",
+    "Verdict", "RunSet", "Proposal", "JournalEntry", "WriteGuardAbort"
+]
+reason = "A wipe deletes up to the batch limit from this label after checking retention. There is no lookup key."
+
+[[scan]]
+statement = "WORKSPACE_WIPE_READ"
+engines = ["neo4j", "relate"]
+shapes = [
+    "Conversation", "Message", "Entity", "Alias", "PipelineMeta", "ReasoningTrace", "AgentStep", "ToolCall",
+    "Tool", "Observation", "Reflection", "Skill", "SkillVersion", "SkillStep", "SkillComponent",
+    "DistillationRun", "Statement", "Fact", "Preference", "Decision", "Rule", "Community", "EntityPath",
+    "Ontology", "OntologyRevision", "MemoryRevision", "Agent", "CriteriaRevision", "Marker", "EntityContribution",
+    "Verdict", "RunSet", "Proposal", "JournalEntry", "WriteGuardAbort"
+]
+reason = "A store without returning writes must count the next bounded batch of this label before deletion."
+
+[[scan]]
+statement = "WORKSPACE_WIPE_DELETE"
+engines = ["neo4j", "relate"]
+shapes = [
+    "Conversation", "Message", "Entity", "Alias", "PipelineMeta", "ReasoningTrace", "AgentStep", "ToolCall",
+    "Tool", "Observation", "Reflection", "Skill", "SkillVersion", "SkillStep", "SkillComponent",
+    "DistillationRun", "Statement", "Fact", "Preference", "Decision", "Rule", "Community", "EntityPath",
+    "Ontology", "OntologyRevision", "MemoryRevision", "Agent", "CriteriaRevision", "Marker", "EntityContribution",
+    "Verdict", "RunSet", "Proposal", "JournalEntry", "WriteGuardAbort"
+]
+reason = "A store without returning writes deletes the bounded batch from this label. There is no lookup key."

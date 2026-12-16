@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 from typing import Any, Iterator
 
-from neo4j_agent_memory import _lookup, queries as Q
+from neo4j_agent_memory import _lookup, _workspace, queries as Q
 from neo4j_agent_memory._levels import filters, variant
 from neo4j_agent_memory._scope_filter import PENDING_SKILL_JOBS, PERSONAL_ENTITY, SUMMARY_VECTORS, distinct_spaces, vector_label
 from neo4j_agent_memory.namespaces.curation import _item_query
@@ -33,6 +33,16 @@ def space_reads() -> dict[str, str]:
 def space_targets() -> Iterator[tuple[str, str, str, dict[str, Any]]]:
     """Every distinct text. Wildcards use two sample keys and all scope values are parameters."""
     yield from run_targets()
+    for i, label in enumerate(_workspace._INVENTORY):
+        yield "WORKSPACE_LABEL_COUNT", label, _workspace._LABEL_COUNT[label], {}
+        yield "WORKSPACE_LABEL_LINKS", label, _workspace._LABEL_LINKS[label], {
+            "earlier": list(_workspace._INVENTORY[:i]), "owned": list(_workspace._INVENTORY),
+        }
+    wipe_params = {"keep": list(_workspace._RETAIN), "size": 2}
+    for label, match in _workspace._WIPE_MATCH.items():
+        yield "WORKSPACE_WIPE", label, match + "DETACH DELETE n RETURN count(*) AS total", wipe_params
+        yield "WORKSPACE_WIPE_READ", label, match + "RETURN count(n) AS total", wipe_params
+        yield "WORKSPACE_WIPE_DELETE", label, match + "DETACH DELETE n", wipe_params
     for agent in (None, "a"):
         yield "PENDING_SKILL_JOBS", "agent" if agent else "workspace", PENDING_SKILL_JOBS, {"agentId": agent}
     yield "CLAIM_SKILL_JOB", "as written", Q.WorkbenchSkills.CLAIM, {"id": "job1", "agentId": "a"}

@@ -1,10 +1,8 @@
 [NOTE]
 .Known limit
 ====
-`memory.counts` checks node labels and relationship endpoints across the database.
-`memory.wipe` looks for eligible nodes twice per batch, first to count them and then to delete them.
-Each search can pass over nodes that will stay, and the final search checks for any remaining work.
-A batch limit bounds the number deleted at once.
-Unrelated data can slow both calls without changing which nodes count or qualify for deletion.
-Use a dedicated database for the workspace and stop other writers before a wipe.
+A small wipe batch limits the number of nodes deleted at once.
+It can revisit retained nodes that also carry the label being cleared.
+Relate can gather all remaining candidate ids for that label before applying the row limit.
+For a large label, increasing `forget.batch_nodes` reduces the number of passes at the cost of larger transactions.
 ====

@@ -3141,7 +3141,7 @@ ConfigError = "The namespace is only constructed with agents enabled."
 EmbeddingLengthError = "The shared write guard receives no embeddings in this call."
 
 ["Memory.counts"]
-text = "Counts library nodes by label, relationships with library nodes at both ends and library indexes. Excludes unrelated database totals."
+text = "Counts each library node once, excluding `PipelineMeta`, and reports every library label it carries. Neo4j answers the individual label counts from stored counts. Relate reads the nodes of each label. Both engines visit nonempty labels to correct overlaps and count relationships of any type between library nodes. The index count includes only library indexes."
 scope = "Enable agents and use `Scope.workspace()` or a session with `share` on `org:`."
 returns = "The workspace inventory, including records a wipe preserves."
 ["Memory.counts".params]
@@ -3155,7 +3155,7 @@ TypeError = "The internal permission and space are fixed strings."
 ValueError = "Both the permission and the workspace key are constants."
 
 ["Memory.wipe"]
-text = "Deletes nodes carrying any library label, including nodes with additional labels, and all their incident relationships. Preserves the store origin, schema, evidence and erasure records, tombstones and withdrawals. Holds the flush lock during bounded transactions. Repeat an interrupted wipe to finish."
+text = "Deletes nodes carrying any library label, including nodes with additional labels, and all their incident relationships. Preserves the store origin, schema, evidence and erasure records, tombstones and withdrawals. Holds the flush lock and skips labels kept in full. Each transaction deletes one batch from one label. The query reads at most `forget.batch_nodes` rows (10,000 if unset) plus retained rows of that label. Relate can gather all candidate ids for that label before limiting rows. Repeat an interrupted wipe to finish."
 scope = "Enable agents and use `Scope.workspace()` or a session with both `read` and `forget` on `org:`. A write grant includes read. Sharing alone permits inventory only."
 returns = "The number of nodes removed."
 ["Memory.wipe".params]

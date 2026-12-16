@@ -898,7 +898,7 @@ A coroutine: call it with `await`.
 async def memory.counts(scope: Scope) -> Counts
 ----
 
-Counts library nodes by label, relationships with library nodes at both ends and library indexes. Excludes unrelated database totals.
+Counts each library node once, excluding `PipelineMeta`, and reports every library label it carries. Neo4j answers the individual label counts from stored counts. Relate reads the nodes of each label. Both engines visit nonempty labels to correct overlaps and count relationships of any type between library nodes. The index count includes only library indexes.
 
 A coroutine: call it with `await`.
 
@@ -942,7 +942,7 @@ A coroutine: call it with `await`.
 async def memory.wipe(scope: Scope, *, keep_workbench: bool = True) -> int
 ----
 
-Deletes nodes carrying any library label, including nodes with additional labels, and all their incident relationships. Preserves the store origin, schema, evidence and erasure records, tombstones and withdrawals. Holds the flush lock during bounded transactions. Repeat an interrupted wipe to finish.
+Deletes nodes carrying any library label, including nodes with additional labels, and all their incident relationships. Preserves the store origin, schema, evidence and erasure records, tombstones and withdrawals. Holds the flush lock and skips labels kept in full. Each transaction deletes one batch from one label. The query reads at most `forget.batch_nodes` rows (10,000 if unset) plus retained rows of that label. Relate can gather all candidate ids for that label before limiting rows. Repeat an interrupted wipe to finish.
 
 A coroutine: call it with `await`.
 
