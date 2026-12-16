@@ -476,3 +476,18 @@ async def test_literal_ids_with_wildcard_token(store, config, tmp_path):
         reply = await client.post("/v1/journal", json=[entry])
         assert reply.json() == [Ack("1", "rejected", "invalid").to_dict()]
     assert await dump(store) == before
+
+
+async def test_non_workspace_ceiling_cannot_be_raised_by_pull(store, config, tmp_path):
+    memory = await server(store, config.with_values({"slices.max_non_workspace_items": 2}))
+    await memory.remember(SCOPE, [{"role": "user", "content": "private"}])
+    transport = httpx.ASGITransport(app=create_app(memory, _file(tmp_path)))
+    async with httpx.AsyncClient(transport=transport, base_url=URL, headers=AUTH) as client:
+        body = {"users": ["sam"], "budget": {"max_items": 10**9, "max_bytes": 10**10}}
+        result = await client.post("/v1/slices", json=body)
+        assert result.status_code == 200 and json.loads(result.content.splitlines()[0])["nodes"] == 2
+        await memory.remember(SCOPE, [{"role": "user", "content": "one more"}])
+        refused = await client.post("/v1/slices", json=body)
+        assert refused.status_code == 413
+        assert "slices.max_non_workspace_items" in refused.json()["message"]
+        assert "private" not in refused.text and "sliceId" not in refused.text

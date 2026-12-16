@@ -34,7 +34,7 @@ include::example$local-stores/refresh.out[]
 ----
 
 The budget limits the workspace part of the file.
-For a direct `slices.export()` call, an explicit `budget` overrides the configured limits.
+For a direct `slices.export()` call, an explicit `budget` overrides the configured workspace limits.
 For `slices.pull()`, the reference server caps each requested limit at its configured value.
 Omit `budget` to use the configured limits. The slice header shows the budget used.
 When exporting a file with `pinned`, pass the same ids to `cache.slices.apply(path, pinned=...)`.
@@ -42,6 +42,14 @@ Without that argument the cache allows exceptions to the budget only for ids tha
 For a remote pull, the cache sends the pins and verifies the reply automatically.
 Leave `personal_vectors` off to omit the named users' embeddings.
 To use vector search locally, supply an embedder compatible with the server's embedding settings.
+
+To limit the number of required nodes outside the workspace, set `slices.max_non_workspace_items` on the server to a positive integer.
+The default is `None`, which includes all of them.
+Count the named users' records, the agent's and teams' items, their children and the metadata the agent can read.
+The ceiling excludes links, deletion records and pinned workspace items.
+Neither a direct export budget nor a client request can raise it.
+If the count exceeds it, direct export raises `LocalStoreError` and the reference server returns HTTP 413.
+Both refuse the whole file. Request fewer users or raise the ceiling on the server.
 
 include::partial$known-limits/slice-export-cost.adoc[]
 

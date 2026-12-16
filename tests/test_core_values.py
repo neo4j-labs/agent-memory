@@ -72,6 +72,7 @@ def test_config_values_have_dotted_names():
         "slices.max_items": 20_000,
         "slices.max_bytes": 200_000_000,
         "slices.ttl_days": 7,
+        "slices.max_non_workspace_items": None,
         "curation.enabled": False,
         "curation.direct_writes": False,
         "curation.review_at": 0.4,

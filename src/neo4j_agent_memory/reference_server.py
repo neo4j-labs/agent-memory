@@ -30,7 +30,7 @@ except ImportError as exc:
     raise ImportError("Install neo4j-agent-memory[server] to run the reference server") from exc
 
 from neo4j_agent_memory._file_io import file_call
-from neo4j_agent_memory._slice_export import remote_budget
+from neo4j_agent_memory._slice_export import _NonWorkspaceLimit, remote_budget
 from neo4j_agent_memory._slice_format import string as valid_identity
 from neo4j_agent_memory.config import AgentsConfig, EmbeddingConfig, MemoryConfig
 from neo4j_agent_memory.errors import ConfigError, SchemaError, ScopeError, VisibilityError
@@ -196,6 +196,8 @@ async def _select_slice(memory: Memory, origin: str, token: _Token, data: Any, a
     audit.update(users=selection.users, budget=asdict(budget))
     try:
         return await _pull(memory.session(token.session(origin)), selection, budget, audit)
+    except _NonWorkspaceLimit as error:
+        return _error(413, str(error))
     except ValueError:
         return _error(400, "Invalid slice request")
 

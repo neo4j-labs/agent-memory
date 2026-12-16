@@ -385,3 +385,173 @@ async def test_literal_pull_users_precede_store_and_remote_access(store, config,
         monkeypatch.setattr(cache.store, "read", lambda *args: pytest.fail("read for invalid pull"))
         with pytest.raises(ValueError, match=r"^an id cannot contain '\*'$"):
             await cache.slices.pull(None, users=["*"])
+
+
+async def test_workspace_export_cost_follows_budget(store, config, tmp_path):
+    import tracemalloc
+
+    from neo4j_agent_memory._slice_queries import PAGE
+    from neo4j_agent_memory.spaces import grants_agent_wide
+    from support.scale_metrics import MeteredStore
+
+    meter = MeteredStore(store)
+    memory = await server(meter, config.with_values({"embedding.dimensions": 128}))
+    await memory.agents.create(Scope.workspace(), "desk", name="Desk", criteria=["one"])
+    path = tmp_path / "selection"
+    export = session(memory, grants_agent_wide("desk")).slices.export
+    budget = SliceBudget(100, 2_000_000)
+    rows = []
+    peaks = []
+    start = 0
+    for count in (500, 5000):
+        await store.write(
+            "UNWIND range($start,$last) AS i WITH 'key-' + toString(i) AS k "
+            "CREATE (:Entity {id:k, key:k, space:'org:', embedding:$vector})",
+            {"start": start, "last": count - 1, "vector": [i / 128 for i in range(128)]})
+        start = count
+        meter.reset()
+        tracemalloc.start()
+        try:
+            info = await export(path=path, budget=budget)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        header, _ = read(path)
+        assert header["budgetedNodes"] == budget.max_items
+        rows.append(meter.rows)
+        peaks.append(peak)
+        outside = info.nodes - budget.max_items + info.relationships
+        assert meter.rows <= budget.max_items + PAGE + outside
+        assert max(max(lengths) for lengths in meter.list_lengths.values()) <= 1000
+        # Allow decoded Python floats, driver buffers, file encoding and one page.
+        size = path.stat().st_size
+        assert peak < 16 * size * (budget.max_items + PAGE) / budget.max_items
+        print(count, "rows", meter.rows, "peak", peak, "bytes", size, "keys", meter.list_lengths)
+    assert rows[0] == rows[1]
+    assert peaks[1] < 2 * peaks[0]
+
+
+async def test_export_chunks_user_pin_source_and_link_keys(store, config, tmp_path):
+    from support.scale_metrics import MeteredStore
+
+    users = [f"u{i}" for i in range(1001)]
+    pins = [f"absent-{i}" for i in range(1001)]
+    grants = grants_user_agent("sam", "desk") + (Grant("user:*", "write"),)
+    meter = MeteredStore(store)
+    memory = await server(meter, config)
+    await store.write("UNWIND $users AS u CREATE (:Message {id:u, space:'user:' + u, agentId:'desk'})",
+                      {"users": users})
+    await store.write(
+        "CREATE (:Reflection {space:'agent:desk', userId:'u1000', id:'owned', sourceIds:$ids}) "
+        "CREATE (:Reflection {space:'agent:desk', id:'common'}) "
+        "CREATE (:Entity {space:'org:', key:'a', id:'a', salience:17}) "
+        "WITH 1 AS x MATCH (m:Message {id:'u1000'}) CREATE (m)-[:MENTIONS]->(:Entity {space:'org:', key:'z', id:'z'})",
+        {"ids": pins})
+    meter.reset()
+    path = tmp_path / "chunked"
+    info = await session(memory, grants).slices.export(path=path, users=users, pinned=pins, budget=SliceBudget(1, 1000))
+    assert info.nodes == 1004 and info.withdrawn == tuple(pins)
+    header, records = read(path)
+    assert header["budgetedNodes"] == 1 and records[0]["key"] == "z"
+    assert info.relationships == 1
+    assert all(max(lengths) <= 1000 for lengths in meter.list_lengths.values())
+    for name in ("refs", "ids", "spaces", "boundUsers", "targets", "keys", "runs"):
+        assert max(meter.list_lengths[name]) == 1000
+
+
+async def test_non_workspace_limit_refuses_without_changing_the_file(store, config, tmp_path):
+    from neo4j_agent_memory import ConfigError, LocalStoreError
+
+    with pytest.raises(ConfigError):
+        config.with_values({"slices.max_non_workspace_items": 0})
+    path = tmp_path / "limited"
+    grants = grants_user_agent("sam", "desk")
+    kwargs = dict(path=path, users=["sam"], budget=SliceBudget(0, 0))
+    memory = await server(store, config)
+    await memory.remember(A, [{"role": "user", "content": "first"}])
+    expected = await session(memory, grants).slices.export(**kwargs)
+    assert expected.nodes == 2
+    original = read(path)[1]
+    limited = await server(store, config.with_values({"slices.max_non_workspace_items": expected.nodes}))
+    await limited.slices.export("desk", principal=Principal("desk", "agent"), grants=grants, **kwargs)
+    assert read(path)[1] == original
+    before = path.read_bytes()
+    await limited.remember(A, [{"role": "user", "content": "one more"}])
+    with pytest.raises(LocalStoreError, match="slices.max_non_workspace_items"):
+        await limited.slices.export("desk", principal=Principal("desk", "agent"), grants=grants, **kwargs)
+    assert path.read_bytes() == before
+    with pytest.raises(LocalStoreError, match="fewer users"):
+        await session(limited, grants).slices.export(path=tmp_path / "new", users=["sam"])
+    assert not (tmp_path / "new").exists()
+
+
+async def test_ordered_pages_match_eager_export(store, config, tmp_path, monkeypatch):
+    from neo4j_agent_memory import _slice_queries
+    from support.slice_oracle import eager, sample
+
+    memory = await server(store, config)
+    graph = await sample(memory)
+    monkeypatch.setattr(_slice_queries, "PAGE", 3)  # Cross tier, child, edge and keyset page boundaries.
+    grants = grants_user_agent("sam", "desk") + (Grant("team:*", "read"),)
+    path = tmp_path / "comparison"
+    original = memory._read
+
+    async def check_projection(query, params):
+        if params.get("spaces") == ["user:sam"] and "AS props" in query and not vectors:
+            assert "properties(n)" not in query and "embedding" not in query.lower()
+        return await original(query, params)
+
+    monkeypatch.setattr(memory, "_read", check_projection)
+    edge = eager(graph, memory.origin, SliceBudget(4, 100_000), (), False)[0]["budgetedBytes"]
+    for i, (items, size, pins) in enumerate((
+        (0, 0, ("previous", "not-found", "draft", "bound")),
+        (3, 100_000, ("public-e2-Entity", "unmarked", "expired")),
+        (4, edge-1, ()), (4, edge, ()), (11, 100_000, ("sk", "unknown")),
+        (18, 100_000, ()), (100, 100_000, ("e4",)),
+    )):
+        budget = SliceBudget(items, size)
+        for vectors in (False, True):
+            kwargs = dict(users=["sam"], path=path, budget=budget, pinned=pins, personal_vectors=vectors)
+            if vectors:
+                await memory.slices.export("desk", principal=Principal("desk", "agent"), grants=grants, **kwargs)
+            else:
+                await session(memory, grants).slices.export(**kwargs)
+            header, records = read(path)
+            for field in ("issuedAt", "expiresAt", "sliceId"):
+                del header[field]
+            expected, ordered = eager(graph, memory.origin, budget, pins, vectors)
+            assert header == expected, (i, vectors)
+            assert records == ordered, (i, vectors)
+
+
+async def test_first_oversized_group_stops_at_one_extra_child(store, config, tmp_path):
+    from support.scale_metrics import MeteredStore
+
+    meter = MeteredStore(store)
+    memory = await server(meter, config)
+    await store.write(
+        "CREATE (e:Entity {id:'wide',key:'wide',space:'org:',salience:10}), "
+        "(:Entity {id:'small',key:'small',space:'org:'}) WITH e "
+        "UNWIND range(1,500) AS i CREATE (:Statement:Fact {id:toString(i),space:'org:'})-[:ABOUT]->(e)", {})
+    meter.reset()
+    path = tmp_path / "fan-out"
+    info = await session(memory).slices.export(path=path, budget=SliceBudget(4, 10_000))
+    assert info.nodes == 0 and read(path)[1] == []
+    # Schema, two ranked entities, four claims. The fourth proves overflow.
+    assert meter.rows == 7
+
+
+async def test_pinned_forwarding_stops_on_broken_hidden_and_cyclic_hops(store, config, tmp_path):
+    memory = await server(store, config)
+    await store.write(
+        "UNWIND $rows AS row CREATE (:Entity {id:row.id, identifier:'public-' + row.id, key:row.id, "
+        "space:row.space, mergedInto:row.target, description:'private'})",
+        {"rows": [dict(id=key, space=space, target=target) for key, space, target in (
+            ("a", "org:", "b"), ("b", "org:", "a"), ("c", "org:", "missing"),
+            ("d", "org:", "other"), ("other", "user:lee", "live"), ("live", "org:", None),
+        )]})
+    path = tmp_path / "cycles"
+    pins = ("public-d", "a", "public-c", "other")
+    info = await session(memory).slices.export(path=path, pinned=pins, budget=SliceBudget(0, 0))
+    assert info.withdrawn == pins
+    assert read(path)[1] == [dict(t="withdrawn", id=pin) for pin in pins]

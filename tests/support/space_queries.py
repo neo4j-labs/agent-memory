@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 from typing import Any, Iterator
 
-from neo4j_agent_memory import _lookup, _workspace, queries as Q
+from neo4j_agent_memory import _lookup, _slice_queries, _workspace, queries as Q
 from neo4j_agent_memory._levels import filters, variant
 from neo4j_agent_memory._scope_filter import PENDING_SKILL_JOBS, PERSONAL_ENTITY, SUMMARY_VECTORS, distinct_spaces, vector_label
 from neo4j_agent_memory.namespaces.curation import _item_query
@@ -13,6 +13,7 @@ from neo4j_agent_memory.write import curation
 from neo4j_agent_memory.spaces import readable
 from support.query_catalog import sample_params, statements
 from support.run_queries import run_targets
+from support.slice_queries import slice_targets
 
 
 def space_reads() -> dict[str, str]:
@@ -33,6 +34,7 @@ def space_reads() -> dict[str, str]:
 def space_targets() -> Iterator[tuple[str, str, str, dict[str, Any]]]:
     """Every distinct text. Wildcards use two sample keys and all scope values are parameters."""
     yield from run_targets()
+    yield from slice_targets()
     yield "REVIEW_MIGRATION", "as written", Q.REVIEW_MIGRATION, {"skip": 0, "limit": 100}
     for i, label in enumerate(_workspace._INVENTORY):
         yield "WORKSPACE_LABEL_COUNT", label, _workspace._LABEL_COUNT[label], {}
@@ -61,8 +63,8 @@ def space_targets() -> Iterator[tuple[str, str, str, dict[str, Any]]]:
         text = getattr(Q, name)
         yield name, "as written", text, sample_params(name, text)
     yield "PERSONAL_ENTITY", "levels", PERSONAL_ENTITY, {"userId": "u1", "space": "user:u1"}
-    for label in ("Message", "ReasoningTrace", "Statement", "Entity", "Skill", "Observation", "Reflection"):
-        yield f"DISTINCT_SPACES[{label}]", "levels", distinct_spaces(label), {"prefix": "user:"}
+    for label in _slice_queries.TEAM_LABELS:
+        yield f"DISTINCT_SPACES[{label}]", "levels", distinct_spaces(label), {"prefix": "team:"}
     for name in ("HELD", "SKILL_VERSION", "CONTRIBUTION"):
         text = getattr(_lookup, name)
         yield f"LOOKUP_{name}", "as written", text, sample_params(name, text)

@@ -900,3 +900,93 @@ statement = "REVIEW_MIGRATION"
 engines = ["neo4j"]
 shapes = ["as written"]
 reason = "An explicit upgrade must check every SAME_AS, including unindexed legacy ids in all partitions and statuses."
+
+[[scan]]
+statement = "DISTINCT_SPACES[Conversation]"
+engines = ["relate"]
+shapes = ["levels"]
+reason = "A team wildcard must include every team space, even one represented only by a Conversation record. Relate cannot seek the space index for STARTS WITH."
+
+[[scan]]
+statement = "DISTINCT_SPACES[Community]"
+engines = ["relate"]
+shapes = ["levels"]
+reason = "A team wildcard must include every team space, even one represented only by a Community record. Relate cannot seek the space index for STARTS WITH."
+
+[[scan]]
+statement = "DISTINCT_SPACES[MemoryRevision]"
+engines = ["relate"]
+shapes = ["levels"]
+reason = "A team wildcard must include every team space, even one represented only by a MemoryRevision record. Relate cannot seek the space index for STARTS WITH."
+
+[[scan]]
+statement = "DISTINCT_SPACES[EntityPath]"
+engines = ["relate", "neo4j"]
+shapes = ["levels"]
+reason = "A team wildcard must include every team space, even one represented only by a EntityPath record. EntityPath has no space index."
+
+[[scan]]
+statement = "DISTINCT_SPACES[Alias]"
+engines = ["relate", "neo4j"]
+shapes = ["levels"]
+reason = "A team wildcard must include every team space, even one represented only by a Alias record. Alias has no space index."
+
+[[scan]]
+statement = "DISTINCT_SPACES[AgentStep]"
+engines = ["relate", "neo4j"]
+shapes = ["levels"]
+reason = "A team wildcard must include every team space, even one represented only by a AgentStep record. AgentStep has no space index."
+
+[[scan]]
+statement = "DISTINCT_SPACES[ToolCall]"
+engines = ["relate", "neo4j"]
+shapes = ["levels"]
+reason = "A team wildcard must include every team space, even one represented only by a ToolCall record. ToolCall has no space index."
+
+[[scan]]
+statement = "DISTINCT_SPACES[SkillVersion]"
+engines = ["relate", "neo4j"]
+shapes = ["levels"]
+reason = "A team wildcard must include every team space, even one represented only by a SkillVersion record. SkillVersion has no space index."
+
+[[scan]]
+statement = "DISTINCT_SPACES[SkillStep]"
+engines = ["relate", "neo4j"]
+shapes = ["levels"]
+reason = "A team wildcard must include every team space, even one represented only by a SkillStep record. SkillStep has no space index."
+
+[[scan]]
+statement = "DISTINCT_SPACES[SkillComponent]"
+engines = ["relate", "neo4j"]
+shapes = ["levels"]
+reason = "A team wildcard must include every team space, even one represented only by a SkillComponent record. SkillComponent has no space index."
+
+[[scan]]
+statement = "DISTINCT_SPACES[Tombstone]"
+engines = ["relate", "neo4j"]
+shapes = ["levels"]
+reason = "A team wildcard must include every team space, even one represented only by a Tombstone record. Tombstone has no space index."
+
+[[scan]]
+statement = "DISTINCT_SPACES[Withdrawal]"
+engines = ["relate", "neo4j"]
+shapes = ["levels"]
+reason = "A team wildcard must include every team space, even one represented only by a Withdrawal record. Withdrawal has no space index."
+
+[[scan]]
+statement = "slice.withdrawals"
+engines = ["relate", "neo4j"]
+shapes = ["shared"]
+reason = "The withdrawal ledger has no space or withdrawal time index. Only matching shared records in the validity window leave the store."
+
+[[scan]]
+statement = "slice.metadata"
+engines = ["neo4j"]
+shapes = ["3", "3 limited"]
+reason = "The current default ontology has no indexed workspaceDefault flag. Neo4j checks HAS_REVISION for the latest matching revision, only for an agent-wide grant."
+
+[[scan]]
+statement = "slice.required"
+engines = ["relate", "neo4j"]
+shapes = ["user EntityPath", "user EntityPath limited", "user EntityPath no vectors", "user EntityPath no vectors limited"]
+reason = "EntityPath has no space index. Export follows exact named spaces, which cannot be inferred from the userId index alone."

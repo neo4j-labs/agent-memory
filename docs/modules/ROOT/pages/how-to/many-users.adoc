@@ -88,7 +88,7 @@ Check how much history each operation examines, even when it returns only a few 
 | Statements across the store and curated facts. Scoring also reads evidence, open and rejected proposals and, with redaction enabled, agent summaries.
 
 | `slices.export`
-| The readable graph before budgeting, including vectors and the named users' runs with this agent.
+| Budgeted groups plus a page of up to 128 records, pins, links, deletion records and all required user, agent, team and metadata nodes. The server can refuse excess required nodes with `slices.max_non_workspace_items`.
 
 | `slices.apply` on Relate
 | The complete file and prepared writes must fit in memory. The cache installs them in bounded transactions.

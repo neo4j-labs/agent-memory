@@ -1551,9 +1551,11 @@ class SlicesConfig:
     max_items: int = 20_000
     max_bytes: int = 200_000_000
     ttl_days: int = 7
+    max_non_workspace_items: int | None = None
 
     def __post_init__(self) -> None:
         _check_positive("slices", self, "max_items", "max_bytes", "ttl_days")
+        _check_optional_positive("slices", self, "max_non_workspace_items")
 
 
 @dataclass(frozen=True, slots=True)
