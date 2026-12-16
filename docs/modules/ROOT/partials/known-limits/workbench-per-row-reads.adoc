@@ -1,0 +1,12 @@
+[NOTE]
+.Known limit
+====
+For each skill it lists, `skills.list` makes another read for the latest version, its steps and its source trace ids.
+`run_sets.list` fetches members separately for each readable set.
+After a new verdict, `verdicts.record` looks for contributions that name the run, then reads each affected entity's contributions to choose its description.
+When descriptions compete, it may also read the supporting runs' verdicts.
+
+These extra reads preserve the result but add round trips as the number of skills, sets or affected entities grows.
+Use `skills.get` or `run_sets.get` for a known id, and set a small `limit` for recent skills.
+Allow more time to record verdicts on runs that contributed to many entities.
+====

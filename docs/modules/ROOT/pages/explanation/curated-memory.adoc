@@ -155,6 +155,8 @@ The next flush considers the group again.
 A drop creates no review row, so `review_cap` appears only in the stage report.
 Refreshing a pending review or admitting a proposal at or above the score threshold uses no places.
 
+include::partial$known-limits/curation-pass-cost.adoc[]
+
 == Who can read the result
 
 Every new proposal targets the workspace (`org:`).

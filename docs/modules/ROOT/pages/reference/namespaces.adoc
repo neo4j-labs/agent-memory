@@ -180,16 +180,28 @@ include::partial$generated/api-namespaces.adoc[tag=OntologiesMemory]
 
 include::partial$generated/api-namespaces.adoc[tag=ReviewMemory]
 
+include::partial$known-limits/review-queue-cost.adoc[]
+
 include::partial$generated/api-namespaces.adoc[tag=CurationMemory]
+
+include::partial$known-limits/curation-pass-cost.adoc[]
 
 include::partial$generated/api-namespaces.adoc[tag=RunsMemory]
 
+include::partial$known-limits/run-aggregates-cost.adoc[]
+
+include::partial$known-limits/reassignment-cost.adoc[]
+
 include::partial$generated/api-namespaces.adoc[tag=SkillsMemory]
+
+include::partial$known-limits/workbench-per-row-reads.adoc[]
 
 include::partial$generated/api-namespaces.adoc[tag=VerdictsMemory]
 
 include::partial$generated/api-namespaces.adoc[tag=RunSetsMemory]
 
 include::partial$generated/api-namespaces.adoc[tag=Slices]
+
+include::partial$known-limits/slice-export-cost.adoc[]
 
 include::partial$generated/api-namespaces.adoc[tag=Outbox]

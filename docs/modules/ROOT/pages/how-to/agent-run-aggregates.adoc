@@ -33,6 +33,8 @@ Each point counts runs, successes, failures and tokens, and gives mean steps and
 The trailing rate divides successes by known outcomes over the window ending that day, including earlier days outside the displayed range.
 Pass `window` to override `runs.daily_window`, which defaults to three.
 
+include::partial$known-limits/run-aggregates-cost.adoc[]
+
 `markers()` shows criteria changes, skill publications and ontology activations.
 Criteria edits create markers automatically.
 Use a workspace scope and `add_marker()` to register a publication or activation.

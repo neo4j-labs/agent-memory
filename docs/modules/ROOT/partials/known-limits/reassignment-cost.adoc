@@ -1,0 +1,9 @@
+[NOTE]
+.Known limit
+====
+Even to move one run, `runs.assign` checks the statements, entities, observations, reflections and skills in each previous agent's space.
+It follows links up to three hops to find supporting runs and checks the agent's contributions to shared entities.
+The work grows with each source agent's memory and its links.
+Only memories supported entirely by the selected runs move with them.
+When runs belong together and have the same destination, pass their ids in one call so the library checks each source space once.
+====

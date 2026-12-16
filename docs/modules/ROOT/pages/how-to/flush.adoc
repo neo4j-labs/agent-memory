@@ -222,6 +222,8 @@ An embedding of the wrong length is different: it means `embedding.dimensions` d
 
 include::partial$known-limits/flush-whole-store.adoc[]
 
+include::partial$known-limits/curation-pass-cost.adoc[]
+
 include::partial$known-limits/lone-window.adoc[]
 
 == Related

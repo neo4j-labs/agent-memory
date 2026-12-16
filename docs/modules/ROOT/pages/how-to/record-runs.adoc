@@ -59,4 +59,7 @@ Pass `page.next` as `after` on the next call until it is `None`.
 A user sees their own runs across agents.
 An agent's wide reader sees ids, counts, status and times for that agent.
 A workspace member can read the text and filter by agent.
+
+include::partial$known-limits/run-aggregates-cost.adoc[]
+
 See xref:how-to/manage-agents.adoc[] and xref:reference/namespaces.adoc#api-runs[the run methods].

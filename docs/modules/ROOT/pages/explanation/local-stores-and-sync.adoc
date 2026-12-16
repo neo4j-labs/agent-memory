@@ -53,6 +53,8 @@ When the key can no longer obtain it, the server returns that id as withdrawn.
 The distinction matters for local references.
 A small budget alone must never quarantine a local write.
 
+include::partial$known-limits/slice-export-cost.adoc[]
+
 == What happens at the next refresh
 
 A complete refresh replaces the pulled graph, discards locally derived results and resets processing cursors.
