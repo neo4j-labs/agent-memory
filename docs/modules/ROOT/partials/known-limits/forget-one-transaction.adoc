@@ -17,4 +17,5 @@ Repeated progress can delay deletion.
 If deletion commits first, the outstanding window loses its claim and discards its output.
 Coordinate other writers, including `learn()`, direct stage runs and cursor resets, with erasure yourself.
 Refresh every pulled copy after deleting on the central store. An offline copy can still return the old content.
+See xref:how-to/many-users.adoc#measured-costs[measured costs for deleting a message, a conversation and a whole user with agents enabled].
 ====

@@ -5,4 +5,5 @@ A small wipe batch limits the number of nodes deleted at once.
 It can revisit retained nodes that also carry the label being cleared.
 Relate can gather all remaining candidate ids for that label before applying the row limit.
 For a large label, increasing `forget.batch_nodes` reduces the number of passes at the cost of larger transactions.
+See xref:how-to/many-users.adoc#measured-costs[measured costs for counting and wiping a workspace].
 ====
