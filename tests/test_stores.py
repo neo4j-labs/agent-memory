@@ -164,23 +164,29 @@ def test_to_native_converts_neo4j_temporals():
     assert type(native["at"]) is datetime
 
 
-# --- The test fixtures skip Neo4j only when it is unreachable ----------------------------
+# --- The test fixtures distinguish connectivity and authentication failures ----------------------------
 
 
-def test_an_unreachable_server_is_reported_as_a_reason_to_skip():
-    from conftest import probe_neo4j
+def test_an_unreachable_server_is_reported_as_a_reason_to_skip(monkeypatch):
+    from neo4j import GraphDatabase
+    from neo4j.exceptions import ServiceUnavailable
 
-    reason = probe_neo4j("bolt://127.0.0.1:1", ("neo4j", "x"))
-    assert reason and "unreachable" in reason
+    from support.neo4j_target import probe_neo4j
+
+    def unreachable(*args, **kwargs):
+        raise ServiceUnavailable("connection refused")
+
+    monkeypatch.setattr(GraphDatabase, "driver", unreachable)
+    reason = probe_neo4j("bolt://unreachable.invalid", ("neo4j", "x"))
+    assert reason and "unreachable" in reason and "NAM_TEST_NEO4J_URI" in reason
 
 
 def test_bad_credentials_fail_instead_of_skipping():
     from neo4j.exceptions import AuthError
 
-    from conftest import NEO4J_URI, neo4j_unreachable, probe_neo4j
+    from support.neo4j_target import checked_neo4j_uri, probe_neo4j
 
-    if neo4j_unreachable():
-        pytest.skip(neo4j_unreachable())
+    uri = checked_neo4j_uri()
     # A user that does not exist, so no real account is locked out by failed attempts.
     with pytest.raises(AuthError):
-        probe_neo4j(NEO4J_URI, ("nam-test-no-such-user", "wrong"))
+        probe_neo4j(uri, ("nam-test-no-such-user", "wrong"))

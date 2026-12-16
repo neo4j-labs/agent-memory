@@ -1,18 +1,16 @@
 """Backend fixtures: each store-level test runs on Neo4j and on embedded Relate.
 
-Neo4j is read from these environment variables, with the defaults used by the
-project's dedicated test container:
+Set NAM_TEST_NEO4J_URI only for a disposable database. Without it the
+Neo4j half skips before creating a driver. The other settings default to
 
-    NAM_TEST_NEO4J_URI       bolt://127.0.0.1:17687
     NAM_TEST_NEO4J_USER      neo4j
     NAM_TEST_NEO4J_PASSWORD  not-a-real-password
     NAM_TEST_NEO4J_DATABASE  neo4j
 
-The shared fixtures wipe the Neo4j database before every test. By default,
-only an unreachable server (connection refused, timeout, or no route) skips
-the Neo4j half. Other errors, including a wrong password, fail the test.
-NAM_TEST_REQUIRE_NEO4J=1 makes an unreachable server fail in CI too.
-Every Relate test gets a fresh store file.
+The shared fixtures wipe that database before every test. An unreachable
+server also skips the Neo4j half. NAM_TEST_REQUIRE_NEO4J=1 makes a missing
+URI or unreachable server fail. Other errors, including a wrong password,
+always fail the test. Every Relate test gets a fresh store file.
 """
 
 from __future__ import annotations
@@ -21,7 +19,6 @@ import logging
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from functools import cache
 from pathlib import Path
 from typing import Literal
 
@@ -29,38 +26,11 @@ import pytest
 
 from neo4j_agent_memory import EmbeddingConfig, MemoryConfig
 from neo4j_agent_memory.stores import Neo4jStore, RelateStore
+from support.neo4j_target import NEO4J_AUTH, NEO4J_DATABASE, checked_neo4j_uri
 
 DIM = 8
-NEO4J_URI = os.environ.get("NAM_TEST_NEO4J_URI", "bolt://127.0.0.1:17687")
-NEO4J_AUTH = (
-    os.environ.get("NAM_TEST_NEO4J_USER", "neo4j"),
-    os.environ.get("NAM_TEST_NEO4J_PASSWORD", "not-a-real-password"),
-)
-NEO4J_DATABASE = os.environ.get("NAM_TEST_NEO4J_DATABASE", "neo4j")
-
-
-REQUIRE_NEO4J = os.environ.get("NAM_TEST_REQUIRE_NEO4J", "") not in ("", "0")
-
-
-def probe_neo4j(uri: str, auth: tuple[str, str]) -> str | None:
-    """Why the server at `uri` cannot be reached, or None when it answers.
-    Only unreachability is returned; anything else (bad credentials, a
-    driver error) raises."""
-    from neo4j import GraphDatabase
-    from neo4j.exceptions import ServiceUnavailable
-
-    try:
-        with GraphDatabase.driver(uri, auth=auth) as driver:
-            driver.verify_connectivity()
-    except (ServiceUnavailable, OSError) as error:
-        return f"Neo4j at {uri} is unreachable ({type(error).__name__}: {error}); start it with `docker start nam-neo4j`"
-    return None
-
-
-@cache
-def neo4j_unreachable() -> str | None:
-    """Why Neo4j cannot be used, or None when it can."""
-    return probe_neo4j(NEO4J_URI, NEO4J_AUTH)
+# Additional connections in tests that already have an open Neo4j fixture.
+NEO4J_URI = os.environ.get("NAM_TEST_NEO4J_URI", "")
 
 
 _CLEAR_GRAPH = "MATCH (n) DETACH DELETE n"
@@ -91,12 +61,7 @@ async def _neo4j_schema(store: Neo4jStore) -> _Neo4jSchema:
 
 
 async def open_neo4j(*, reuse_schema: _Neo4jSchema | None = None) -> Neo4jStore:
-    reason = neo4j_unreachable()
-    if reason and REQUIRE_NEO4J:
-        pytest.fail(f"{reason} (NAM_TEST_REQUIRE_NEO4J is set)")
-    if reason:
-        pytest.skip(reason)
-    backend = Neo4jStore.connect(NEO4J_URI, NEO4J_AUTH, NEO4J_DATABASE)
+    backend = Neo4jStore.connect(checked_neo4j_uri(), NEO4J_AUTH, NEO4J_DATABASE)
     try:
         if reuse_schema is not None and await _neo4j_schema(backend) == reuse_schema:
             await backend.write(_CLEAR_GRAPH, {})

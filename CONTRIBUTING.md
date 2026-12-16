@@ -52,7 +52,9 @@ The hostile suite in `tests/test_hostile_*.py` and `tests/test_w1_isolation.py` 
 
 ### Neo4j tests
 
-Store-level tests are parameterized over embedded Relate and Neo4j. To run the Neo4j half, use a disposable **Neo4j 2026.x database with Graph Data Science** and set:
+Without `NAM_TEST_NEO4J_URI`, pytest runs the Relate cases and skips the Neo4j cases before creating a driver. Set `NAM_TEST_REQUIRE_NEO4J=1` to fail on a missing URI or an unreachable server. Authentication errors always fail.
+
+To run both halves, set these variables for a disposable **Neo4j 2026.x database with Graph Data Science**.
 
 ```bash
 export NAM_TEST_NEO4J_URI=bolt://127.0.0.1:7687
@@ -61,7 +63,7 @@ export NAM_TEST_NEO4J_PASSWORD=<throwaway-password>
 export NAM_TEST_NEO4J_DATABASE=neo4j
 ```
 
-**The tests wipe data, constraints and indexes before every test.** Never point them at a database containing data you need, and never run two suites against one database concurrently. Use `.github/scripts/run_suite.sh <suite> neo4j` for the full CI behavior; it sets `NAM_TEST_REQUIRE_NEO4J=1`, so an unreachable server fails rather than skips.
+**The tests wipe data, constraints and indexes before every test.** Never point them at a database containing data you need, and never run two suites against one database concurrently. The CI runner `.github/scripts/run_suite.sh <suite> neo4j` requires the URI and password and sets `NAM_TEST_REQUIRE_NEO4J=1`.
 
 Tests use scripted models and closed local model endpoints. Do not add a test that requires a paid model, a real provider key or a hosted workspace.
 

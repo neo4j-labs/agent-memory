@@ -725,7 +725,11 @@ Passing means the Relate run passes and the second run passes both engine halves
 
 `make help` lists the supported development targets. `make test-library`, `make test-tck`, `make test-langchain`, `make test-pydantic-ai` and `make test-examples` run the corresponding suites through the CI runner below. `make docs` builds the documentation site, and the `ts-*` targets delegate to the TypeScript client's own npm scripts. There are no example-application, Ruff, mypy or publishing targets in 1.0.
 
-Each store-level test runs on Neo4j and on embedded Relate. The suite reads Neo4j from `NAM_TEST_NEO4J_URI`, `NAM_TEST_NEO4J_USER`, `NAM_TEST_NEO4J_PASSWORD` and `NAM_TEST_NEO4J_DATABASE`, and **wipes that database before every test**; unset, the URI defaults to the project's test container on port 17687. Point it only at a database you can lose. The password comes from `NAM_TEST_NEO4J_PASSWORD`: its default is a placeholder that no database accepts, so against a server that answers, the Neo4j tests fail with an authentication error until it is set. `tests/test_readme_examples.py` runs the Python blocks of this README marked `<!-- readme-test -->` on embedded Relate.
+Without `NAM_TEST_NEO4J_URI`, plain pytest runs the embedded Relate cases and skips the Neo4j cases before creating a driver. The reason is `NAM_TEST_NEO4J_URI is not set`. Set `NAM_TEST_REQUIRE_NEO4J=1` to fail on a missing URI or an unreachable server. Authentication errors always fail.
+
+**The tests wipe the selected Neo4j database before every test.** Set `NAM_TEST_NEO4J_URI` and `NAM_TEST_NEO4J_PASSWORD` only for a disposable Neo4j 2026.x database with GDS. `NAM_TEST_NEO4J_USER` and `NAM_TEST_NEO4J_DATABASE` both default to `neo4j`.
+
+`tests/test_readme_examples.py` runs the Python blocks of this README marked `<!-- readme-test -->` on embedded Relate.
 
 ## Continuous integration
 
@@ -759,4 +763,4 @@ The job `docs / site` (in `ci.yml`, so it also runs on pushes to `main` and `v1.
 npm ci && npm run build && npm run test:browser   # needs uv and Google Chrome; docs/README.md has the details
 ```
 
-`relate` mode points `NAM_TEST_NEO4J_URI` at a closed port, so no database is touched. `neo4j` mode needs `NAM_TEST_NEO4J_URI` and `NAM_TEST_NEO4J_PASSWORD` to name a Neo4j with GDS that may be wiped (never the project's own test container on 17687 unless that is what you mean). Never run two suites against one database at the same time.
+`relate` mode points `NAM_TEST_NEO4J_URI` at a closed port, so no database is touched. `neo4j` mode needs `NAM_TEST_NEO4J_URI` and `NAM_TEST_NEO4J_PASSWORD` to name a disposable Neo4j database with GDS. Never run two suites against one database at the same time.

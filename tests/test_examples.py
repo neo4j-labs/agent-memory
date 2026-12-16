@@ -32,13 +32,13 @@ nbformat = pytest.importorskip(
 from nbclient import NotebookClient  # noqa: E402
 from nbclient.exceptions import CellExecutionError  # noqa: E402
 
-from conftest import NEO4J_AUTH, NEO4J_DATABASE, NEO4J_URI, open_neo4j  # noqa: E402
+from conftest import NEO4J_AUTH, NEO4J_DATABASE, open_neo4j  # noqa: E402
+from support.missing_target import missing_target  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "examples"
 ENGINES = ("relate", "neo4j")
 CELL_TIMEOUT = 600  # seconds, per cell
-NO_NEO4J = "NAM_TEST_NEO4J_URI is not set: notebooks that use Neo4j run only against a database that may be wiped"
 NUMBERED = re.compile(r"^(\d\d)-[^/]+\.ipynb$")
 LOCAL_PATH = re.compile(r"(/Users/|/home/|/private/|/var/folders/|/tmp/|[A-Za-z]:\\)")
 USAGE_KEYS = ("chat_requests", "chat_input_tokens", "chat_output_tokens", "embedding_requests",
@@ -135,10 +135,8 @@ def test_notebook_runs_top_to_bottom(engine: str, path: Path, tmp_path: Path, mo
     # The kernel is the environment's own (ipykernel installs it in sys.prefix), not one a user installed.
     monkeypatch.setenv("JUPYTER_DATA_DIR", str(tmp_path / "jupyter"))
     if engine == "neo4j":
-        if "NAM_TEST_NEO4J_URI" not in os.environ:
-            pytest.skip(NO_NEO4J)
         asyncio.run(reset_neo4j_for_notebook())
-        monkeypatch.setenv("NEO4J_URI", NEO4J_URI)
+        monkeypatch.setenv("NEO4J_URI", os.environ["NAM_TEST_NEO4J_URI"])
         monkeypatch.setenv("NEO4J_USERNAME", NEO4J_AUTH[0])
         monkeypatch.setenv("NEO4J_PASSWORD", NEO4J_AUTH[1])
         monkeypatch.setenv("NEO4J_DATABASE", NEO4J_DATABASE)
@@ -156,6 +154,11 @@ def test_notebook_runs_top_to_bottom(engine: str, path: Path, tmp_path: Path, mo
     shown = [str(tmp_path), str(tmp_path.resolve()), str(Path.home()), str(ROOT)]
     leaks = [(i, where) for i, text in output_texts(nb) for where in shown if where in text]
     assert not leaks, f"{path.name} on {engine}: outputs show a local path in cells {sorted({i for i, _ in leaks})}"
+
+
+def test_notebook_needs_a_target(missing_target, tmp_path, monkeypatch):
+    with missing_target:
+        test_notebook_runs_top_to_bottom("neo4j", tmp_path / "unused.ipynb", tmp_path, monkeypatch)
 
 
 def test_a_failing_cell_fails_the_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
