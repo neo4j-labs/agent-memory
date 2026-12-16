@@ -85,12 +85,12 @@ async def test_score_configuration_and_verdict_changes_match_a_full_pass(store, 
     await memory.flush()
     assert not await memory.review.pending(W, kind="promotion")
     memory = await scripted(store, config, extra={"curation.review_at": .2})
-    for verdict, score in ((None, .24), ("success", .44), ("failure", .24)):
+    for verdict, expected in ((None, .24), ("success", .44), ("failure", .24)):
         if verdict:
             await memory.verdicts.record(W, conversation_id="run-a", value=verdict)
         await memory.flush()
         [row] = await memory.review.pending(W, kind="promotion")
-        assert row.score == pytest.approx(score)
+        assert row.score == pytest.approx(expected)
         assert not (await memory.flush()).stage("curation").written
         assert not (await engine.run_stage(memory, "curation", W)).written
         assert await memory.review.pending(W, kind="promotion") == [row]

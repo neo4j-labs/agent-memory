@@ -525,8 +525,13 @@ async def _pending(memory: Memory, label: str, ids) -> dict:
     return {row["proposal"]["itemId"]: row["proposal"] for row in rows}
 
 
-def _reviewed(proposal: dict, config: CurationConfig) -> bool:
-    return ("reviewText" in proposal and config.redact is not None and
+REDACTION_CHANGED = "redaction changed, refresh the review queue"
+
+
+def _reviewed(proposal: dict, config: CurationConfig, *, show_changed: bool = False) -> bool:
+    # Only the queue can display a change notice without any reviewable text.
+    visible = "reviewText" in proposal or (show_changed and proposal.get("reason") == REDACTION_CHANGED)
+    return (visible and config.redact is not None and
             json.loads(proposal["inputs"]).get("redaction") == policy(config))
 
 
@@ -764,7 +769,7 @@ async def _write(memory: Memory, proposal: dict, items: Sequence[dict], *, revie
         {"id": proposal["id"], "inputs": proposal["inputs"], "revs": proposal["supportRevs"]}))
 
 
-async def current(memory: Memory, proposals: Sequence[dict]) -> list[dict]:
+async def current(memory: Memory, proposals: Sequence[dict], *, show_changed: bool = False) -> list[dict]:
     """A decision covers exactly the versions the reviewer saw, including other agents' support."""
     valid = set()
     for label in dict.fromkeys(LABELS.values()):
@@ -780,7 +785,7 @@ async def current(memory: Memory, proposals: Sequence[dict]) -> list[dict]:
     excluded = await _excluded(memory)
     return [p for p in proposals if p["supportIds"] and len(p.get("supportRevs", ())) == len(p["supportIds"])
             and all((LABELS[p["kind"]], i, rev) in valid for i, rev in zip(p["supportIds"], p["supportRevs"]))
-            and (LABELS[p["kind"]] == "Statement" or _reviewed(p, memory.config.curation))
+            and (LABELS[p["kind"]] == "Statement" or _reviewed(p, memory.config.curation, show_changed=show_changed))
             and _same_comparisons(p, compared)
             and (not excluded or await admitted(memory, p))]
 
@@ -900,7 +905,7 @@ async def execute(memory: Memory, scope: Scope | None, budget: FlushBudget | Non
                 cursor.cover(items, cursor.review)
                 continue
         if "content" in head:
-            if any(memory._forget.interrupted(user) for user in head["_owners"]):
+            if config.redact is None or any(memory._forget.interrupted(user) for user in head["_owners"]):
                 continue
             if "reviewText" not in head:
                 try:
@@ -979,9 +984,8 @@ async def execute(memory: Memory, scope: Scope | None, budget: FlushBudget | Non
         cursor.cover(items, cursor.auto if "daily_cap" in inputs["blocked"] else None)
     await cursor.finish()
     # Include prior same-day drops even when no group needed to be scored.
-    params = {"review": cursor.review}
-    narrow = scope is not None and scope._wide != "workspace"
-    if narrow:
+    params: dict[str, object] = {"review": cursor.review}
+    if narrow := scope is not None and scope._wide != "workspace":
         params.update(agent=scope.agent_id, run=scope.conversation_id, viewer=scope.user_id or None,
                       wide=scope._wide == "agent")
     for label in dict.fromkeys(LABELS.values()):

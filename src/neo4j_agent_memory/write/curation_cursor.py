@@ -19,6 +19,7 @@ from neo4j_agent_memory.write.analyse import fingerprint
 from neo4j_agent_memory.write.reconcile_candidates import Item
 
 if TYPE_CHECKING:
+    from neo4j_agent_memory._write_batch import Op
     from neo4j_agent_memory.config import CurationConfig
     from neo4j_agent_memory.memory import Memory
 
@@ -199,7 +200,7 @@ class Cursor:
     async def finish(self) -> None:
         # No progress is visible until the batch commits. Skipped work carries
         # an explicit retry marker even if its revision did not change.
-        ops = []
+        ops: list[Op] = []
         if self.removed:
             ops.append((REMOVE, {"keys": self.removed}))
         if self.save:

@@ -17,7 +17,7 @@ from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.scope import Scope, _SessionScope
 from neo4j_agent_memory.search import _used
 from neo4j_agent_memory.spaces import _check_record, check
-from neo4j_agent_memory.write.curation import LABELS, WORDING_FIELDS, redact_text, wordings_differ
+from neo4j_agent_memory.write.curation import LABELS, REDACTION_CHANGED, WORDING_FIELDS, redact_text, wordings_differ
 from neo4j_agent_memory.write.distill import speaker_reference
 
 if TYPE_CHECKING:
@@ -269,9 +269,8 @@ async def _redacted(memory: Memory, item: dict, proposal: dict, replacement: dic
         await _failure(memory, proposal, failure)
         raise
     if "reviewText" in proposal and fields.get("content") != proposal["reviewText"]:
-        reason = "redaction changed, refresh the review queue"
-        await _failure(memory, proposal, reason)
-        raise StaleError(reason) from None
+        await _failure(memory, proposal, REDACTION_CHANGED)
+        raise StaleError(REDACTION_CHANGED) from None
     if hook is not None and item["itemKind"] == "fact":
         _check_wording(fields, edited)
     if replacement or any(value != item.get(name) for name, value in fields.items()):

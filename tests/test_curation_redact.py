@@ -2,7 +2,7 @@
 
 import pytest
 
-from neo4j_agent_memory import ConfigError, Principal
+from neo4j_agent_memory import ConfigError, HookError, Principal, StaleError
 from support.curation_scenarios import differing, reviewer
 from support.recording import dump
 from test_caller_ids import CountingEmbedder
@@ -183,7 +183,7 @@ async def test_summary_redaction_cache_tracks_revision_and_version(store, config
     with pytest.raises(ValueError, match="no longer pending"):
         await revised.review.decide(W, edited.id, "promote")
     fail = None
-    with pytest.raises(TypeError, match="must return text"):
+    with pytest.raises(HookError, match="must return text"):
         await revised.flush()
     fail = True
     report = (await revised.flush()).stage("curation")
@@ -215,10 +215,20 @@ async def test_failed_publication_invalidates_summary_redaction_and_retries(stor
     await memory.flush()
     [row] = await memory.review.pending(W, kind="promotion")
     result = None
-    with pytest.raises(ValueError, match="redaction failed"):
+    with pytest.raises(HookError, match="redaction failed"):
         await memory.review.decide(W, row.id, "promote")
     assert not await memory.review.pending(W, kind="promotion")
     result = "new policy result"
     await memory.flush()
     [new] = await memory.review.pending(W, kind="promotion")
     assert new.text == result and new.id != row.id
+    result = "different content"
+    with pytest.raises(StaleError, match="redaction changed"):
+        await memory.review.decide(W, new.id, "promote")
+    [notice] = await memory.review.pending(W, kind="promotion")
+    assert notice.text is None and all(item["text"] is None for item in notice.support)
+    with pytest.raises(StaleError, match="no longer pending"):
+        await memory.review.decide(W, new.id, "promote")
+    await memory.flush()
+    [fresh] = await memory.review.pending(W, kind="promotion")
+    assert fresh.id != new.id and fresh.text == result

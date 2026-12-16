@@ -206,7 +206,7 @@ class ReviewMemory:
                 rows = await self._m._read(Q.REVIEW_PROMOTIONS, {"skip": offset, "limit": remaining})
                 if not rows:
                     break
-                live.extend(await current(self._m, [row["proposal"] for row in rows]))
+                live.extend(await current(self._m, [row["proposal"] for row in rows], show_changed=True))
                 if len(rows) < remaining:
                     break
                 offset += len(rows)
