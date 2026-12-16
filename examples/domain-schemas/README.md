@@ -55,7 +55,7 @@ Every demo is a flag, so any schema can exercise any of them: `--relations`, `--
 uv sync --all-extras
 
 # Or with pip
-pip install "neo4j-agent-memory[gliner2,sentence-transformers]==0.7.0"
+pip install "neo4j-agent-memory[gliner2,sentence-transformers]==0.9.0"
 ```
 
 - GLiNER2.5 downloads its model (~407 MB for `base`, ~296 MB for `small`) on first use; later runs read the cache.

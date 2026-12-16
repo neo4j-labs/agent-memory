@@ -26,7 +26,7 @@ Configure an AWS profile, role or environment credentials before running the blo
 
 [source,bash]
 ----
-python -m pip install 'neo4j-agent-memory[bedrock]==0.8.0'
+python -m pip install 'neo4j-agent-memory[bedrock]==0.9.0'
 export AWS_REGION='us-east-1'
 export NEO4J_URI='neo4j+s://<instance-id>.databases.neo4j.io'
 export NEO4J_USERNAME='neo4j'

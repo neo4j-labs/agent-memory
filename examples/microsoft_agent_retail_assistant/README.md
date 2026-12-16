@@ -368,7 +368,7 @@ Install the chat-client distribution as well as the core package: `pip install -
 The installed `neo4j-agent-memory` predates the Agent Framework GA rename (`BaseContextProvider` -> `ContextProvider`). Release 0.5.0 still imports the preview name, which Agent Framework 1.x no longer exports; 0.6.0 uses the GA names. Upgrade, then reinstall the rest of the backend requirements:
 
 ```bash
-pip install -U "neo4j-agent-memory[openai,microsoft-agent,extraction,fuzzy]==0.7.0"
+pip install -U "neo4j-agent-memory[openai,microsoft-agent,extraction,fuzzy]==0.9.0"
 pip install -r requirements.txt
 ```
 
