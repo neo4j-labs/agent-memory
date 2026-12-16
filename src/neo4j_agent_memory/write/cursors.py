@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, Mapping, NamedTuple, Protocol, Sequence
 
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._write_batch import CommitCondition, Op, WriteOutcome
-from neo4j_agent_memory.schema.v1 import STAGE_CURSOR_ID_PREFIX
+from neo4j_agent_memory.keys import cursor_id
 from neo4j_agent_memory.write.failures import ERROR_CHARS
 from neo4j_agent_memory.write.windows import ConversationRef, Window, WindowMessage
 
@@ -35,10 +35,6 @@ _CURSOR_QUERIES = {"summarize": _UNIT_CURSOR}
 
 def cursor_queries(stage: str | None) -> CursorQueries:
     return _CURSOR_QUERIES.get(stage, _STANDARD_CURSOR)
-
-
-def cursor_id(stage: str, conversation_id: str) -> str:
-    return f"{STAGE_CURSOR_ID_PREFIX}{stage}:{conversation_id}"
 
 
 @dataclass(frozen=True, slots=True)
