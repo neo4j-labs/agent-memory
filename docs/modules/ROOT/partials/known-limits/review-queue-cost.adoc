@@ -9,4 +9,5 @@ It can reach the end of the open proposals before filling the list.
 Avoid polling the queue for each request.
 Use `review.decide_many` only when the same decision applies to every pending pair at or above the chosen threshold.
 It loads all eligible pairs and processes each separately.
+See xref:how-to/many-users.adoc#measured-costs[measured costs for pending items, counts and a single decision].
 ====

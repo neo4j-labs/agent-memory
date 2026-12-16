@@ -6,6 +6,7 @@ The store still checks revisions, graph links and evidence counts to detect chan
 The stage loads changed groups with all their evidence and comparable workspace facts, even when the flush selects just one agent.
 A first or forced full pass and a scoring policy change can load every group and its open or rejected proposals.
 With a redaction hook these passes can read every agent observation and reflection.
+Compare the xref:how-to/many-users.adoc#measured-costs[measured costs of a flush with unchanged inputs and a full curation pass].
 
 Manual workspace promotion through `review.decide` or `curation.promote` checks the selected members against current workspace facts.
 Resolving explicit names can inspect workspace aliases.

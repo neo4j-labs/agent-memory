@@ -9,4 +9,5 @@ Allow memory for the workspace budget, a page, pinned items, links, deletion rec
 With `personal_vectors` off, the server omits personal embeddings from its reads.
 It holds the flush lock and erasure guard during selection and file writing.
 Name only the users needed offline, grant specific teams where possible and schedule large exports between flushes.
+See xref:how-to/many-users.adoc#measured-costs[measured export time, file size, peak Python memory and local apply time].
 ====

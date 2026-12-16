@@ -73,7 +73,7 @@ Check how much history each operation examines, even when it returns only a few 
 | Call | What the work depends on
 
 | `runs.stats`, `runs.daily`, `runs.tool_usage`, `runs.tool_gaps`, `runs.unmet_criteria`, `runs.step_vocabulary`, `runs.similar`, `runs.observations`, `runs.list`
-| Run history in the selected scope and time range. A named agent uses an index. Unassigned and workspace-wide reads can examine all conversations.
+| Run history in the selected scope and time range. A named agent uses an index. A daily report can still check older runs for missing start dates. A listing summarizes only its page but may sort all matching runs. Unassigned and workspace-wide reads can examine all conversations.
 
 | `skills.list`, `run_sets.list`, `verdicts.record`
 | Batches of skills and their latest versions, all readable sets and their members, or the search for contributions and their supporting verdicts.
@@ -88,7 +88,7 @@ Check how much history each operation examines, even when it returns only a few 
 | Indexed inputs and progress records for change detection. A full pass loads all eligible groups, their evidence, open or rejected proposals and comparable facts. Manual comparisons can inspect all curated facts for matching names and slots.
 
 | `slices.export`
-| Budgeted groups plus a page of up to 128 records, pins, links, deletion records and all required user, agent, team and metadata nodes. The server can refuse excess required nodes with `slices.max_non_workspace_items`.
+| Ranking a page of up to 128 nodes can examine all workspace candidates. Allow memory for budgeted groups, a page, pins, links, deletion records and all required user, agent, team and metadata nodes. The server can refuse excess required nodes with `slices.max_non_workspace_items`.
 
 | `slices.apply` on Relate
 | The complete file and prepared writes must fit in memory. The cache installs them in bounded transactions.
@@ -97,7 +97,7 @@ Check how much history each operation examines, even when it returns only a few 
 | Library labels and outgoing relationships for inventory. A wipe works one label at a time and skips labels kept in full.
 
 | `forget`, `short_term.delete_message`
-| The affected runs, user bindings and memories reached through their evidence, including shared items.
+| The affected runs, user bindings and memories reached through their evidence, including shared items. A message or conversation deletion must fit in one transaction. Whole-user erasure uses batches by default.
 |===
 
 include::partial$known-limits/run-aggregates-cost.adoc[]
@@ -214,8 +214,20 @@ Vary one input at a time and keep the caller's grants fixed.
 [#measured-costs]
 == Measured costs
 
-No full run on a store of 10,000 statements has been published yet.
-The published measurements will identify the date, code revision and database engines used.
+Use these measurements to choose operations to test on your own data.
+Each engine ran the same workload once with agents and curation enabled and stand-ins for the models.
+Times are elapsed seconds per call.
+Queries count Cypher statements sent to the store, including writes.
+Rows count the results returned by reads. A query can examine many more records inside the database.
+
+* Run reports and lists use agent A. `runs.daily` covers seven days in UTC and `runs.list` requests the first 20 runs.
+* The two `review.pending` rows request ten entity pairs and ten promotions respectively. `review.decide` rejects one pair.
+* `flush` checks for curation work with no changed inputs. The `curation` row measures a full workspace pass through `engine.run_stage`.
+* Each engine exported a slice for agent A and three users with the default budget. Both files applied successfully to fresh local Relate stores. The columns for `slices.apply` identify the source of the file.
+* Export time includes tracing Python allocations with `tracemalloc`. The peak covers those allocations only. Plan separately for database and other process memory.
+* Erasure deletes one message, then a different conversation, then the busiest user. `counts` and `wipe` run on the remaining workspace.
+
+include::partial$generated/scale-run.adoc[]
 
 == Give a tenant its own database
 
