@@ -16,6 +16,29 @@ MERGE = "merge-python.yml"
 CI = "ci-python.yml"
 
 
+# The original 0.9.0 publisher cannot read the PR merge SHA. Only the
+# reviewed repair merge may supply its replacement workflow and helpers.
+RECOVERY_PR = 584
+RECOVERY_MERGE = "660c18501081a35822962cd3b08f0dac4ea82aaa"
+RECOVERY_TAG = "python-v0.9.0"
+REPAIR_BRANCH = "codex/python-release-recovery"
+REPAIR_PATHS = frozenset(
+    {
+        ".github/workflows/merge-python.yml",
+        "CONTRIBUTING.md",
+        "scripts/python_release/candidate.py",
+        "scripts/python_release/github_api.py",
+        "scripts/python_release/merge_gate.py",
+        "scripts/python_release/prepare.py",
+        "scripts/python_release/publish.py",
+        "tests/releases/test_github_api.py",
+        "tests/releases/test_prepare.py",
+        "tests/releases/test_recovery.py",
+        "tests/releases/test_rehearsal.py",
+    }
+)
+
+
 def eligible(pr: dict, repo_id: int) -> bool:
     return (
         pr.get("merged") is True
@@ -27,20 +50,55 @@ def eligible(pr: dict, repo_id: int) -> bool:
     )
 
 
-def reviewed(pr_number: int, sha: str, repo_id: int, event_pr: dict | None = None) -> str:
+def release_pull(pr_number: int, sha: str, repo_id: int) -> dict:
+    """Check both live PR identities again on the checkout-free approval runner."""
     require_sha(sha)
     pr = github_api.request(f"pulls/{pr_number}")
+    if not eligible(pr, repo_id) or pr["number"] != pr_number:
+        raise ValueError("expected this repository's merged release PR")
+    if not pr.get("merge_commit_sha"):
+        raise ValueError("missing PR merge_commit_sha, check the GitHub REST API version")
+    if pr_number != RECOVERY_PR:
+        if pr["merge_commit_sha"] != sha:
+            raise ValueError("expected release PR merged into main at HEAD")
+        return pr
+
+    if pr["merge_commit_sha"] != RECOVERY_MERGE or sha == RECOVERY_MERGE:
+        raise ValueError("expected the original release and a distinct repair merge")
+    repairs = github_api.request(f"commits/{sha}/pulls")
+    if len(repairs) != 1 or not (
+        repairs[0].get("merged_at")
+        and repairs[0].get("merge_commit_sha") == sha
+        and repairs[0]["base"]["ref"] == "main"
+        and repairs[0]["base"]["repo"]["id"] == repo_id
+        and repairs[0]["head"]["ref"] == REPAIR_BRANCH
+        and (repairs[0]["head"]["repo"] or {}).get("id") == repo_id
+    ):
+        raise ValueError("expected one merged recovery PR at the selected main commit")
+    return pr
+
+
+def reviewed(pr_number: int, sha: str, repo_id: int, event_pr: dict | None = None) -> str:
+    pr = release_pull(pr_number, sha, repo_id)
     if (
-        not eligible(pr, repo_id)
-        or pr["number"] != pr_number
-        or pr["merge_commit_sha"] != sha
-        or git("rev-parse", "HEAD").strip() != sha
+        git("rev-parse", "HEAD").strip() != sha
         or git("merge-base", "origin/main", sha).strip() != sha
     ):
         raise ValueError("expected this repository's release PR merged into main at HEAD")
-    # Preparation folds refreshes into a single commit. The first parent is pre-merge
-    # main for a merge commit, squash or single-commit rebase.
-    record = candidate.check(git("rev-parse", sha + "^1").strip())
+    original = pr["merge_commit_sha"]
+    repair_paths = frozenset()
+    if pr_number == RECOVERY_PR:
+        if event_pr is not None or git("merge-base", original, sha).strip() != original:
+            raise ValueError("recovery requires a manual dispatch on the repair merge")
+        repair_paths = frozenset(
+            git("diff", "--name-only", "--no-renames", original, sha).splitlines()
+        )
+        if not repair_paths or repair_paths - REPAIR_PATHS:
+            raise ValueError("changes outside the reviewed release repair")
+    # Check the same pre-release base and reviewed blobs, including during recovery.
+    record = candidate.check(git("rev-parse", original + "^1").strip(), repair_paths=repair_paths)
+    if pr_number == RECOVERY_PR and "python-v" + record["version"] != RECOVERY_TAG:
+        raise ValueError("unexpected recovery version")
     digest = hashlib.sha256(Path(candidate.RECORD).read_bytes()).hexdigest()
     marker = f"<!-- python-release:{digest} -->"
     if (
@@ -82,11 +140,22 @@ def successful(job: dict) -> bool:
 def creation_attempt(repo_id: int, run_id: int, tag: str, pr: int, sha: str) -> int | None:
     # A separate job with this exact name succeeds only after POST and read-back.
     run = github_api.request(f"actions/runs/{run_id}")
+    if pr == RECOVERY_PR:
+        expected = (
+            tag == RECOVERY_TAG
+            and run["event"] == "workflow_dispatch"
+            and run["head_branch"] == "main"
+            and run["head_sha"] == sha
+        )
+    else:
+        expected = run["event"] == "pull_request" and run["head_sha"] in (
+            sha,
+            github_api.request(f"pulls/{pr}")["head"]["sha"],
+        )
     if (
         run["id"] != run_id
         or run["path"] != ".github/workflows/" + MERGE
-        or run["event"] != "pull_request"
-        or run["head_sha"] not in (sha, github_api.request(f"pulls/{pr}")["head"]["sha"])
+        or not expected
         or not same_repository(run, repo_id)
     ):
         raise ValueError("wrong merge workflow or repository")
@@ -186,6 +255,24 @@ def merge(command: str, event: dict, repo_id: int) -> None:
         return
     pr, sha = event["number"], event["pull_request"]["merge_commit_sha"]
     tag = reviewed(pr, sha, repo_id, event["pull_request"])
+    advance(command, pr, sha, tag, repo_id)
+
+
+def recover(command: str, event: dict, repo_id: int) -> None:
+    if (
+        os.environ["GITHUB_REF"] != "refs/heads/main"
+        or event.get("inputs", {}).get("recover") != RECOVERY_TAG
+    ):
+        raise ValueError("only the 0.9.0 recovery is supported on main")
+    sha = os.environ["GITHUB_SHA"]
+    tag = reviewed(RECOVERY_PR, sha, repo_id)
+    ci = ci_run(repo_id, tag, sha)
+    if not ci or not successful(ci) or ci["event"] != "push":
+        raise ValueError("passing Python CI required on the repair merge before tagging")
+    advance(command, RECOVERY_PR, sha, tag, repo_id)
+
+
+def advance(command: str, pr: int, sha: str, tag: str, repo_id: int) -> None:
     run_id = int(os.environ["GITHUB_RUN_ID"])
     exists = tag_exists(tag, sha)
     attempt = creation_attempt(repo_id, run_id, tag, pr, sha)
@@ -193,7 +280,14 @@ def merge(command: str, event: dict, repo_id: int) -> None:
         raise ValueError("tag and original merge-run evidence do not agree")
     if command == "inspect":
         with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
-            print(f"tag={tag}", f"create={str(not exists).lower()}", sep="\n", file=output)
+            print(
+                f"pr={pr}",
+                f"sha={sha}",
+                f"tag={tag}",
+                f"create={str(not exists).lower()}",
+                sep="\n",
+                file=output,
+            )
     elif command == "create" and not exists:
         github_api.request("git/refs", {"ref": "refs/tags/" + tag, "sha": sha})
         if not tag_exists(tag, sha):
@@ -229,6 +323,8 @@ def main() -> None:
         raise ValueError("unexpected repository")
     if os.environ["GITHUB_EVENT_NAME"] == "pull_request":
         merge(command, event, repo_id)
+    elif os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch":
+        recover(command, event, repo_id)
     else:
         raise ValueError("expected a release PR merge")
 

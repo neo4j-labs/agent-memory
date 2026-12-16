@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 from urllib.request import urlopen
 
-from . import candidate, drafts, editorial, prompt_batches
+from . import candidate, drafts, editorial, github_api, prompt_batches
 from .candidate import NOTES, PATHS, RECORD, digest, read
 from .evidence import CHANGELOG, PACKAGE, REPO, collect, git
 
@@ -26,6 +26,8 @@ def pulls(query: str) -> list[dict]:
         [
             "gh",
             "api",
+            "-H",
+            f"X-GitHub-Api-Version: {github_api.PR_VERSION}",
             "--paginate",
             "--slurp",
             f"repos/{PROJECT}/pulls?base=main&per_page=100&{query}",
