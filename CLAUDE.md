@@ -6,15 +6,19 @@ Guidance for Claude Code in this repository. `AGENTS.md` contains the shared age
 
 The root Python package is the **unreleased 1.0 rewrite** of neo4j-agent-memory. It stores conversations, long-term facts and entities, preferences, reasoning traces and decisions in Neo4j 2026.x or embedded Relate. `Memory` is the async facade, `SyncMemory` its synchronous wrapper, and `MemoryConfig` holds the feature switches. Optional embedders and LLMs come from neo4j-graphrag; the deterministic core needs neither.
 
-The 0.8 `MemoryClient` and `MemorySettings` API, its extraction/ontology stack, MCP server, CLI and the 0.8 root `examples/` applications have been replaced; the root `examples/` folder now holds Jupyter notebooks for 1.0. Do not use examples or instructions for those names when changing this branch.
+Keep the 0.8 `MemoryClient` / `MemorySettings` API, bundled Python integrations, extraction and ontology stack, and example applications retired. Do not restore 0.8 names or use the old instructions for 1.0.
 
-The independent TypeScript NAMS client still lives in `typescript/`; it is not a TypeScript binding for this Python implementation.
+CI runs the 1.0 Jupyter notebooks in the root [`examples/`](examples/README.md) folder ([#525](https://github.com/neo4j-labs/agent-memory/issues/525)). Plans for 1.0 include a new MCP server built on sessions and memory tools ([#543](https://github.com/neo4j-labs/agent-memory/issues/543)) and a new command-line tool ([#544](https://github.com/neo4j-labs/agent-memory/issues/544)). Leave the 0.8 server and CLI retired.
+
+The 1.0 release will omit the hosted service’s HTTP-only `MemoryClient` and the `nams` extra. [#545](https://github.com/neo4j-labs/agent-memory/issues/545) covers their removal and the boundary with the HTTP sync transport. Until then, do not extend the hosted client. Keep `nams` and `server` imports lazy and test requests with mock transports or an in-process ASGI application.
+
+The TypeScript client will move to its own repository ([#546](https://github.com/neo4j-labs/agent-memory/issues/546)). Until then, `typescript/` contains the independent client for hosted NAMS. It has no binding to the Python implementation.
 
 ## Commands
 
 ```bash
 make help
-make install                 # Python 3.13, root environment with relate + tck
+make install                 # Python 3.13 with relate, tck, nams and server
 make test                    # all root tests, embedded Relate only
 # Use pytest -m w0_exit to check recordings with features switched off,
 # fulltext search crowding, replay safety and query plans.
@@ -22,6 +26,7 @@ make test-library            # CI runner: library relate
 make test-tck                # CI runner: compliance kit relate
 make test-langchain          # CI runner: adapter + adapter-backed docs examples
 make test-pydantic-ai        # CI runner: adapter + adapter-backed docs examples
+make test-examples           # CI runner: notebooks on Relate with stand-in models
 make docs                    # pinned npm install + Antora site build
 make docs-browser            # site build + headless-Chrome checks
 make ts-test                 # TypeScript unit + integration tests
@@ -75,7 +80,7 @@ Every operation takes a `Scope`. `user_id` is the isolation partition; `conversa
 4. Update the schema draft and its changelog together for schema work.
 5. Use scripted test models; no test may require a paid model or real API key.
 6. Add focused tests for both engines where behavior is store-level. Run the affected adapter suite for adapter changes.
-7. Do not add lint, type-check, example or publishing targets for tools and directories this branch does not contain.
+7. Check `make help` for current targets. The Makefile has no Python lint, type-check, example-application or publishing targets.
 
 ## Documentation
 
