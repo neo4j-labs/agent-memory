@@ -535,6 +535,7 @@ class StageReport:
     failed: tuple[str, ...] = ()
     skipped: tuple[str, ...] = ()
     notes: tuple[str, ...] = ()
+    elapsed_seconds: float | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -551,6 +552,7 @@ class FlushResult:
     unindexed: int = 0
     deferred: bool = False
     held: tuple[tuple[str, str], ...] = ()
+    elapsed_seconds: float | None = field(default=None, compare=False)
 
     @property
     def failed(self) -> bool:

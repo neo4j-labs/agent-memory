@@ -30,6 +30,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `FlushResult.elapsed_seconds` measures a flush and `StageReport.elapsed_seconds`
+  measures a stage across passes or a direct stage or analysis run. The
+  `neo4j_agent_memory.write` logger emits `INFO` summaries and `WARNING`
+  records with the stage and error type. No level logs user or conversation
+  IDs, raw errors, stored text, prompts, replies or hook data.
 - The wheel ships `py.typed` for type checkers. Read the installed version
   through `neo4j_agent_memory.__version__` without loading a database engine.
   Run CI's mypy, Ruff and wheel checks with `.github/scripts/check_static.sh`.

@@ -566,7 +566,7 @@ class OutcomeStage:
         message = str(error)
         verdict = await run.evidence.assess(error)  # an item records no failure time: this flush's evidence only
         line = verdict.line(f"{unit.describe()}: {message}")
-        run.failed.append(line)
+        run.fail(line, type(error).__name__)
         failures, skip = give_up(verdict, unit.failures, run.memory.config.flush.max_failures)
         if unit.kind == "run":
             if skip:

@@ -1357,7 +1357,7 @@ The section with this name.
 
 `StageReport`, from `neo4j_agent_memory`: a frozen dataclass.
 
-What one write stage, after-pass step or `learn()` did in one `flush()` or `learn()` call.
+What one write stage, analysis step or learning operation did. During a flush, `neo4j_agent_memory.write` logs completed stages at `INFO` and failures at `WARNING` with only the stage and error type.
 
 .Fields of `StageReport`
 [cols="2,3,7",options="header"]
@@ -1396,6 +1396,10 @@ What one write stage, after-pass step or `learn()` did in one `flush()` or `lear
 |`+tuple[str, ...]+`
 |Other remarks of the stage.
 
+|[[api-stagereport-elapsed-seconds]]`elapsed_seconds`
+|`+float \| None+`
+|Wall time spent in this stage across passes or during a direct stage or analysis run, measured with a monotonic clock. `None` for a step that did not run or for `learn()`. Ignored in comparisons.
+
 |===
 
 // end::StageReport.head[]
@@ -1408,7 +1412,7 @@ What one write stage, after-pass step or `learn()` did in one `flush()` or `lear
 
 `FlushResult`, from `neo4j_agent_memory`: a frozen dataclass.
 
-What `flush()` or `learn()` did.
+What `flush()` or `learn()` did. Flush summaries use `neo4j_agent_memory.write` at `INFO`. At all levels the flush log excludes user and conversation IDs, raw errors, stored text, prompts, model replies and hook data.
 
 .Fields of `FlushResult`
 [cols="2,3,7",options="header"]
@@ -1434,6 +1438,10 @@ What `flush()` or `learn()` did.
 |[[api-flushresult-held]]`held`
 |`+tuple[tuple[str, str], ...]+`
 |The `(stage, conversation_id)` pairs skipped because another flush held a lease. For a per-user step the pair is `(step, user_id)`, or the space key for a workspace analysis. Empty when only a ceiling deferred work.
+
+|[[api-flushresult-elapsed-seconds]]`elapsed_seconds`
+|`+float \| None+`
+|Wall time for the whole flush in seconds, measured with a monotonic clock. `None` with all stages and agents off or outside `flush()`. Ignored in comparisons.
 
 |===
 

@@ -190,7 +190,7 @@ async def _claim(memory: Memory, job: dict, *, no_model: bool = False) -> bool:
 
 async def _fail_job(run: StageRun, job_id: str, code: str) -> None:
     await run.memory._write_metadata([_progress(job_id, "failed", error=code)])
-    run.failed.append(code)
+    run.fail(code, code)
 
 
 async def execute(memory: Memory, scope: Scope, job_ids: Sequence[str], budget: FlushBudget | None = None) -> StageReport:
@@ -210,9 +210,12 @@ async def execute(memory: Memory, scope: Scope, job_ids: Sequence[str], budget: 
         raise
     config = stage.config
     run = StageRun(memory, stage, asyncio.Semaphore(1), budget=budget)
+    started = None
     for job_id in job_ids:
         if not run.checkpoint():
             break
+        if started is None:
+            started = memory._timer()
         job = await _load_job(memory, scope, job_id)
         if job["stage"] != "selecting" or not await _claim(memory, job):
             continue
@@ -261,4 +264,4 @@ async def execute(memory: Memory, scope: Scope, job_ids: Sequence[str], budget: 
         except Exception as error:
             run.written = before
             await _fail_job(run, job_id, type(error).__name__)
-    return run.report()
+    return run.report(started=started)

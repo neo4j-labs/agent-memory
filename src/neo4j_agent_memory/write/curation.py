@@ -676,6 +676,7 @@ async def execute(memory: Memory, scope: Scope | None, budget: FlushBudget | Non
     run = StageRun(memory, _Stage(), asyncio.Semaphore(1), budget=budget)
     if not run.checkpoint():
         return run.report()
+    started = memory._timer()
     config = memory.config.curation
     candidates, curated = await _catalogue(memory)
     verdicts = await _evidence(memory, candidates, hidden=await _excluded(memory))
@@ -792,4 +793,4 @@ async def execute(memory: Memory, scope: Scope | None, budget: FlushBudget | Non
                 # A move mints a revision and may replace the searchable
                 # text. Do not send the old version to subsequent comparisons.
                 _, curated = await _catalogue(memory, team=[])
-    return run.report()
+    return run.report(started=started)

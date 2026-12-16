@@ -43,7 +43,6 @@ if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
     from neo4j_agent_memory.write.stage_run import StageRun
 
-ERROR_CHARS = 200  # of one user's error in a step's report
 
 # The after-pass steps in run order.
 ORDER = ("entity_structure", "node_similarity", "resolve_structure", "communities", "community_summaries",
@@ -177,6 +176,7 @@ async def run_after_pass(memory: Memory, steps: Sequence[Any], semaphore: asynci
         if not run.checkpoint():
             reports.append(run.report())
             break
+        started = memory._timer()
         # The community steps run through communities.py's own functions.
         if step.name in ("communities", "community_summaries"):
             from neo4j_agent_memory.write import communities
@@ -184,7 +184,7 @@ async def run_after_pass(memory: Memory, steps: Sequence[Any], semaphore: asynci
             await (communities._communities if step.name == "communities" else communities._summaries)(run, after)
         else:
             await step.run(run, after)
-        reports.append(run.report())
+        reports.append(run.report(started=started))
     return reports
 
 
@@ -308,4 +308,4 @@ async def each_user(run: StageRun, step: str, config: str, fraction: float,
         except UserForgotten:
             run.drop("the user is being forgotten")
         except Exception as error:  # noqa: BLE001 - one user's failure leaves it as it was; the others go on
-            run.failed.append(f"user {user}: {type(error).__name__}: {error}"[:ERROR_CHARS])
+            run.fail_user(user, error)

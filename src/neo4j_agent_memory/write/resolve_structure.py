@@ -116,7 +116,7 @@ class ResolveStructureStep:
             except UserForgotten:
                 run.drop("the user is being forgotten")
             except Exception as error:  # noqa: BLE001 - one user's failure leaves it as it was; the others go on
-                run.failed.append(f"user {user}: {type(error).__name__}: {error}"[:analyse.ERROR_CHARS])
+                run.fail_user(user, error)
             finally:
                 run.absorb(inner)
 

@@ -116,6 +116,31 @@ Cursor writes are visible to later stages in the same pass.
 With `flush.max_model_calls`, `flush.max_input_tokens` or `flush.deadline_seconds` on, the flush also stops before the next window, unit, batch or after-pass step once a ceiling is reached: what was in flight is written, `result.deferred` is true, and the report of the stage that stopped names the ceiling. Loop until `result.deferred` is false. See xref:how-to/timeouts-and-limits.adoc[] for the ceilings and the call timeouts.
 The values are in xref:reference/configuration.adoc#config-flush[the `flush` section].
 
+== Find where a flush spends time
+
+Read `FlushResult.elapsed_seconds` for the whole call, including waits for the flush lock and release of work claims.
+Compare the `StageReport.elapsed_seconds` values in `result.stages` to find the slowest stage.
+Each duration sums the time spent in that stage across passes, including waits for its model and store calls.
+The call also includes shared work, so the stage durations can add up to less than the total.
+Direct `run_stage()` and `run_analysis()` reports also include durations.
+
+Durations use a monotonic clock and do not affect equality.
+A step that did not run, such as a per-user analysis in a conversation scope, has `None` for its duration.
+With every stage and agents off, the call has no duration and logs nothing.
+
+Configure Python logging in your application for `neo4j_agent_memory.write`.
+The library adds no handler and sets no level.
+Each message also supplies its fields as attributes on the log record.
+
+* At `INFO`, each completed stage or analysis step reports `stage`, `windows`, `model_calls`, `written`, `dropped`, `failed`, `skipped` and `elapsed_seconds` once across all passes.
+`written` and `dropped` total the counts across all categories. `failed` and `skipped` count report lines.
+* At `INFO`, the call reports `passes`, `deferred`, `held` (the number of items held) and `elapsed_seconds`, including when it finishes with `ProcessingError`.
+* At `WARNING`, each recorded failure reports only `stage` and `error_type` as it happens.
+A failed skill job can supply a fixed failure code as its error type.
+
+At every level, including `DEBUG`, the flush log excludes user and conversation IDs, raw error messages, stored text, prompts, model replies and hook inputs and outputs.
+Inspect `ProcessingError.result` for the details. Treat the report lines as sensitive.
+
 == Share work across flushers
 
 A worker claims a pending conversation separately for each stage. Two workers can make progress on different conversations or stages at the same time.

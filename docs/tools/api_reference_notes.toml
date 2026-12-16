@@ -1394,7 +1394,7 @@ returns = "The section, or `None` when the context has none of that name."
 name = "The section's name, such as `excerpts`."
 
 [StageReport]
-text = "What one write stage, after-pass step or `learn()` did in one `flush()` or `learn()` call."
+text = "What one write stage, analysis step or learning operation did. During a flush, `neo4j_agent_memory.write` logs completed stages at `INFO` and failures at `WARNING` with only the stage and error type."
 [StageReport.fields]
 stage = "The stage's name."
 windows = "Windows or other work units written. For `skills`, the number of jobs claimed."
@@ -1404,15 +1404,17 @@ dropped = "Items it refused to write, by the reason."
 failed = "One line per failed window or one code per failed skill job."
 skipped = "One line per window it gave up on in this call."
 notes = "Other remarks of the stage."
+elapsed_seconds = "Wall time spent in this stage across passes or during a direct stage or analysis run, measured with a monotonic clock. `None` for a step that did not run or for `learn()`. Ignored in comparisons."
 
 [FlushResult]
-text = "What `flush()` or `learn()` did."
+text = "What `flush()` or `learn()` did. Flush summaries use `neo4j_agent_memory.write` at `INFO`. At all levels the flush log excludes user and conversation IDs, raw errors, stored text, prompts, model replies and hook data."
 [FlushResult.fields]
 stages = "One report per stage that ran, in run order."
 passes = "How many passes found work."
 unindexed = "Messages with no `index`, which no stage can process."
 deferred = "`True` when another worker held work or a `flush.max_model_calls`, `flush.max_input_tokens` or `flush.deadline_seconds` ceiling stopped the call between work units. The next `flush()` resumes from the cursors."
 held = "The `(stage, conversation_id)` pairs skipped because another flush held a lease. For a per-user step the pair is `(step, user_id)`, or the space key for a workspace analysis. Empty when only a ceiling deferred work."
+elapsed_seconds = "Wall time for the whole flush in seconds, measured with a monotonic clock. `None` with all stages and agents off or outside `flush()`. Ignored in comparisons."
 
 ["FlushResult.failed"]
 text = "`True` when a stage reports a failure, including a failed skill job."

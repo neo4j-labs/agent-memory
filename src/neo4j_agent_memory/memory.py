@@ -11,6 +11,7 @@ call reads back what it wrote and raises instead of returning quietly.
 from __future__ import annotations
 
 import asyncio
+import time
 from contextlib import asynccontextmanager
 from types import MappingProxyType
 from functools import partial
@@ -29,7 +30,7 @@ from neo4j_agent_memory._write_batch import CommitCondition, Op, Purpose, WriteE
 from neo4j_agent_memory.checks import check_count, check_embeddings
 from neo4j_agent_memory.config import MemoryConfig, any_flush_work
 from neo4j_agent_memory.embedding import check_embedder, embed_texts
-from neo4j_agent_memory.errors import ConfigError, ReadOnlyError, ScopeError
+from neo4j_agent_memory.errors import ConfigError, ProcessingError, ReadOnlyError, ScopeError
 from neo4j_agent_memory.model_calls import ModelCaller
 from neo4j_agent_memory.models import Counts, Context, FlushResult, LookupResult, Message, SearchResult
 from neo4j_agent_memory.schema import SchemaStatus
@@ -104,6 +105,7 @@ class Memory:
         self.calls = calls
         self.llm = llm
         self._clock = clock or (lambda: datetime.now(timezone.utc))
+        self._timer = time.monotonic  # elapsed processing time, independent of stored timestamps
         # Serializes flush(), learn() and transactional forget(). One lock per event loop
         # (`_flush_lock`): an asyncio.Lock is bound to the loop that first waits on it, and a
         # Memory may be used from more than one asyncio.run.
@@ -284,6 +286,7 @@ class Memory:
         off (the default) it returns an empty FlushResult at once without touching
         the store. Raises ProcessingError, after doing what it can, when a window or skill job failed
         or some messages in the selected scope cannot be processed (`neo4j_agent_memory.write`)."""
+        started = self._timer()
         self._writable()
         if scope is not None and not isinstance(scope, Scope):
             raise TypeError(f"scope must be a Scope or None, got {type(scope).__name__}")
@@ -294,12 +297,15 @@ class Memory:
                 await self._refuse_forgetting(scope)
         if not any_flush_work(self.config):
             return FlushResult((), 0, 0)
-        from neo4j_agent_memory.write import runner  # nothing of the write path is imported otherwise
+        from neo4j_agent_memory.write import runner, telemetry  # lazy when every stage is off
 
-        async with self._flush_lock():
-            if scope is None:
-                return await runner.flush(self)
-            return await runner.flush(self, scope=scope)
+        try:
+            async with self._flush_lock():
+                result = await runner.flush(self) if scope is None else await runner.flush(self, scope=scope)
+        except ProcessingError as error:
+            error.result = telemetry.finish_flush(error.result, self._timer() - started)
+            raise
+        return telemetry.finish_flush(result, self._timer() - started)
 
     @local_read
     async def search(

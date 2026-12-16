@@ -394,9 +394,13 @@ All results are frozen dataclasses.
 | `Trace`, `Step`, `ToolCall`, `ToolStats`, `Decision` | `reasoning` | a trace's `steps`, a step's `tool_calls`, a tool call's `status` (a `ToolCallStatus` value: `pending`, `success`, `failure`, `error`, `timeout` or `cancelled`), a decision's `chosen` and `alternatives` |
 | `SearchResult`, `Hit`, `LegReport` | `search`, the `search_*` methods, `reasoning.get_precedents` | `hits` (each with `kind`, `id`, `item`, `scores` and `legs`), `legs`, `skipped()`, `crowded()`; each leg report's `status`, `reason`, and the flags `crowded` (a keyword leg that may have missed matches because other rows filled its page) and `cut` (its query was cut at the term limit), which are for the application and are kept out of the memory tools, the adapters and `context()` text |
 | `Context`, `ContextSection`, `ContextLine` | `context`, `recall_*` | `text`, `sections`, `tokens`, `sources`, `section(name)`; each line's `text`, `kind` and `sources`, the ids of the stored items behind it |
-| `FlushResult`, `StageReport` | `flush`, `learn` | `stages`, `complete`, `deferred`, `held`, `stage(name)`; each report's `windows`, `model_calls`, `written` and `failed` |
+| `FlushResult`, `StageReport` | `flush`, `learn` | `stages`, `complete`, `deferred`, `held`, `stage(name)`, each report's `windows`, `model_calls`, `written` and `failed`, and `elapsed_seconds` on both results |
 | `Retained` | `retention.archived` | an item's retention `state`, `reason` and `policy` |
 | `SchemaStatus` | `setup`, `migrate` | `version`, `action` (`created`, `verified`, ...), the embedding model and dimension recorded in the store |
+
+`FlushResult.elapsed_seconds` measures the whole flush. `StageReport.elapsed_seconds` sums the time spent in that stage across passes. Direct `run_stage` and `run_analysis` reports also include durations. Untimed work, including `learn()`, has `None`. Equality ignores both fields.
+
+The [flush guide](docs/modules/ROOT/pages/how-to/flush.adoc) lists the fields on `neo4j_agent_memory.write` records. Each completed stage and call logs at `INFO`. Each recorded failure logs at `WARNING` with its stage and error type. Records at all levels exclude user and conversation IDs, raw errors, stored text, prompts, replies and hook data.
 
 ### Errors
 
