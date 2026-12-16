@@ -32,9 +32,10 @@
 # nam_ci_backends.py, a pytest plugin, records which half each test belongs to.
 # Library jobs can set NAM_CI_SHARD_INDEX and NAM_CI_SHARD_COUNT (both one-based).
 # Each shard keeps the same JUnit checks and writes its reports under library-MODE-shard-INDEX.
+# NAM_COVERAGE=1 measures the library on 3.13. Shards save data for the combined XML report.
 #
 # Every model endpoint points at a closed local port and no key is real.
-# Python is whatever UV_PYTHON names (CI sets 3.13). Dependencies come from each
+# Python is whatever UV_PYTHON names. Dependencies come from each
 # project's uv.lock with `uv sync --locked`, which fails when a lock is stale.
 set -euo pipefail
 
@@ -151,6 +152,16 @@ cd "$root/$dir"
 echo "== $suite ($mode) in $dir, Python ${UV_PYTHON:-default}, NAM_TEST_NEO4J_URI=$NAM_TEST_NEO4J_URI"
 uv sync --locked ${sync[@]+"${sync[@]}"}
 python=$(uv run --no-sync python -c 'import platform; print(platform.python_version())')
+if [[ $suite == library && $python == 3.13.* && ${NAM_COVERAGE:-} == 1 ]]; then
+  args+=(--cov --cov-branch)
+  if [[ -n ${NAM_CI_SHARD_INDEX:-} ]]; then
+    # Use a visible filename so the JUnit artifact also includes the raw data.
+    export COVERAGE_FILE="$out/coverage.data"
+    args+=(--cov-report=)
+  else
+    args+=(--cov-report=xml:coverage.xml)
+  fi
+fi
 if [[ $suite == library ]] && uv run --no-sync python -c 'import sys; sys.exit(sys.version_info >= (3, 12))'; then
   # Below Python 3.12 only: the one test that checks isinstance behaviour Python 3.12 brought.
   check+=(--allow 'tests\.test_memory_protocols::test_runtime_checks_see_only_real_attributes'

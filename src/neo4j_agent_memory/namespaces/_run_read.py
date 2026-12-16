@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from itertools import batched
+from itertools import islice
 from typing import TYPE_CHECKING, Any, Iterable, Iterator
 
 from neo4j_agent_memory._scope_filter import run_query
@@ -20,8 +20,9 @@ if TYPE_CHECKING:
 
 def batches(items: Iterable[Any]) -> Iterator[list[Any]]:
     """Bound workbench lookups and updates to 1,000 items per statement."""
-    for batch in batched(items, 1000):
-        yield list(batch)
+    iterator = iter(items)
+    while batch := list(islice(iterator, 1000)):
+        yield batch
 
 
 def started_at(row: dict) -> datetime:

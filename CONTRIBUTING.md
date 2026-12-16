@@ -156,14 +156,22 @@ Python 1.0 has no release or publish workflow on this branch. Do not add one as 
 
 | Trigger | Python and documentation behavior |
 |---|---|
-| Pull request targeting `main` or `v1.0-graphrag-gds` | `ci.yml`: library, compliance-kit and adapter suites on Relate, plus the documentation build |
-| Same pull request with `ci:neo4j` | `ci-neo4j.yml` also runs all suites against Neo4j 2026.10.2 with GDS |
-| Push to `main` or `v1.0-graphrag-gds` | Both workflows |
-| Nightly or manual `nightly.yml` | Both workflows, with optional Python 3.11 and 3.14 Relate coverage |
+| Pull request opened, updated or reopened against `main` or `v1.0-graphrag-gds` | `ci.yml` runs the Relate library suite on Python 3.11 and 3.14 independently of the two 3.13 library shards. The kit, adapters, notebooks and documentation build use 3.13. |
+| Same pull request with `ci:neo4j` | `ci-neo4j.yml` also runs all suites with Python 3.13 and Neo4j 2026.10.2 with GDS. Adding a label while `ci:neo4j` is present triggers a run. |
+| Push to `main` or `v1.0-graphrag-gds` | Both workflows on Python 3.13 |
+| Scheduled `nightly.yml` at 03:23 UTC, once registered | Both workflows and the Python 3.11 and 3.14 Relate library jobs when `main` has a commit in the last 24 hours. Only the activity check runs otherwise. |
+| Manual `nightly.yml` dispatch, once registered | Both workflows regardless of activity. Enable `pythons` to add 3.11 and 3.14. |
 
 Add the Neo4j label with `gh pr edit <number> --add-label ci:neo4j`. It remains effective on later pushes until removed. Pull requests targeting other branches do not run these two workflows.
 
 CI is advisory, but an unexpected skip or missing backend half is a failure. Run the relevant Make targets locally and report the result in your pull request, especially for a cross-cutting change that does not exercise every suite.
+
+Only the Python 3.13 library shards set `NAM_COVERAGE=1`. After checking each collected test has one JUnit result, Actions combines the shards per workflow and publishes `coverage.xml` as `coverage-relate` or `coverage-neo4j`. See each job summary for line and branch percentages. Coverage excludes subprocesses and has no threshold or external upload. Use `NAM_COVERAGE=1 UV_PYTHON=3.13 .github/scripts/run_suite.sh library relate` to measure locally.
+
+Maintainers handle the rollout after merge.
+
+1. Confirm the check names on a pull request into `v1.0-graphrag-gds`. Make the two Relate library shards, both Python compatibility jobs, the compliance kit, both adapters and `docs / site` required in branch settings. Decide whether to require the aggregate and notebook jobs too. Keep Neo4j optional while it depends on a label.
+2. Record a scheduling plan on [#521](https://github.com/neo4j-labs/agent-memory/issues/521). GitHub needs `nightly.yml` on the default branch for scheduling and manual dispatch. Keep its version job and `pythons` input until the plan addresses both together. Once registered, dispatch it and link the run on the issue.
 
 ## Pull requests
 

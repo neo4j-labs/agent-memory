@@ -111,6 +111,7 @@ jobs:
         env:
           NAM_CI_SHARD_INDEX: ${{ matrix.shard }}
           NAM_CI_SHARD_COUNT: "3"
+          NAM_COVERAGE: "1"
         run: .github/scripts/run_suite.sh library neo4j
       - name: Upload library shard results
         if: ${{ !cancelled() && matrix.shard != 0 }}
@@ -120,6 +121,7 @@ jobs:
           path: |
             ${{ runner.temp }}/library-neo4j-shard-${{ matrix.shard }}/junit-library-neo4j.xml
             ${{ runner.temp }}/library-neo4j-shard-${{ matrix.shard }}/library-neo4j-shard.json
+            ${{ runner.temp }}/library-neo4j-shard-${{ matrix.shard }}/coverage.data
           if-no-files-found: error
           overwrite: true
       - name: Compliance kit on Neo4j
@@ -152,3 +154,19 @@ jobs:
           path: ${{ runner.temp }}/neo4j-library-shards
       - name: Check that all library tests reported exactly once
         run: python3 .github/scripts/library_shards.py neo4j 3 "$RUNNER_TEMP/neo4j-library-shards"
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: "0.11.29"
+      - name: Combine Neo4j line and branch coverage
+        env:
+          UV_PYTHON: "3.13"
+        run: |
+          uv run --locked --only-group dev python .github/scripts/library_coverage.py \
+            "$RUNNER_TEMP/neo4j-library-shards" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-neo4j
+          path: coverage.xml
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14

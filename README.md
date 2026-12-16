@@ -736,19 +736,23 @@ Without `NAM_TEST_NEO4J_URI`, plain pytest runs the embedded Relate cases and sk
 
 ## Continuous integration
 
-GitHub Actions, in `.github/workflows/`. CI is advisory: no branch protection depends on it. No job calls a model or reads a repository secret: every key is the stub placeholder and every model endpoint a closed local port.
+GitHub Actions runs the workflows in `.github/workflows/`. CI is advisory. The Python suites use stub keys and closed local model endpoints.
 
 | When | What runs |
 |---|---|
-| Every pull request into `main` or `v1.0-graphrag-gds` | `ci.yml` runs Python 3.13 on embedded Relate. Two jobs split the library tests, and the compliance kit, LangChain and Pydantic AI adapters, example notebooks, `Python / static checks` and `docs / site` each run in their own job. The Neo4j cases skip by design. |
-| A pull request into either branch labelled `ci:neo4j` | `ci-neo4j.yml` runs three library shards in parallel, each with its own Neo4j 2026.10.2 service with GDS. A fourth service runs the compliance kit, adapters and example notebooks in sequence. All four jobs set `NAM_TEST_REQUIRE_NEO4J=1`. Without the label, the Neo4j jobs are skipped. |
-| Every push to `main` or `v1.0-graphrag-gds` | Both workflows run. A newer push to `v1.0-graphrag-gds` cancels the previous push run of each workflow. |
-| Nightly (`nightly.yml`, 03:23 UTC) | Both workflows, plus the library suite on embedded Relate on Python 3.11 and 3.14, when `main` has had a commit in the last 24 hours; otherwise only the one-minute check that finds it idle. |
-| On demand | `nightly.yml` from the Actions tab (`workflow_dispatch`): both workflows; tick `pythons` to add 3.11 and 3.14. |
+| Pull request opened, updated or reopened into `main` or `v1.0-graphrag-gds` | `ci.yml` runs the library on embedded Relate with Python 3.11, 3.13 and 3.14. Only 3.13 splits it across two shards and runs the compliance kit, LangChain and Pydantic AI adapters, example notebooks, `Python / static checks` and `docs / site` in separate jobs. |
+| A pull request into either branch labelled `ci:neo4j` | `ci-neo4j.yml` adds three Python 3.13 library shards, each with its own Neo4j 2026.10.2 service with GDS. A fourth service runs the compliance kit, adapters and example notebooks in sequence. All four jobs set `NAM_TEST_REQUIRE_NEO4J=1`. Adding the label starts a run. |
+| Push to `main` or `v1.0-graphrag-gds` | Both workflows run on 3.13. A newer push to `v1.0-graphrag-gds` cancels the previous push run of each workflow. |
+| Nightly at 03:23 UTC, once registered | `nightly.yml` runs both workflows and the 3.11 and 3.14 Relate library jobs if `main` has had a commit in the last 24 hours. Otherwise only the activity check runs. |
+| Manual dispatch, once registered | Both workflows run regardless of activity. Select `pythons` to add 3.11 and 3.14. |
 
 To opt a pull request into the Neo4j half, add the label: `gh pr edit <number> --add-label ci:neo4j`. It then runs on each later push too, until the label is removed. A pull request into any branch other than `main` or `v1.0-graphrag-gds` runs no Python CI.
 
-Each library shard publishes its JUnit report with per-test timings. The library coverage job checks that the reports together contain exactly one result for every collected library test.
+Each library shard publishes its JUnit report with per-test timings. Each engine’s library coverage job checks that the reports together contain exactly one result for every collected test. It then combines Python 3.13 line and branch coverage for `src/neo4j_agent_memory`, shows both percentages in the Actions summary and publishes `coverage.xml` in `coverage-relate` or `coverage-neo4j`. The Neo4j job exercises both engines. Coverage measures the pytest process and excludes child interpreters launched by documentation examples and two-process tests.
+
+Local coverage is off by default. Run `NAM_COVERAGE=1 UV_PYTHON=3.13 .github/scripts/run_suite.sh library relate` to write `coverage.xml` locally.
+
+Scheduling and manual dispatch require `nightly.yml` on the default branch. [Maintainer rollout](CONTRIBUTING.md#continuous-integration) includes selecting required checks, deciding when to register the workflow and recording a manual run. The nightly version job and input stay in place pending that decision.
 
 A job fails on any failed or erroring test, when no test passed, and when a test skips without a listed allowance. Each allowance in `.github/scripts/run_suite.sh` names a skip reason, which must match in full, and the tests it may cover. The Neo4j skip of a Relate run is allowed only on tests of the Neo4j half. For the library suite and the two framework adapters, every test of the Relate half must pass, and with Neo4j every test of both halves must pass; the one exception is a library test that relies on Python 3.12's `isinstance` behaviour, which may skip below Python 3.12. A small pytest plugin, `.github/scripts/nam_ci_backends.py`, records which half each test belongs to. The compliance kit has no halves: there, every test must pass. `.github/scripts/check_junit.py` makes the check from pytest's JUnit output. `test_check_junit.py` checks it on made-up results before every suite.
 

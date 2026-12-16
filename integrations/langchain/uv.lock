@@ -443,8 +443,11 @@ provides-extras = ["relate", "nams", "server", "tck"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "mypy", specifier = "==2.5.0" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-asyncio", specifier = ">=1.0" },
+    { name = "pytest-cov", specifier = "==7.1.0" },
+    { name = "ruff", specifier = "==0.17.7" },
 ]
 examples = [
     { name = "ipykernel", specifier = ">=6.29,<8" },
