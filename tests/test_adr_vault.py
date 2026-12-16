@@ -5,7 +5,8 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-import yaml
+
+from adr_markdown import read_note
 
 NOTES = Path(__file__).resolve().parents[1] / "docs/adr/ADR"
 
@@ -34,10 +35,7 @@ def check_vault(directory: Path) -> None:
     statuses = {}
     effective = set()
     for path in sorted(directory.glob("*.md")):
-        text = path.read_text(encoding="utf-8")
-        assert text.startswith("---\n"), f"{path}: missing frontmatter"
-        header, body = text[4:].split("\n---\n", 1)
-        fields = yaml.safe_load(header)
+        fields, body = read_note(path)
         name, status = fields["name"], fields["status"]
         assert name not in statuses, f"{path}: duplicate ID {name}"
         assert name == path.stem and re.fullmatch(r"[0-9]{4}", name), f"{path}: invalid name {name}"

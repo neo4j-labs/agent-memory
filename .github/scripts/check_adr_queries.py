@@ -5,7 +5,7 @@ import shlex
 import subprocess
 from pathlib import Path
 
-import yaml
+from adr_markdown import read_note
 
 VAULT = Path("docs/adr")
 PREFIX = "relate query --database docs/adr --snapshot-format markdown --read-only --mode jsonl".split()
@@ -21,10 +21,7 @@ def query(command: str) -> list[dict]:
 def read_vault() -> dict[str, dict]:
     notes = {}
     for path in (VAULT / "ADR").glob("*.md"):
-        text = path.read_text(encoding="utf-8")
-        assert text.startswith("---\n"), f"{path}: missing frontmatter"
-        header, _ = text[4:].split("\n---\n", 1)
-        notes[path.stem] = yaml.safe_load(header)
+        notes[path.stem], _ = read_note(path)
     return notes
 
 
