@@ -105,15 +105,9 @@ async def adapter(request, tmp_path_factory):
     backend = request.config.getoption("--nam-backend")
     if backend == "neo4j":
         from neo4j_agent_memory.stores import Neo4jStore
+        from tests.support.neo4j_target import NEO4J_AUTH, NEO4J_DATABASE, neo4j_uri
 
-        store = Neo4jStore.connect(
-            os.environ.get("NAM_TEST_NEO4J_URI", "bolt://127.0.0.1:17687"),
-            (
-                os.environ.get("NAM_TEST_NEO4J_USER", "neo4j"),
-                os.environ.get("NAM_TEST_NEO4J_PASSWORD", "not-a-real-password"),
-            ),
-            os.environ.get("NAM_TEST_NEO4J_DATABASE", "neo4j"),
-        )
+        store = Neo4jStore.connect(neo4j_uri(), NEO4J_AUTH, NEO4J_DATABASE)
         # The run needs a store at 1536 dimensions; the test database is
         # dedicated to tests and is wiped, schema included.
         await _wipe_neo4j(store)
