@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 import pytest
 
 from neo4j_agent_memory import (
-    Memory, NotFoundError, Principal, Scope, SessionContext, VisibilityError, engine,
+    Memory, NotFoundError, Principal, Scope, SessionContext, VisibilityError, engine, keys,
 )
 from neo4j_agent_memory.spaces import (
     check, grant_admin, grants_agent_wide, grants_org_read, grants_team_writer, grants_user,
@@ -371,8 +371,8 @@ async def test_session_by_is_refused_for_all_review_decisions(store, config):
         b = await memory.long_term.add_entity(scope, f"package-{index}", "Object")
         await store.write(
             "MATCH (a:Entity {id:$a}), (b:Entity {id:$b}) "
-            "CREATE (a)-[:SAME_AS {status:'pending', confidence:0.9, createdAt:$now}]->(b)",
-            {"a": a.id, "b": b.id, "now": memory._now()},
+            "CREATE (a)-[:SAME_AS {itemId:$item, status:'pending', confidence:0.9, createdAt:$now}]->(b)",
+            {"a": a.id, "b": b.id, "now": memory._now(), "item": keys.review_item_id(a.id, b.id)},
         )
     review = session(memory, "member").review
     item, _ = await review.pending()

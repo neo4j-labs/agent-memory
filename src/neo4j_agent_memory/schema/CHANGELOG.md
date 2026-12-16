@@ -657,3 +657,30 @@ statement. Clearing a community's name or summary replaces its `rev`, sets
 any discarded history each leave a revision tombstone in the same transaction.
 Version 2 already has these fields. No DDL or migration is required.
 Earlier deletions cannot be backfilled. See [ADR 0468](../../../docs/adr/ADR/0468.md).
+
+### Directed review item ids (2026-12-16, ADR 0475, proposed)
+
+`SAME_AS.itemId` stores the existing UUID derived from `"same_as"`, source id
+and target id in relationship order. Updates leave it alone. The resolver
+and undo write it when creating a relationship. Restoring a graph snapshot
+also reconstructs the key. The `idx_sameas_status` index remains in use.
+
+On 512 pairs a range index on `SAME_AS(itemId)` gave Neo4j 2026.10.2 a
+directed relationship seek. Relate 1.2 still expanded from the space index
+and read 1,012 nodes. With `idx_sameas_itemid_ft` both engines found each
+directed id through a relationship fulltext search. Relate reported one
+database hit and zero node reads. Neo4j used
+`DirectedRelationshipFulltextIndexSearch`. The query checks exact equality
+and the space and merge guards after the quoted UUID lookup.
+
+With 12 proposed records among 512 proposals, the range index
+`idx_proposal_status_created` on `Proposal(status, createdAt)` gave both
+engines a node index seek before expansion. This replaced a proposal label
+scan on Neo4j and an expansion without a seek on Relate.
+
+For existing stores, pause all writers, take a native backup and call
+`migrate(store, config)` before `setup()`. The version 1 upgrade also runs
+the backfill. It checks all pairs for missing endpoint ids, duplicate directed
+pairs and inconsistent ids before filling missing ids in batches. The review
+indexes are installed last. Retry with the same configuration after an
+interruption. The schema version remains 2. See [ADR 0475](../../../docs/adr/ADR/0475.md).

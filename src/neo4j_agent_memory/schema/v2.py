@@ -149,7 +149,7 @@ ADDED_PROPERTIES["Agent"] = (
     "deletedAt", "judgeOnComplete", "expectedTools", "criteriaRevision", "createdAt", "updatedAt",
 )
 ADDED_PROPERTIES["CriteriaRevision"] = ("id", "agentId", "revision", "criteria", "createdAt", "createdBy", "createdByKind")
-ADDED_PROPERTIES["SAME_AS"] = ("reviewReason", "reviewedByKind")
+ADDED_PROPERTIES["SAME_AS"] = ("reviewReason", "reviewedByKind", "itemId")
 ADDED_PROPERTIES["Statement"] += ("releasedBy", "releasedByKind", "releasedAt")
 ADDED_PROPERTIES["Ontology"] = ("id", "name", "source", "createdAt", "workspaceDefault")
 ADDED_PROPERTIES["OntologyRevision"] = ("id", "ontologyId", "revision", "schema", "createdAt", "createdBy", "createdByKind")
@@ -283,9 +283,14 @@ ERASURE_INDEXES = tuple(
     )
     for label in labels
 )
+REVIEW_INDEXES = (
+    SchemaObject("idx_sameas_itemid_ft", SchemaKind.FULLTEXT, "SAME_AS", ("itemId",), "r", relationship=True),
+    SchemaObject("idx_proposal_status_created", SchemaKind.RANGE, "Proposal", ("status", "createdAt"), "p"),
+)
 SKILL_JOB_INDEX = SchemaObject("idx_distillationrun_stage", SchemaKind.RANGE, "DistillationRun", ("stage",), "j")
 ADDED_INDEX_OBJECTS: tuple[SchemaObject, ...] = (
     *ERASURE_INDEXES,
+    *REVIEW_INDEXES,
     SKILL_JOB_INDEX,
     *(SchemaObject(f"idx_{label.lower()}_space", SchemaKind.RANGE, label, ("space",), "n")
       for label in SPACE_INDEX_LABELS),
@@ -346,6 +351,36 @@ async def library_objects(store: GraphStore) -> list[SchemaObject]:
                 and row["labelsOrTypes"] == [obj.label] and row["properties"] == [*obj.properties, *obj.filters]):
             owned.append(obj)
     return owned
+
+
+async def review_keys(store: GraphStore, *, write: bool) -> None:
+    """Check every directed pair, including prior batches of an interrupted upgrade.
+
+    Stop other writers during migration. The ordered endpoint ids never change, so each
+    page stays put as we fill its missing keys. The indexes are installed only at the end.
+    """
+    from neo4j_agent_memory import queries as Q
+
+    offset = 0
+    previous = None
+    while True:
+        rows = await store.read(Q.REVIEW_MIGRATION, {"skip": offset, "limit": BACKFILL_BATCH})
+        missing = []
+        for row in rows:
+            pair = row["aid"], row["bid"]
+            if not all(isinstance(key, str) and key for key in pair) or pair == previous:
+                raise SchemaError("SAME_AS has missing or duplicate endpoint keys")
+            previous = pair
+            expected = keys.review_item_id(*pair)
+            if row["itemId"] is None:
+                missing.append({**row, "itemId": expected})
+            elif row["itemId"] != expected:
+                raise SchemaError("SAME_AS.itemId disagrees with its endpoint keys")
+        if write and missing:
+            await store.write(Q.REVIEW_BACKFILL, {"pairs": missing})
+        if len(rows) < BACKFILL_BATCH:
+            return
+        offset += len(rows)
 
 
 async def backfill_support(store: GraphStore) -> None:
@@ -573,6 +608,7 @@ async def upgrade_from_v1(
             f"duplicate or unusable values: {'; '.join(found)}. Remove or correct them, then call migrate() "
             "again; the store stays at schema version 1, unchanged by this step"
         )
+    await review_keys(store, write=False)
     await create_origin(store)
     await store.write(f"MATCH {_STORE} SET m.levelEntityKeys = true", {})
     await normalize_hosted_users(store)
@@ -583,6 +619,7 @@ async def upgrade_from_v1(
                           "WITH e, row ORDER BY size(row.key) DESC SET e.key = row.key",
                           {"batch": entities[start:start + BACKFILL_BATCH]})
     await _backfill_alias_ids(store)
+    await review_keys(store, write=True)
     for kind, expr in _BACKFILL_IDS.items():
         match = f"MATCH (a)-[r:{kind}]->(b) WHERE r.id IS NULL "
         while await store.read(match + "RETURN 1 AS found LIMIT 1", {}):

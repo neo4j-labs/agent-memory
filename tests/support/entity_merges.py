@@ -1,6 +1,6 @@
 """Seed workspace entity merges and inspect their deletion records."""
 
-from neo4j_agent_memory import Scope
+from neo4j_agent_memory import Scope, keys
 
 
 async def merge_pair(memory, source, target, method):
@@ -11,8 +11,9 @@ async def merge_pair(memory, source, target, method):
         # resolver's transfer of the member description, vector and Alias rows.
         await memory.store.write(
             "MATCH (s:Entity {id:$source}), (t:Entity {id:$target}) "
-            "SET s.origin='extract' CREATE (s)-[:SAME_AS {status:'pending', createdAt:$now}]->(t)",
-            {"source": source.id, "target": target.id, "now": memory._now()})
+            "SET s.origin='extract' CREATE (s)-[:SAME_AS {itemId:$item, status:'pending', createdAt:$now}]->(t)",
+            {"source": source.id, "target": target.id, "now": memory._now(),
+             "item": keys.review_item_id(source.id, target.id)})
         [pair] = await memory.review.pending(Scope.workspace())
         await memory.review.decide(Scope.workspace(), pair.id, "confirm")
     assert (await memory.long_term.get_entity(Scope.workspace(), source.id)).merged_into == target.id

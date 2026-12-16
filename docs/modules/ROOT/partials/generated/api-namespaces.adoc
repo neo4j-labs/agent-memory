@@ -3059,7 +3059,7 @@ A coroutine: call it with `await`.
 |`+limit+` (keyword only)
 |`+int+`
 |`+100+`
-|Maximum number of pairs to return. Zero returns an empty list.
+|Maximum number of items to return. Zero returns an empty list.
 
 |===
 
@@ -3073,8 +3073,14 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |Promotion review requires curation. Agent, team and wide scopes require agents.
 
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The store lacks a valid schema record for pair review.
+
 |`TypeError`
 |An argument has the wrong type.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|Reviewing entity pairs requires the current schema and review indexes.
 
 |`ValueError`
 |An id, schema, decision or argument value is invalid.
@@ -3128,8 +3134,14 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |Agents are disabled.
 
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The store lacks a valid schema record for pair review.
+
 |`TypeError`
 |An argument has the wrong type.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|Reviewing entity pairs requires the current schema and review indexes.
 
 |`ValueError`
 |An id, schema, decision or argument value is invalid.
@@ -3295,7 +3307,7 @@ A coroutine: call it with `await`.
 |An argument has the wrong type.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store has an incompatible schema version or draft.
+|The store needs a schema upgrade or lacks the review indexes.
 
 |`ValueError`
 |The item or evidence changed, the decision is invalid, or the wording choice or edit is missing or invalid. An empty or whitespace-only `by` also raises this error.
@@ -3381,7 +3393,7 @@ A coroutine: call it with `await`.
 |An argument has the wrong type.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store has an incompatible schema version or draft.
+|The store needs a schema upgrade or lacks the review indexes.
 
 |`ValueError`
 |An id, schema, decision or argument value is invalid. An empty or whitespace-only `by` also raises this error.

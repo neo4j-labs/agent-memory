@@ -54,6 +54,9 @@ If `long_term.allowed_relations` includes extra types, it creates any missing co
 Action `verified`.
 If the store has no `embeddingModel` and `embedding.model` is set, it records the model, so that a later run with another model is refused.
 
+|At version 2 without the review indexes
+|Raises `UpgradeRequiredError`. Stop writers, back up the database and run the <<review-upgrade,review upgrade>>.
+
 |At version 2 without the erasure indexes
 |Raises `UpgradeRequiredError`. Stop writers, back up the database and run the <<erasure-upgrade,erasure upgrade>>.
 
@@ -127,6 +130,19 @@ If the hosted writer omitted `Entity.key`, migration derives it from owner, type
 How 1.0 relates to the hosted service, and what is and is not known about using such a store after the step, is in xref:explanation/hosted-service-and-0-8.adoc[].
 
 == Version 2
+
+[#review-upgrade]
+=== Upgrading entity review within version 2
+
+Stop all writers and take a native backup.
+Run `migrate(store, config)` with the store open for writing, then verify with `setup()`.
+The migration stores each existing review id on its `SAME_AS` relationship, including personal and decided pairs.
+It uses the original source and target order.
+It then creates the review id and proposal indexes and waits for them to come online.
+If interrupted, repeat the migration with the same configuration.
+Completed batches keep their ids.
+Restoring an older version 2 graph snapshot also reconstructs the ids.
+The schema version stays at 2.
 
 [#erasure-upgrade]
 === Upgrading erasure lookups within version 2

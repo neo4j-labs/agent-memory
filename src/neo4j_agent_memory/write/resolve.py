@@ -45,7 +45,7 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._quote import collapse, quote_block, quote_line
 from neo4j_agent_memory._relationships import copied_properties, merge_copies, relationship_batch, support_ops
 from neo4j_agent_memory.context import excerpt, query_terms
-from neo4j_agent_memory.keys import alias_id, derived_id, key_parts, normalise_name, mint, relationship_id
+from neo4j_agent_memory.keys import alias_id, derived_id, key_parts, normalise_name, mint, relationship_id, review_item_id
 from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory._render import is_user
@@ -274,6 +274,12 @@ def _work_order(rows: Sequence[Mapping[str, Any]], message_ids: Sequence[str]) -
 
 # The number of agreeing identifying facts that can take a candidate beyond the name rule.
 MERGE_IDENTIFYING = 2
+
+
+def _pair_writes(params: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    # An update matches either direction. Only a new edge takes this direction's id.
+    props = {**params["sameAs"], "itemId": review_item_id(params["fromId"], params["toId"])}
+    return [(Q.SAME_AS_UPDATE, params), (Q.SAME_AS_CREATE, {**params, "sameAs": props})]
 
 
 class ResolveStage:
@@ -582,7 +588,7 @@ class ResolveStage:
             "reviewedBy": reviewed_by,
         }
         params = {**scope.params(), "fromId": from_id, "toId": to_id, "sameAs": props, "now": now}
-        return [(Q.SAME_AS_UPDATE, params), (Q.SAME_AS_CREATE, params)]
+        return _pair_writes(params)
 
     async def _merge(self, run: Any, scope: Scope, e: Mapping[str, Any], best: Scored, *, reviewed_by: str | None,
                      review: dict[str, Any] | None = None, identity: dict[str, Any] | None = None,
@@ -801,7 +807,7 @@ async def unmerge(memory: Memory, scope: Scope, source_id: str, *, review: dict[
         ops.append((Q.ENTITY_UNMERGE, {**params, "sourceId": source_id, "targetId": target["id"], "now": now}))
         rejected = {"status": "rejected", "reviewedAt": now, **(review or {"reviewedBy": "undo"})}
         same_as = {**params, "fromId": source_id, "toId": target["id"], "sameAs": rejected, "now": now}
-        ops += [(Q.SAME_AS_UPDATE, same_as), (Q.SAME_AS_CREATE, same_as)]
+        ops += _pair_writes(same_as)
         counts = Q.MENTION_COUNTS_WRITE_SHARED if scope.shared else Q.MENTION_COUNTS_WRITE_USER
         ops.append((counts, {**params, "entityIds": sorted([source_id, target["id"]])}))
         await commit(ops)

@@ -34,6 +34,11 @@ def derived_id(*parts: str) -> str:
     return str(uuid.uuid5(ID_NAMESPACE, "\x1f".join(parts)))
 
 
+def review_item_id(source_id: str, target_id: str) -> str:
+    """A SAME_AS item's stable key follows the stored direction, even if the merge runs backwards."""
+    return derived_id("same_as", source_id, target_id)
+
+
 def alias_id(entity_id: str, norm: str) -> str:
     """An Alias node's key (ADR 0250): the same for one entity and normalised name."""
     return derived_id("alias", entity_id, norm)

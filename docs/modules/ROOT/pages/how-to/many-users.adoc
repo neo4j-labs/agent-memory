@@ -82,7 +82,7 @@ Check how much history each operation examines, even when it returns only a few 
 | The previous agents' memories and the links to their supporting runs.
 
 | `review.pending`, `review.history`, `review.counts`, `review.decide`, `review.decide_many`
-| Pending and decided workspace pairs. Listing promotions depends on open proposals and their support.
+| Matching pairs for sorting or counting. A decision looks up a single pair. Bulk review returns every eligible pair. Stale promotions can require more pages of proposals and support checks.
 
 | `flush` with curation enabled, the curation stage of `engine.run_stage`, `review.decide` for promotion, `curation.promote`
 | Statements across the store and curated facts. Scoring also reads evidence, open and rejected proposals and, with redaction enabled, agent summaries.

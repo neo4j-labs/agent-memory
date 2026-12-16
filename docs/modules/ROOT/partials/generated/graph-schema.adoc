@@ -5,9 +5,9 @@
 :schema-label-count: 37
 :schema-written-label-count: 37
 :schema-relationship-type-count: 55
-:schema-index-count: 92
+:schema-index-count: 94
 :schema-constraint-count: 54
-:schema-statement-count: 146
+:schema-statement-count: 148
 :schema-embedding-dimensions: 1536
 :schema-default-labels: `Conversation`, `Message`, `Entity`, `PipelineMeta`, `ReasoningTrace`, `AgentStep`, `ToolCall`, `Tool`, `Statement`, `Fact`, `Preference`, `Decision`, `MemoryRevision`, `Tombstone` and `Withdrawal`
 // end::count[]
@@ -4815,6 +4815,11 @@ Entity resolution's decision on two entities: confirmed the same, rejected, or p
 |===
 |Property |Type |Present |What it holds
 
+|`itemId`
+|STRING
+|always
+|The review item id derived from the source and target entity ids in link order.
+
 |`reviewReason`
 |STRING
 |when supplied
@@ -5522,6 +5527,10 @@ A run selected when the set was created.
 |`Proposal`
 |`previousBinding`
 
+|`idx_proposal_status_created`
+|`Proposal`
+|`status`, `createdAt`
+
 |`idx_distillationrun_stage`
 |`DistillationRun`
 |`stage`
@@ -5609,6 +5618,10 @@ A run selected when the set was created.
 |`idx_skill_fulltext`
 |`Skill`
 |`name`, `description`
+
+|`idx_sameas_itemid_ft`
+|`SAME_AS` relationships
+|`itemId`
 
 |`idx_reasoningtrace_task_fulltext`
 |`ReasoningTrace`

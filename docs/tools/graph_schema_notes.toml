@@ -738,6 +738,7 @@ about = "Entity resolution's decision on two entities: confirmed the same, rejec
 written = "By the resolve stage and by a reviewer."
 
 [relationship.SAME_AS.properties]
+itemId = { type = "STRING", present = "always", about = "The review item id derived from the source and target entity ids in link order." }
 reviewReason = { type = "STRING", present = "when supplied", about = "The reviewer's reason for the decision." }
 reviewedByKind = { type = "STRING", present = "for a session", about = "The reviewer's principal kind." }
 status = { type = "STRING", present = "always", about = "`confirmed`, `rejected` or `pending`." }
