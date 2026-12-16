@@ -360,7 +360,7 @@ _STATEMENTS = {
                         ("Curated", _CURATED), ("Team", "n.space STARTS WITH 'team:' AND " + _LIVE + "AND " + _STATEMENT))
 }
 _ABOUT = scoped(
-    "UNWIND $ids AS id MATCH (n:Statement {id:id})-[:ABOUT]->(e:Entity {space:'org:'}) "
+    "UNWIND $ids AS id MATCH (n:Statement {id:id})-[:ABOUT*1..1]->(e:Entity {space:'org:'}) "
     "RETURN id, e.id AS entity, e.name AS name, e.normName AS norm, e.aliases AS aliases", exact=True)
 
 
