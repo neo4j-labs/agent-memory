@@ -10,31 +10,10 @@ import yaml
 
 NOTES = Path(__file__).resolve().parents[1] / "docs/adr/ADR"
 
-# Only these decisions at 20645c86 lack both fields and a Reason. Remove with #509.
-LEGACY = set("""
-0001 0002 0003 0004 0005 0006 0007 0008 0009 0012 0013 0014 0016 0025 0026 0047 0053 0059 0062 0065
-0066 0069 0073 0074 0075 0076 0077 0078 0080 0081 0082 0083 0084 0085 0088 0089 0091 0092 0093 0094
-0095 0097 0098 0099 0100 0101 0102 0103 0105 0106 0108 0109 0110 0111 0112 0113 0114 0117 0118 0121
-0122 0123 0124 0125 0128 0129 0136 0141 0143 0144 0147 0153 0154 0157 0158 0163 0164 0165 0166 0167
-0168 0169 0170 0171 0172 0173 0174 0175 0176 0177 0178 0179 0180 0181 0182 0183 0184 0185 0186 0187
-0188 0189 0190 0191 0192 0193 0194 0195 0196 0197 0198 0200 0201 0202 0203 0204 0205 0206 0207 0208
-0210 0212 0213 0214 0215 0216 0217 0218 0219 0220 0221 0222 0223 0224 0225 0226 0227 0228 0229 0230
-0231 0232 0233 0234 0235 0236 0237 0238 0239 0240 0241 0242 0243 0244 0245 0246 0247 0248 0249 0250
-0251 0252 0253 0254 0255 0256 0257 0258 0259 0260 0261 0262 0263 0264 0265 0266 0267 0268 0269 0270
-0271 0273 0274 0275 0277 0278 0279 0280 0281 0282 0283 0284 0285 0286 0287 0288 0289 0290 0291 0292
-0300 0301 0304 0305 0306 0308 0336 0337 0338 0339 0340 0341 0342 0343 0344 0345 0346 0347 0348 0349
-0350 0351 0352 0353 0354 0355 0356 0357 0358 0359 0360 0361 0362 0363 0364
-""".split())
-
 
 def check_decision(path: Path, fields: dict, body: str) -> None:
-    keys = fields.keys() & {"decided", "decided_by"}
     if fields["status"] == "proposed":
-        assert not keys, f"{path}: decision fields on a proposal"
-        return
-
-    reason = re.search(r"^## Reason[ \t]*\n(.*?)(?=^#|\Z)", body, re.M | re.S)
-    if path.stem in LEGACY and not keys and not reason:
+        assert not fields.keys() & {"decided", "decided_by"}, f"{path}: decision fields on a proposal"
         return
 
     decided = fields.get("decided")
@@ -45,6 +24,8 @@ def check_decision(path: Path, fields: dict, body: str) -> None:
         except ValueError as error:
             raise AssertionError(f"{path}: invalid decided date {decided!r}") from error
     assert fields.get("decided_by") in {"maintainer", "not recorded"}, f"{path}: invalid decided_by"
+
+    reason = re.search(r"^## Reason[ \t]*\n(.*?)(?=^#|\Z)", body, re.M | re.S)
     assert reason and re.search(r"\w", re.sub(r"<!--.*?-->", "", reason[1], flags=re.S)), (
         f"{path}: missing or empty ## Reason"
     )
@@ -90,8 +71,7 @@ def check_vault(directory: Path) -> None:
     assert statuses, "empty vault"
     for target in effective:
         assert statuses[target] == "superseded", f"{target}: accepted replacement requires superseded"
-    # The maintainer accepted 0453 in #509. Its status in the vault still awaits that correction.
-    for source, target in pending - {("0453", "0352")}:
+    for source, target in pending:
         if target not in effective:
             assert statuses[target] != "superseded", f"{target}: replacement {source} has not been accepted"
 
@@ -153,6 +133,29 @@ def test_invalid_note(tmp_path, original, replacement, error):
     (notes / "0000.md").write_text(DECISION.replace(original, replacement), encoding="utf-8")
     with pytest.raises(AssertionError, match=error):
         check_vault(notes)
+
+
+@pytest.mark.parametrize("name", ["0001", "0005", "0078"])  # accepted, superseded, rejected
+@pytest.mark.parametrize(
+    ("remove", "error"),
+    [
+        (r"^decided: .+$", "missing or unquoted decided"),
+        (r"^decided_by: .+$", "invalid decided_by"),
+        (r"^## Reason$", "empty ## Reason"),
+        (r"^decided.*$|^## Reason$", "missing or unquoted decided"),
+    ],
+)
+def test_historical_note_requires_decision(tmp_path, name, remove, error):
+    note = (NOTES / f"{name}.md").read_text(encoding="utf-8")
+    (tmp_path / f"{name}.md").write_text(re.sub(remove, "", note, flags=re.M), encoding="utf-8")
+    with pytest.raises(AssertionError, match=error):
+        check_vault(tmp_path)
+
+
+@pytest.mark.parametrize("key", ["decided", "decided_by"])
+def test_proposal_rejects_either_decision_field(key):
+    with pytest.raises(AssertionError, match="decision fields on a proposal"):
+        check_decision(Path("0000.md"), {"status": "proposed", key: "not recorded"}, "")
 
 
 def test_duplicate_id(tmp_path):

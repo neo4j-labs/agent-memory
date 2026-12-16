@@ -1,7 +1,6 @@
 """Run the guide's four read-only commands against the tracked Markdown vault."""
 
 import json
-import re
 import shlex
 import subprocess
 from pathlib import Path
@@ -32,12 +31,7 @@ def main() -> None:
     for row in planned:
         assert "\navailability: planned\n" in notes[row["a.name"]], row
 
-    expected = {
-        name for name, text in notes.items()
-        if "\nstatus: proposed\n" not in text and not re.search(r"^## Reason[ \t]*\n\s*[^#\s]", text, re.M)
-    }
-    actual = {row["a.name"] for row in missing}
-    assert actual == expected, f"Missing-reason query disagrees with Markdown for {actual ^ expected}"
+    assert not missing, f"Decided ADRs missing reasons: {missing}"
     print(f"ADR 0236, {len(inbound)} incoming links, {len(planned)} planned, {len(missing)} missing reasons")
 
 
