@@ -26,13 +26,18 @@ relate query --database docs/adr --snapshot-format markdown --read-only \
 
 `status` records the decision (`proposed`, `accepted`, `superseded`, or `rejected`). `availability` records what a reader should expect (`implemented`, `planned`, or `historical`). An accepted decision may still be planned.
 
+Agents and other contributors who are not maintainers write new ADRs with `status: proposed`. Only a maintainer can accept or reject an ADR. See the [maintainer rulings](https://github.com/neo4j-labs/agent-memory/issues/507#issuecomment-7758928070).
+
+You can discuss and implement a proposal unless the issue requires a ruling first. Changes to public contracts, isolation, erasure, the schema or dependencies require explicit maintainer acceptance of the ADR before merge. The ADR and implementation can share a PR. If the issue requires a ruling before building, wait for a written maintainer answer on the issue and quote it in the PR.
+
 ## Add or revise a decision
 
 1. Check related notes and the current source. An accepted decision changes a lasting contract or design. Routine code changes belong in their PR.
-2. Add one note at `ADR/NNNN.md` with the next unused four-digit ID. IDs through 0335 belong to the predecessor decision catalog. Historical gaps are reserved. Add new decisions after the highest ID already in this vault.
+2. Add one note at `ADR/NNNN.md` with the next unused four-digit ID. IDs through 0335 belong to the predecessor decision catalog. Historical gaps are reserved. Add new decisions after the highest ID already in this vault. Agents and other contributors who are not maintainers write new ADRs with `status: proposed`. Only a maintainer can accept or reject an ADR.
 3. Give it a short title and area. As appropriate, cover context, decision, alternatives, consequences, and links to source, tests or a public issue or PR. Record what the evidence supports. Backfilled notes are public summaries with their original IDs. The vault covers the core and related public project decisions. It leaves benchmark operations and private development history in their own records.
 4. Add relevant links under `REFINES`, `SUPERSEDES`, or `DEPENDS_ON` using `[[ADR/NNNN]]` and make sure the target exists. GitHub readers can also follow ordinary Markdown links to the related notes.
-5. When replacing a decision, add a new note with a `SUPERSEDES` link and update the earlier note's status. Keep its stable ID and historical body. Use `REFINES` when the earlier decision still applies.
+5. A maintainer records acceptance or rejection in their own commit or an explicit PR review. Contributors may apply that written instruction in the same PR if they quote and link the decision in the ADR’s evidence. [#508](https://github.com/neo4j-labs/agent-memory/issues/508) covers the fields for the decision date and who decided.
+6. For a replacement, add a new note with a `SUPERSEDES` link. Keep the earlier decision in force until a maintainer accepts its replacement. Only then mark the earlier ADR `superseded`. For a partial replacement, name the rule that changed and preserve the rest. Keep the earlier note’s ID and historical body. Use `REFINES` when the new note clarifies an existing rule without replacing it.
 
 Frontmatter follows the schema in [ontology.yaml](ontology.yaml).
 

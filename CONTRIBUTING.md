@@ -2,7 +2,15 @@
 
 This is a Neo4j Labs project. For general questions and support, use the [Neo4j Community Forum](https://community.neo4j.com).
 
-The root Python package on this branch is the **unreleased 1.0 rewrite**. Read [README.md](README.md) for its API and current limitations. The 0.8 `MemoryClient` API, the 0.8 root example applications, MCP server and CLI are not part of this branch; the root [`examples/`](examples/README.md) folder holds Jupyter notebooks for 1.0. The independent TypeScript NAMS client remains in [`typescript/`](typescript/).
+The root Python package on this branch is the **unreleased 1.0 rewrite**. Read [README.md](README.md) for its API and current limitations.
+
+Keep the 0.8 `MemoryClient` / `MemorySettings` API, bundled Python integrations, extraction and ontology stack, and example applications retired. Do not restore 0.8 names or use the old instructions for 1.0.
+
+CI runs the 1.0 Jupyter notebooks in the root [`examples/`](examples/README.md) folder ([#525](https://github.com/neo4j-labs/agent-memory/issues/525)). Plans for 1.0 include a new MCP server built on sessions and memory tools ([#543](https://github.com/neo4j-labs/agent-memory/issues/543)) and a new command-line tool ([#544](https://github.com/neo4j-labs/agent-memory/issues/544)). Leave the 0.8 server and CLI retired.
+
+The 1.0 release will omit the hosted service’s HTTP-only `MemoryClient` and the `nams` extra. [#545](https://github.com/neo4j-labs/agent-memory/issues/545) covers their removal and the boundary with the HTTP sync transport. Until then, do not extend the hosted client. Keep `nams` and `server` imports lazy and test requests with mock transports or an in-process ASGI application.
+
+The TypeScript client will move to its own repository ([#546](https://github.com/neo4j-labs/agent-memory/issues/546)). Until then, the independent NAMS client lives in [`typescript/`](typescript/).
 
 ## Development setup
 
@@ -17,7 +25,7 @@ make test
 
 `make install` runs `uv sync --extra relate --extra tck --extra nams --extra server`, including the development dependency group. `make test` runs the root suite on embedded Relate with Neo4j pointed at a closed port, so it needs no database or API key.
 
-Run `make help` for every supported target. The Makefile deliberately has no lint, mypy, example-application or package-publishing targets: this branch does not configure those 0.8 tools or contain those applications. `make test-examples` runs the example notebooks (below).
+Run `make help` for every supported target. `make test-examples` runs the example notebooks. The Makefile currently has no Python lint, type-check, example-application or publishing targets.
 
 ## Test suites
 
@@ -85,6 +93,18 @@ To add one, follow "Adding a notebook" in `examples/README.md`: one models cell,
 ## Architecture decisions
 
 Use [DESIGN.md](DESIGN.md) for the current architecture and the [ADR vault](docs/adr/README.md) for the reasoning behind it. Include a numbered ADR when a change introduces or revises a lasting design decision. The vault guide covers metadata, relationship links and read-only Relate queries.
+
+Agents and other contributors who are not maintainers write new ADRs with `status: proposed`. Only a maintainer can accept or reject an ADR. A maintainer records acceptance or rejection in their own commit or an explicit PR review. Contributors may apply that written instruction in the same PR if they quote and link the decision in the ADR’s evidence. [#508](https://github.com/neo4j-labs/agent-memory/issues/508) covers the fields for the decision date and who decided.
+
+You can discuss and implement a proposal unless the issue requires a ruling first. Changes to public contracts, isolation, erasure, the schema or dependencies require explicit maintainer acceptance of the ADR before merge. The ADR and implementation can share a PR.
+
+Keep the earlier decision in force until a maintainer accepts its replacement. Only then mark the earlier ADR `superseded`. For a partial replacement, name the rule that changed and preserve the rest.
+
+## Open questions in issues
+
+- **The suggestion stands.** Apply the suggestion and name it in the PR. A maintainer may overrule it in review.
+- **Propose in the pull request.** Mark your answer as proposed and describe the alternatives in the PR for a maintainer to review.
+- **Ask a maintainer before building.** For questions about who can read or erase data or what a public call means, ask on the issue and wait for a maintainer’s written reply there before building. Quote the reply in the PR.
 
 ## Documentation
 
