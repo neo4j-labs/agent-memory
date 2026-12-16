@@ -1,0 +1,59 @@
+= Plan a hybrid context budget
+:description: Inspect a hybrid retrieval plan offline and choose outline, keyword, graph and preference searches for one Bolt session.
+:page-product: agent-memory
+
+Allocate space for an outline and inspect a recorded answer context. The program uses SDK data structures and performs no search or model calls.
+
+== Prerequisites
+
+Use Python 3.11 or later and a shell. No service credentials are needed.
+
+== Set up the environment
+
+include::partial$python-tutorial-setup.adoc[]
+
+[source,bash]
+----
+python -m pip install neo4j-agent-memory==0.9.0
+----
+
+== Allocate the outline budget
+
+The fixture assigns one quarter of an 800-token budget to a stretch outline. Its `fixture_sources` key is local demonstration data. Live retrieval supplies its own details.
+
+.Save as `hybrid_context_offline.py`
+[source,python]
+----
+include::example$hybrid_context_offline.py[]
+----
+
+== Run the program
+
+[source,bash]
+----
+python hybrid_context_offline.py
+----
+
+The first line shows the requested allowance. The following lines show the recorded text and its two source identifiers.
+
+[source,text]
+----
+Session trip-7: 800 tokens, 200 outline tokens
+The traveller prefers trains. The booking reference is AB42.
+Recorded sources: m1, m4
+----
+
+== Choose live retrieval options
+
+`assemble_context` requires `session_id` and returns context text plus retrieval details. Inspect the exchange rankings and statement, conflict and summary counts when diagnosing a result. Use `client.get_context(query, strategy="hybrid", session_id=session_id)` when only the text is needed.
+
+. Set `token_budget` for the whole context. The SDK estimates token usage, so leave room for the rest of the model prompt.
+. Choose `stretch` for a compact outline or `exchange` for individual exchanges. `auto` prefers available exchange detail for summary questions and otherwise uses stretch detail. The default outline shares are one quarter and one half respectively. Disable the outline with `include_outline=False`.
+. Enable `keyword=True` for identifiers and names when the managed full-text indexes exist. Use `chunk_entities` for relationship traversal from high-ranking exchanges, or `entity_neighbours` for connected entities. These paths need extracted graph data.
+. Set `preference_search` above zero to retrieve source messages from embedded distilled preferences and standing instructions. Set optional search counts to zero to disable those paths. Use `summary_search` for embedded summaries at the selected outline detail.
+
+Hybrid retrieval is Bolt-only. Scope access to the authorized session before calling the client. Live embedding and judging providers can incur charges.
+
+== See also
+
+* xref:reference/api/memory-client.adoc[Memory client API]

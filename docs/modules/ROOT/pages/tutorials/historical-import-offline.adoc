@@ -1,0 +1,59 @@
+= Plan a historical message import
+:description: Practice bounded extraction, ordered writes and deferred embedding recovery with an offline historical message fixture.
+:page-product: agent-memory
+
+Process three recorded messages and identify a failed embedding for retry. The local extraction function simply reads a place name. The backfill uses a deliberate failure and generates no real vectors.
+
+== Prerequisites
+
+Use Python 3.11 or later and a shell. No database or model credentials are required.
+
+== Set up the environment
+
+include::partial$python-tutorial-setup.adoc[]
+
+[source,bash]
+----
+python -m pip install neo4j-agent-memory==0.9.0
+----
+
+== Process the recorded messages
+
+The SDK's bounded job helper runs up to two extraction jobs concurrently. The returned list retains input order. The fixture then records which entities still need embeddings.
+
+.Save as `historical_import_offline.py`
+[source,python]
+----
+include::example$historical_import_offline.py[]
+----
+
+== Run the program
+
+[source,bash]
+----
+python historical_import_offline.py
+----
+
+Check that extraction reaches `3/3` and the write order remains `Paris, Rome, Oslo`. The final lines identify the incomplete backfill.
+
+[source,text]
+----
+Backfill: embedded=2 failed=1 remaining=1
+Retry: Rome
+----
+
+== Map the exercise to a Bolt import
+
+For a live import, configure an extractor and an embedder. Pass messages in chronological order to `client.short_term.add_messages_batch`. Each message needs a role and content.
+
+. Set `extract_entities=True` to enable extraction. `max_concurrency` defaults to one and limits concurrent extraction within a batch. The SDK writes results in conversation order so entity resolution sees earlier messages first.
+. Set `generate_embeddings=False` to defer both message and extracted entity embeddings. Keep the original timestamps and source identifiers when preparing historical records.
+. Use `short_term.generate_embeddings_batch` to backfill message embeddings for the selected session. The separate `long_term.generate_entity_embeddings_batch` method covers missing entity embeddings across the database and embeds entity names. Review its scope before starting it.
+. Track the callback's completed and total counts. Inspect `embedded`, `failed` and `remaining` after the entity pass. Investigate failures and rerun the missing-embedding pass after correcting the cause. A missing embedder returns zero counts, so verify provider configuration before declaring success.
+
+The live calls can incur extraction and embedding charges. The offline exercise makes no such calls.
+
+== See also
+
+* xref:reference/api/short-term-messages.adoc[Short-term message operations]
+* xref:reference/api/long-term-entities.adoc[Long-term entity operations]
