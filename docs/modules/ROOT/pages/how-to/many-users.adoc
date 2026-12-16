@@ -73,10 +73,10 @@ Check how much history each operation examines, even when it returns only a few 
 | Call | What the work depends on
 
 | `runs.stats`, `runs.daily`, `runs.tool_usage`, `runs.tool_gaps`, `runs.unmet_criteria`, `runs.step_vocabulary`, `runs.similar`, `runs.observations`, `runs.list`
-| Run history for the selected agent or workspace. Listing summarizes one page, but finding it can examine other agents' runs.
+| Run history in the selected scope and time range. A named agent uses an index. Unassigned and workspace-wide reads can examine all conversations.
 
 | `skills.list`, `run_sets.list`, `verdicts.record`
-| Skills returned, readable sets and their members, or entities with contributions from the run.
+| Batches of skills and their latest versions, all readable sets and their members, or the search for contributions and their supporting verdicts.
 
 | `runs.assign`
 | The previous agents' memories and the links to their supporting runs.

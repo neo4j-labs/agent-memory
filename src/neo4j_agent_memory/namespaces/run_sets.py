@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, Sequence
 
 from neo4j_agent_memory._local_policy import local_read, local_unsupported
 from neo4j_agent_memory import keys
+from neo4j_agent_memory._scope_filter import run_sets_query
 from neo4j_agent_memory.errors import NotFoundError, VisibilityError
 from neo4j_agent_memory.models import RunSet, RunSetComparison, RunSetMetrics, RunSummary
 from neo4j_agent_memory.namespaces._ids import required_id
@@ -29,6 +30,12 @@ _MEMBERS = (
     "MATCH (s:RunSet {id: $id})-[:INCLUDES]->(c:Conversation) "
     "RETURN properties(c) AS run ORDER BY c.id"
 )
+
+
+def _run_set(row: dict, runs: list[dict]) -> RunSet:
+    held = sum((c.get("agentId") or "") != row["agentId"] for c in runs)
+    return RunSet(row["id"], row["agentId"], row["name"], row.get("description"), row["createdAt"],
+                  row.get("filter"), row["heldOut"], tuple(c["id"] for c in runs), held, row["erasedMembers"])
 
 
 def _delta(left: RunSetMetrics, right: RunSetMetrics) -> RunSetMetrics:
@@ -93,19 +100,16 @@ class RunSetsMemory:
         members = await self._m._read(_MEMBERS, {"id": row["id"]})
         excluded = await self._m._forget.excluded_users()
         runs = [r["run"] for r in members if r["run"]["userId"] not in excluded]
-        held = sum((c.get("agentId") or "") != row["agentId"] for c in runs)
-        result = RunSet(row["id"], row["agentId"], row["name"], row.get("description"), row["createdAt"],
-                        row.get("filter"), row["heldOut"], tuple(c["id"] for c in runs), held, row["erasedMembers"])
-        return result, runs
+        return _run_set(row, runs), runs
 
     @local_read
     async def list(self, scope: Scope) -> list[RunSet]:
         """All sets in the caller's readable agent spaces."""
         agents = await self._readers(scope)
-        rows = await self._m._read(
-            "MATCH (s:RunSet) WHERE $all OR s.agentId IN $agents RETURN properties(s) AS item "
-            "ORDER BY s.createdAt, s.id", {"all": "*" in agents, "agents": sorted(agents)})
-        return [(await self._resolve(r["item"]))[0] for r in rows]
+        rows = await self._m._read(run_sets_query("*" in agents), {
+            "agents": sorted(agents), "excluded": sorted(await self._m._forget.excluded_users()),
+        })
+        return [_run_set(r["item"], r["runs"]) for r in rows]
 
     async def _find(self, agents: set[str] | None, identifier: str) -> tuple[RunSet, list[dict]]:
         rows = await self._m._read("MATCH (s:RunSet {id: $id}) RETURN properties(s) AS item",

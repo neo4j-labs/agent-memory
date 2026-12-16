@@ -9,6 +9,12 @@ Use a workspace scope for text as well, optionally narrowing it with `agent_id`.
 An empty agent id selects Unassigned.
 A user scope with an agent id measures that agent's runs for that user.
 
+By default, `stats`, `tool_usage`, `tool_gaps`, `unmet_criteria`, `step_vocabulary`, `similar` and `observations` read the agent's full run history within your scope.
+Pass a timezone-aware `datetime` as `since` to include runs that started at or after that instant.
+The store filters by the run start, falling back to conversation creation time if the start is missing.
+A tool call or verdict on an older run stays outside the report even if you recorded it later.
+An observation without a run uses its own creation time.
+
 == Measure success over time
 
 [source,python]
@@ -32,6 +38,9 @@ The result is `None` with no known outcomes.
 Each point counts runs, successes, failures and tokens, and gives mean steps and tool failure rate.
 The trailing rate divides successes by known outcomes over the window ending that day, including earlier days outside the displayed range.
 Pass `window` to override `runs.daily_window`, which defaults to three.
+The store returns only runs from the start of the first day needed for that rate through the end of today in `tz`.
+For seven displayed days and a three-day window, the report reads nine calendar days, including today.
+This range follows local midnights even when daylight saving time changes.
 
 include::partial$known-limits/run-aggregates-cost.adoc[]
 

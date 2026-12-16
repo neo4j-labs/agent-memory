@@ -4228,10 +4228,11 @@ _contributed = _rewrite(_contributed, "row.description IS NULL AND live.embeddin
                         "row.embedding IS NULL AND live.embedding IS NOT NULL")
 ENTITIES_CONTRIBUTED = _stage(_contributed + " SET live.ontologyRevision = row.ontologyRevision", bound=True, write=True)
 ENTITY_CONTRIBUTIONS = (
-    "MATCH (n:Entity {key:$key}) WHERE n.space = 'org:' "
-    "OPTIONAL MATCH (target:Entity {id:n.mergedInto}) WITH coalesce(target, n) AS e "
+    "UNWIND $keys AS requested MATCH (n:Entity {key:requested}) WHERE n.space = 'org:' "
+    "OPTIONAL MATCH (target:Entity {id:n.mergedInto}) WITH requested, coalesce(target, n) AS e "
     "OPTIONAL MATCH (c:EntityContribution)-[:CONTRIBUTES_TO]->(e) "
-    "RETURN e.key AS key, e.id AS id, e.name AS name, e.description AS description, collect(properties(c)) AS contributions"
+    "RETURN requested, e.key AS key, e.id AS id, e.name AS name, e.description AS description, "
+    "collect(properties(c)) AS contributions"
 )
 CONTRIBUTIONS_WRITE = _stage(
     "UNWIND $contributions AS row MATCH (e:Entity {key:row.key}) WHERE <<derived_entity>>e.space = 'org:' "
@@ -4309,10 +4310,10 @@ ERASE_OTHER_RELATIONS = scoped(
     "AND ($run IS NULL OR m.conversationId=$run) } RETURN r.id AS id LIMIT 1", exact=True
 )
 CONTRIBUTION_CHOICE = _stage(
-    "MATCH (e:Entity {key:$key}) WHERE <<derived_entity>>e.space = 'org:' "
-    + identity.update("e", "Entity", changed=identity.differs("e.description", "$description"))
-    + "SET e.description = $description, e.embedding = $embedding, e.aliases = coalesce($aliases, e.aliases), "
-    "e.updatedAt = $now", write=True
+    "UNWIND $rows AS row MATCH (e:Entity {key:row.key}) WHERE <<derived_entity>>e.space = 'org:' "
+    + identity.update("e", "Entity", changed=identity.differs("e.description", "row.description"), row=True, at="row.now")
+    + "SET e.description = row.description, e.embedding = row.embedding, e.aliases = coalesce(row.aliases, e.aliases), "
+    "e.updatedAt = row.now", write=True
 )
 UNSUPPORTED_ENTITY_DELETE = (
     "MATCH (e:Entity {key:$key}) WHERE e.space = 'org:' "
@@ -4567,11 +4568,6 @@ VERDICT_HISTORY = scoped(
     "UNWIND $ids AS cid MATCH (c:Conversation {id: cid})-[:HAS_VERDICT]->(v:Verdict) "
     "RETURN c.id AS id, properties(v) AS verdict ORDER BY v.createdAt DESC, v.id DESC", exact=True
 )
-SUCCESSFUL_RUNS = scoped(
-    "UNWIND $ids AS id MATCH (c:Conversation {id: id})-[:HAS_VERDICT]->(v:Verdict) "
-    "WHERE v.source = 'human' OR v.value <> 'cannot_tell' "
-    "RETURN c.id AS id, v.value AS value ORDER BY v.source, v.createdAt DESC, v.id DESC", exact=True
-)
 
 
 def erase_owned(label: str, *, history: bool = True) -> list[str]:
@@ -4768,8 +4764,8 @@ class WorkbenchSkills:
         "UNWIND $traceIds AS id MATCH (sv:SkillVersion {id:$versionId}), (rt:ReasoningTrace {id:id}) "
         "MERGE (sv)-[:DISTILLED_FROM]->(rt)"
     )
-    SKILL = (
-        "MATCH (sk:Skill {id:$id})-[:HAS_VERSION]->(sv:SkillVersion) "
+    SKILLS = (
+        "UNWIND $ids AS id MATCH (sk:Skill {id:id})-[:HAS_VERSION]->(sv:SkillVersion) "
         "WHERE sk.agentId IS NOT NULL AND sk.latestVersionId = sv.id "
         "OPTIONAL MATCH (sv)-[:HAS_STEP]->(s:SkillStep) WITH sk, sv, s ORDER BY s.position "
         "WITH sk, sv, collect(properties(s)) AS steps "

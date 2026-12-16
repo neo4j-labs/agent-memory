@@ -313,3 +313,39 @@ async def test_forgotten_version_is_hidden_and_cannot_be_republished(store, conf
     with pytest.raises(NotFoundError):
         await memory.skills.publish(W, sid, audience="agent")
     assert before == await dump(store)
+
+
+async def test_skill_list_statement_count_and_ownership(store, config):
+    from support.scale_metrics import MeteredStore
+
+    meter = MeteredStore(store)
+    m = await setup(meter, config)
+    await store.write(
+        "CREATE (:Skill {id:'other', space:'agent:b', agentId:'b', latestVersionId:'v-other'})"
+        "-[:HAS_VERSION]->(:SkillVersion {id:'v-other'}), "
+        "(:Skill {id:'forgotten', space:'agent:a', agentId:'a', retiredReason:'forgotten'})", {})
+    wide = session(m, grants_agent_wide("a"))
+    counts = []
+    for start, size in ((1, 5), (6, 500)):
+        await store.write(
+            "UNWIND range($start, $size) AS i WITH toString(i) AS n "
+            "CREATE (s:Skill {id:n, name:n, agentId:'a', space:'agent:a', createdAt:$now, latestVersionId:'v'+n})"
+            "-[:HAS_VERSION]->(v:SkillVersion {id:'v'+n}) "
+            "CREATE (v)-[:HAS_STEP]->(:SkillStep {id:'step'+n, position:1, description:'do '+n}) "
+            "CREATE (v)-[:DISTILLED_FROM]->(:ReasoningTrace {id:'trace'+n})",
+            {"start": start, "size": size, "now": m._now()})
+        meter.reset()
+        items = await m.skills.list(A, limit=size + 1)
+        counts.append(meter.statements)
+        assert len(items) == size
+        assert await wide.skills.list(limit=size + 1) == items
+        assert all(item.agent_id == "a" and item.name is None and not item.steps and not item.grounding for item in items)
+        assert items[0] == await m.skills.get(A, items[0].id)
+        # A reviewer can inspect the same selected drafts with their own steps and sources.
+        listed = await session(m, grants_workspace()).skills.list(limit=size + 1)
+        full = [s for s in listed if s.agent_id == "a"]
+        assert len(listed) == size + 1
+        assert [s.id for s in full] == [s.id for s in items]
+        assert all(s.name == s.id and s.version == "v" + s.id and s.steps == ("do " + s.id,)
+                   and s.grounding == ("trace" + s.id,) for s in full)
+    assert counts[0] == counts[1]
