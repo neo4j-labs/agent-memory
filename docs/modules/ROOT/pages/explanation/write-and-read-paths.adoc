@@ -53,12 +53,17 @@ A store no step has run on holds only the schema's own record:
 
 live-cypher::example$cypher/write-and-read-paths-records.cypher[]
 
-`flush` runs enabled steps in its scope until they finish or a configured ceiling defers work. The scope selects one user, one conversation, shared items, or the whole store when omitted.
+`flush` runs enabled steps in its scope until they finish, a configured ceiling defers work or another worker holds the remaining work. The scope selects one user, one conversation, shared items, or the whole store when omitted.
 A step such as distillation reads its pending messages in windows, asks the language model about the windows of one round at the same time, then writes the results one window at a time, each window together with its progress record in one transaction.
 So a flush can stop anywhere, from an error, a crash or a cancelled task, and the next flush resumes where it stopped; a second flush with nothing new does nothing.
 A window whose model call fails is tried again, then left for the next flush; after `flush.max_failures` failing flushes it is given up on, which means that step moves past it and never processes those messages, and records them in its progress record's `skipped` list.
 A failure counts towards giving up only when the reply was unreadable, or the model answered other calls of the step in the same flush or, as the store records, in any flush since the window last failed; never when it is a rate limit, an outage or a timeout. So neither an outage nor a misconfiguration such as a mistyped model name makes a step skip a window (see the known limits below).
 Either way `flush` raises `ProcessingError` at the end, after doing everything else it could.
+
+A _lease_ is a worker's temporary claim on one conversation for one step, or on one analysis for a user or space.
+Other workers skip that work and report it in `FlushResult.held`.
+If a worker crashes, another can resume when the lease expires.
+See xref:how-to/flush.adoc[].
 
 Three consequences are easy to miss:
 
@@ -135,6 +140,14 @@ Salience and structural embeddings process workspace entities together and agent
 An agent statement can bring in only the entities it is about.
 Shared entities, corroborated facts and summaries over several users can all be wider than their inputs.
 See xref:explanation/memory-model.adoc[] for the safeguards and the risk of misclassifying personal data.
+
+A skill job can combine traces from several users' runs into a draft.
+Only an explicit publication makes it available for recall by the agent or workspace.
+Those readers may lack access to one or more source runs, a departure from section 5.2, rule 3 of the https://github.com/The-AI-Disclosures-Project/Open-Memory-Protocol/blob/2c4791f06c1e93a1016ca0e038c874875357fe43/RUNTIME.md[Open Memory Protocol runtime draft].
+Require a person to check the draft before calling `skills.publish()`.
+The application controls human review.
+The library requires a session with `read` on the current space and `share` on the destination, or a trusted program using `Scope.workspace()`.
+See xref:explanation/memory-model.adoc#skill-publication[skill publication] for who can inspect a draft.
 
 == Who wrote a revision
 
