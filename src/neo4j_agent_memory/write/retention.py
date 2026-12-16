@@ -378,7 +378,7 @@ class RetentionStep:
             except Exception as error:  # noqa: BLE001 - report this user's failure and continue
                 if getattr(error, "committed", False):
                     outcome = WriteOutcome.COMMITTED
-                run.failed.append(f"user {user}: {type(error).__name__}: {error}"[:analyse.ERROR_CHARS])
+                run.fail_user(user, error)
                 continue
             finally:
                 if outcome not in (_RetentionState.CURRENT, WriteOutcome.COMMITTED, WriteOutcome.ERASED):

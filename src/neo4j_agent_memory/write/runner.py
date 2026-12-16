@@ -299,7 +299,8 @@ async def _flush(memory: Memory, budget: FlushBudget, stages: Sequence[WindowSta
     for run in runs:
         begin = getattr(run.stage, "begin", None)
         if callable(begin):
-            await begin(run)
+            with run.timed():
+                await begin(run)
     passes = 0
     first_pass = True
     while runs and passes < settings.max_passes and not budget.deferred:
@@ -309,11 +310,12 @@ async def _flush(memory: Memory, budget: FlushBudget, stages: Sequence[WindowSta
         for run in runs:
             if budget.deferred:
                 break
-            if is_item_stage(run.stage):
-                worked = await run.stage.item_pass(run, failed[run.stage.name]) or worked
-                continue
-            one_pass = _unit_pass if is_unit_stage(run.stage) else _window_pass
-            worked = await one_pass(run, failed[run.stage.name], state) or worked
+            with run.timed():
+                if is_item_stage(run.stage):
+                    worked = await run.stage.item_pass(run, failed[run.stage.name]) or worked
+                    continue
+                one_pass = _unit_pass if is_unit_stage(run.stage) else _window_pass
+                worked = await one_pass(run, failed[run.stage.name], state) or worked
         if not worked:
             break
         passes += 1
@@ -324,10 +326,11 @@ async def _flush(memory: Memory, budget: FlushBudget, stages: Sequence[WindowSta
             break
         finish = getattr(run.stage, "finish", None)
         if callable(finish):
-            try:
-                await finish(run)
-            except (ModelCallError, OutputError) as error:
-                run.failed.append(f"{run.stage.name} finish: {error}"[:ERROR_CHARS])
+            with run.timed():
+                try:
+                    await finish(run)
+                except (ModelCallError, OutputError) as error:
+                    run.fail(f"{run.stage.name} finish: {error}"[:ERROR_CHARS], type(error).__name__)
     await forget_gone(memory, runs)
     await write_evidence(memory._write_metadata, [run.evidence for run in runs])
     reports = tuple(run.report() for run in runs)
@@ -492,7 +495,7 @@ async def _record_failure(run: StageRun, window: Window | Unit, state: _Cursor, 
         return state
     pass_state.cursor_written(stage.name, cursor)
     line = verdict.line(f"conversation {conversation.id}, messages {window.describe()}: {message}")
-    run.failed.append(line)
+    run.fail(line, type(error).__name__)
     if skip:
         run.skipped.append(line)
         blocked.add(conversation.id)
@@ -596,7 +599,7 @@ async def _rounds(run: StageRun, windows: AsyncIterator[Window], states: dict[st
             except QuotaError as error:
                 # Keep the cursor and model-failure counter unchanged for a retry tomorrow.
                 failed_call.add(key)
-                run.failed.append(f"{key}: QuotaError: {error}")
+                run.fail(f"{key}: QuotaError: {error}", type(error).__name__)
                 continue
             worked = True
             pass_state.cursor_written(stage.name, cursor)
@@ -764,6 +767,7 @@ async def run_stage(memory: Memory, stage: str | WindowStage, scope: Scope, mess
     context and unlisted messages between them in-range context, in the conversation's
     own order. Writes what flush() would, with the same ids; reads and writes no cursor
     and never changes `extractionStatus`. A failure raises; the caller retries."""
+    started = memory._timer()
     scope._check_write(memory.config)
     async with memory._forget.flush():
         chosen = _stage(memory, stage)
@@ -804,9 +808,9 @@ async def run_stage(memory: Memory, stage: str | WindowStage, scope: Scope, mess
                         written = bool(await run.write_for_user(scope.user_id, ops, n=len(wanted)))
         except UserForgotten:
             run.drop("the user is being forgotten", len(wanted))
-            return run.report()
+            return run.report(started=started)
         if fresh.any and written:  # evidence that the model (or the embedder) works, recorded as flush() records it
             run.evidence.written(fresh, memory._now())
             await write_evidence(memory._write_metadata, [run.evidence])
         run.windows = int(written)
-        return run.report()
+        return run.report(started=started)

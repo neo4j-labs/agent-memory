@@ -14,6 +14,7 @@ from neo4j_agent_memory.errors import ConfigError
 from neo4j_agent_memory.model_calls import Usage
 from neo4j_agent_memory.models import StageReport
 from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.write import telemetry
 from neo4j_agent_memory.write.discovery import FlushSelection
 from neo4j_agent_memory.write.failures import Evidence, GuardedEmbedder, scoped
 from neo4j_agent_memory.write.flush_budget import FlushBudget, _Sent
@@ -58,6 +59,7 @@ class StageRun:
         self.failed: list[str] = []
         self.skipped: list[str] = []
         self.notes: list[str] = []
+        self.elapsed_seconds: float | None = None
         # Conversations with a cursor of this stage that FLUSH_CONVERSATIONS did not return, with
         # the cursor's user: checked at the end of the flush (`forget_gone`).
         self.unmatched: dict[str, str | None] = {}
@@ -217,8 +219,32 @@ class StageRun:
             writer = self.writer_for(scope.user_id)
         return await writer(ops, n=n, condition=condition) if condition is not None else await writer(ops, n=n)
 
-    def report(self) -> StageReport:
-        return StageReport(
+    @contextmanager
+    def timed(self) -> Iterator[None]:
+        """Charge only this stage's active intervals, even across interleaved passes."""
+        started = self.memory._timer()
+        try:
+            yield
+        finally:
+            self.elapsed_seconds = (self.elapsed_seconds or 0.0) + (self.memory._timer() - started)
+
+    def fail(self, line: str, error_type: str) -> None:
+        """Preserve full report detail, sending only a type or fixed skill failure code to the log."""
+        self.failed.append(line)
+        if self.budget is not None:
+            telemetry.failure(self.stage.name, error_type)
+
+    def fail_user(self, user: str, error: BaseException) -> None:
+        kind = type(error).__name__
+        self.fail(f"user {user}: {kind}: {error}"[:200], kind)
+
+    def report(self, *, started: float | None = None) -> StageReport:
+        """A single uninterrupted step can supply its start instead of accumulating intervals."""
+        elapsed = self.elapsed_seconds if started is None else self.memory._timer() - started
+        report = StageReport(
             self.stage.name, self.windows, self.model_calls, dict(self.written), dict(self.dropped),
-            tuple(self.failed), tuple(self.skipped), tuple(self.notes),
+            tuple(self.failed), tuple(self.skipped), tuple(self.notes), elapsed_seconds=elapsed,
         )
+        if self.budget is not None and elapsed is not None:
+            telemetry.stage_finished(report)
+        return report
