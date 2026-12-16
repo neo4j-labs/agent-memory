@@ -151,7 +151,7 @@ async def user_paths(run: StageRun, user: str, config: PathEmbeddingsConfig, fin
         Q.COMMUNITY_GRAPH_ENTITIES, Q.COMMUNITY_MENTION_LINKS, Q.COMMUNITY_ABOUT_LINKS, Q.COMMUNITY_RELATIONS,
     )))
     nodes, edges = build_graph(entities, mentions, about, relations, memory.config.communities)
-    assert set(nodes) <= {row["id"] for row in entities}, "an edge reached an entity of another user"
+    analyse.check_entities(PATH_EMBEDDINGS, nodes, entities)
     weights = {(nodes[int(i)], nodes[int(j)]): float(w) for i, j, w in edges}
     if config.method == "random_walk":
         sampled = await _walks(memory, nodes, edges, config)

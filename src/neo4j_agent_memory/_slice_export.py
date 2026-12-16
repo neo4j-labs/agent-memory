@@ -7,6 +7,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Sequence
 
 from neo4j_agent_memory import forgetting, keys, queries as Q
+from neo4j_agent_memory._file_io import file_call
 from neo4j_agent_memory._scope_filter import SpaceFilter
 from neo4j_agent_memory._slice_format import (
     FORMAT, GRAPH_VECTORS, RESERVED, VERSION, closure, encoded, exact_ids, group_link, pin_id, require,
@@ -341,4 +342,4 @@ async def _export(memory: Memory, context: SessionContext, named: tuple[str, ...
             or prior != {r["user"]: r["at"] for r in ledger if r["t"] == "erasure"}):
         raise VisibilityError("user erasure overlapped export")
     records = selection.records(pins, budget) + ledger
-    return write(path, header, records)
+    return await file_call(write, path, header, records)

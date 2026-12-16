@@ -99,6 +99,19 @@ class FileCache:
         return sum(1 for _ in self.directory.glob("*/*.json"))
 
 
+async def _cache_get(cache: Cache, key: str) -> Any:
+    if isinstance(cache, FileCache):
+        return await asyncio.to_thread(cache.get, key)
+    return cache.get(key)
+
+
+async def _cache_set(cache: Cache, key: str, value: Any) -> None:
+    if isinstance(cache, FileCache):
+        await asyncio.to_thread(cache.set, key, value)
+    else:
+        cache.set(key, value)
+
+
 # --- Usage ---------------------------------------------------------------------------
 
 
@@ -364,7 +377,7 @@ class ModelCaller:
         """
         key = cache_key(kind, model, request)
         if self.cache is not None:
-            hit = self.cache.get(key)
+            hit = await _cache_get(self.cache, key)
             if hit is not None:
                 self.ledger.record(stage, model, None, cached=True)
                 return hit
@@ -384,7 +397,7 @@ class ModelCaller:
             used = Usage(used.input_tokens, used.output_tokens, self.prices[model].cost(used), used.estimated)
         self.ledger.record(stage, model, used)
         if self.cache is not None and result is not None:
-            self.cache.set(key, result)
+            await _cache_set(self.cache, key, result)
         return result
 
 

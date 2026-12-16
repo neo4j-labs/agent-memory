@@ -32,7 +32,8 @@ async def charged(memory: Memory, ops: Sequence[Op]) -> AsyncIterator[Sequence[O
         yield ops
         return
     limit = memory.config.agents.max_items_per_day
-    assert limit is not None
+    if limit is None:
+        raise QuotaError("charging a quota requires agents.max_items_per_day")
     day = memory._now().astimezone(timezone.utc).date().isoformat()
     async with memory._serial("agent-quota"):
         charges: list[Op] = []

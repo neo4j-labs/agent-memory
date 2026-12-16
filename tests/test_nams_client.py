@@ -1,5 +1,6 @@
 """Test the HTTP wire without connecting to the hosted service."""
 
+import asyncio
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
@@ -7,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 
 import httpx
 import pytest
@@ -166,6 +168,36 @@ async def test_failed_pull_is_atomic(tmp_path, transfer, status):
     assert list(tmp_path.iterdir()) == [target] and target.read_text() == "old"
 
 
+async def test_cancelled_pull_cleans_up_a_file_still_opening(tmp_path, monkeypatch):
+    from neo4j_agent_memory import nams
+
+    create = nams.NamedTemporaryFile
+    loop = asyncio.get_running_loop()
+    opening, release = asyncio.Event(), threading.Event()
+
+    def slow_open(*args, **kwargs):
+        file = create(*args, **kwargs)
+        loop.call_soon_threadsafe(opening.set)
+        if not release.wait(timeout=5):
+            raise TimeoutError("the event loop could not cancel the pull")
+        return file
+
+    def respond(req):
+        if req.url.path == "/v1/meta":
+            return httpx.Response(200, json=META.to_dict())
+        return httpx.Response(200, content=_slice())
+
+    monkeypatch.setattr(nams, "NamedTemporaryFile", slow_open)
+    async with _client(respond) as remote:
+        task = asyncio.create_task(remote.pull(PullRequest(), tmp_path / "slice"))
+        await asyncio.wait_for(opening.wait(), timeout=5)
+        task.cancel()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert list(tmp_path.iterdir()) == []
+
+
 @pytest.mark.parametrize("reply", [[], {}, [{"entry_id": "other", "result": "applied"}], [{"entry_id": "one"}]])
 async def test_push_checks_order_and_response(reply):
     def respond(req):
@@ -181,6 +213,7 @@ async def test_push_checks_order_and_response(reply):
 def test_lazy_import_error_without_httpx():
     script = """
 import sys
+import threading
 import neo4j_agent_memory
 assert 'httpx' not in sys.modules and 'neo4j_agent_memory.nams' not in sys.modules
 sys.modules['httpx'] = None
@@ -197,6 +230,7 @@ else:
 def test_lazy_client_import_with_extra():
     script = """
 import sys
+import threading
 import neo4j_agent_memory
 assert 'httpx' not in sys.modules and 'neo4j_agent_memory.nams' not in sys.modules
 from neo4j_agent_memory import MemoryClient

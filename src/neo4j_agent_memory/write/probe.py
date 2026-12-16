@@ -1,7 +1,6 @@
-"""An internal stage that exercises the runner end to end. Not public and in no
-configuration: nothing runs it unless a caller passes it to `write.runner`
-itself (the runner's tests, and callers' stub tests, which stand it in for a
-stage).
+"""Internal, unsupported stage for exercising the runner end to end.
+
+It stays available to callers' stub tests. No configuration enables it.
 
 For each window it asks the model for one short note per target message, and
 writes each note as a `Statement:Fact` of the target's conversation, with a

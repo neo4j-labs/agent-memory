@@ -51,7 +51,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any, AsyncIterator, Awaitable, Callable, Mapping, Protocol, Sequence
+from typing import TYPE_CHECKING, Any, AsyncIterator, Awaitable, Callable, Mapping, Protocol, Sequence, cast
 
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._write_batch import CommitCondition, Op, WriteOutcome
@@ -173,7 +173,6 @@ def _outcome(memory: Memory) -> Any:
 # Configuration section to stage factory, in run order.
 STAGES: dict[str, Callable[[Memory], Any]] = {"distill": _distill, "extract": _extract, "resolve": _resolve,
                                               "reconcile": _reconcile, "summarize": _summarize, "outcome": _outcome}
-assert tuple(STAGES) == WRITE_STAGES
 
 
 def is_unit_stage(stage: Any) -> bool:
@@ -454,7 +453,6 @@ async def _attempt(run: StageRun, window: Window, seq: int, failed_at: dict[str,
         return failed_at.get(key, seq) < seq
 
     attempts = run.memory.config.flush.attempts
-    error: BaseException | None = None
     with run.user_work(user, abandoned=abandoned), run.evidence.window() as fresh:
         for attempt in range(1, attempts + 1):
             if run.memory._forget.interrupted(user):
@@ -468,12 +466,11 @@ async def _attempt(run: StageRun, window: Window, seq: int, failed_at: dict[str,
             except WindowAbandoned:
                 return _ABANDON
             except (ModelCallError, OutputError) as failure:
-                error = failure
-                if attempt < attempts:
-                    await asyncio.sleep(RETRY_BACKOFF_SECONDS * 2 ** (attempt - 1))
-    assert error is not None
-    failed_at[key] = min(failed_at.get(key, seq), seq)
-    return _Failed(error)
+                if attempt == attempts:
+                    failed_at[key] = min(failed_at.get(key, seq), seq)
+                    return _Failed(failure)
+                await asyncio.sleep(RETRY_BACKOFF_SECONDS * 2 ** (attempt - 1))
+    raise ValueError("flush.attempts must be positive")
 
 
 async def _record_failure(run: StageRun, window: Window | Unit, state: _Cursor, error: BaseException,
@@ -518,8 +515,7 @@ def _caught_up(row: Mapping[str, Any], cursor: Mapping[str, Any] | None,
 async def _window_pass(run: StageRun, failed_call: set[str], state: _PassState) -> bool:
     """One pass of a window stage over the pass's conversations. True when it did any work."""
     stage = run.stage
-    assert run.budget is not None
-    leases = run.budget.leases
+    leases = cast(FlushBudget, run.budget).leases  # flush supplies the budget for every pass
     conversations = await state.conversations()
     cursors = await state.cursors(stage.name)
     _note_unmatched(run, conversations, cursors)
@@ -649,8 +645,7 @@ async def _unit_pass(run: StageRun, failed_call: set[str], pass_state: _PassStat
     `(index, id)` within the range (the cursor moves there), True (work was done and the
     cursor stays) or False (nothing to do: no cursor write, and not counted as work)."""
     memory, stage = run.memory, run.stage
-    assert run.budget is not None
-    leases = run.budget.leases
+    leases = cast(FlushBudget, run.budget).leases  # flush supplies the budget for every pass
     conversations = await pass_state.conversations()
     own = await pass_state.cursors(stage.name)
     _note_unmatched(run, conversations, own)

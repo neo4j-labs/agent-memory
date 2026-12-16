@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections import defaultdict
 from dataclasses import dataclass
@@ -650,7 +651,7 @@ async def refresh(memory: Memory, path: Path, request: PullRequest | None = None
     store = memory.store
     require(isinstance(store, RelateStore), "a local store requires embedded Relate")
     await require_schema_record(store)
-    h, rows, digest = read_verified(path)
+    h, rows, digest = await asyncio.to_thread(read_verified, path)
     now = memory._now()
     try:
         meta = await store.read(Q.META_READ, {"id": v1.META_ID, "workspaceId": ""})
@@ -662,7 +663,7 @@ async def refresh(memory: Memory, path: Path, request: PullRequest | None = None
         if interrupted and not retry:
             require(h["issuedAt"] > interrupted["issuedAt"] and h["sliceId"] != interrupted["sliceId"],
                     "expected the same or a newer slice after an unfinished refresh")
-        nodes, links, ledger = _validate(h, rows, set(memory.config.long_term.allowed_relations))
+        nodes, links, ledger = await asyncio.to_thread(_validate, h, rows, set(memory.config.long_term.allowed_relations))
         if request is not None:
             _requested(request, h)
             expected_pins = request.pinned
@@ -709,5 +710,5 @@ async def refresh(memory: Memory, path: Path, request: PullRequest | None = None
         await store.write_batch(tx)
     await batch.delete(store, REFRESH_LINKS)
     await store.write_batch(finish)
-    path.unlink()
+    await asyncio.to_thread(path.unlink)
     return info(h, rows)

@@ -102,7 +102,6 @@ CORE_PROPERTIES_TEMPLATE = CORE_TEMPLATE.replace(
     "6. Record what the user says or clearly agrees to, not the assistant's suggestions.\n",
     "6. Record what the user says or clearly agrees to, not the assistant's suggestions.\n" + PROPERTIES_RULE,
 ).replace(_NODE_SHAPE, _NODE_SHAPE_PROPERTIES)
-assert CORE_PROPERTIES_TEMPLATE.count(PROPERTIES_RULE) == 1 and _NODE_SHAPE_PROPERTIES in CORE_PROPERTIES_TEMPLATE
 
 KEPT_PROPERTIES = ("name", "description")
 

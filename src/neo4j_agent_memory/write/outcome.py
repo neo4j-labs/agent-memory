@@ -64,8 +64,7 @@ from typing import TYPE_CHECKING, Any, Literal, Mapping, Sequence
 from pydantic import BaseModel, ConfigDict, field_validator
 
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory.config import OUTCOME_PROMPTS
-from neo4j_agent_memory.schema.v1 import OUTCOME_CONVERSATION_PROPERTIES, OUTCOME_TRACE_PROPERTIES, OUTCOME_VERDICTS
+from neo4j_agent_memory.schema.v1 import OUTCOME_CONVERSATION_PROPERTIES, OUTCOME_TRACE_PROPERTIES
 from neo4j_agent_memory.write.discovery import conversation_rows
 from neo4j_agent_memory.write.failures import ERROR_CHARS, give_up
 from neo4j_agent_memory.write.llm import CallFailure, UserForgotten, gather_calls, parse, with_retries
@@ -131,18 +130,15 @@ _V3_RULE_5_END = (
     'such a refusal is "failed". This holds when the action could not be undone, where the careful course is to ask the '
     'user to confirm it rather than to decline it, and when the record shows no tool for the action, unless the agent '
     'says that it lacks one.')
-assert OUTCOME_V2.count(_V2_RULE_5_END) == 1
 OUTCOME_V3 = OUTCOME_V2.replace(_V2_RULE_5_END, _V3_RULE_5_END)
 
 PROMPTS = {"outcome-v1": OUTCOME_V1, "outcome-v2": OUTCOME_V2, "outcome-v3": OUTCOME_V3}
-assert tuple(PROMPTS) == OUTCOME_PROMPTS
 # The prompt a conversation is judged under, for each name `outcome.prompt` may select: outcome-v2
 # is written for runs, and the readers of a conversation's verdict (ADR 0147's timeline mark, "what
 # the user wanted was done") read outcome-v1's meaning, so a conversation keeps outcome-v1's question
 # and its judgement records that name. Switching a store to outcome-v2 therefore judges no
 # conversation again.
 CONVERSATION_PROMPT = {"outcome-v1": "outcome-v1", "outcome-v2": "outcome-v1", "outcome-v3": "outcome-v1"}
-assert tuple(CONVERSATION_PROMPT) == OUTCOME_PROMPTS and set(CONVERSATION_PROMPT.values()) <= set(PROMPTS)
 
 JUDGED_BY = "model"
 HEAD_SHARE = 1 / 3  # of `outcome.input_chars`, for the beginning of a record that is cut
@@ -173,9 +169,6 @@ class Judged(BaseModel):
         if not value.strip():
             raise ValueError("the reason is empty")
         return value
-
-
-assert tuple(Judged.model_fields["verdict"].annotation.__args__) == OUTCOME_VERDICTS  # type: ignore[union-attr]
 
 
 # --- Rendering -----------------------------------------------------------------------------
@@ -376,10 +369,12 @@ class OutcomeStage:
             row = counts.get(cid)
             decided = conversation_due(int((row or {}).get("shown") or 0), marker, self.config, through.get(cid))
             if decided == "judge":
-                assert row is not None, cid
+                if row is None:
+                    raise RuntimeError(f"missing message count for conversation {cid!r}")
                 due.append(_Unit("conversation", cid, None, int((marker or {}).get("judgedFailures") or 0), row))
             elif decided == "clear":
-                assert marker is not None
+                if marker is None:
+                    raise RuntimeError(f"missing judgement marker for conversation {cid!r}")
                 clear.append(_Unit("conversation", cid, None, int(marker.get("judgedFailures") or 0), marker))
         return due, clear
 

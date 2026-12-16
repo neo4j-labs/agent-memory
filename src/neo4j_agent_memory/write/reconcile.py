@@ -49,7 +49,6 @@ from pydantic import BaseModel, ConfigDict
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._quote import collapse, cut
 from neo4j_agent_memory._render import Statement
-from neo4j_agent_memory.config import RECONCILE_PROMPTS
 from neo4j_agent_memory.errors import ConfigError
 from neo4j_agent_memory.keys import derived_id, normalise_name
 from neo4j_agent_memory.scope import Scope
@@ -149,7 +148,6 @@ Rules:
 6. Give exactly one decision for every pair, with the pair's number."""
 
 PROMPTS = {"reconcile-v1": RECONCILE_V1, "reconcile-v2": RECONCILE_V2, "reconcile-v3": RECONCILE_V3}
-assert tuple(PROMPTS) == RECONCILE_PROMPTS
 
 SUPERSEDED_BY, CONTRADICTS = "SUPERSEDED_BY", "CONTRADICTS"
 REASON_CHARS = 200

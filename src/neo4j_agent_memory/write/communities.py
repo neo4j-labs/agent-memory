@@ -254,6 +254,7 @@ async def _run_user(run: StageRun, user: str, size: int, existing: Sequence[Mapp
     about = await memory._read(Q.COMMUNITY_ABOUT_LINKS, params)
     relations = await memory._read(Q.COMMUNITY_RELATIONS, params)
     nodes, edges = build_graph(entities, mentions, about, relations, config)
+    analyse.check_entities(COMMUNITIES, nodes, entities)
     if existing or edges:
         if await run.claim_user(user) is None:
             return
@@ -266,8 +267,6 @@ async def _run_user(run: StageRun, user: str, size: int, existing: Sequence[Mapp
             if existing and analyse.is_current(existing[0], fingerprint, size, config.rerun_fraction):
                 run.count("users_current")
                 return
-    own = {row["id"] for row in entities}
-    assert set(nodes) <= own, "an edge reached an entity of another user"
     digest = run_hash(fingerprint, nodes, edges)
     now = memory._now()
     # The per-user write lock (`analyse.lock_op`) opens each batch, so two
