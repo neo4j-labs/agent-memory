@@ -7,6 +7,7 @@ import reprlib
 from typing import Any, Callable, Mapping, Protocol, Sequence, runtime_checkable
 
 from neo4j_agent_memory._counts import is_count
+from neo4j_agent_memory._scope_filter import ExactStatement, ScopedStatement, scoped
 from neo4j_agent_memory.errors import StoreError
 
 _PLAIN = (str, int, float, bool, bytes, type(None))
@@ -88,10 +89,13 @@ def abort_on_refusal(query: str, reasons: tuple[str, ...]) -> str:
         f"CREATE (:{GUARD_ABORT_LABEL} {{{field}:'refused'}}), (:{GUARD_ABORT_LABEL} {{{field}:'refused'}}))"
         for index, (_, field) in enumerate(GUARD_ABORT_KEYS)
     )
-    return (prefix + " WITH count(*) AS rows, collect(outcome) AS outcomes "
-            "WITH CASE WHEN rows = 1 AND size(outcomes) = 1 THEN "
-            f"CASE head(outcomes) WHEN 'committed' THEN -1 {slots} ELSE {_INVALID_GUARD} END "
-            f"ELSE {_INVALID_GUARD} END AS slot" + aborts)
+    statement = (prefix + " WITH count(*) AS rows, collect(outcome) AS outcomes "
+                 "WITH CASE WHEN rows = 1 AND size(outcomes) = 1 THEN "
+                 f"CASE head(outcomes) WHEN 'committed' THEN -1 {slots} ELSE {_INVALID_GUARD} END "
+                 f"ELSE {_INVALID_GUARD} END AS slot" + aborts)
+    if isinstance(query, (ScopedStatement, ExactStatement)):
+        return scoped(statement, exact=isinstance(query, ExactStatement))
+    return statement
 
 
 def _guard_abort_slot(error: Exception) -> int | None:

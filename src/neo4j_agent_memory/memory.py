@@ -460,7 +460,10 @@ class Memory:
         else:
             async with self._flush_lock():
                 async with self._scoped_write(scope) as commit:
-                    await commit(await self._forget_transaction_ops(scope, context))
+                    while True:
+                        condition = await forgetting.flush_progress(self, scope, scope.conversation_id)
+                        if await commit(await self._forget_transaction_ops(scope, context), condition=condition):
+                            break
                     self._clear_retrievals(scope.user_id)
 
     def _clear_retrievals(self, user: str) -> None:

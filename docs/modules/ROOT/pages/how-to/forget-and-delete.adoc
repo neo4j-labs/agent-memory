@@ -64,6 +64,9 @@ A program can supply the requester's id with `by` or omit it when unknown.
 An empty or whitespace-only `by` raises `ValueError` before anything is written.
 A session records its own principal and rejects `by`.
 
+If a peer edits a decision before the deletion commits, an exact `rev` still removes just that revision.
+The new decision stays readable.
+Omit `rev` to remove the whole identifier, including that edit and earlier revisions.
 Forgetting the current revision does not promote an older version.
 For a skill, forgetting the latest version archives the skill and removes it from recall.
 Forgetting a contribution to an entity removes that description and chooses again from the remaining contributions.
@@ -194,6 +197,15 @@ Both paths use the original request for every remaining tombstone and for the fi
 A retry cannot change the reason or requester, even if the original call used the defaults.
 If an older job has no saved request, recovery uses `user_request` with no requester.
 Completion clears the progress marker and the pending request fields.
+
+When a direct write races a whole-user job, the job removes writes that committed before it hid the user.
+If the job wins, the writer gets `ScopeError`. Only submit new content after erasure completes.
+For a message or conversation, let the deletion finish even if a peer flush is in progress.
+Repeat a deferred flush only for work that still exists.
+
+After a central deletion, xref:how-to/pull-and-push.adoc[refresh every local copy] before serving reads from it.
+The refresh carries the deletion records for removed memories and revisions.
+If a copy predates a deletion that left no record, rebuild that copy from current data.
 
 == Know what remains
 

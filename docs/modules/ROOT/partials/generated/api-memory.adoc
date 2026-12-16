@@ -1030,7 +1030,7 @@ A coroutine: call it with `await`.
 |`+rev+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|Optional revision id. Without it the entire identifier is retired.
+|Optional revision id. If a peer edits a decision before deletion commits, the selected revision is erased and the new one remains. Omit this parameter to retire the entire identifier.
 
 |`+by+` (keyword only)
 |`+str \| None+`
@@ -1054,6 +1054,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
 |The store lacks a valid schema record.
+
+|xref:reference/errors.adoc#api-storeerror[`StoreError`]
+|The store returned an invalid result while checking the selected revision.
 
 |`TypeError`
 |The identifier or scope has the wrong type.

@@ -5,8 +5,16 @@
 In the default bounded mode, forgetting a whole user first writes a forget job, which hides the user from every public read and refuses public writes, then deletes in bounded, resumable transactions without waiting for a running `flush()` on the same `Memory`.
 Until a batch runs, a caller's own Cypher or another program can still read the rows it has not deleted.
 Whole-user erasure waits for the user's live leases from other flushers. A crashed worker can delay erasure until its lease expires.
-Coordinate other writers, including `learn()` and direct stage runs, with erasure yourself.
+A direct write such as `add_fact()` that loses the race with a whole-user job raises `ScopeError`.
+A flush window that loses that race drops its results.
 With `forget.batch_nodes` set to `None`, the job still hides the user while all data deletion runs in one transaction under the flush lock.
 In either mode, retry the whole-user `forget()` or use `engine.reclaim(memory)` to finish an interrupted job.
-Forgetting one conversation and `delete_message()` still send their statements in one transaction whose size grows with what they delete, under the same lock as `flush()` and `learn()`.
+Forgetting one conversation and deleting one message each commit in one transaction whose size grows with the deletion.
+They share a lock with `flush()` and `learn()` on the same `Memory`.
+Across Neo4j processes or two `Memory` objects sharing a Relate store, neither deletion waits for a peer's flush lease.
+If a flush window advances during selection, deletion repeats its reads so it includes newly derived facts and their deletion records.
+Repeated progress can delay deletion.
+If deletion commits first, the outstanding window loses its claim and discards its output.
+Coordinate other writers, including `learn()`, direct stage runs and cursor resets, with erasure yourself.
+Refresh every pulled copy after deleting on the central store. An offline copy can still return the old content.
 ====

@@ -9,6 +9,7 @@ from neo4j_agent_memory import keys, queries as Q
 from support.recording_flush import _BATCH, _recorded_call, _share_flush_discovery
 from support.recording_forget import erasure_calls, outcome_admission, write_guard
 from support.recording_statements import (
+    add_erasure_guards,
     _OVERFETCH_STATEMENTS,
     _UNRECORDED,
     RECORDING_ADDED,
@@ -163,6 +164,7 @@ def translate(recording: str, expected: Any, at: tuple[str, ...] = ()) -> Any:
 
     if recording in ("default", "key_scope", "reasoning"):
         expected = _map_lists(expected, erasure_calls)
+        add_erasure_guards(expected)
     added = _added(recording, expected, at)
     if isinstance(added, dict) and not at:
         translated = {}

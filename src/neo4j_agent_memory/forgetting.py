@@ -6,7 +6,9 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Iterable, Mapping, NamedTuple
 
 from neo4j_agent_memory import keys, queries as Q
+from neo4j_agent_memory._write_batch import CommitCondition, WRITE_GUARD_REASONS, WriteOutcome
 from neo4j_agent_memory.errors import NotFoundError, VisibilityError
+from neo4j_agent_memory.stores.base import GuardRefused, write_guarded
 from neo4j_agent_memory.scope import Scope, _SessionScope, _validate_space
 from neo4j_agent_memory.schema.erasure_records import erasure_id
 from neo4j_agent_memory.spaces import check
@@ -278,46 +280,58 @@ async def forget_memory(memory: Memory, scope: Scope, identifier: str, *, reason
         raise NotFoundError(f"no memory {identifier!r}") from None
     context = await deletion_context(memory, scope, reason, by)
     async with memory._flush_lock(), memory._serial("revision:" + identifier):
-        try:
-            label, props = await find_memory(memory, scope, identifier)
-        except NotFoundError:
-            if await _retired_here(memory, scope, identifier):
+        while True:
+            try:
+                label, props = await find_memory(memory, scope, identifier)
+            except NotFoundError:
+                if await _retired_here(memory, scope, identifier):
+                    return
+                raise
+            if isinstance(scope, _SessionScope):
+                check(scope, "forget", props["space"])
+            if rev is not None and (not isinstance(rev, str) or not rev):
+                raise ValueError("rev must be a non-empty string")
+            if await forgotten(memory, [(identifier, rev)]):
                 return
-            raise
-        if isinstance(scope, _SessionScope):
-            check(scope, "forget", props["space"])
-        if rev is not None and (not isinstance(rev, str) or not rev):
-            raise ValueError("rev must be a non-empty string")
-        if await forgotten(memory, [(identifier, rev)]):
-            return
-        if rev is None and props.get("curated") and label in ("Statement", "Observation", "Reflection"):
-            # Retire the entire promoted group even after curation is switched off.
-            from neo4j_agent_memory.namespaces.curation import removal
+            if rev is None and props.get("curated") and label in ("Statement", "Observation", "Reflection"):
+                # Retire the entire promoted group even after curation is switched off.
+                from neo4j_agent_memory.namespaces.curation import removal
 
-            async with removal(memory, [dict(props, label=label)], context) as ops:
+                async with removal(memory, [dict(props, label=label)], context) as ops:
+                    await memory._write_metadata(ops)
+                return
+            if label == "Entity" and props["space"] == "org:":
+                from neo4j_agent_memory.write.remove_contributions import forget_entity
+
+                entity_ops = await forget_entity(memory, props, rev, context)
+                if entity_ops is not None:
+                    await memory._write_metadata(entity_ops)
+                    return
+            ops = remove_ops(label, identifier) if rev is None else await _revision_ops(memory, label, props, rev)
+            if (label in ("Statement", "Observation", "Reflection")
+                    and props.get("space", "").startswith("agent:") and rev in (None, props["rev"])):
+                # A review row can hold a redacted summary or name an unmerged
+                # supporter. Forget those copies in this batch.
+                from neo4j_agent_memory._erase_levels import _proposals
+
+                gone = {props["id"]}
+                ops.extend(await _proposals(memory, gone, gone, {}, [], None, scope.user_id, context))
+            ops.append(record_op([{**props, "revision": rev}], **context))
+            if props.get("curated") and label in ("Statement", "Observation", "Reflection") and rev == props["rev"]:
+                await _forget_published_head(memory, label, props, context, ops)
+                return
+            if label == "Statement" and rev is not None and rev == props["rev"]:
+                # An edit can turn the selected head into a historical revision.
+                # Recheck visibility and plan the exact cut against its new owner.
+                guard = Q.ERASE_STATEMENT_HEAD_GUARD, {k: props[k] for k in ("identifier", "rev", "space")}
+                batch = await memory._prepare_batch(ops, "metadata")
+                try:
+                    await write_guarded(memory.store, [guard], batch, reasons=WRITE_GUARD_REASONS)
+                except GuardRefused:
+                    continue
+            else:
                 await memory._write_metadata(ops)
             return
-        if label == "Entity" and props["space"] == "org:":
-            from neo4j_agent_memory.write.remove_contributions import forget_entity
-
-            entity_ops = await forget_entity(memory, props, rev, context)
-            if entity_ops is not None:
-                await memory._write_metadata(entity_ops)
-                return
-        ops = remove_ops(label, identifier) if rev is None else await _revision_ops(memory, label, props, rev)
-        if (label in ("Statement", "Observation", "Reflection")
-                and props.get("space", "").startswith("agent:") and rev in (None, props["rev"])):
-            # A review row can hold a redacted summary or name an unmerged
-            # supporter. Forget those copies in this batch.
-            from neo4j_agent_memory._erase_levels import _proposals
-
-            gone = {props["id"]}
-            ops.extend(await _proposals(memory, gone, gone, {}, [], None, scope.user_id, context))
-        ops.append(record_op([{**props, "revision": rev}], **context))
-        if props.get("curated") and label in ("Statement", "Observation", "Reflection") and rev == props["rev"]:
-            await _forget_published_head(memory, label, props, context, ops)
-            return
-        await memory._write_metadata(ops)
 
 
 async def deletion_context(memory: Memory, scope: Scope, reason: str, by: str | None) -> dict[str, Any]:
@@ -367,6 +381,23 @@ async def record_targets(memory: Memory, targets: Iterable[tuple[str, Mapping[st
     whole = {r["identifier"] for r in records if not r.get("revision")}
     records = [r for r in records if not r.get("revision") or r["identifier"] not in whole]
     return [record_op(records, **context)] if records else []
+
+
+async def flush_progress(memory: Memory, scope: Scope, conversation: str, *,
+                         message: dict | None = None) -> CommitCondition:
+    """Capture progress before selecting owners, even when this caller has every stage off."""
+    from neo4j_agent_memory.config import WRITE_STAGES
+    from neo4j_agent_memory.write.cursors import cursor_id
+
+    params = {"conversationId": conversation, "userId": scope.user_id or None,
+              "cursorIds": [cursor_id(stage, conversation) for stage in WRITE_STAGES]}
+    rows = await memory._read(Q.ERASE_PROGRESS, params)
+    guard = Q.ERASE_PROGRESS_GUARD
+    if message is not None and message["inputVersion"] is not None:
+        guard = Q.DELETE_MESSAGE_GUARD
+        params = {**params, "inputVersion": message["inputVersion"], "sliceId": message["slice"]}
+    op = guard, {**params, "stageProgress": [row["checkpoint"] for row in rows]}
+    return CommitCondition(op, WriteOutcome.PRECONDITION_FAILED)
 
 
 async def transaction_records(memory: Memory, ops: list, context: dict) -> list[Op]:

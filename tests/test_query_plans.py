@@ -40,7 +40,9 @@ from conftest import DIM, open_neo4j
 from neo4j_agent_memory import EmbeddingConfig, MemoryConfig, setup
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._scope_filter import USER_FRAGMENT, ExactStatement, text_to_run
+from neo4j_agent_memory._write_batch import WRITE_GUARD_REASONS
 from neo4j_agent_memory.stores import RelateStore
+from neo4j_agent_memory.stores.base import abort_on_refusal
 from support.query_catalog import QUERY_NAMES, SHARED, SCOPE_PAIRS, SAMPLES, USER, sample_params, shapes, statements
 from support.space_queries import space_targets
 
@@ -63,7 +65,11 @@ OWNER_READS = ("STATEMENT_HELD", "TRACE_HELD", "STEP_HELD", "TOOL_CALL_HELD", "C
 
 def scoped() -> dict[str, str]:
     """The statements the gate plans: user templates, exact dependency queries and owner reads."""
-    return {name: cypher for name, cypher in statements().items()
+    queries = statements()
+    # Also plan the constraint-backed form sent through four-method store wrappers.
+    for guard in ("ERASE_PROGRESS_GUARD", "DELETE_MESSAGE_GUARD", "ERASE_STATEMENT_HEAD_GUARD"):
+        queries[f"abort_on_refusal({guard})"] = abort_on_refusal(queries[guard], WRITE_GUARD_REASONS)
+    return {name: cypher for name, cypher in queries.items()
             if "$userId" in cypher or name in OWNER_READS or isinstance(cypher, ExactStatement)}
 
 
