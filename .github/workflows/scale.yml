@@ -1,0 +1,68 @@
+name: Scale
+
+on:
+  pull_request:
+    branches: [main, v1.0-graphrag-gds]
+    types: [opened, synchronize, reopened, labeled]
+  push:
+    branches: [v1.0-graphrag-gds]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  scale:
+    name: scale / ${{ matrix.engine }}
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:scale')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [relate, neo4j]
+    services:
+      neo4j:
+        # An empty image skips the service for the embedded job.
+        image: ${{ matrix.engine == 'neo4j' && 'neo4j:2026.10.2-community' || '' }}
+        ports:
+          - 7687:7687
+        env:
+          NEO4J_AUTH: neo4j/ci-throwaway-db-pw
+          NEO4J_PLUGINS: '["graph-data-science"]'
+          NEO4J_dbms_security_procedures_unrestricted: gds.*
+          NEO4J_server_memory_heap_initial__size: 1G
+          NEO4J_server_memory_heap_max__size: 2G
+          NEO4J_server_memory_pagecache_size: 512M
+        options: >-
+          --health-cmd "cypher-shell -u neo4j -p ci-throwaway-db-pw 'RETURN gds.version()'"
+          --health-interval 10s --health-timeout 10s --health-retries 30
+    env:
+      UV_PYTHON: "3.13"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        timeout-minutes: 5
+        with:
+          version: "0.11.29"
+          enable-cache: true
+          cache-suffix: scale
+      - run: uv sync --locked --extra relate
+      - name: Measure the full workload
+        env:
+          NAM_TEST_NEO4J_URI: ${{ matrix.engine == 'neo4j' && 'bolt://127.0.0.1:7687' || 'bolt://127.0.0.1:1' }}
+          NAM_TEST_NEO4J_PASSWORD: ci-throwaway-db-pw
+          NAM_TEST_REQUIRE_NEO4J: ${{ matrix.engine == 'neo4j' && '1' || '0' }}
+        run: |
+          uv run --no-sync python scripts/scale_run.py --engine ${{ matrix.engine }} \
+            --size full --output scale-${{ matrix.engine }}.json
+      - name: Upload measurements even when a budget was exceeded
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scale-${{ matrix.engine }}
+          path: scale-${{ matrix.engine }}.json
+          if-no-files-found: error
+          overwrite: true

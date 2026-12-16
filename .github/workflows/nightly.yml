@@ -1,4 +1,4 @@
-# Nightly, and on demand: everything ci.yml and ci-neo4j.yml run, plus (nightly
+# Nightly, and on demand: ci.yml, ci-neo4j.yml and scale.yml, plus (nightly
 # only) the library suite on embedded Relate on the lowest and highest supported
 # Python. A scheduled run does nothing when main has had no commit in the last 24
 # hours, so an idle repository spends only the gate job's minute. CI is advisory:
@@ -52,6 +52,11 @@ jobs:
     needs: gate
     if: needs.gate.outputs.active == 'true'
     uses: ./.github/workflows/ci-neo4j.yml
+
+  scale:
+    needs: gate
+    if: needs.gate.outputs.active == 'true'
+    uses: ./.github/workflows/scale.yml
 
   pythons:
     name: relate / library (Python ${{ matrix.python }})

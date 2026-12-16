@@ -1,0 +1,27 @@
+# Wall seconds. Both engines start at the suggested limits in issue 512.
+# Use the aggregate limit for unmet_criteria, list calls and a single decision.
+# Allow a full workspace curation pass as long as a whole-user erasure.
+"runs.stats"                 = { relate = 0.5,  neo4j = 0.5 }
+"runs.daily"                 = { relate = 0.1,  neo4j = 0.1 }
+"runs.tool_usage"            = { relate = 0.5,  neo4j = 0.5 }
+"runs.tool_gaps"             = { relate = 0.5,  neo4j = 0.5 }
+"runs.unmet_criteria"        = { relate = 0.5,  neo4j = 0.5 }
+"runs.list"                  = { relate = 0.5,  neo4j = 0.5 }
+"skills.list"                = { relate = 0.5,  neo4j = 0.5 }
+"run_sets.list"              = { relate = 0.5,  neo4j = 0.5 }
+"review.pending.entity_pair" = { relate = 0.05, neo4j = 0.05 }
+"review.pending.promotion"   = { relate = 0.05, neo4j = 0.05 }
+"review.counts"              = { relate = 0.05, neo4j = 0.05 }
+"review.decide"              = { relate = 0.5,  neo4j = 0.5 }
+"flush"                      = { relate = 1,    neo4j = 1 }
+"curation"                   = { relate = 60,   neo4j = 60 }
+"slices.export"              = { relate = 15,   neo4j = 15 }
+"slices.apply"               = { relate = 30,   neo4j = 30 }
+"delete_message"             = { relate = 1,    neo4j = 1 }
+"forget.conversation"        = { relate = 1,    neo4j = 1 }
+"forget.user"                = { relate = 60,   neo4j = 60 }
+"counts"                     = { relate = 1,    neo4j = 1 }
+"wipe"                       = { relate = 120,  neo4j = 120 }
+
+# Exclusive ceiling for peak Python bytes / file bytes.
+export_peak_ratio = { relate = 2, neo4j = 2 }
