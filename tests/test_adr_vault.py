@@ -140,6 +140,7 @@ See the maintainer's ruling.
         ("decided_by: maintainer", "", "invalid decided_by"),
         ("decided_by: maintainer", "decided_by: agent", "invalid decided_by"),
         ("## Reason", "## Context", "empty ## Reason"),
+        ("## Reason\n\nNo reason recorded.", "<!--\n## Reason\n\nHidden reason.\n-->", "empty ## Reason"),
         ("No reason recorded.", "   ", "empty ## Reason"),
         ("No reason recorded.", "<!-- TODO -->", "empty ## Reason"),
         ("REFINES:", "SUPERSEDES:", "accepted replacement requires superseded"),
