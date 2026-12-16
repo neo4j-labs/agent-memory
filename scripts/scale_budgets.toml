@@ -1,8 +1,8 @@
-# Wall seconds from full CI runs 49917203298 and 49923170102. Allow 50% above
-# the slower time per engine. Use only the second run for slices.export and
-# the changed curation queries in review.pending.promotion, flush and curation.
-# Keep any limit that covers that margin. Round increases up in steps of
-# 0.1 s below 1 s, 0.5 s below 10 s, 5 s below 100 s and 10 s thereafter.
+# Wall seconds from full CI runs 49923170102 and 49926515304. Include the
+# earlier run 49917203298 except for the optimized operations (slices.export,
+# review.pending.promotion, flush and curation). Allow 50% above the slowest
+# time per engine. Keep any limit that covers that margin. Round increases
+# up in steps of 0.1 s below 1 s, 0.5 s below 10 s, 5 s below 100 s and 10 s thereafter.
 "runs.stats"                 = { relate = 7.5,  neo4j = 0.9 }
 "runs.daily"                 = { relate = 0.1,  neo4j = 0.8 }
 "runs.tool_usage"            = { relate = 1.5,  neo4j = 2 }
@@ -11,16 +11,16 @@
 "runs.list"                  = { relate = 0.5,  neo4j = 0.5 }
 "skills.list"                = { relate = 0.5,  neo4j = 0.5 }
 "run_sets.list"              = { relate = 0.5,  neo4j = 0.5 }
-"review.pending.entity_pair" = { relate = 0.05, neo4j = 0.2 }
-"review.pending.promotion"   = { relate = 0.1,  neo4j = 0.4 }
+"review.pending.entity_pair" = { relate = 0.05, neo4j = 0.3 }
+"review.pending.promotion"   = { relate = 0.1,  neo4j = 0.6 }
 "review.counts"              = { relate = 0.05, neo4j = 0.05 }
 "review.decide"              = { relate = 1.5,  neo4j = 0.5 }
-"flush"                      = { relate = 2,    neo4j = 1 }
+"flush"                      = { relate = 2,    neo4j = 2 }
 "curation"                   = { relate = 60,   neo4j = 60 }
-"slices.export"              = { relate = 270,  neo4j = 110 }
+"slices.export"              = { relate = 270,  neo4j = 150 }
 "slices.apply"               = { relate = 50,   neo4j = 45 }
 "delete_message"             = { relate = 1,    neo4j = 3 }
-"forget.conversation"        = { relate = 1,    neo4j = 3 }
+"forget.conversation"        = { relate = 1,    neo4j = 4 }
 "forget.user"                = { relate = 60,   neo4j = 60 }
 "counts"                     = { relate = 3,    neo4j = 1 }
 "wipe"                       = { relate = 120,  neo4j = 120 }
