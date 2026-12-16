@@ -17,7 +17,7 @@ from neo4j_agent_memory.config import WRITE_STAGES
 from neo4j_agent_memory.models import Message, Page, Run, RunSummary, Step, TranscriptItem
 from neo4j_agent_memory.namespaces._run_read import RunCursor, RunPage, batches, select_runs, started_at, user_reads
 from neo4j_agent_memory.namespaces._ids import required_id
-from neo4j_agent_memory.namespaces.aggregates import RunAggregates
+from neo4j_agent_memory.namespaces.aggregates import RunAggregates, verdict_query
 from neo4j_agent_memory.errors import NotFoundError, ScopeError, VisibilityError
 from neo4j_agent_memory.namespaces._args import _aware, _conversation, _text_arg
 from neo4j_agent_memory.namespaces._conversations import ensure_conversation
@@ -54,11 +54,11 @@ async def influence_ops(memory: Memory, conversation_id: str, keyed: Sequence[An
 
 async def successful_runs(memory: Memory, run_ids: Sequence[str]) -> set[str]:
     """Only the newest human or, failing that, conclusive judge verdict counts."""
-    effective = {}
+    successes = set()
     for ids in batches(run_ids):
-        for row in await memory._read(Q.SUCCESSFUL_RUNS, {"ids": ids}):
-            effective.setdefault(row["id"], row["value"])
-    return {key for key, value in effective.items() if value == "success"}
+        rows = await memory._read(verdict_query("outcome"), {"ids": ids})
+        successes.update(row["id"] for row in rows if row["effective"] == "success")
+    return successes
 
 
 async def validate_influenced(memory: Memory, scope: Scope, ids: Sequence[str]) -> list[str]:

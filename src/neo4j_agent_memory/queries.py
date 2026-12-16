@@ -4520,11 +4520,6 @@ VERDICT_HISTORY = scoped(
     "UNWIND $ids AS cid MATCH (c:Conversation {id: cid})-[:HAS_VERDICT]->(v:Verdict) "
     "RETURN c.id AS id, properties(v) AS verdict ORDER BY v.createdAt DESC, v.id DESC", exact=True
 )
-SUCCESSFUL_RUNS = scoped(
-    "UNWIND $ids AS id MATCH (c:Conversation {id: id})-[:HAS_VERDICT]->(v:Verdict) "
-    "WHERE v.source = 'human' OR v.value <> 'cannot_tell' "
-    "RETURN c.id AS id, v.value AS value ORDER BY v.source, v.createdAt DESC, v.id DESC", exact=True
-)
 
 
 def erase_owned(label: str, *, history: bool = True) -> list[str]:
