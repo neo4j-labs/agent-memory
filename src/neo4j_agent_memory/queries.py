@@ -1489,17 +1489,62 @@ NAME_EMBEDDINGS_WRITE = scoped(
 )
 
 # A reviewer can see a pair only when both endpoints belong to the selected partition.
+_pair_match = "MATCH (a:Entity)-[r:SAME_AS]->(b:Entity) WHERE "
+_workspace_pair = "a.space = $space AND b.space = $space "
+_personal_pair = (
+    "a.userId = $userId AND b.userId = $userId AND a.space = 'user:' + $userId AND b.space = a.space "
+)
+_live_pair = "a.mergedInto IS NULL AND b.mergedInto IS NULL"
 _pair_fields = (
-    "AND (r.status <> 'pending' OR (a.mergedInto IS NULL AND b.mergedInto IS NULL)) "
     "RETURN a.id AS aid, a.name AS aname, a.type AS atype, b.id AS bid, b.name AS bname, b.type AS btype, "
-    "properties(r) AS pair"
+    "properties(r) AS pair "
 )
-REVIEW_WORKSPACE_PAIRS = (
-    "MATCH (a:Entity)-[r:SAME_AS]->(b:Entity) WHERE a.space = 'org:' AND b.space = 'org:' " + _pair_fields
+_eligible = (
+    f"AND r.status = 'pending' AND {_live_pair} AND coalesce(r.confidence, 0.0) >= $minSimilarity " + _pair_fields
 )
-REVIEW_USER_PAIRS = scoped(
-    "MATCH (a:Entity)-[r:SAME_AS]->(b:Entity) WHERE a.userId = $userId AND b.userId = $userId "
-    "AND a.space = 'user:' + $userId AND b.space = a.space " + _pair_fields, exact=True
+_pending = _eligible + "ORDER BY r.createdAt DESC, r.itemId LIMIT $limit"
+REVIEW_WORKSPACE_PAIRS = scoped(_pair_match + _workspace_pair + _pending, exact=True)
+REVIEW_USER_PAIRS = scoped(_pair_match + _personal_pair + _pending, exact=True)
+REVIEW_BULK = scoped(
+    _pair_match + _workspace_pair + _eligible + "ORDER BY coalesce(r.confidence, 0.0) DESC, r.itemId", exact=True
+)
+REVIEW_HISTORY = scoped(
+    _pair_match + _workspace_pair + "AND r.status IN ['confirmed', 'rejected'] " + _pair_fields +
+    "ORDER BY coalesce(r.reviewedAt, r.createdAt) DESC, r.itemId LIMIT $limit", exact=True
+)
+REVIEW_COUNTS = scoped(
+    _pair_match + _workspace_pair +
+    f"AND (r.status <> 'pending' OR ({_live_pair})) "
+    "WITH r.status AS status, r.reviewedByKind IS NULL AND coalesce(r.reviewedBy,'') IN ['resolver','judge'] AS auto "
+    "RETURN count(CASE WHEN status = 'pending' THEN 1 END) AS pending, "
+    "count(CASE WHEN status = 'confirmed' AND NOT auto THEN 1 END) AS confirmed, "
+    "count(CASE WHEN status = 'rejected' AND NOT auto THEN 1 END) AS rejected, "
+    "count(CASE WHEN status = 'confirmed' AND auto THEN 1 END) AS auto_merged", exact=True
+)
+# The two engines seek a quoted UUID via the fulltext index. Bind only the relationship
+# in SEARCH, then verify the exact key and both endpoints before projecting any content.
+_pair_lookup = (
+    "CYPHER 25 MATCH ()-[r:SAME_AS]->() SEARCH r IN (FULLTEXT INDEX idx_sameas_itemid_ft FOR $text LIMIT 1) "
+    "SCORE AS score WITH startNode(r) AS a, endNode(r) AS b, r "
+    "WHERE a:Entity AND b:Entity AND r.itemId = $id "
+    f"AND (r.status <> 'pending' OR ({_live_pair})) AND "
+)
+REVIEW_WORKSPACE_ITEM = scoped(_pair_lookup + _workspace_pair + _pair_fields, exact=True)
+REVIEW_USER_ITEM = scoped(_pair_lookup + _personal_pair + _pair_fields, exact=True)
+REVIEW_PROMOTIONS = scoped(
+    "MATCH (p:Proposal {status:'proposed'})-[:PROPOSES]->(n) "
+    "WHERE p.createdAt IS NOT NULL AND n.space = 'agent:' + p.agentId AND n.mergedInto IS NULL "
+    "RETURN properties(p) AS proposal ORDER BY p.createdAt DESC, p.id SKIP $skip LIMIT $limit", exact=True
+)
+
+# Migration inspects all partitions, including merged and rejected pairs.
+REVIEW_MIGRATION = (
+    "MATCH (a:Entity)-[r:SAME_AS]->(b:Entity) "
+    "RETURN a.id AS aid, b.id AS bid, r.itemId AS itemId ORDER BY aid, bid SKIP $skip LIMIT $limit"
+)
+REVIEW_BACKFILL = scoped(
+    "UNWIND $pairs AS row MATCH (a:Entity {id:row.aid})-[r:SAME_AS]->(b:Entity {id:row.bid}) "
+    "WHERE r.itemId IS NULL SET r.itemId = row.itemId", exact=True
 )
 
 # Decisions already recorded between an entity and its candidates, either direction.
@@ -1512,7 +1557,8 @@ SAME_AS_BETWEEN = scoped(
 # A decision on a pair: the SAME_AS edge between them updated in its own direction, or,
 # when there is none, created from $fromId to $toId. Run in this order in one batch.
 # $sameAs holds NAMS's properties (status, confidence, method, evidence, mergedAt,
-# reviewedAt, reviewedBy); a null value removes the property.
+# reviewedAt, reviewedBy). A null value removes the property. Only CREATE receives
+# itemId because an existing link may point in the opposite direction.
 SAME_AS_UPDATE = scoped(
     f"MATCH (a:Entity {{id: $fromId}})-[r:SAME_AS]-(b:Entity {{id: $toId}}) WHERE {_in_user('a')} AND {_in_user('b')} "
     "SET r += $sameAs, r.createdAt = coalesce(r.createdAt, $now)"
@@ -3464,6 +3510,8 @@ RECALL_SKILL_FULLTEXT_PAGED = scoped(_fulltext_paged(
 # write stages' lookups. Every statement that queries a fulltext index is here
 # (tests/test_query_conformance.py checks it, and that each statement names its index).
 FULLTEXT_INDEX_OF: dict[str, str] = {
+    REVIEW_WORKSPACE_ITEM: "idx_sameas_itemid_ft",
+    REVIEW_USER_ITEM: "idx_sameas_itemid_ft",
     MESSAGE_FULLTEXT_PAGED: "idx_message_fulltext",
     STATEMENT_FULLTEXT_PAGED: "idx_statement_fulltext",
     CURRENT_STATEMENT_FULLTEXT_PAGED: "idx_statement_fulltext",

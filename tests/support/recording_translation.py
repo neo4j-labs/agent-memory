@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any, Callable
 
-from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory import keys, queries as Q
 from support.recording_flush import _BATCH, _recorded_call, _share_flush_discovery
 from support.recording_forget import erasure_calls, outcome_admission, write_guard
 from support.recording_statements import (
@@ -63,6 +63,9 @@ def _changed(recording: str, expected: Any, variant: str) -> Any:
     def alter(items: list[Any]) -> list[Any]:
         out, changed = [], False
         for item in items:
+            if recording in ("key_scope", "write_stages") and isinstance(item, dict) and item.get("type") == "SAME_AS":
+                item_id = keys.derived_id("same_as", item["aid"], item["bid"])
+                item = {**item, "props": {**item["props"], "itemId": item_id}}
             after = next((after for before, after in afters if item == before), None)
             changed = changed or after is not None
             out.append(item if after is None else after)

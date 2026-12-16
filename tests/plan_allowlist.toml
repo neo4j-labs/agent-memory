@@ -828,3 +828,9 @@ shapes = [
     "Verdict", "RunSet", "Proposal", "JournalEntry", "WriteGuardAbort"
 ]
 reason = "A store without returning writes deletes the bounded batch from this label. There is no lookup key."
+
+[[scan]]
+statement = "REVIEW_MIGRATION"
+engines = ["neo4j"]
+shapes = ["as written"]
+reason = "An explicit upgrade must check every SAME_AS, including unindexed legacy ids in all partitions and statuses."

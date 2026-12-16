@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Sequence
 
@@ -17,6 +18,7 @@ from neo4j_agent_memory.models import ReleaseResult, ReviewItem
 from neo4j_agent_memory.namespaces._args import _by_arg, _text_arg
 from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.namespaces.agents import workspace
+from neo4j_agent_memory.schema.manager import require_schema_record
 from neo4j_agent_memory.scope import Scope, _SessionScope
 from neo4j_agent_memory.spaces import check, readable
 
@@ -65,7 +67,7 @@ def _validate(decision: str, threshold: float = 0) -> None:
 def _item(row: dict) -> ReviewItem:
     pair = row["pair"]
     return ReviewItem(
-        keys.derived_id("same_as", row["aid"], row["bid"]), "entity_pair", row["aid"], row["bid"],
+        pair["itemId"], "entity_pair", row["aid"], row["bid"],
         quote_line(row["aname"]), quote_line(row["bname"]), quote_line(row["atype"]), pair.get("confidence") or 0.0,
         pair.get("method"), quote_block(pair["evidence"]) if pair.get("evidence") else None, pair["status"],
         quote_block(pair["reviewReason"]) if pair.get("reviewReason") else None,
@@ -167,12 +169,22 @@ class ReviewMemory:
             elif not any(space.part is None for space in readable(scope)):
                 raise VisibilityError("full user read required to review entity pairs")
 
-    async def _pairs(self, scope: Scope) -> list[ReviewItem]:
+    async def _pairs(self, scope: Scope, workspace_query: str, user_query: str, **params: Any) -> list[ReviewItem]:
+        await require_schema_record(self._m.store)
         if self._m.config.agents.enabled:
-            rows = await self._m._read(Q.REVIEW_WORKSPACE_PAIRS, {})
+            rows = await self._m._read(workspace_query, {"space": "org:", **params})
         else:
-            rows = await self._m._read_scoped(scope, Q.REVIEW_USER_PAIRS, scope.params())
+            rows = await self._m._read_scoped(scope, user_query, {**scope.params(), **params})
         return [_item(row) for row in rows]
+
+    async def _pair(self, scope: Scope, item_id: str) -> ReviewItem:
+        # Only pass a canonical UUID to SEARCH. Unknown ids never become fulltext expressions.
+        if isinstance(item_id, str) and re.fullmatch("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", item_id):
+            matches = await self._pairs(scope, Q.REVIEW_WORKSPACE_ITEM, Q.REVIEW_USER_ITEM,
+                                        id=item_id, text=f'"{item_id}"')
+            if matches:
+                return matches[0]
+        raise NotFoundError("unknown review item")
 
     @local_read
     async def pending(self, scope: Scope, *, kind: str = "entity_pair", min_similarity: float | None = None,
@@ -186,38 +198,40 @@ class ReviewMemory:
 
             if min_similarity is not None:
                 raise ValueError("min_similarity is only available for entity pairs")
-            rows = await self._m._read(
-                "MATCH (p:Proposal {status:'proposed'})-[:PROPOSES]->(n) "
-                "WHERE n.space = 'agent:' + p.agentId AND n.mergedInto IS NULL "
-                "RETURN properties(p) AS proposal ORDER BY p.createdAt DESC, p.id", {})
-            live = await current(self._m, [row["proposal"] for row in rows])
-            return await _promotion_rows(self._m, scope, live[:limit])
+            live = []
+            offset = 0
+            while len(live) < limit:
+                remaining = limit - len(live)
+                rows = await self._m._read(Q.REVIEW_PROMOTIONS, {"skip": offset, "limit": remaining})
+                if not rows:
+                    break
+                live.extend(await current(self._m, [row["proposal"] for row in rows]))
+                if len(rows) < remaining:
+                    break
+                offset += len(rows)
+            return await _promotion_rows(self._m, scope, live) if live else []
         if kind != "entity_pair":
             raise ValueError("kind must be entity_pair or promotion")
         threshold = 0 if min_similarity is None else min_similarity
         _validate("confirm", threshold)
-        pairs = [p for p in await self._pairs(scope) if p.status == "pending" and p.similarity >= threshold]
-        pairs.sort(key=lambda p: p.id)
-        return sorted(pairs, key=lambda p: p.created_at, reverse=True)[:limit]
+        if not limit:
+            return []
+        return await self._pairs(scope, Q.REVIEW_WORKSPACE_PAIRS, Q.REVIEW_USER_PAIRS,
+                                 minSimilarity=threshold, limit=limit)
 
     @local_read
     async def history(self, scope: Scope, *, limit: int = 100) -> list[ReviewItem]:
         self._workspace(scope)
         check_count(limit, "limit", minimum=0)
-        pairs = [p for p in await self._pairs(scope) if p.status in ("confirmed", "rejected")]
-        pairs.sort(key=lambda p: p.id)
-        return sorted(pairs, key=lambda p: p.decided_at or p.created_at, reverse=True)[:limit]
+        if not limit:
+            return []
+        await require_schema_record(self._m.store)
+        return [_item(row) for row in await self._m._read(Q.REVIEW_HISTORY, {"space": "org:", "limit": limit})]
 
     @local_read
     async def counts(self, scope: Scope) -> dict[str, int]:
         self._workspace(scope)
-        totals = dict(pending=0, confirmed=0, rejected=0, auto_merged=0)
-        for p in await self._pairs(scope):
-            if p.status != "pending" and p.decided_by_kind is None and p.decided_by in ("resolver", "judge"):
-                if p.status == "confirmed":
-                    totals["auto_merged"] += 1
-            elif p.status in totals:
-                totals[p.status] += 1
+        [totals] = await self._m._read(Q.REVIEW_COUNTS, {"space": "org:"})
         return totals
 
     async def _proposal(self, item_id: str) -> dict | None:
@@ -300,15 +314,10 @@ class ReviewMemory:
         if not self._m.config.agents.enabled:
             await self._m._refuse_forgetting(scope)
         async with self._m._flush_lock():
-            item = next((p for p in await self._pairs(scope) if p.id == item_id), None)
-            if item is None:
-                raise NotFoundError("unknown review item")
+            item = await self._pair(scope, item_id)
             if item.status != "pending" or not await self._apply(scope, item, decision, by, reason):
                 raise ValueError("review item is no longer pending")
-            result = next((p for p in await self._pairs(scope) if p.id == item_id), None)
-            if result is None:
-                raise NotFoundError("unknown review item")
-            return result
+            return await self._pair(scope, item_id)
 
     async def _apply(self, scope: Scope, item: ReviewItem, decision: str, by: str | None, reason: str | None) -> bool:
         review = _decision(scope, by, reason)
@@ -345,10 +354,11 @@ class ReviewMemory:
         keys.check_by(by)
         self._m._writable()
         async with self._m._flush_lock():
-            pairs = [p for p in await self._pairs(scope) if p.status == "pending" and p.similarity >= min_similarity]
+            await require_schema_record(self._m.store)
+            rows = await self._m._read(Q.REVIEW_BULK, {"space": "org:", "minSimilarity": min_similarity})
             count = 0
-            for item in sorted(pairs, key=lambda p: (-p.similarity, p.id)):
-                count += await self._apply(scope, item, decision, by, None)
+            for row in rows:
+                count += await self._apply(scope, _item(row), decision, by, None)
             return count
 
     @local_unsupported

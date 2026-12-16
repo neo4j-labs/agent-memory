@@ -32,7 +32,7 @@ from itertools import islice
 from pathlib import Path
 from typing import IO, Any, AsyncIterator, Generator
 
-from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory import keys, queries as Q
 from neo4j_agent_memory._file_io import file_call
 from neo4j_agent_memory.errors import ReadOnlyError, SnapshotError
 from neo4j_agent_memory.schema import manager, v1
@@ -381,6 +381,9 @@ async def _load(store: GraphStore, source: Path, ledger: _Ledger) -> tuple[int, 
         if group == ("Entity", "Entity") and not ledger.restore_relationship(props):
             ledger.links += 1
             continue
+        if group == ("Entity", "Entity") and record["type"] == "SAME_AS":
+            # Earlier version 2 snapshots predate the stored review key.
+            props["itemId"] = keys.review_item_id(record["source"], record["target"])
         pending[group].append({"source": record["source"], "target": record["target"], "type": record["type"],
                                "props": props})
         relationships += 1

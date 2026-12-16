@@ -33,6 +33,7 @@ def space_reads() -> dict[str, str]:
 def space_targets() -> Iterator[tuple[str, str, str, dict[str, Any]]]:
     """Every distinct text. Wildcards use two sample keys and all scope values are parameters."""
     yield from run_targets()
+    yield "REVIEW_MIGRATION", "as written", Q.REVIEW_MIGRATION, {"skip": 0, "limit": 100}
     for i, label in enumerate(_workspace._INVENTORY):
         yield "WORKSPACE_LABEL_COUNT", label, _workspace._LABEL_COUNT[label], {}
         yield "WORKSPACE_LABEL_LINKS", label, _workspace._LABEL_LINKS[label], {

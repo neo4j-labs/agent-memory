@@ -80,7 +80,7 @@ returns = "What the store holds: its schema version, its embedding model and dim
 LocalStoreError = "The local cache has conflicting slice records."
 StoreError = "The store declares a `read_only` that is not a bool."
 ReadOnlyError = "The `Memory` is read-only and the store is empty, so the schema would have to be written."
-UpgradeRequiredError = "The store is at another schema version, or holds data of the hosted service's schema: run `migrate()` first, or use a release that supports the store's version. Also raised for a store at a development draft, which is rebuilt rather than migrated."
+UpgradeRequiredError = "The store is at another schema version, lacks version 2 review or erasure indexes, or holds data of the hosted service's schema. Run `migrate()` first, or use a release that supports the store's version. Also raised for a store at a development draft, which is rebuilt rather than migrated."
 SchemaError = "A stored user, agent or team id contains `*`, the store holds data but no schema record, nodes lack required key properties, a required schema object is missing, or an index failed to come online within the time allowed."
 EmbeddingMismatchError = "`embedding.dimensions` differs from the store's vector indexes, or `embedding.model` differs from the model the store recorded."
 ["Memory.setup".ignore]
@@ -1462,7 +1462,7 @@ committed = "`True` when the batch that raised this error was committed and must
 text = "The store's schema is not one the library can use as it stands."
 
 [UpgradeRequiredError]
-text = "The store is at another schema version or draft, or holds data of the hosted service's schema. `setup()` raises it and never changes such a store, and a write through a `Memory` into a store at another version or draft raises it before anything is written."
+text = "The store is at another schema version or draft, lacks version 2 review or erasure indexes, or holds data of the hosted service's schema. `setup()` raises it and never changes such a store, and a write through a `Memory` into a store at another version or draft raises it before anything is written."
 [UpgradeRequiredError.attributes]
 found = "What the store is."
 required = "What has to happen before the library can use it."
@@ -1681,7 +1681,7 @@ read_only = "`True`: write nothing; an empty store raises `ReadOnlyError`. A sto
 [setup.raises]
 StoreError = "The store declares a `read_only` that is not a bool."
 ReadOnlyError = "`read_only` is `True` and the store is empty."
-UpgradeRequiredError = "The store is at another schema version or draft, or holds data of the hosted service's schema."
+UpgradeRequiredError = "The store is at another schema version or draft, lacks version 2 review or erasure indexes, or holds data of the hosted service's schema."
 SchemaError = "A stored user, agent or team id contains `*`, the store holds data but no schema record, nodes lack required key properties, a required schema object is missing, an index failed to come online within `index_timeout`, or `migrations` is inconsistent."
 EmbeddingMismatchError = "The configuration's embedding dimensions or model differ from the store's."
 [setup.ignore]
@@ -1701,9 +1701,9 @@ index_timeout = "Seconds to wait for each step's indexes to come online."
 TypeError = "`convert_judgements` must be a boolean."
 StoreError = "The store declares a `read_only` that is not a bool."
 UpgradeRequiredError = "The store uses a newer schema version or a development draft. Rebuild stores created with a version 2 draft."
-SchemaError = "The store has an unknown schema, an invalid version or no migration path, or an index failed to come online within `index_timeout`. The step from version 1 also reports duplicate node or relationship keys, including prospective keys, malformed aliases and links whose ids cannot be derived. It leaves the version 1 store unchanged in these cases."
+SchemaError = "The store has an unknown schema, an invalid version or no migration path, or an index failed to come online within `index_timeout`. The review upgrade reports inconsistent item ids, missing endpoint ids or duplicate directed pairs. The step from version 1 also reports duplicate node or relationship keys, including prospective keys, malformed aliases and links whose ids cannot be derived. It leaves the version 1 store unchanged in these cases."
 EmbeddingMismatchError = "The configuration's embedding dimensions or model differ from the store's."
-ReadOnlyError = "The store was opened read-only and would have to be written: it is at an older schema version, or it is empty. Nothing is written."
+ReadOnlyError = "The read-only store needs a migration or is empty. Nothing is written."
 [migrate.ignore]
 ValueError = "Migration backfills call keys.mint with no stage, session or by, skipping all writer checks."
 
@@ -2920,7 +2920,7 @@ NotFoundError = "The requested id is missing or inaccessible."
 ReadOnlyError = "The memory or its store is read-only."
 SchemaError = "The store has no schema record."
 TypeError = "An argument has the wrong type."
-UpgradeRequiredError = "The store has an incompatible schema version or draft."
+UpgradeRequiredError = "The store needs a schema upgrade or lacks the review indexes."
 ValueError = "The item or evidence changed, the decision is invalid, or the wording choice or edit is missing or invalid. An empty or whitespace-only `by` also raises this error."
 VisibilityError = "The scope is shared or the caller lacks the required permissions."
 
@@ -2943,7 +2943,7 @@ EmbeddingLengthError = "An embedding produced during the merge has the wrong len
 ReadOnlyError = "The memory or its store is read-only."
 SchemaError = "The store has no schema record."
 TypeError = "An argument has the wrong type."
-UpgradeRequiredError = "The store has an incompatible schema version or draft."
+UpgradeRequiredError = "The store needs a schema upgrade or lacks the review indexes."
 ValueError = "An id, schema, decision or argument value is invalid. An empty or whitespace-only `by` also raises this error."
 VisibilityError = "The caller lacks the required read or share permission."
 
@@ -2959,6 +2959,8 @@ returns = "The newest decisions first."
 scope = "The caller's scope. Omit it through a session."
 limit = "Maximum number of items to return. Zero returns an empty list."
 ["ReviewMemory.history".raises]
+SchemaError = "The store lacks a valid schema record for pair review."
+UpgradeRequiredError = "Reviewing entity pairs requires the current schema and review indexes."
 ConfigError = "Agents are disabled."
 TypeError = "An argument has the wrong type."
 ValueError = "An id, schema, decision or argument value is invalid."
@@ -2972,8 +2974,10 @@ returns = "The filtered review items."
 scope = "The caller's scope. Omit it through a session."
 kind = "Use `entity_pair` for resolver matches or `promotion` with curation enabled."
 min_similarity = "Inclusive confidence threshold from zero to one."
-limit = "Maximum number of pairs to return. Zero returns an empty list."
+limit = "Maximum number of items to return. Zero returns an empty list."
 ["ReviewMemory.pending".raises]
+SchemaError = "The store lacks a valid schema record for pair review."
+UpgradeRequiredError = "Reviewing entity pairs requires the current schema and review indexes."
 ConfigError = "Promotion review requires curation. Agent, team and wide scopes require agents."
 TypeError = "An argument has the wrong type."
 ValueError = "An id, schema, decision or argument value is invalid."

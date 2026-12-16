@@ -17,7 +17,7 @@ from enum import Enum
 from typing import Any, Mapping
 
 from conftest import DIM, axis
-from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory import keys, queries as Q
 from neo4j_agent_memory._scope_filter import CONVERSATION_FRAGMENT, USER_FRAGMENT, ConversationHalf, UserHalf
 
 FORBIDDEN = {
@@ -127,6 +127,8 @@ SAMPLES = {
     "contributions": [],
     "meta": {"schemaVersion": 1, "embeddingModel": "test-embedder", "embeddingDimensions": DIM},
     "limit": 100,
+    "skip": 0,
+    "minSimilarity": 0.8,
     "userId": "alice",
     "space": "user:alice",
     "boundUserId": "alice",
@@ -349,6 +351,12 @@ def _links(rows, source):
 # A sample for one constant only, where the shared one would not do: DECISIONS_WRITE sorts
 # before FACTS_WRITE, so with the shared sample it would claim st-1 as a Decision first.
 OVERRIDES = {
+    "SAME_AS_CREATE": {"sameAs": {**SAMPLES["sameAs"], "itemId": keys.review_item_id("e1", "e2")}},
+    "REVIEW_BACKFILL": {"pairs": [{"aid": "x", "bid": "y", "itemId": keys.review_item_id("x", "y")}]},
+    **{name: {"space": "org:"} for name in
+       ("REVIEW_WORKSPACE_PAIRS", "REVIEW_BULK", "REVIEW_HISTORY", "REVIEW_COUNTS")},
+    **{name: {"space": "org:", "id": keys.review_item_id("e1", "e2"), "text": f'"{keys.review_item_id("e1", "e2")}"'}
+       for name in ("REVIEW_WORKSPACE_ITEM", "REVIEW_USER_ITEM")},
     "FLUSH_GUARD": {"jobGeneration": 0},
     "FLUSH_GUARD_RESULT": {"jobGeneration": 0},
     "TOMBSTONE_RECORD": {"origin": "store:fixture", "rows": [

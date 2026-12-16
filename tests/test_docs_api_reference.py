@@ -105,7 +105,7 @@ def test_the_notes_are_accepted_as_they_stand(tmp_path, monkeypatch):
     # a parameter that does not exist
     (lambda text: text.replace('k = "Hits returned at most for each kind."\n', 'k = "x"\ntop_k = "x"\n'), "params.top_k: no such parameter"),
     # an exception the source raises, not described
-    (lambda text: text.replace('UpgradeRequiredError = "The store is at another schema version, or holds data of the hosted service\'s schema: run', 'Unused = "'),
+    (lambda text: text.replace('UpgradeRequiredError = "The store is at another schema version,', 'Unused = "', 1),
      '["Memory.setup"] the source raises UpgradeRequiredError'),
     # an exception described that the source does not raise
     (lambda text: text.replace('["Memory.forget".raises]\n', '["Memory.forget".raises]\nNotFoundError = "never"\n'),

@@ -82,7 +82,7 @@ from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Any, Callable, Mapping
 
-from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory import keys, queries as Q
 
 RECORDINGS = frozenset({"default", "reasoning", "key_scope", "learn_judged", "outcome_off", "outcome_v1", "traces",
                         "write_stages"})
@@ -309,6 +309,11 @@ def _mint_rows(field: str, stage: str):
     return rewrite
 
 
+def _review_key(params, variant=""):
+    item = keys.derived_id("same_as", params["fromId"], params["toId"])
+    return {**params, "sameAs": {**params["sameAs"], "itemId": item}}
+
+
 def _resolve(params, variant=""):
     return {**params, **_MINTED, "stamp": _stamp("resolve", variant, judged=params["targetId"] == _JUDGED)}
 
@@ -506,7 +511,7 @@ RECORDING_STATEMENTS: tuple[Replacement, ...] = (
                 "(a.userId = $userId OR ($userId IS NULL AND a.userId IS NULL)) AND "
                 "(b.userId = $userId OR ($userId IS NULL AND b.userId IS NULL)) AND NOT EXISTS { MATCH "
                 "(a)-[:SAME_AS]-(b) } CREATE (a)-[r:SAME_AS]->(b) SET r += $sameAs, r.createdAt = $now",
-                (Q.SAME_AS_CREATE,), frozenset({"key_scope", "write_stages"})),
+                (Q.SAME_AS_CREATE,), frozenset({"key_scope", "write_stages"}), rewrite=_review_key),
     *(Replacement("0351",
                   f"UNWIND $links AS row MATCH (a:{source} {{id: row.sourceId}}), (x:{target} {{id: row.targetId}}) "
                   "MERGE (a)-[r:GROUNDED_IN]->(x) SET r += row.props",
@@ -1290,6 +1295,7 @@ _BEFORE_COMMUNITY_REVISION = (
 )
 RECORDING_STATEMENTS = (
     *_legacy_rules(RECORDING_STATEMENTS),
+    Replacement("0475", Q.SAME_AS_CREATE, (Q.SAME_AS_CREATE,), frozenset({"key_scope"}), rewrite=_review_key),
     Replacement("0468", _BEFORE_COMMUNITY_REVISION, (Q.CLEAR_SCOPE_COMMUNITY_SUMMARIES,), _REMEMBERED,
                 added={"rows": []}),
     Replacement("0447", _BEFORE_LABELS_ALIAS, (Q.STATEMENT_VECTOR_SEARCH_USER,), frozenset({"default"})),

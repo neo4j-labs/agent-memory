@@ -268,7 +268,7 @@ A coroutine: call it with `await`.
 |The store declares a `read_only` that is not a bool.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is at another schema version, or holds data of the hosted service's schema: run `migrate()` first, or use a release that supports the store's version. Also raised for a store at a development draft, which is rebuilt rather than migrated.
+|The store is at another schema version, lacks version 2 review or erasure indexes, or holds data of the hosted service's schema. Run `migrate()` first, or use a release that supports the store's version. Also raised for a store at a development draft, which is rebuilt rather than migrated.
 
 |===
 
