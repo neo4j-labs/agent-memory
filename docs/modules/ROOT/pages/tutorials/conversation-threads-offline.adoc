@@ -1,0 +1,60 @@
+= Follow a conversation thread
+:description: Resolve recorded thread references offline and learn how to create, replace and retrieve conversation communities with Neo4j Graph Data Science.
+:page-product: agent-memory
+
+Trace two related messages across an unrelated exchange. The offline program parses an existing thread, so you can inspect the source references without a graph server or model provider.
+
+== Prerequisites
+
+Use Python 3.11 or later and a shell. The local program needs no credentials or Graph Data Science installation.
+
+== Set up the environment
+
+include::partial$python-tutorial-setup.adoc[]
+
+[source,bash]
+----
+python -m pip install neo4j-agent-memory==0.9.0
+----
+
+== Resolve the source messages
+
+The SDK parser separates a title from its bullets. References such as `#1` use one-based message positions. `positions_in` converts them to zero-based indexes for the local list.
+
+.Save as `conversation_threads_offline.py`
+[source,python]
+----
+include::example$conversation_threads_offline.py[]
+----
+
+== Run the program
+
+[source,bash]
+----
+python conversation_threads_offline.py
+----
+
+The weather message is absent because the recorded thread references only the first and third messages.
+
+[source,text]
+----
+Thread: Travel plans
+#1: Choose a train
+#3: Book the morning departure
+Referenced messages: 2
+----
+
+== Create and retrieve threads on Bolt
+
+. For a live deployment, select a Neo4j database with compatible server-side Graph Data Science procedures available to the application user. Confirm access to graph projection and `gds.louvain.stream`. Installing a Python client alone does not enable these server procedures. Missing support raises `GraphDataScienceUnavailable`.
+. Configure an LLM and embedder. Store messages and extract statements for the target session before detecting communities. The entity graph supplies the material for hierarchical Louvain clustering.
+. Call `await client.distillation.detect_communities(session_id, summarize=True)`. The operation replaces the session's existing communities on rerun. Preserve any historical output you need before recomputing. With `summarize=False`, the stored communities lack searchable thread text.
+. Retrieve embedded threads with `await client.assemble_context(query, session_id=session_id, communities=3, thread_scope="all")`. The default `thread_scope="summary"` restricts threads to summary questions. `"broad"` also includes order questions. Enable `keyword=True` for an additional full-text search when indexes are available.
+. Backfill missing outline summary embeddings with `await client.distillation.embed_summaries(session_id, batch_size=100)`. Inspect the returned count. Zero can indicate no embedder or no pending summaries. Use `summary_search=3` to search those outlines. This operation targets outline summaries. Recompute community summaries with the appropriate providers when thread text or its embeddings are missing.
+
+Live detection changes stored data and can invoke paid providers. The offline program only resolves the recorded references.
+
+== See also
+
+* xref:reference/api/distillation.adoc[Distillation memory API]
+* xref:reference/api/memory-client.adoc[Memory client API]

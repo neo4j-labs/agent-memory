@@ -11,6 +11,17 @@ image::diagrams/tutorial-routes.svg["Three tutorial routes stacked vertically (P
 
 Start with the foundation lesson in your route. The tables identify its continuation and optional branches, including the accounts and tools each adds. Each lesson provides one complete path; you do not need to complete every provider or framework branch.
 
+== Offline Python
+
+Explore the SDK with recorded inputs and deterministic local programs. These lessons require no running services.
+
+* xref:tutorials/distill-session-offline.adoc[Trace a decision to its source]
+* xref:tutorials/hybrid-context-offline.adoc[Plan a hybrid context budget]
+* xref:tutorials/judge-confidence-offline.adoc[Inspect judge confidence and failures]
+* xref:tutorials/conversation-threads-offline.adoc[Follow a conversation thread]
+* xref:tutorials/historical-import-offline.adoc[Plan a historical message import]
+* xref:tutorials/reasoning-usage-offline.adoc[Measure reasoning model usage]
+
 anchor:_python_and_bolt[]
 
 == Python and Aura

@@ -18,7 +18,7 @@ dependencies = [
     "python-dotenv>=1.0,<2",
     # `extraction` adds spaCy + GLiNER so EXTRACTION_MODE=local works with no
     # API key. Drop it (and set EXTRACTION_MODE=llm or none) for a lean install.
-    "neo4j-agent-memory[openai,extraction]>=0.8.0,<0.9",
+    "neo4j-agent-memory[openai,extraction]>=0.9.0,<0.10",
     "en-core-web-sm",
 ]
 
@@ -35,7 +35,7 @@ package = true
 # Local development: resolve the library from this repo.
 neo4j-agent-memory = { path = "../../..", editable = true }
 # Deployment: drop the line above and let the version range resolve from PyPI,
-# or point at a tag: neo4j-agent-memory = { git = "https://github.com/neo4j-labs/agent-memory", tag = "python-v0.5.0" }
+# or point at a tag: neo4j-agent-memory = { git = "https://github.com/neo4j-labs/agent-memory", tag = "python-v0.9.0" }
 en-core-web-sm = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" }
 
 [build-system]

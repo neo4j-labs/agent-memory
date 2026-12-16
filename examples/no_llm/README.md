@@ -64,7 +64,7 @@ This example is **bolt-only by design**. On the hosted backend (NAMS) extraction
 ## Prerequisites
 
 ```bash
-pip install "neo4j-agent-memory[extraction,sentence-transformers]==0.7.0"
+pip install "neo4j-agent-memory[extraction,sentence-transformers]==0.9.0"
 python -m spacy download en_core_web_sm
 ```
 

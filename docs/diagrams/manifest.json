@@ -409,10 +409,10 @@
       ],
       "owner": "documentation maintainers",
       "status": "exported-and-visually-reviewed",
-      "source_sha256": "a335c6d383d75736f1a4de4863cbd2d186c214bd360d55ac8cd440fffac4a37b",
-      "output_sha256": "65e47e28148c56271a11895eda6eb9265e6741ac1ed43c64a11437be7318c528",
+      "source_sha256": "a36619d5262d52827e381c1e86096f7149566df958f42f6b64edf6f010e438e5",
+      "output_sha256": "2f61d5af125334628384c2dc1120f0d8f5b41430ad5d5137bf389af50a0c87c5",
       "exporter": "@excalidraw/excalidraw 0.18.1; scripts/export_diagrams.mjs",
-      "reviewed_on": "2026-09-18"
+      "reviewed_on": "2026-12-15"
     },
     {
       "output": "docs/modules/ROOT/images/diagrams/multi-agent-boundaries.svg",

@@ -1,0 +1,57 @@
+= Trace a decision to its source
+:description: Validate a recorded decision offline and learn how Bolt session distillation resumes extraction and reconciles statements.
+:page-product: agent-memory
+
+Follow one travel decision through a recorded extraction result. The program uses the SDK's decision model and local message identifiers. It makes no model requests or database connections.
+
+== Prerequisites
+
+Use Python 3.11 or later and a shell. You need no API keys or database account. Installation requires access to the package distribution or a populated package cache.
+
+== Set up the environment
+
+include::partial$python-tutorial-setup.adoc[]
+
+[source,bash]
+----
+python -m pip install neo4j-agent-memory==0.9.0
+----
+
+== Validate a decision
+
+The fixture contains two sessions. Select `trip-7`, validate the choice and its alternatives, and record the source message. The completed set represents an extraction checkpoint for this demonstration.
+
+.Save as `distill_session_offline.py`
+[source,python]
+----
+include::example$distill_session_offline.py[]
+----
+
+== Run the program
+
+[source,bash]
+----
+python distill_session_offline.py
+----
+
+The first line reproduces the original statement. The final line confirms that the other session was excluded and the selected message has a checkpoint.
+
+[source,text]
+----
+Session trip-7: 1 decision, 1 source, 0 messages left
+----
+
+== Apply the workflow to Bolt
+
+. Configure `MemorySettings.llm` with a suitable model provider before connecting a Bolt `MemoryClient`. Configure an embedder for semantic search. The distillation store is unavailable on NAMS.
+. Store the source messages under one `session_id`. Use `await client.distillation.extract_statements(session_id, decisions=True)` to extract user statements and decisions. The default `skip_existing=True` skips messages already marked as processed on a subsequent run. Inspect failures before resuming.
+. Use `await client.distillation.reconcile(session_id)` to identify updates, restatements, denials, contradictions, superseded preferences and reversed decisions. Inspect `decisions_checked`, `decisions_reversed` and `failures`.
+. Use `await client.distillation.summarize_session(session_id)` to write an outline. For the combined workflow, call `await client.distillation.distill_session(session_id, decisions=True)` and inspect `statements`, `reconciliation` and `summaries` separately.
+
+A stored statement links to its source message through `EXTRACTED_FROM`. Preserve the statement's source position and date when reviewing changes. A decision can be `considering` or `decided`, and its alternatives and reason can explain a later reversal. Run reconciliation within the relevant session. A session identifier alone does not provide application authorization.
+
+The live workflow can incur provider charges. The local fixture validates the recorded result without performing extraction or graph reconciliation.
+
+== See also
+
+* xref:reference/api/distillation.adoc[Distillation memory API]

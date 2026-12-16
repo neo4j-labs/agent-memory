@@ -1,7 +1,7 @@
 # /// script
 # requires-python = ">=3.10"
 # dependencies = [
-#     "neo4j-agent-memory[nams,openai]>=0.8.0,<0.9",
+#     "neo4j-agent-memory[nams,openai]>=0.9.0,<0.10",
 # ]
 # ///
 """hello-memory — the smallest complete round trip through agent memory.

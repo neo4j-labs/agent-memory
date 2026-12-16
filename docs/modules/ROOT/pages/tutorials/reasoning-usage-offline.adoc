@@ -1,0 +1,61 @@
+= Measure reasoning model usage
+:description: Inspect OpenAI reasoning request settings and calculate per-model usage differences with offline SDK counters.
+:page-product: agent-memory
+
+Measure the input, cached input, output and reasoning tokens of two synthetic requests. The program records fixture counts directly and never contacts OpenAI.
+
+== Prerequisites
+
+Use Python 3.11 or later and a shell. You need no OpenAI account, credentials or database.
+
+== Set up the environment
+
+include::partial$python-tutorial-setup.adoc[]
+
+[source,bash]
+----
+python -m pip install neo4j-agent-memory==0.9.0
+----
+
+== Record a measurement interval
+
+Take a snapshot before the operation. The fixture uses `record()` to simulate the accounting normally performed by an instrumented provider. Use `since()` to read the difference without clearing previous measurements.
+
+.Save as `reasoning_usage_offline.py`
+[source,python]
+----
+include::example$reasoning_usage_offline.py[]
+----
+
+== Run the program
+
+[source,bash]
+----
+python reasoning_usage_offline.py
+----
+
+The first interval contains two requests. The second has no additional usage.
+
+[source,text]
+----
+Requests: 2, input: 150, output: 45, reasoning: 15
+Cached input: 20
+Additional usage: none
+----
+
+== Interpret OpenAI request settings
+
+The Python 0.9.0 OpenAI adapter recognizes reasoning model names beginning with `gpt-5`, `o1`, `o3` or `o4`. For these models it omits the temperature argument so the provider uses its supported default. When a completion limit is supplied, the adapter sends `max_completion_tokens` with 8192 additional tokens of reasoning headroom. For example, a requested limit of 512 becomes 8704. The limit includes reasoning work and does not guarantee that many visible answer tokens. Check the selected model's limits and expected cost before a live run.
+
+For ordinary chat models the adapter can send the requested temperature and conventional output limit. A reasoning model's request settings do not determine how many tokens it actually consumes.
+
+== Measure a live operation safely
+
+. Call `before = snapshot()` immediately before the operation and `delta = since(before)` immediately afterward. Let the instrumented SDK account for live responses. Calling `record()` again would double-count them.
+. Read each model's `requests`, `input_tokens`, `cached_tokens`, `output_tokens` and `reasoning_tokens`. Cached input and reasoning are breakdowns of the corresponding token totals. Avoid adding them to those totals a second time.
+. Remember that counters cover the Python process. Concurrent requests from other sessions can contribute to the same interval. Isolate the workload when measuring one operation and aggregate separate worker processes explicitly.
+. A response without usage metadata can still increment the request count. Treat these counters as operational measurements and reconcile costs with provider billing data.
+
+== See also
+
+* xref:how-to/configure-llm-provider.adoc[Configure an LLM provider]

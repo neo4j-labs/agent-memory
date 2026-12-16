@@ -6,6 +6,13 @@
 *** xref:sdks/typescript.adoc[TypeScript SDK — @neo4j-labs/agent-memory]
 
 ** xref:tutorials/index.adoc[Tutorials]
+*** Offline Python
+**** xref:tutorials/distill-session-offline.adoc[Trace a decision to its source]
+**** xref:tutorials/hybrid-context-offline.adoc[Plan a hybrid context budget]
+**** xref:tutorials/judge-confidence-offline.adoc[Inspect judge confidence and failures]
+**** xref:tutorials/conversation-threads-offline.adoc[Follow a conversation thread]
+**** xref:tutorials/historical-import-offline.adoc[Plan a historical message import]
+**** xref:tutorials/reasoning-usage-offline.adoc[Measure reasoning model usage]
 *** Python and Aura
 **** xref:tutorials/first-agent-memory.adoc[Build memory context (Python/Aura)]
 **** xref:tutorials/conversation-memory.adoc[Persistent chatbot context]

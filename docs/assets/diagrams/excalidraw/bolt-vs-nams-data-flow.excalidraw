@@ -1185,7 +1185,7 @@
     "theme": "light",
     "exportWithDarkMode": false,
     "exportBackground": true,
-    "exportScale": 2
+    "exportScale": 1
   },
   "files": {}
 }

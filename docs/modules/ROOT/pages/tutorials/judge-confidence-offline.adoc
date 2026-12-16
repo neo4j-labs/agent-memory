@@ -1,0 +1,58 @@
+= Inspect judge confidence and failures
+:description: Compare judgement probabilities and unavailable-judge behavior offline before selecting a judge for memory operations.
+:page-product: agent-memory
+
+Use a local judge that deliberately reports an unavailable service. Compare the two failure policies without sending conversation content anywhere.
+
+== Prerequisites
+
+Use Python 3.11 or later and a shell. No database, provider account or API key is required.
+
+== Set up the environment
+
+include::partial$python-tutorial-setup.adoc[]
+
+[source,bash]
+----
+python -m pip install neo4j-agent-memory==0.9.0
+----
+
+== Inspect a recorded answer
+
+A `YesNo` judgement's `probability` represents the probability of yes. For `OneOf`, `choice` identifies the selected option, `probability` gives its score and `probabilities` contains the individual option scores. The program constructs a recorded answer and exercises the SDK's failure helper.
+
+.Save as `judge_confidence_offline.py`
+[source,python]
+----
+include::example$judge_confidence_offline.py[]
+----
+
+== Run the program
+
+[source,bash]
+----
+python judge_confidence_offline.py
+----
+
+Look for these lines in standard output. The degraded request can also produce a warning.
+
+[source,text]
+----
+Choice: train, confidence: 0.85
+Distillation reported an unavailable judge
+Retrieval fallback: True
+----
+
+== Select a judge for an application
+
+. Leave `MemorySettings.judge` unset to use the paths that do not require a judge. A configured extraction LLM can still perform its ordinary work.
+. Select `judge="llm"` to use the configured `MemorySettings.llm`, or supply an implementation of the `Judge` protocol. The LLM option requires a configured provider.
+. Select `judge="typesafe"` or `judge="typesafe/<model>"` only after reviewing the provider's data handling. The TypeSafe provider receives the supplied state and questions, which can contain conversation excerpts, extracted statements and user information. Obtain approval for that disclosure and configure credentials outside the program.
+. Budget for additional calls when enabling verification, completeness checks, topic boundaries or judged retrieval. A confidence score is a model assessment and can be wrong.
+
+Ordinary failed requests are retried and can yield no judgement. An unavailable judge raises `JudgeUnavailable` on the strict distillation path so that a configuration problem is visible. Retrieval can degrade to its unjudged behavior and continue. Monitor warnings and distinguish a missing judgement from a low-confidence answer.
+
+== See also
+
+* xref:reference/api/distillation.adoc[Distillation memory API]
+* xref:reference/api/memory-client.adoc[Memory client API]

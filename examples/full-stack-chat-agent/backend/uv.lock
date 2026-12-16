@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -1365,7 +1365,7 @@ wheels = [
 
 [[package]]
 name = "neo4j-agent-memory"
-version = "0.8.0"
+version = "0.9.0"
 source = { editable = "../../../" }
 dependencies = [
     { name = "neo4j" },
@@ -1457,6 +1457,7 @@ dev = [
     { name = "respx", specifier = ">=0.21.0" },
     { name = "ruff", specifier = ">=0.3.0" },
     { name = "testcontainers", extras = ["neo4j"], specifier = ">=4.0.0" },
+    { name = "tiktoken", specifier = ">=0.7" },
     { name = "ty", specifier = "==0.0.13" },
     { name = "types-pyyaml", specifier = "==6.0.12.20260906" },
 ]

@@ -277,7 +277,7 @@ include::partial$python-tutorial-setup.adoc[]
 
 [source,bash]
 ----
-python -m pip install 'neo4j-agent-memory[sentence-transformers]==0.8.0'
+python -m pip install 'neo4j-agent-memory[sentence-transformers]==0.9.0'
 export NEO4J_URI="neo4j+s://YOUR-TEST-INSTANCE.databases.neo4j.io"
 export NEO4J_USERNAME="YOUR-AURA-USERNAME"
 export NEO4J_PASSWORD="YOUR-AURA-PASSWORD"

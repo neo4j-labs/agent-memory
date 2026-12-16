@@ -83,7 +83,7 @@ async def add_messages_batch(
 | `session_id` | Session identifier
 | `messages` | List of message dicts with 'role' and 'content' keys. Optional keys: 'metadata', 'timestamp' (ISO format string)
 | `batch_size` | Number of messages per transaction batch
-| `generate_embeddings` | Whether to generate embeddings for messages. Can be set to False and called separately with generate_embeddings_batch() for deferred processing.
+| `generate_embeddings` | Generate message embeddings and, when `extract_entities=True`, embeddings for extracted entities. Set `False` to defer both. Backfill messages with `await client.short_term.generate_embeddings_batch(session_id)` and missing entity embeddings with `await client.long_term.generate_entity_embeddings_batch()`. The entity backfill operates across the database and reports `embedded`, `failed`, and `remaining` counts.
 | `extract_entities` | Whether to extract entities (disabled by default for performance - can use extract_entities_from_session() later)
 | `extract_relations` | Whether to extract and store relations between entities (only applies when extract_entities=True)
 | `on_progress` | Callback for progress updates (completed_count, total_count)

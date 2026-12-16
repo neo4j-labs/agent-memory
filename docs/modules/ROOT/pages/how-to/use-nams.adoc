@@ -12,7 +12,7 @@ To store and retrieve messages through NAMS, configure the Python client with a 
 * A data-plane workspace key and the intended NAMS endpoint. Obtain these from your workspace administrator or the https://memory.neo4jlabs.com[dashboard]. A key's permissions and workspace association determine access; two keys can belong to the same workspace.
 * Review xref:reference/backend-capabilities.adoc[backend capabilities] before moving existing Bolt code.
 
-This procedure uses the published Python 0.8.0 package. It performs a message write and leaves the test conversation available for inspection.
+This procedure uses the published Python 0.9.0 package. It performs a message write and leaves the test conversation available for inspection.
 
 [#_install]
 == 1. Install the client
@@ -25,7 +25,7 @@ mkdir nams-connection-check
 cd nams-connection-check
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install 'neo4j-agent-memory[nams]==0.8.0'
+python -m pip install 'neo4j-agent-memory[nams]==0.9.0'
 export MEMORY_API_KEY='nams_replace_with_workspace_key'
 export MEMORY_ENDPOINT='https://memory.neo4jlabs.com/v1'
 ----
