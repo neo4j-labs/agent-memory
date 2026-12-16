@@ -1,14 +1,17 @@
 [NOTE]
 .Known limit
 ====
-`runs.stats`, `runs.daily`, `runs.unmet_criteria`, `runs.step_vocabulary` and `runs.observations` build summaries for every matching run, including its message and tool counts and verdict history.
-Even a short `daily` chart reads the full history before grouping by day.
-`runs.tool_usage`, `runs.tool_gaps` and `runs.similar` work in pages but still visit every matching run.
-At workspace scope that can mean every run in the store.
+A named agent uses an index to find its conversations.
+Without `since`, `runs.stats`, `runs.tool_usage`, `runs.tool_gaps`, `runs.unmet_criteria`, `runs.step_vocabulary`, `runs.similar` and `runs.observations` cover every matching run.
+Pass `since` to limit these reports.
+`runs.daily` uses its own calendar range, including any extra days needed for the rolling rate.
+Both stores can still inspect older runs of that agent to find conversations without a recorded start.
+Relate can also check the date after the agent lookup for runs with a recorded start.
 
-`runs.list` builds summaries only for the returned page.
-Choosing that page across users can still examine all conversations, even for one agent.
-The agent filter treats a missing agent id and an empty one alike, so it cannot use a simple index lookup on the agent id.
-The extra work leaves the results and access checks unchanged.
-Select one user or agent when that answers the question, and refresh large reports less often.
+Reports send selected run ids in batches of at most 1,000.
+Tool reports and similarity use pages of 128 runs.
+`runs.list` summarizes only its returned page, but finding a page can involve sorting the agent's history.
+Workspace-wide reports and listings can examine all conversations.
+Unassigned can also require a scan because a missing agent id has no index entry.
+Select a named agent or one user where possible.
 ====

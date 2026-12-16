@@ -736,26 +736,92 @@ reason = "This workspace read includes all user spaces. Relate does not seek spa
 [[scan]]
 statement = "runs.aggregate"
 engines = ["relate"]
-shapes = ["agent"]
-reason = "An agent may have conversations across users. Unassigned matches both absent and empty agentId via coalesce, so this shape has no single indexed equality."
+shapes = ["workspace", "workspace criteria", "workspace outcome", "workspace ids"]
+reason = "All user spaces are selected. Relate cannot seek userId IS NOT NULL or a date expression across agents."
 
 [[scan]]
 statement = "runs.aggregate"
 engines = ["relate"]
+shapes = ["unassigned", "unassigned criteria", "unassigned outcome", "unassigned ids"]
+reason = "Unassigned includes missing and empty agentId. A range index omits missing values."
+
+[[scan]]
+statement = "runs.list"
+engines = ["relate"]
+shapes = ["workspace", "workspace after", "workspace ids", "workspace ids after"]
+reason = "All user spaces are selected. Relate cannot seek userId IS NOT NULL or a date expression across agents."
+
+[[scan]]
+statement = "runs.list"
+engines = ["relate"]
+shapes = ["unassigned", "unassigned after", "unassigned ids", "unassigned ids after", "mixed-unassigned union"]
+reason = "Unassigned includes missing and empty agentId. A range index omits missing values."
+
+[[scan]]
+statement = "runs.daily"
+engines = ["relate"]
 shapes = ["workspace"]
-reason = "This workspace read covers every user. Relate scans Conversation for userId IS NOT NULL and excludes pending erasures."
+reason = "All user spaces are selected. Relate cannot seek userId IS NOT NULL or a date expression across agents."
 
 [[scan]]
-statement = "runs.list"
+statement = "runs.daily"
 engines = ["relate"]
-shapes = ["agent", "agent after"]
-reason = "An agent may have conversations across users. Unassigned matches both absent and empty agentId via coalesce, so this shape has no single indexed equality."
+shapes = ["unassigned"]
+reason = "Unassigned includes missing and empty agentId. A range index omits missing values."
 
 [[scan]]
-statement = "runs.list"
+statement = "runs.since"
 engines = ["relate"]
-shapes = ["workspace", "workspace after"]
-reason = "This workspace read covers every user. Relate scans Conversation for userId IS NOT NULL and excludes pending erasures."
+shapes = ["workspace", "workspace criteria", "workspace outcome", "workspace ids"]
+reason = "All user spaces are selected. Relate cannot seek userId IS NOT NULL or a date expression across agents."
+
+[[scan]]
+statement = "runs.since"
+engines = ["relate"]
+shapes = ["unassigned", "unassigned criteria", "unassigned outcome", "unassigned ids"]
+reason = "Unassigned includes missing and empty agentId. A range index omits missing values."
+
+[[scan]]
+statement = "runs.since.list"
+engines = ["relate"]
+shapes = ["workspace", "workspace after", "workspace ids", "workspace ids after"]
+reason = "All user spaces are selected. Relate cannot seek userId IS NOT NULL or a date expression across agents."
+
+[[scan]]
+statement = "runs.since.list"
+engines = ["relate"]
+shapes = ["unassigned", "unassigned after", "unassigned ids", "unassigned ids after"]
+reason = "Unassigned includes missing and empty agentId. A range index omits missing values."
+
+[[scan]]
+statement = "CONTRIBUTION_REFRESH"
+engines = ["neo4j"]
+shapes = ["as written"]
+reason = "A run id is an element of the runIds array on each contribution. No index serves membership in an array or the all-contributions refresh."
+
+[[scan]]
+statement = "runs.details"
+engines = ["relate", "neo4j"]
+shapes = ["cursors"]
+reason = "PipelineMeta has a composite key on id and workspaceId. Only conversationId and the presence of a stage identify the cursors here."
+
+[[scan]]
+statement = "run_sets.list"
+engines = ["relate", "neo4j"]
+shapes = ["workspace"]
+reason = "A workspace listing includes every RunSet, including empty sets with no membership links."
+
+[[scan]]
+statement = "skills.list"
+engines = ["relate"]
+shapes = ["workspace", "pending"]
+reason = "The workspace reads all agent skill spaces and workspace publications. Relate cannot seek the wildcard prefix."
+
+[[scan]]
+statement = "runs.observations"
+engines = ["relate"]
+shapes = ["workspace unlinked", "workspace since", "pending unlinked", "pending since"]
+reason = "Unlinked observations have no conversationId index entry and the workspace reads across wildcard agent spaces."
 
 [[scan]]
 statement = "GdsGraph.PROJECT_USER_GRAPH"

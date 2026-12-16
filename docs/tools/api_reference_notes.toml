@@ -136,6 +136,7 @@ ScopeError = "A conversation scope names a conversation that does not exist or b
 TypeError = "`scope` is neither a `Scope` nor `None`; raised before store access."
 
 ["Memory.flush".ignore]
+RuntimeError = "The internal analysis order check depends on fixed stage definitions. Callers can select stages but cannot reorder them."
 KeyError = "The skills worker records internal lookup failures on the job."
 OutputError = "The skills worker converts model output errors to job failures."
 
@@ -195,6 +196,9 @@ ConfigError = "The step is unknown or disabled; its configuration is unusable; `
 ProcessingError = "The analysis step failed. The error's `result` holds a `FlushResult` containing only this step's report."
 TypeError = "`step` is not a string, or `scope` is not a `Scope`."
 ValueError = "The scope has a `conversation_id`; analysis runs at user or shared scope."
+
+["engine.run_analysis".ignore]
+RuntimeError = "The internal analysis order check depends on fixed stage definitions. Callers can select stages but cannot reorder them."
 
 ["Memory.lookup"]
 text = "Reads a memory by public identifier. No ranking, embedding or model call is involved. A merged entity, expired statement or archived memory is returned as stored."
@@ -268,7 +272,6 @@ NotFoundError = "The learning stage calls get() on a dictionary of rendered runs
 VisibilityError = "The workbench run reader is unreachable here. Learning rejects agents.enabled at entry."
 KeyError = "The workbench row conversion is reachable only along the dictionary lookup that the scan resolved to RunsMemory.get()."
 OutputError = "an unusable model reply is caught inside learn() and counted as a failed family, which raises ProcessingError"
-ModelCallError = "a failed model call is caught inside learn() (`write.llm.gather_calls`) and counted as a failed family, which raises ProcessingError"
 
 ["Memory.recall_procedures"]
 text = "Recalls the learned skills and policy rules that fit a task, each cut to a character budget, as a context with one section, `procedures`. Calls no model beyond the embedder."
@@ -2603,6 +2606,7 @@ returns = "Totals and averages."
 ["RunsMemory.stats".params]
 scope = "The caller\u2019s scope."
 agent_id = "Target agent. Use an empty string for Unassigned."
+since = "Include runs starting at or after this timezone-aware instant. A missing start uses creation time. Omit for all history."
 ["RunsMemory.stats".raises]
 ConfigError = "The requested feature is disabled."
 TypeError = "An argument has the wrong type."
@@ -2667,6 +2671,7 @@ returns = "Usage by tool name."
 ["RunsMemory.tool_usage".params]
 scope = "The caller\u2019s scope."
 agent_id = "Target agent. Use an empty string for Unassigned."
+since = "Include runs starting at or after this timezone-aware instant. A missing start uses creation time. Omit for all history."
 ["RunsMemory.tool_usage".raises]
 ConfigError = "The requested feature is disabled."
 TypeError = "An argument has the wrong type."
@@ -2680,6 +2685,7 @@ returns = "Tools ordered by decreasing problem count."
 ["RunsMemory.tool_gaps".params]
 scope = "The caller\u2019s scope."
 agent_id = "Target agent. Use an empty string for Unassigned."
+since = "Include runs starting at or after this timezone-aware instant. A missing start uses creation time. Omit for all history."
 ["RunsMemory.tool_gaps".raises]
 ConfigError = "The requested feature is disabled."
 TypeError = "An argument has the wrong type."
@@ -2693,6 +2699,7 @@ returns = "Unmet criteria ordered by number of runs."
 ["RunsMemory.unmet_criteria".params]
 scope = "The caller\u2019s scope."
 agent_id = "Target agent. Use an empty string for Unassigned."
+since = "Include runs starting at or after this timezone-aware instant. A missing start uses creation time. Omit for all history."
 ["RunsMemory.unmet_criteria".raises]
 ConfigError = "The requested feature is disabled."
 TypeError = "An argument has the wrong type."
@@ -2707,6 +2714,7 @@ returns = "The most frequent actions and their counts."
 scope = "The caller\u2019s scope."
 limit = "Maximum number of actions."
 agent_id = "Target agent. Use an empty string for Unassigned."
+since = "Include runs starting at or after this timezone-aware instant. A missing start uses creation time. Omit for all history."
 ["RunsMemory.step_vocabulary".raises]
 ConfigError = "The requested feature is disabled."
 TypeError = "An argument has the wrong type."
@@ -2722,6 +2730,7 @@ scope = "The caller\u2019s scope."
 query = "Text to compare with candidate runs."
 agent_id = "Target agent. Use an empty string for Unassigned."
 k = "Maximum number of results."
+since = "Include runs starting at or after this timezone-aware instant. A missing start uses creation time. Omit for all history."
 ["RunsMemory.similar".raises]
 ConfigError = "The requested feature is disabled."
 TypeError = "An argument has the wrong type."
@@ -2736,6 +2745,7 @@ returns = "The selected observations."
 scope = "The caller\u2019s scope."
 classify = "Classify by success and effective verdict."
 agent_id = "Target agent. Use an empty string for Unassigned."
+since = "Include runs starting at or after this timezone-aware instant. A missing start uses creation time. Omit for all history. Observations without a run use their own creation time."
 ["RunsMemory.observations".raises]
 ConfigError = "The requested feature is disabled."
 TypeError = "An argument has the wrong type."

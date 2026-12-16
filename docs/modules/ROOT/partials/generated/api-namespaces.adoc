@@ -5735,7 +5735,12 @@ A coroutine: call it with `await`.
 
 [source,python]
 ----
-async def memory.runs.stats(scope: Scope, *, agent_id: str | None = None) -> AgentStats
+async def memory.runs.stats(
+    scope: Scope,
+    *,
+    agent_id: str | None = None,
+    since: datetime | None = None,
+) -> AgentStats
 ----
 
 Computes counts and rates from the selected runs.
@@ -5758,6 +5763,11 @@ A coroutine: call it with `await`.
 |`+str \| None+`
 |`+None+`
 |Target agent. Use an empty string for Unassigned.
+
+|`+since+` (keyword only)
+|`+datetime \| None+`
+|`+None+`
+|Include runs starting at or after this timezone-aware instant. A missing start uses creation time. Omit for all history.
 
 |===
 
@@ -6019,6 +6029,7 @@ async def memory.runs.tool_usage(
     scope: Scope,
     *,
     agent_id: str | None = None,
+    since: datetime | None = None,
 ) -> list[ToolUsage]
 ----
 
@@ -6042,6 +6053,11 @@ A coroutine: call it with `await`.
 |`+str \| None+`
 |`+None+`
 |Target agent. Use an empty string for Unassigned.
+
+|`+since+` (keyword only)
+|`+datetime \| None+`
+|`+None+`
+|Include runs starting at or after this timezone-aware instant. A missing start uses creation time. Omit for all history.
 
 |===
 
@@ -6078,6 +6094,7 @@ async def memory.runs.tool_gaps(
     scope: Scope,
     *,
     agent_id: str | None = None,
+    since: datetime | None = None,
 ) -> list[ToolGap]
 ----
 
@@ -6101,6 +6118,11 @@ A coroutine: call it with `await`.
 |`+str \| None+`
 |`+None+`
 |Target agent. Use an empty string for Unassigned.
+
+|`+since+` (keyword only)
+|`+datetime \| None+`
+|`+None+`
+|Include runs starting at or after this timezone-aware instant. A missing start uses creation time. Omit for all history.
 
 |===
 
@@ -6137,6 +6159,7 @@ async def memory.runs.unmet_criteria(
     scope: Scope,
     *,
     agent_id: str | None = None,
+    since: datetime | None = None,
 ) -> list[UnmetCriterion]
 ----
 
@@ -6160,6 +6183,11 @@ A coroutine: call it with `await`.
 |`+str \| None+`
 |`+None+`
 |Target agent. Use an empty string for Unassigned.
+
+|`+since+` (keyword only)
+|`+datetime \| None+`
+|`+None+`
+|Include runs starting at or after this timezone-aware instant. A missing start uses creation time. Omit for all history.
 
 |===
 
@@ -6197,6 +6225,7 @@ async def memory.runs.step_vocabulary(
     limit: int = 8,
     *,
     agent_id: str | None = None,
+    since: datetime | None = None,
 ) -> list[tuple[str, int]]
 ----
 
@@ -6225,6 +6254,11 @@ A coroutine: call it with `await`.
 |`+str \| None+`
 |`+None+`
 |Target agent. Use an empty string for Unassigned.
+
+|`+since+` (keyword only)
+|`+datetime \| None+`
+|`+None+`
+|Include runs starting at or after this timezone-aware instant. A missing start uses creation time. Omit for all history.
 
 |===
 
@@ -6263,6 +6297,7 @@ async def memory.runs.similar(
     *,
     agent_id: str,
     k: int = 5,
+    since: datetime | None = None,
 ) -> list[RunSummary]
 ----
 
@@ -6296,6 +6331,11 @@ A coroutine: call it with `await`.
 |`+int+`
 |`+5+`
 |Maximum number of results.
+
+|`+since+` (keyword only)
+|`+datetime \| None+`
+|`+None+`
+|Include runs starting at or after this timezone-aware instant. A missing start uses creation time. Omit for all history.
 
 |===
 
@@ -6333,6 +6373,7 @@ async def memory.runs.observations(
     *,
     classify: bool = True,
     agent_id: str | None = None,
+    since: datetime | None = None,
 ) -> list[RunObservation]
 ----
 
@@ -6361,6 +6402,11 @@ A coroutine: call it with `await`.
 |`+str \| None+`
 |`+None+`
 |Target agent. Use an empty string for Unassigned.
+
+|`+since+` (keyword only)
+|`+datetime \| None+`
+|`+None+`
+|Include runs starting at or after this timezone-aware instant. A missing start uses creation time. Omit for all history. Observations without a run use their own creation time.
 
 |===
 

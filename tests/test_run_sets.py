@@ -95,3 +95,38 @@ async def test_export(memory, tmp_path):
     other = tmp_path / "both.jsonl"
     assert await session(m, grants_workspace()).run_sets.export(many.id, other) == 2
     assert json.loads(other.read_text().splitlines()[-1])["effective_verdict"] is None
+
+
+async def test_list_batches_members_and_preserves_order(store, config):
+    from support.scale_metrics import MeteredStore
+
+    meter = MeteredStore(store)
+    m = Memory(meter, config=config.with_values({"agents.enabled": True}))
+    await m.setup()
+    await store.write(
+        "CREATE (:Conversation {id:'a', userId:'u', agentId:'a', space:'user:u'}), "
+        "(:Conversation {id:'b', userId:'v', agentId:'b', space:'user:v'}), "
+        "(:RunSet {id:'hidden', name:'private', agentId:'b', heldOut:false, erasedMembers:0, createdAt:$now})",
+        {"now": T})
+    agent = session(m, grants_agent_wide("a"))
+    counts = []
+    for start, size in ((1, 5), (6, 500)):
+        await store.write(
+            "MATCH (a:Conversation {id:'a'}), (b:Conversation {id:'b'}) UNWIND range($start, $size) AS i "
+            "CREATE (s:RunSet {id:toString(i), name:toString(i), agentId:'a', createdAt:$now, heldOut:true, "
+            "erasedMembers:1}) FOREACH (_ IN CASE WHEN i > 1 THEN [1] ELSE [] END | "
+            "CREATE (s)-[:INCLUDES]->(b) CREATE (s)-[:INCLUDES]->(a))",
+            {"start": start, "size": size, "now": T})
+        meter.reset()
+        items = await m.run_sets.list(A)
+        counts.append(meter.statements)
+        assert items == await agent.run_sets.list()
+        assert [s.id for s in items] == sorted(str(i) for i in range(1, size + 1))
+        assert not items[0].conversation_ids
+        assert all(s.held_out and s.erased_members == 1 and s.agent_id == "a" for s in items)
+        assert all(s.conversation_ids == ("a", "b") and s.held_elsewhere == 1 for s in items[1:])
+        assert items[-1] == await m.run_sets.get(A, items[-1].id)
+        assert len(await m.run_sets.list(W)) == size + 1
+    assert counts[0] == counts[1]
+    with pytest.raises(VisibilityError):
+        await session(m, grants_user("u")).run_sets.list()

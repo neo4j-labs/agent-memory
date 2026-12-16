@@ -15,7 +15,7 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.checks import check_count
 from neo4j_agent_memory.config import WRITE_STAGES
 from neo4j_agent_memory.models import Message, Page, Run, RunSummary, Step, TranscriptItem
-from neo4j_agent_memory.namespaces._run_read import RunCursor, RunPage, select_runs, started_at, user_reads
+from neo4j_agent_memory.namespaces._run_read import RunCursor, RunPage, batches, select_runs, started_at, user_reads
 from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.namespaces.aggregates import RunAggregates
 from neo4j_agent_memory.errors import NotFoundError, ScopeError, VisibilityError
@@ -54,12 +54,10 @@ async def influence_ops(memory: Memory, conversation_id: str, keyed: Sequence[An
 
 async def successful_runs(memory: Memory, run_ids: Sequence[str]) -> set[str]:
     """Only the newest human or, failing that, conclusive judge verdict counts."""
-    if not run_ids:
-        return set()
-    rows = await memory._read(Q.SUCCESSFUL_RUNS, {"ids": list(run_ids)})
     effective = {}
-    for row in rows:
-        effective.setdefault(row["id"], row["value"])
+    for ids in batches(run_ids):
+        for row in await memory._read(Q.SUCCESSFUL_RUNS, {"ids": ids}):
+            effective.setdefault(row["id"], row["value"])
     return {key for key, value in effective.items() if value == "success"}
 
 
@@ -131,44 +129,74 @@ def _states(config: Any, cursors: Sequence[dict], last: int | None) -> dict[str,
     return result
 
 
-async def _summaries(memory: Memory, scope: Scope, runs: list[dict]) -> list[RunSummary]:
-    if not runs:
-        return []
-    users = user_reads(scope, numbers=True)
-    params = {"ids": [run["id"] for run in runs]}
-    # A rejected append stays attached for retry. Its parent may still be
-    # readable, so check each child's current space before counting or quoting it.
-    counts = await memory._read(
-        "UNWIND $ids AS id MATCH (c:Conversation {id: id}) OPTIONAL MATCH (c)-[:HAS_MESSAGE]->(m:Message) "
-        "WHERE m.space = c.space WITH c, m ORDER BY m.index, m.id "
-        "WITH c, count(m) AS messages, max(m.index) AS last, sum(coalesce(m.tokenCount, 0)) AS tokens, "
-        "head(collect(CASE WHEN m.role = 'user' THEN m.content END)) AS firstMessage "
-        "RETURN c.id AS id, messages, last, tokens, firstMessage, "
-        "COUNT { (c)-[:HAS_TRACE]->(rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep) "
-        "WHERE rt.space = c.space AND s.space = c.space } AS steps, "
-        "COUNT { (c)-[:HAS_TRACE]->(rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep)-[:USED_TOOL]->(tc:ToolCall) "
-        "WHERE rt.space = c.space AND s.space = c.space AND coalesce(tc.space, s.space) = c.space } AS tools",
-        params,
-    )
-    stats = {row["id"]: row for row in counts}
-    fallback = {}
-    for row in await memory._read(
+_STEP_COUNTS = (
+    "COUNT { (c)-[:HAS_TRACE]->(rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep) "
+    "WHERE rt.space = c.space AND s.space = c.space } AS steps, "
+    "COUNT { (c)-[:HAS_TRACE]->(rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep)-[:USED_TOOL]->(tc:ToolCall) "
+    "WHERE rt.space = c.space AND s.space = c.space AND coalesce(tc.space, s.space) = c.space } AS tools"
+)
+_RUN_COUNTS = (
+    "UNWIND $ids AS id MATCH (c:Conversation {id: id}) OPTIONAL MATCH (c)-[:HAS_MESSAGE]->(m:Message) "
+    "WHERE m.space = c.space "
+)
+_SUMMARY_COUNTS = (
+    _RUN_COUNTS + "WITH c, m ORDER BY m.index, m.id "
+    "WITH c, count(m) AS messages, max(m.index) AS last, sum(coalesce(m.tokenCount, 0)) AS tokens, "
+    "head(collect(CASE WHEN m.role = 'user' THEN m.content END)) AS firstMessage "
+    "RETURN c.id AS id, messages, last, tokens, firstMessage, " + _STEP_COUNTS
+)
+_STATS_COUNTS = _RUN_COUNTS + "WITH c, max(m.index) AS last RETURN c.id AS id, last, " + _STEP_COUNTS
+_DAILY_COUNTS = (_RUN_COUNTS + "WITH c, sum(coalesce(m.tokenCount, 0)) AS tokens "
+                 "RETURN c.id AS id, tokens, " + _STEP_COUNTS)
+_CURSORS = (
+    "MATCH (p:PipelineMeta) WHERE p.conversationId IN $ids AND p.stage IS NOT NULL "
+    "RETURN p.conversationId AS id, p.stage AS stage, p.failures AS failures, p.lastError AS lastError, "
+    "p.skipped AS skipped, p.throughIndex AS throughIndex"
+)
+
+
+def trace_query(text: bool) -> str:
+    return (
         "UNWIND $ids AS id MATCH (c:Conversation {id: id})-[:HAS_TRACE]->(t:ReasoningTrace) "
         "WHERE t.space = c.space AND t.completedAt IS NOT NULL "
-        "RETURN c.id AS id, t.task AS task, t.outcome AS outcome, t.success AS success "
-        "ORDER BY t.completedAt DESC, t.id DESC", params,
-    ):
+        "RETURN c.id AS id, t.success AS success" + (", t.task AS task, t.outcome AS outcome" if text else "") +
+        " ORDER BY t.completedAt DESC, t.id DESC"
+    )
+
+
+async def completed_traces(memory: Memory, ids: list[str], *, text: bool = False) -> dict[str, dict]:
+    fallback = {}
+    for row in await memory._read(trace_query(text), {"ids": ids}):
         fallback.setdefault(row["id"], row)
+    return fallback
+
+
+async def cursors_for(memory: Memory, ids: list[str]) -> dict[str, list[dict]]:
     cursors = defaultdict(list)
     if any(getattr(memory.config, stage).enabled for stage in WRITE_STAGES):
-        for row in await memory._read(
-            "MATCH (p:PipelineMeta) WHERE p.conversationId IN $ids AND p.stage IS NOT NULL "
-            "RETURN p.conversationId AS id, properties(p) AS cursor", params,
-        ):
-            cursors[row["id"]].append(row["cursor"])
+        for row in await memory._read(_CURSORS, {"ids": ids}):
+            cursors[row["id"]].append(row)
+    return cursors
+
+
+async def _summaries(memory: Memory, scope: Scope, runs: list[dict]) -> list[RunSummary]:
+    result = []
+    for group in batches(runs):
+        result.extend(await _summary_batch(memory, scope, group))
+    return result
+
+
+async def _summary_batch(memory: Memory, scope: Scope, runs: list[dict]) -> list[RunSummary]:
+    users = user_reads(scope, numbers=True)
+    ids = [run["id"] for run in runs]
+    # A rejected append stays attached for retry. Its parent may still be
+    # readable, so check each child's current space before counting or quoting it.
+    stats = {r["id"]: r for r in await memory._read(_SUMMARY_COUNTS, {"ids": ids})}
+    fallback = await completed_traces(memory, ids, text=True)
+    cursors = await cursors_for(memory, ids)
     from neo4j_agent_memory.namespaces.verdicts import choose, history
 
-    batch = await history(memory, params["ids"])
+    batch = await history(memory, ids)
     result = []
     for c in runs:
         identifier = c["id"]

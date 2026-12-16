@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from datetime import UTC, datetime, timedelta
+from itertools import batched
+from typing import TYPE_CHECKING, Any, Iterable, Iterator
 
 from neo4j_agent_memory._scope_filter import run_query
 from neo4j_agent_memory.errors import VisibilityError
@@ -15,6 +16,12 @@ from neo4j_agent_memory.spaces import check, readable
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
+
+
+def batches(items: Iterable[Any]) -> Iterator[list[Any]]:
+    """Bound workbench lookups and updates to 1,000 items per statement."""
+    for batch in batched(items, 1000):
+        yield list(batch)
 
 
 def started_at(row: dict) -> datetime:
@@ -62,7 +69,8 @@ def user_reads(scope: Scope, *, numbers: bool) -> dict[str, str | None]:
 
 async def select_runs(memory: Memory, scope: Scope, selection: str | RunPage | None = None, *,
                       agent_id: str | None = None, aggregate: bool = False,
-                      text_only: bool = False) -> RunSelection:
+                      text_only: bool = False, fields: str = "summary",
+                      since: datetime | None = None, end: datetime | None = None) -> RunSelection:
     """Select by id, a page, or all matching runs using the same grant policy."""
     _literal_id(agent_id)
     listing = not isinstance(selection, str)
@@ -97,7 +105,19 @@ async def select_runs(memory: Memory, scope: Scope, selection: str | RunPage | N
         values.update({"userId": next(iter(users))} if len(users) == 1 else {"users": list(users)})
     if agent_id is not None:
         values["agentId"] = agent_id
+    if exact_users:
         values["exactUsers"] = exact_users
+    if since is not None:
+        _aware(since, "since")
+        if since.utcoffset() is None:
+            raise ValueError("since must be a timezone-aware datetime")
+        start = values["since"] = since.astimezone(UTC)
+        if agent_id:
+            # Raw zoned comparisons break instant ties by offset. Widen the
+            # index range slightly, then check the exact UTC instant in Cypher.
+            values["prev"] = start - timedelta.resolution if start > datetime.min.replace(tzinfo=UTC) else start
+        if end is not None:
+            values["end"] = end.astimezone(UTC)
     after = None
     match selection:
         case str(conversation_id):
@@ -111,8 +131,10 @@ async def select_runs(memory: Memory, scope: Scope, selection: str | RunPage | N
         case None:
             mode = "aggregate"
     query = run_query(mode=mode, exact=len(users) == 1, wildcard=wildcard,
-                      agent=agent_id is not None, after=after is not None)
-    rows = [row["run"] for row in await memory._read(query, values)]
+                      agent=agent_id, mixed=bool(exact_users), after=after is not None,
+                      fields=fields, since=since is not None, daily=end is not None)
+    # Like properties(c), omit absent values so trace fallbacks still apply.
+    rows = [{k: v for k, v in row.items() if v is not None} for row in await memory._read(query, values)]
     if isinstance(selection, RunPage) and len(rows) > selection.limit:
         rows = rows[:selection.limit]
         return RunSelection(rows, RunCursor(started_at(rows[-1]), rows[-1]["id"]))
