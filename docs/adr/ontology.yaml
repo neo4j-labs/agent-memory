@@ -8,6 +8,8 @@ nodes:
       name: { type: STRING, key: true }
       title: { type: STRING }
       status: { type: STRING }
+      decided: { type: STRING }
+      decided_by: { type: STRING }
       area: { type: STRING }
       availability: { type: STRING }
       body: { type: STRING }

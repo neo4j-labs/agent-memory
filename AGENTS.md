@@ -73,13 +73,13 @@ relate query --database docs/adr --snapshot-format markdown --read-only \
   --param 'id="0236"' 'MATCH (a:ADR {name: $id}) RETURN a.title, a.status, a.body'
 ```
 
-For a new decision, use the next unused four-digit ID after the reserved range in the vault guide. Create `docs/adr/ADR/<id>.md` with the required metadata, context, decision, consequences, and evidence links. Record alternatives when they explain a trade-off. Add `REFINES`, `SUPERSEDES`, or `DEPENDS_ON` links to existing records when applicable. Keep each ID stable. Update `availability` as work lands.
+Until Part 2 of [#508](https://github.com/neo4j-labs/agent-memory/issues/508) merges, ask on that issue for a free four-digit ID. IDs 0365–0438 are reserved for Part 2. Preserve original catalog IDs and leave historical gaps reserved. Create `docs/adr/ADR/<id>.md` with the required metadata, context, decision, consequences, and evidence links. Record alternatives when they explain a trade-off. Add `REFINES`, `SUPERSEDES`, or `DEPENDS_ON` links to existing records when applicable. Keep each ID stable. Update `availability` as work lands.
 
-Agents and other contributors who are not maintainers write new ADRs with `status: proposed`. Only a maintainer can accept or reject an ADR. A maintainer records acceptance or rejection in their own commit or an explicit PR review. Contributors may apply that written instruction in the same PR if they quote and link the decision in the ADR’s evidence. [#508](https://github.com/neo4j-labs/agent-memory/issues/508) covers the fields for the decision date and who decided.
+Agents and other contributors who are not maintainers write new ADRs with `status: proposed`. Only a maintainer can accept or reject an ADR. A maintainer records acceptance or rejection in their own commit or an explicit PR review. Contributors may apply that written instruction in the same PR if they quote and link the decision in the ADR’s evidence. Omit `decided` and `decided_by` on proposals. For decisions, include both fields and a nonempty `## Reason` as shown in the [vault guide](docs/adr/README.md#decisions).
 
 You can discuss and implement a proposal unless the issue requires a ruling first. Changes to public contracts, isolation, erasure, the schema or dependencies require explicit maintainer acceptance of the ADR before merge. The ADR and implementation can share a PR.
 
-Keep the earlier decision in force until a maintainer accepts its replacement. Only then mark the earlier ADR `superseded`. For a partial replacement, name the rule that changed and preserve the rest.
+Keep the earlier decision in force until a maintainer accepts its replacement. Only then change the earlier ADR’s status line to `superseded`. Keep its ID and historical body. For a partial replacement, name the rule that changed and preserve the rest.
 
 Edit the Markdown directly and verify it with a read-only query. Keep Relate's generated index, log, locks, and database state out of Git. Routine implementation details do not require an ADR.
 
