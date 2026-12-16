@@ -1524,11 +1524,11 @@ REVIEW_COUNTS = scoped(
     "count(CASE WHEN status = 'confirmed' AND auto THEN 1 END) AS auto_merged", exact=True
 )
 # The two engines seek a quoted UUID via the fulltext index. Bind only the relationship
-# in SEARCH, then verify the exact key and both endpoints before projecting any content.
+# in SEARCH. Parenthesize both label checks so the scope filter recognizes the endpoints.
 _pair_lookup = (
     "CYPHER 25 MATCH ()-[r:SAME_AS]->() SEARCH r IN (FULLTEXT INDEX idx_sameas_itemid_ft FOR $text LIMIT 1) "
     "SCORE AS score WITH startNode(r) AS a, endNode(r) AS b, r "
-    "WHERE a:Entity AND b:Entity AND r.itemId = $id "
+    "WHERE (a:Entity) AND (b:Entity) AND r.itemId = $id "
     f"AND (r.status <> 'pending' OR ({_live_pair})) AND "
 )
 REVIEW_WORKSPACE_ITEM = scoped(_pair_lookup + _workspace_pair + _pair_fields, exact=True)
