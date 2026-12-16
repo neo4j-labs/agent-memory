@@ -172,6 +172,11 @@ def _check_cypher_deprecations():
             await self.consume()
             return rows
 
+        async def __aiter__(self):
+            async for record in self.result:
+                yield record
+            await self.consume()
+
         async def consume(self):
             from neo4j import NotificationClassification
 

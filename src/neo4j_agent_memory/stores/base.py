@@ -13,6 +13,10 @@ from neo4j_agent_memory.errors import StoreError
 _PLAIN = (str, int, float, bool, bytes, type(None))
 
 
+class PropertyProjection(str):
+    """A library read returning only properties and scalars, never graph objects."""
+
+
 class GuardRefused(Exception):
     """An in-transaction guard declined a batch before its writes started."""
 

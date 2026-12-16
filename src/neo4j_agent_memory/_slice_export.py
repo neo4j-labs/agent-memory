@@ -20,6 +20,7 @@ from neo4j_agent_memory.schema.manager import transfer_schema
 from neo4j_agent_memory.slices import SliceBudget, SliceInfo
 from neo4j_agent_memory.schema.slices import LABELS, RELATIONSHIPS
 from neo4j_agent_memory.spaces import _agent_wide, _check_agents, check
+from neo4j_agent_memory.stores.base import PropertyProjection
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -82,11 +83,20 @@ def _node(row: dict) -> tuple[tuple[str, str], dict]:
     labels = sorted(row["labels"])
     label = Q.primary_label(labels)
     allowed = set().union(*(LABELS[name] for name in labels)) - RESERVED
-    props = {k: v for k, v in row["props"].items() if k in allowed and v is not None}
+    props = {k: v for k, v in row.pop("props").items() if k in allowed and v is not None}
     if label in v2.MEMORY_LABELS:
         props.setdefault("parentRevs", [])
     key = props[Q.snapshot_key(label)]
     return (label, key), dict(t="node", labels=labels, key=key, props=props)
+
+
+def _charge(node: dict) -> int:
+    """Keep the exact budgeted line after redaction, releasing decoded text vectors."""
+    line = encoded(node)
+    # Pins, link emission and graph dimension checks still need these fields.
+    node["props"] = {k: v for k, v in node["props"].items() if k in ("space", "identifier") or k in GRAPH_VECTORS}
+    node["line"] = line
+    return len(line)
 
 
 class _Selection:
@@ -94,6 +104,9 @@ class _Selection:
         self.memory = memory
         self.header = header
         self.personal = [s for s in header["spaces"] if s.startswith("user:")]
+        # For an oversized custom vocabulary leave all filtering to _link.
+        wire = RELATIONSHIPS.keys() | set(memory.config.long_term.allowed_relations)
+        self.wire = sorted(wire) if len(wire) <= 1000 else []
         self.nodes = {}
         self.taken = set()
         self.size = 0
@@ -105,7 +118,7 @@ class _Selection:
             # occur in every user batch, so allow for already selected keys.
             query += " LIMIT $ceiling"
             params = {**params, "ceiling": ceiling + 1}
-        for row in await self.memory._read(query, params):
+        for row in await self.memory._read(PropertyProjection(query), params):
             key, node = _node(row)
             self.nodes[key] = node
             if ceiling is not None and len(self.nodes) > ceiling:
@@ -191,7 +204,8 @@ class _Selection:
                     spaces = [s for s in self.header["spaces"] if s in held]
                 for chunk in batches(other):
                     query = S.links(label, incoming=incoming, emit=emit)
-                    params = {"keys": keys, "targets": chunk, "spaces": spaces, "skip": 0, "limit": S.PAGE}
+                    params = {"keys": keys, "targets": chunk, "spaces": spaces, "wire": self.wire,
+                              "skip": 0, "limit": S.PAGE}
                     while rows := await self.memory._read(query, params):
                         for row in rows:
                             if link := self._link(row, label, targets, incoming):
@@ -203,7 +217,7 @@ class _Selection:
     async def _closure(self, root: tuple, node: dict, *, items: int | None, size: int | None) -> tuple[dict, int] | None:
         """Follow group_link in the store. Do not prefetch an unbounded fan-out to learn it won't fit."""
         group = {} if root in self.nodes else {root: node}
-        cost = len(encoded(node)) if size is not None else 0
+        cost = _charge(node) if size is not None else 0
         if size is not None and cost > size:
             return None
         stack = [root]
@@ -227,7 +241,7 @@ class _Selection:
                         if items is not None and len(group) >= items:
                             return None
                         if size is not None:
-                            cost += len(encoded(part))
+                            cost += _charge(part)
                             if cost > size:
                                 return None
                         group[child] = part
@@ -248,7 +262,7 @@ class _Selection:
         visible = S.workspace()
         query = S.ranked(tier, visible, mentions=bool(self.personal), after=bool(cursor))
         params = {**visible.params, "agent": self.header["agent"], "epoch": datetime(1970, 1, 1, tzinfo=UTC),
-                  "limit": limit, **cursor}
+                  "limit": limit, "wire": self.wire, **cursor}
         if not self.personal:
             return await self.memory._read(query, params)
         # Merge the top page for each chunk. A mentioned id sorts ahead of
@@ -288,7 +302,7 @@ class _Selection:
                             return
                         group, cost = result
                     else:
-                        group, cost = {key: node}, len(encoded(node))
+                        group, cost = {key: node}, _charge(node)
                         if cost > remaining:
                             return
                     self.nodes.update(group)
@@ -362,20 +376,22 @@ class _Selection:
             key = rows[0]["survivor"]
         return None
 
-    async def select(self, *, agent_metadata: bool, pins: tuple, budget: SliceBudget) -> list[dict]:
+    async def select(self, *, agent_metadata: bool, pins: tuple, budget: SliceBudget) -> list[dict | bytes]:
         await self._outside(agent_metadata)
         await self._budget(budget)
         self.header.update(budgetedNodes=len(self.taken), budgetedBytes=self.size)
         exceptions = await self._pins(pins)
-        records = [self.nodes[k] for k in sorted(self.taken)] + [self.nodes[k] for k in sorted(self.nodes.keys() - self.taken)]
+        records: list[dict | bytes] = []
         # These vectors are graph analysis results, independent of the text
         # embedder. Record only widths present in the authorized transfer.
         widths = {}
-        for row in records:
+        for key in sorted(self.taken) + sorted(self.nodes.keys() - self.taken):
+            row = self.nodes[key]
             for name in GRAPH_VECTORS.intersection(row["props"]):
                 width = len(row["props"][name])
                 require(0 < width <= 512 and widths.setdefault(name, width) == width,
                         "inconsistent graph embedding dimensions")
+            records.append(row["line"] if key in self.taken else row)
         if widths:
             self.header["graphDimensions"] = widths
         async for link in self._links(self.nodes, self.nodes, emit=True):

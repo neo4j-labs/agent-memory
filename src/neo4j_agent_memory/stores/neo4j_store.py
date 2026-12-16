@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping, Sequence, T
 
 from neo4j_agent_memory._scope_filter import text_to_run
 from neo4j_agent_memory.errors import ReadOnlyError, StoreError
-from neo4j_agent_memory.stores.base import FULLTEXT_CLAUSES, require_guard, to_native
+from neo4j_agent_memory.stores.base import FULLTEXT_CLAUSES, PropertyProjection, require_guard, to_native
 
 if TYPE_CHECKING:
     from neo4j import AsyncDriver
@@ -111,6 +111,10 @@ class Neo4jStore:
                     write: bool = False) -> list[dict[str, Any]]:
         async def work(tx: Any) -> list[dict[str, Any]]:
             result = await self._run(tx, cypher, params)
+            if isinstance(cypher, PropertyProjection):
+                # Record.data() recursively rebuilds every vector to convert graph
+                # objects. These projections need only the temporal conversion below.
+                return [dict(record.items()) async for record in result]
             return await result.data()
 
         async with self._session() as session:

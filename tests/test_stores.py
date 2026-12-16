@@ -42,6 +42,16 @@ async def test_datetimes_compare_and_order_in_queries(store):
     assert [r["id"] for r in found] == ["p0", "p1"]
 
 
+async def test_property_projection_preserves_nested_values(store):
+    from neo4j_agent_memory.stores.base import PropertyProjection
+
+    await store.write("CREATE (:Probe {at:$at, embedding:$vector})", {"at": WHEN, "vector": axis(2)})
+    query = "MATCH (n:Probe) RETURN properties(n) AS props, labels(n) AS labels, n.at AS stamp"
+    projected = await store.read(PropertyProjection(query), {})
+    assert projected == await store.read(query, {})
+    assert type(projected[0]["props"]["at"]) is type(projected[0]["stamp"]) is datetime
+
+
 async def test_writes_are_idempotent(store):
     query = "UNWIND $rows AS row MERGE (n:Probe {id: row.id}) SET n += row.props"
     params = {"rows": [{"id": "p1", "props": {"v": 1}}, {"id": "p2", "props": {"v": 2}}]}

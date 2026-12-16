@@ -7,6 +7,7 @@ from neo4j_agent_memory._scope_filter import SpaceFilter, seek_ids, selected_spa
 from neo4j_agent_memory._slice_format import RESERVED
 from neo4j_agent_memory.schema import v2
 from neo4j_agent_memory.schema.slices import LABELS
+from neo4j_agent_memory.stores.base import PropertyProjection
 
 PAGE = 128
 TIERS = (("Entity",), ("Statement", "Observation", "Reflection"), ("Skill",))
@@ -104,8 +105,10 @@ def ranked(tier: tuple[str, ...], visible: SpaceFilter, *, mentions: bool, after
     cursor = (" WHERE boost<$boost OR (boost=$boost AND (score<$score OR (score=$score AND "
               "(stamp<$stamp OR (stamp=$stamp AND (kind>$kind OR (kind=$kind AND key>$key)))))))" if after else "")
     order = " ORDER BY boost DESC, score DESC, stamp DESC, kind, key"
-    return (f"{start} WITH n,kind,score,stamp,key,{boost} AS boost{cursor}{order} LIMIT $limit"
-            + _PAYLOAD + ", boost, score, stamp, kind, key, EXISTS { MATCH (n)--() } AS linked" + order)
+    return PropertyProjection(
+        f"{start} WITH n,kind,score,stamp,key,{boost} AS boost{cursor}{order} LIMIT $limit"
+        + _PAYLOAD + ", boost, score, stamp, kind, key, "
+        "EXISTS { MATCH (n)-[r]-() WHERE size($wire)=0 OR type(r) IN $wire } AS linked" + order)
 
 
 def source_ids(label: str, visible: SpaceFilter) -> str:
@@ -177,5 +180,6 @@ def links(label: str, *, incoming: bool, emit: bool) -> str:
         start = f"UNWIND $keys AS x MATCH (a:{label} {{{key}:x}}) WITH a "
     match = "MATCH (a)<-[r]-(b)" if incoming else "MATCH (a)-[r]->(b)"
     return (start + match + " WHERE coalesce(b.id,b.toolName) IN $targets "
+            "AND (size($wire)=0 OR type(r) IN $wire) "
             f"RETURN a.{key} AS source, type(r) AS type, properties(r) AS props, "
             "labels(b) AS targetLabels, coalesce(b.id,b.toolName) AS target SKIP $skip LIMIT $limit")

@@ -5,12 +5,13 @@ from datetime import UTC, datetime
 from neo4j_agent_memory import _slice_queries as S
 from neo4j_agent_memory._scope_filter import SpaceFilter
 from neo4j_agent_memory.schema import v2
+from neo4j_agent_memory.schema.slices import RELATIONSHIPS
 
 
 def slice_targets():
     now = datetime(2026, 1, 1, tzinfo=UTC)
     params = dict(agent="a", epoch=now, limit=S.PAGE, ids=["u7-c1"], keys=["u7-c1"],
-                  targets=["u7-c1"], runs=["user:u7"], personal=["user:u7"], spaces=["team:t"],
+                  targets=["u7-c1"], wire=list(RELATIONSHIPS), runs=["user:u7"], personal=["user:u7"], spaces=["team:t"],
                   skip=0, boost=0, score=0, stamp=now, kind="Statement", key="u7-c1", since=now, at=now)
     yield "slice.withdrawals", "shared", S.WITHDRAWALS, params
 
