@@ -431,6 +431,65 @@ async def test_workspace_export_cost_follows_budget(store, config, tmp_path):
     assert peaks[1] < 2 * peaks[0]
 
 
+async def test_dense_workspace_export_skips_review_edges_and_releases_vectors(store, config, tmp_path, monkeypatch):
+    import tracemalloc
+
+    from neo4j_agent_memory import _slice_queries
+    from neo4j_agent_memory.testing import ScriptedEmbedder
+    from support.scale_metrics import MeteredStore
+    from support.scale_seed import WIDTH
+    from test_review_queue import pair_row, seed_pairs
+
+    # Exercise eight pages without adding the full scale workload to every test run.
+    monkeypatch.setattr(_slice_queries, "PAGE", 16)
+    meter = MeteredStore(store)
+    memory = await server(meter, config.with_values({"embedding.dimensions": WIDTH}))
+    await seed_pairs(store, [pair_row(i, NOW) for i in range(64)])
+    vector = ScriptedEmbedder(WIDTH).embed_query(" ".join(f"token0-{i}" for i in range(WIDTH)))
+    await store.write("MATCH (e:Entity) SET e.embedding=$v, e.nameEmbedding=$v", {"v": vector})
+    path = tmp_path / "dense"
+    export = session(memory, grants_user_agent("sam", "desk")).slices.export
+    meter.reset()
+    tracemalloc.start()
+    try:
+        info = await export(path=path)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert info.nodes == 128 and not info.relationships
+    assert meter.statements <= 32 and meter.rows == info.nodes + 1
+    assert peak < 2 * path.stat().st_size
+    header, records = read(path)
+    assert header["budgetedNodes"] == len(records) == info.nodes
+    for row in records:
+        assert row["props"]["embedding"] == row["props"]["nameEmbedding"] == vector
+
+
+async def test_explicitly_allowed_review_type_is_charged_and_exported(store, config, tmp_path):
+    from neo4j_agent_memory._slice_format import encoded
+    from support.scale_metrics import MeteredStore
+    from test_review_queue import pair_row, seed_pairs
+
+    meter = MeteredStore(store)
+    memory = await server(meter, config.with_values({"long_term.allowed_relations": ("SAME_AS",)}))
+    await seed_pairs(store, [pair_row(1, NOW, id="custom")])
+    path = tmp_path / "custom"
+    export = session(memory).slices.export
+    await export(path=path)
+    header, records = read(path)
+    assert header["budgetedBytes"] == sum(len(encoded(row)) for row in records)
+    assert records[-1]["type"] == "SAME_AS" and records[-1]["props"] == {"id": "custom"}
+    info = await export(path=path, budget=SliceBudget(2, header["budgetedBytes"] - 1))
+    assert info.nodes == 1 and not info.relationships
+    # A custom type beyond the parameter limit must still be found.
+    types = tuple(f"CUSTOM_{i}" for i in range(1000)) + ("SAME_AS",)
+    memory.config = memory.config.with_values({"long_term.allowed_relations": types})
+    meter.reset()
+    await export(path=path)
+    assert read(path)[1] == records
+    assert all(max(lengths) <= 1000 for lengths in meter.list_lengths.values())
+
+
 async def test_export_chunks_user_pin_source_and_link_keys(store, config, tmp_path):
     from support.scale_metrics import MeteredStore
 
