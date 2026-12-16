@@ -5,7 +5,7 @@ from itertools import count
 
 import pytest
 
-from neo4j_agent_memory import Memory, NotFoundError, Scope, forgetting
+from neo4j_agent_memory import Memory, NotFoundError, Scope, StaleError, forgetting
 from neo4j_agent_memory.write.remove_contributions import remove_selected
 from support.recording import dump
 from test_write_extract import Embedder, said
@@ -173,15 +173,16 @@ async def test_stale_or_failed_selection_is_atomic(store, config, monkeypatch, c
     await add(A, "Delta", "Company", description="Wrong")
     selected = await _selected(store)
     original = memory._write_metadata
+    peer = await _memory(store, config)
     change_runs = "MATCH (c:EntityContribution {agentId:'a'}) SET c.runIds=['more']"
     if change == "before":
-        await store.write(change_runs, {})
+        await peer._write_metadata([(change_runs, {})])
     expected = await dump(store)
 
     async def intervene(ops):
         nonlocal expected
         if change == "support":
-            await store.write(change_runs, {})
+            await peer._write_metadata([(change_runs, {})])
         elif change == "other":
             await store.write("MATCH (c:EntityContribution {agentId:'b'}) SET c.description='revised', c.rev='new'", {})
         elif change == "new":
@@ -203,6 +204,8 @@ async def test_stale_or_failed_selection_is_atomic(store, config, monkeypatch, c
     monkeypatch.setattr(memory, "_write_metadata", intervene)
     failure = (pytest.raises(Exception, match=r"(?i)pipeline_meta_key|uniqueness|already exists")
                if change == "abort" else pytest.raises(ValueError, match="selection changed"))
-    with failure:
+    with failure as error:
         await _remove(memory, selected)
+    if change != "abort":
+        assert isinstance(error.value, StaleError)
     assert await dump(store) == expected

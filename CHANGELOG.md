@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Catch `StaleError` before `ConflictError` to refresh changed state. Both
+  still match `ValueError`. `HookError` also matches `ValueError` and names
+  the failing hook. A non-string redaction now raises `HookError`, including
+  during summary preparation where it previously raised `TypeError`. Missing
+  required redaction configuration raises `ConfigError`. Memory tools keep
+  `{"error": "<type name>: <message>"}` and report the new exception names.
+- `VisibilityError` now provides optional `permission` and `space` fields.
+  A grant check includes an exact key only when the caller already knows it.
+
 - **1.0 (unreleased):** Replace the 0.8 Python API with the graph-native
   `Memory` core, Neo4j and embedded Relate stores, optional model-driven stages
   and graph analytics, and separate LangChain and Pydantic AI adapters. See

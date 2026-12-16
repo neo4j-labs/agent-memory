@@ -7,11 +7,11 @@ from typing import TYPE_CHECKING, Any, Iterable, Mapping, NamedTuple
 
 from neo4j_agent_memory import keys, queries as Q
 from neo4j_agent_memory._write_batch import CommitCondition, WRITE_GUARD_REASONS, WriteOutcome
-from neo4j_agent_memory.errors import NotFoundError, VisibilityError
+from neo4j_agent_memory.errors import ConflictError, NotFoundError, StaleError, VisibilityError
 from neo4j_agent_memory.stores.base import GuardRefused, write_guarded
 from neo4j_agent_memory.scope import Scope, _SessionScope, _validate_space
 from neo4j_agent_memory.schema.erasure_records import erasure_id
-from neo4j_agent_memory.spaces import check
+from neo4j_agent_memory.spaces import _check_record
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -195,7 +195,7 @@ async def _revision_ops(memory: Memory, label: str, props: dict, rev: str) -> li
                 *remove_ops(label, identifier, history=False)]
     if any(rev in (p.get("parentRevs") or ()) for p in [props, *(r["props"] for r in rows)]):
         return []
-    raise ValueError("rev is not held or a parent of a held revision")
+    raise ConflictError("rev is not held or a parent of a held revision")
 
 
 def retire_proposal(context: dict, *, removal: bool = False) -> dict:
@@ -236,7 +236,7 @@ async def _forget_published_head(memory: Memory, label: str, props: dict, contex
         await memory._write_metadata([*before, *ops])
     except Exception:
         if not await memory._read(owner + "RETURN n.id AS id", params):
-            raise ValueError("curated revision changed before forget") from None
+            raise StaleError("curated revision changed before forget") from None
         raise
 
 
@@ -258,7 +258,7 @@ async def _retired_here(memory: Memory, scope: Scope, identifier: str) -> bool:
         return False
     if isinstance(scope, _SessionScope):
         try:
-            check(scope, "forget", rows[0]["space"])
+            _check_record(scope, "forget", rows[0]["space"])
         except VisibilityError:
             return False
     return True
@@ -288,7 +288,7 @@ async def forget_memory(memory: Memory, scope: Scope, identifier: str, *, reason
                     return
                 raise
             if isinstance(scope, _SessionScope):
-                check(scope, "forget", props["space"])
+                _check_record(scope, "forget", props["space"])
             if rev is not None and (not isinstance(rev, str) or not rev):
                 raise ValueError("rev must be a non-empty string")
             if await forgotten(memory, [(identifier, rev)]):

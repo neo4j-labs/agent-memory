@@ -13,7 +13,7 @@ from neo4j_agent_memory._local_policy import (
 from neo4j_agent_memory import keys
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.checks import check_count
-from neo4j_agent_memory.errors import NotFoundError, ScopeError
+from neo4j_agent_memory.errors import ConflictError, NotFoundError, ScopeError
 from neo4j_agent_memory.models import (
     Decision,
     SearchResult,
@@ -525,10 +525,10 @@ class ReasoningMemory:
         if owner not in permitted:
             raise ScopeError(f"decision id {decision_id} cannot be recorded in this scope")
         if "Decision" not in (row["labels"] or ()):
-            raise ValueError(f"{decision_id} is a statement of another kind, not a decision")
+            raise ConflictError(f"{decision_id} is a statement of another kind, not a decision")
         if row["origin"] is not None or row["distilled"]:
-            raise ValueError(f"decision {decision_id} was written by a write stage; "
-                             "only decisions record_decision recorded can be changed")
+            raise ConflictError(f"decision {decision_id} was written by a write stage; "
+                                "only decisions record_decision recorded can be changed")
         return row
 
     async def _owned_sources(self, scope: Scope, decision_id: str, ids: Sequence[str]) -> dict[str, list[str]]:
@@ -543,7 +543,7 @@ class ReasoningMemory:
                               ("AgentStep", Q.OWNED_AGENT_STEPS), ("ToolCall", Q.OWNED_TOOL_CALLS)):
             for row in await self._m._read(cypher, params):
                 if row["id"] in found:
-                    raise ValueError(f"id {row['id']} names both a {found[row['id']]} and a {label}; give another id")
+                    raise ConflictError(f"id {row['id']} names both a {found[row['id']]} and a {label}; give another id")
                 found[row["id"]] = label
         missing = [i for i in ids if i not in found]
         if missing:
@@ -569,13 +569,13 @@ class ReasoningMemory:
         for i in ids:
             merged = rows[i]["mergedInto"]
             if merged:
-                raise ValueError(f"entity {i} was merged into {merged}; record {merged} instead")
+                raise ConflictError(f"entity {i} was merged into {merged}; record {merged} instead")
 
     async def _owned_statements(self, scope: Scope, ids: Sequence[str], label: str, wrong: str) -> None:
         rows = await self._owned_rows(scope, ids, Q.OWNED_STATEMENTS, "statement")
         for i in ids:
             if label not in (rows[i]["labels"] or ()):
-                raise ValueError(f"{i} {wrong}")
+                raise ConflictError(f"{i} {wrong}")
 
     async def _row(self, query: str, params: Mapping[str, Any]) -> dict[str, Any] | None:
         """The first row the read finds in the scope, or None."""

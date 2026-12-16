@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, Sequence
 
 from neo4j_agent_memory._local_policy import local_read, local_unsupported
 from neo4j_agent_memory import keys
-from neo4j_agent_memory.errors import IdConflictError, NotFoundError, VisibilityError
+from neo4j_agent_memory.errors import ConflictError, IdConflictError, NotFoundError, VisibilityError
 from neo4j_agent_memory.models import Agent, CriteriaRevision, camel
 from neo4j_agent_memory.namespaces._args import _by_arg, _text_arg
 from neo4j_agent_memory.namespaces._ids import required_id
@@ -108,7 +108,7 @@ class AgentsMemory:
             if old and old["status"] == "deleted":
                 if create:
                     raise IdConflictError("a deleted agent id cannot be reused")
-                raise ValueError("cannot update a deleted agent")
+                raise ConflictError("cannot update a deleted agent")
             # A peer may have wiped and recreated an id we retired. Even an
             # identical create retry has now verified the old deletion is gone.
             self._m._retired_agents.discard(agent_id)

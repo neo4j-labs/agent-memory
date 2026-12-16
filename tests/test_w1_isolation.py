@@ -573,7 +573,7 @@ async def identifier_answers(store, calls):
             try:
                 result[name] = await call
             except (NotFoundError, VisibilityError) as error:
-                result[name] = (type(error), str(error))
+                result[name] = (type(error), str(error), vars(error))
     return result
 
 
@@ -631,11 +631,11 @@ async def test_unreadable_identifiers_match_absent(store, config, session):
     await m.wipe(W, keep_workbench=False)
     assert hidden == await answers()
     for name in ("list", "effective", "record", "request_judge", "state"):
-        assert hidden["verdicts." + name] == (NotFoundError, "run not found")
+        assert hidden["verdicts." + name] == (NotFoundError, "run not found", {})
     assert hidden["get_trace_with_steps"] is None
     assert hidden["delete_message"] is False
     for name in ("promote", "demote", "remove"):
-        assert hidden["curation." + name] == (NotFoundError, "unknown memory id")
+        assert hidden["curation." + name] == (NotFoundError, "unknown memory id", {})
 
 
 @pytest.mark.parametrize("session", [False, True], ids=["scope", "session"])

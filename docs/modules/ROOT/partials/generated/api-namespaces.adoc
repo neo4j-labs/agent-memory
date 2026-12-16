@@ -855,6 +855,9 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-conflicterror[`ConflictError`]
+|An entity was merged. Use the surviving entity instead.
+
 |xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
 |A local cache cannot perform this operation or the write is outside its slice.
 
@@ -874,7 +877,7 @@ A coroutine: call it with `await`.
 |The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
-|`properties` names a property the library sets, an entity was merged into another (relate that one instead), the type is empty, or the clock returned a naive `datetime`.
+|`properties` names a property the library sets, the type is empty, or the clock returned a naive `datetime`.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
 |A direct workspace write with agents enabled requires `curation.direct_writes`.
@@ -1006,6 +1009,9 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-conflicterror[`ConflictError`]
+|An entity was already merged.
+
 |xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
 |A local cache cannot perform this operation or the write is outside its slice.
 
@@ -1028,7 +1034,7 @@ A coroutine: call it with `await`.
 |The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
-|The two ids are the same, either entity was already merged, or the clock returned a naive `datetime`. An empty or whitespace-only `by` also raises this error.
+|The two ids are the same, the clock returned a naive `datetime`, or `by` is empty or whitespace.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
 |The session lacks a required grant, the program used a wide scope, or its shared scope requires `curation.direct_writes`.
@@ -2144,6 +2150,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |A model caller with a cache and an embedder were given to `Memory` and `embedding.model` is not set.
 
+|xref:reference/errors.adoc#api-conflicterror[`ConflictError`]
+|An id names the wrong kind of record, a merged entity, a decision written by a stage or more than one source.
+
 |xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
 |The embedder returned a vector whose length is not `embedding.dimensions`.
 
@@ -2169,7 +2178,7 @@ A coroutine: call it with `await`.
 |The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
-|`chosen` is empty; an id names something of the wrong kind, a merged entity, or the decision itself; `decision_id` is empty or blank, names a decision a write stage wrote, is longer than 1,024 characters or holds a lone surrogate; or the clock returned a naive `datetime`. An empty or whitespace-only `by` also raises this error.
+|`chosen` or `by` is blank, the decision refers to itself, `decision_id` is blank, longer than 1,024 characters or contains a lone surrogate, or the clock returned a naive `datetime`.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
 |The session cannot write to the destination or read a supplied source.
@@ -2236,6 +2245,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |The scope needs agents enabled.
 
+|xref:reference/errors.adoc#api-conflicterror[`ConflictError`]
+|The id names another kind of statement or a decision written by a stage.
+
 |xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
 |A local cache cannot perform this operation or the write is outside its slice.
 
@@ -2258,7 +2270,7 @@ A coroutine: call it with `await`.
 |The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
-|`decision_id` is empty or blank, longer than 1,024 characters or holds a lone surrogate, names a statement of another kind, or names a decision a write stage wrote; or the clock returned a naive `datetime`. An empty or whitespace-only `by` also raises this error.
+|`by` or `decision_id` is blank, the id exceeds 1,024 characters or contains a lone surrogate, or the clock returned a naive `datetime`.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
 |The scope or session cannot write at this level.
@@ -2667,17 +2679,29 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|Promoting a team summary requires `curation.redact`.
+
+|xref:reference/errors.adoc#api-conflicterror[`ConflictError`]
+|An id is ambiguous or the item is ineligible for publication from a team.
+
+|xref:reference/errors.adoc#api-hookerror[`HookError`]
+|`curation.redact` raised an exception or returned a non-string during promotion.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |A requested item is missing or unreadable. The entire batch is unchanged.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The store is read-only.
 
+|xref:reference/errors.adoc#api-staleerror[`StaleError`]
+|A team item changed or became unavailable before promotion.
+
 |`TypeError`
 |An argument has the wrong type.
 
 |`ValueError`
-|The item is ineligible, its revision changed or an argument is invalid.
+|An argument or the wording of the fact is invalid.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
 |The caller lacks the necessary permissions.
@@ -2741,17 +2765,23 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-conflicterror[`ConflictError`]
+|An id is ambiguous or the item lacks an unchanged promotion.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |A requested item is missing or unreadable. The entire batch is unchanged.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The store is read-only.
 
+|xref:reference/errors.adoc#api-staleerror[`StaleError`]
+|An item changed before demotion.
+
 |`TypeError`
 |An argument has the wrong type.
 
 |`ValueError`
-|The item is ineligible, its revision changed or an argument is invalid.
+|An argument value is invalid.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
 |The caller lacks the necessary permissions.
@@ -2821,17 +2851,23 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-conflicterror[`ConflictError`]
+|An id is ambiguous or the item lacks an unchanged promotion.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |A requested item is missing.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The store is read-only.
 
+|xref:reference/errors.adoc#api-staleerror[`StaleError`]
+|An item changed before demotion.
+
 |`TypeError`
 |An argument has the wrong type.
 
 |`ValueError`
-|The item is ineligible, its revision changed or an argument is invalid.
+|An argument value is invalid.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
 |The caller lacks the necessary permissions.
@@ -2895,6 +2931,9 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-conflicterror[`ConflictError`]
+|An id is ambiguous or the item is outside curated team and workspace memory.
+
 |xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
 |An embedding has the wrong size.
 
@@ -2909,6 +2948,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
 |The schema record is missing.
+
+|xref:reference/errors.adoc#api-staleerror[`StaleError`]
+|An item or its group membership changed before removal.
 
 |`TypeError`
 |An argument has the wrong type.
@@ -3001,6 +3043,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |Curation is disabled.
+
+|xref:reference/errors.adoc#api-staleerror[`StaleError`]
+|The selected entity contributions or their supporting records changed before removal.
 
 |`TypeError`
 |An argument has the wrong type.
@@ -3285,8 +3330,14 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |Promotion review requires curation. Agent, team and wide scopes require agents.
 
+|xref:reference/errors.adoc#api-conflicterror[`ConflictError`]
+|A supporting memory id is ambiguous.
+
 |xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
 |An embedding produced during the merge has the wrong length.
+
+|xref:reference/errors.adoc#api-hookerror[`HookError`]
+|`curation.redact` raised an exception or returned a non-string during promotion.
 
 |xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
 |A local cache cannot perform this operation or the write is outside its slice.
@@ -3303,6 +3354,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
 |The selected destination needs a team on the session or the user is being forgotten.
 
+|xref:reference/errors.adoc#api-staleerror[`StaleError`]
+|Another reviewer decided the item, a revision conflict needs resolution, or the evidence, comparison or redacted text changed.
+
 |`TypeError`
 |An argument has the wrong type.
 
@@ -3310,7 +3364,7 @@ A coroutine: call it with `await`.
 |The store needs a schema upgrade or lacks the review indexes.
 
 |`ValueError`
-|The item or evidence changed, the decision is invalid, or the wording choice or edit is missing or invalid. An empty or whitespace-only `by` also raises this error.
+|The decision, wording choice, edit or reviewer is missing or invalid.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
 |The scope is shared or the caller lacks the required permissions.
@@ -3455,6 +3509,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |Agents are disabled.
 
+|xref:reference/errors.adoc#api-conflicterror[`ConflictError`]
+|The entity has no merge into a live survivor.
+
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The memory or its store is read-only.
 
@@ -3462,7 +3519,7 @@ A coroutine: call it with `await`.
 |An argument has the wrong type.
 
 |`ValueError`
-|The entity has no merge into a live survivor. An empty or whitespace-only `by` also raises this error.
+|`by` is empty or whitespace.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
 |The caller lacks the required read or share permission.
@@ -5072,6 +5129,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |The requested feature is disabled.
 
+|xref:reference/errors.adoc#api-conflicterror[`ConflictError`]
+|One or more runs are absent from the selected agent.
+
 |xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
 |A local cache cannot perform this operation or the write is outside its slice.
 
@@ -5406,6 +5466,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |The requested feature is disabled.
 
+|xref:reference/errors.adoc#api-conflicterror[`ConflictError`]
+|The run starts after its first message or ends before its start or last message.
+
 |xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
 |A local cache cannot perform this operation or the write is outside its slice.
 
@@ -5509,6 +5572,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |The requested feature is disabled.
+
+|xref:reference/errors.adoc#api-conflicterror[`ConflictError`]
+|The run starts after its first message or ends before its start or last message.
 
 |xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
 |A local cache cannot perform this operation or the write is outside its slice.
@@ -6643,6 +6709,9 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-conflicterror[`ConflictError`]
+|The agent was deleted.
+
 |xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
 |A local cache cannot perform this operation or the write is outside its slice.
 
@@ -7233,14 +7302,14 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-conflicterror[`ConflictError`]
+|An id does not name a rejected or blocked entry.
+
 |xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
 |The local store contains conflicting slice records.
 
 |`TypeError`
 |The ids are not a sequence of strings.
-
-|`ValueError`
-|An id does not identify a failed entry.
 
 |===
 
@@ -7278,14 +7347,14 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-conflicterror[`ConflictError`]
+|An id does not name a rejected or blocked entry.
+
 |xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
 |The local store contains conflicting slice records.
 
 |`TypeError`
 |The ids are not a sequence of strings.
-
-|`ValueError`
-|An id does not identify a failed entry.
 
 |===
 

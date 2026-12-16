@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from neo4j_agent_memory import (
-    ConfigError, Grant, Memory, NotFoundError, Principal, Scope, ScopeError, SessionContext, VisibilityError,
+    ConfigError, Grant, Memory, NotFoundError, Principal, Scope, ScopeError, SessionContext, StaleError, VisibilityError,
     keys, queries as Q,
 )
 from neo4j_agent_memory.spaces import grants_agent_wide, grants_workspace
@@ -64,6 +64,16 @@ async def test_confirm_and_unmerge(store):
     assert rejected.id == decided.id == item.id
     assert rejected.status == "rejected" and rejected.decided_by == "member"
     assert not await review.pending()
+
+
+async def test_pair_decision_after_a_second_reviewer(store):
+    memory, item = await pending(store)
+    other = session(memory, grants_workspace()).review
+    assert [item] == await other.pending()
+    decided = await other.decide(item.id, "reject")
+    with pytest.raises(StaleError, match="review item is no longer pending"):
+        await memory.review.decide(W, item.id, "confirm")
+    assert await memory.review.history(W) == [decided]
 
 
 async def test_refusals_and_rejection(store):

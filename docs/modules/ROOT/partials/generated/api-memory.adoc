@@ -422,6 +422,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |Before anything is written: a stage that calls a model is on and `Memory` has no `llm`; a stage's `<stage>.model` names a model the `llm` (or the `llm` mapping) does not provide; a stage needs structured output that the LLM does not support; a step needs Graph Data Science and the store has none; or a cache is used and the model's name is not set.
 
+|xref:reference/errors.adoc#api-hookerror[`HookError`]
+|`curation.redact` returned a non-string while preparing a summary for review.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |A proposed item disappeared during automatic promotion or a selected skill job became unavailable.
 
@@ -441,7 +444,7 @@ A coroutine: call it with `await`.
 |`scope` is neither a `Scope` nor `None`; raised before store access.
 
 |`ValueError`
-|A curation input or hook result is invalid.
+|A curation input is invalid.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
 |The caller lacks access to the requested space.
@@ -1049,11 +1052,17 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |The scope requires agents to be enabled.
 
+|xref:reference/errors.adoc#api-conflicterror[`ConflictError`]
+|The revision is neither held nor a parent of a held revision.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The identifier is unknown or unreadable. A repeat is acknowledged only in a space the caller can read and forget.
 
 |xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
 |The store lacks a valid schema record.
+
+|xref:reference/errors.adoc#api-staleerror[`StaleError`]
+|The curated item, its revision or its group membership changed during erasure.
 
 |xref:reference/errors.adoc#api-storeerror[`StoreError`]
 |The store returned an invalid result while checking the selected revision.
@@ -1311,6 +1320,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |The stage name is unknown, the stage judges traces or conversations rather than messages, or its model and configuration requirements are not met.
+
+|xref:reference/errors.adoc#api-hookerror[`HookError`]
+|`curation.redact` returned a non-string while preparing a summary for review.
 
 |xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
 |Curation can run only on the server. Local caches cannot approve or publish items.

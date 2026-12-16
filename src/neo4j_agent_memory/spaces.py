@@ -118,16 +118,30 @@ def _allows(context: SessionContext, permission: str, space: str) -> bool:
 
 def check(session: MemorySession | SessionContext | _SessionScope, permission: str, space: str) -> None:
     """Raise VisibilityError for a missing permission. A read may still have a restricted part."""
-    _validate_space(space)
-    _string("permission", permission, choices=("read", "write", "forget", "share"))
     if isinstance(session, _SessionScope):
         context = session._session
     elif isinstance(session, SessionContext):
         context = session
     else:
         context = session._context
+    _check(context, permission, space, from_record=False)
+
+
+def _check_record(scope: _SessionScope, permission: str, space: str) -> None:
+    """The store supplied this key. A wildcard grant does not name its members."""
+    _check(scope._session, permission, space, from_record=True)
+
+
+def _check(context: SessionContext, permission: str, space: str, *, from_record: bool) -> None:
+    _validate_space(space)
+    _string("permission", permission, choices=("read", "write", "forget", "share"))
     if not _allows(context, permission, space):
-        raise VisibilityError(f"{permission} permission required on {space.partition(':')[0]} space")
+        kind, _, key = space.partition(":")
+        known = (not from_record or kind == "org"
+                 or key == getattr(context, kind + "_id")
+                 or any(grant.space == space for grant in context.grants))
+        raise VisibilityError(f"{permission} permission required on {kind} space",
+                              permission=permission, space=space if known else kind)
 
 
 def _program(scope: Scope) -> tuple[Grant, ...]:

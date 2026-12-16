@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any, Sequence
 from neo4j_agent_memory._local_policy import local_read, local_unsupported
 from neo4j_agent_memory import keys
 from neo4j_agent_memory._scope_filter import run_sets_query
-from neo4j_agent_memory.errors import NotFoundError, VisibilityError
+from neo4j_agent_memory.errors import ConflictError, NotFoundError, VisibilityError
 from neo4j_agent_memory.models import RunSet, RunSetComparison, RunSetMetrics, RunSummary
 from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.namespaces.aggregates import failures, mean, measure, target
@@ -89,7 +89,7 @@ class RunSetsMemory:
                 {"ids": ids, "agent": agent, "excluded": sorted(await self._m._forget.excluded_users())})
             missing = set(ids) - {row["id"] for row in rows}
             if missing:
-                raise ValueError(f"runs absent from agent: {sorted(missing)}")
+                raise ConflictError(f"runs absent from agent: {sorted(missing)}")
             props = dict(id=keys.new_id(), agentId=agent, name=name, description=description, filter=filter,
                          heldOut=held_out, erasedMembers=0, createdAt=self._m._now())
             members = [{"id": i, "key": keys.new_id()} for i in ids]

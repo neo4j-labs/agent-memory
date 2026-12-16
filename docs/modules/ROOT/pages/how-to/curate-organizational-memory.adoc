@@ -102,7 +102,7 @@ Their review text already reflects its changes.
 If the hook raises while preparing a summary for review, the stage skips that summary for this flush.
 Look for `redaction failed` in the curation report's `dropped` counts.
 Other proposals proceed and the next flush retries the summary.
-A hook that returns a value other than text raises `TypeError` during summary preparation.
+A hook that returns a value other than text raises `HookError` during summary preparation.
 For skill drafts, check the version's `redacted` flag before xref:how-to/distill-skills.adoc[publishing].
 
 include::partial$known-limits/promotion-publishes-text.adoc[]

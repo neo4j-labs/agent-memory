@@ -12,9 +12,10 @@ import unicodedata
 from collections import Counter, defaultdict
 from contextlib import AsyncExitStack, nullcontext
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Sequence
+from typing import TYPE_CHECKING, Callable, Sequence
 
 from neo4j_agent_memory import keys, queries as Q
+from neo4j_agent_memory.errors import ConfigError, ConflictError, HookError, StaleError
 from neo4j_agent_memory.namespaces.verdicts import choose, history
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.schema.erasure_records import ERASURE_PREFIX, erasure_id
@@ -394,6 +395,23 @@ async def _dependencies(memory: Memory, proposal: dict) -> dict | None:
                 supportRevs=[*proposal["supportRevs"], *compared.values()])
 
 
+def _redaction_text(value: object) -> str:
+    if not isinstance(value, str):
+        raise HookError("curation.redact must return text", hook="curation.redact")
+    return value
+
+
+def redact_text(hook: Callable[[str], str], value: str, failure: str) -> str:
+    """Raise outside the handler so the hook exception cannot survive as context."""
+    try:
+        result = hook(value)
+    except Exception:
+        pass
+    else:
+        return _redaction_text(result)
+    raise HookError(failure, hook="curation.redact")
+
+
 async def _summaries(run: StageRun, scope: Scope | None) -> list[dict]:
     memory = run.memory
     redact = memory.config.curation.redact
@@ -416,9 +434,7 @@ async def _summaries(run: StageRun, scope: Scope | None) -> list[dict]:
             except Exception:
                 run.drop("redaction failed")
                 continue
-            if not isinstance(text, str):
-                raise TypeError("curation.redact must return text")
-            row["reviewText"] = text
+            row["reviewText"] = _redaction_text(text)
             if proposable(row):
                 summaries.append(row)
     return summaries
@@ -568,11 +584,11 @@ async def team_proposals(memory: Memory, items: Sequence[dict]) -> list[dict]:
                         agentId=item.get("promotedFrom"), stage="curation", createdAt=memory._now(),
                         status="proposed")
         if not await admitted(memory, proposal):
-            raise ValueError("team item is no longer available")
+            raise StaleError("team item is no longer available")
         if item["label"] == "Statement":
             candidate = candidates.get(item["id"])
             if not candidate:
-                raise ValueError("ineligible team statement")
+                raise ConflictError("ineligible team statement")
             if candidate["entities"]:
                 target, contrary, close = await _targets(run, [candidate], curated)
                 proposal.update(_comparison_fields(curated, target, contrary, close))
@@ -586,7 +602,7 @@ async def team_proposals(memory: Memory, items: Sequence[dict]) -> list[dict]:
                     else:
                         owners[key] = item["id"]
         elif memory.config.curation.redact is None:
-            raise ValueError("team summaries require a redaction hook")
+            raise ConfigError("team summaries require a redaction hook")
         proposals.append(proposal)
     return proposals
 
