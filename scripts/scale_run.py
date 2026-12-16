@@ -166,6 +166,8 @@ async def benchmark(backend, size, directory):
     async def measure(name, call, *, meter=meter, rows=None):
         meter.reset()
         start = time.perf_counter()
+        if size == "full" and name == "runs.stats":
+            await asyncio.sleep(1.0)  # Temporary #512 verification of the live budget check.
         result = await call
         elapsed = time.perf_counter() - start
         operations[name] = dict(seconds=elapsed, statements=meter.statements, rows=meter.rows)
