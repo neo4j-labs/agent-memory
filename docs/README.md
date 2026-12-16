@@ -24,7 +24,7 @@ The browser check serves the built site on a free port of its own, so several ch
 2. `npm run build:component`: bundles the graph components' browser code into `build/live-cypher/` (`ui/build.mjs`), with `NOTICES.txt`, the licence of every package whose code is in the bundles (see "Licence notices" below).
 3. `npm run build:site`: Antora, with `--log-failure-level=warn`, into `build/site/`.
 
-The `docs / site` CI job uploads the site as the `docs-site` artifact. Pushes to `v1.0-graphrag-gds` also build, check, and publish the [GitHub Pages preview](https://neo4j-labs.github.io/agent-memory/) through `.github/workflows/docs-preview.yml`.
+The `docs / site` CI job uploads the site as the `docs-site` artifact. Pushes to `v1.0-graphrag-gds` also build, check, and publish the [GitHub Pages preview](https://neo4j-labs.github.io/agent-memory/) through `.github/workflows/docs-preview.yml`. The maintainers decide when and where to publish the production site.
 
 Antora reads the content through git, from the checkout the playbook is in (`url: ..`, `branches: HEAD`). From a linked worktree or a plain clone it reads the working tree, so uncommitted and untracked pages are built too. The UI bundle is Neo4j's (`ui-bundle-latest.zip`, unversioned); Antora caches it, and `npx antora --fetch antora-playbook.yml` fetches it again. A new bundle can change or break the build with no change here; CI prints the SHA-256 of the one each run used.
 

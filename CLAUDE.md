@@ -16,7 +16,8 @@ The independent TypeScript NAMS client still lives in `typescript/`; it is not a
 make help
 make install                 # Python 3.13, root environment with relate + tck
 make test                    # all root tests, embedded Relate only
-# Use pytest -m w0_exit for the W0 regression selection.
+# Use pytest -m w0_exit to check recordings with features switched off,
+# fulltext search crowding, replay safety and query plans.
 make test-library            # CI runner: library relate
 make test-tck                # CI runner: compliance kit relate
 make test-langchain          # CI runner: adapter + adapter-backed docs examples

@@ -57,7 +57,9 @@ export NAM_TEST_NEO4J_DATABASE=neo4j
 
 Tests use scripted models and closed local model endpoints. Do not add a test that requires a paid model, a real provider key or a hosted workspace.
 
-### W0 regression selection
+### Regression tests
+
+The `w0_exit` marker selects tests that compare results with recordings when optional features are switched off. It also covers fulltext search crowding, replay safety for repeated writes and query plans for scoped statements.
 
 Run `NAM_TEST_NEO4J_URI=bolt://127.0.0.1:1 uv run pytest -q -m w0_exit` on Relate. For both engines, use the disposable Neo4j setup above and set `NAM_TEST_REQUIRE_NEO4J=1`.
 

@@ -1,2 +1,2 @@
-mkdir -p ~/nam-tutorials/first-memory
-cd ~/nam-tutorials/first-memory
+mkdir -p ~/agent-memory-tutorials/first-memory
+cd ~/agent-memory-tutorials/first-memory

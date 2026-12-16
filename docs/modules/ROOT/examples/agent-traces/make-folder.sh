@@ -1,2 +1,2 @@
-mkdir -p ~/nam-tutorials/agent-traces
-cd ~/nam-tutorials/agent-traces
+mkdir -p ~/agent-memory-tutorials/agent-traces
+cd ~/agent-memory-tutorials/agent-traces

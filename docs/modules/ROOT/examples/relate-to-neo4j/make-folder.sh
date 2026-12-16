@@ -1,2 +1,2 @@
-mkdir -p ~/nam-tutorials/relate-to-neo4j
-cd ~/nam-tutorials/relate-to-neo4j
+mkdir -p ~/agent-memory-tutorials/relate-to-neo4j
+cd ~/agent-memory-tutorials/relate-to-neo4j
