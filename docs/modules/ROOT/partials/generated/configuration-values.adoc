@@ -1122,17 +1122,17 @@ Needs: An LLM only with `judge` on; an embedder for the name-embedding score.
 |`resolve.structure_merge`
 |`None`
 |a number from 0 to 1
-|Structural similarity at or above which a pair is merged on structure alone. `None`: never.
+|Neighbourhood cosine that can satisfy the same-words check for an eligible pair at or above `auto_merge`. `None` keeps the usual check.
 
 |`resolve.structure_rerun_fraction`
 |`0.1`
 |a number from 0 to 1
-|The structural embeddings are computed again when the user's graph has grown by this share.
+|Recompute neighbourhood embeddings when the user's graph grows or shrinks by at least this fraction of its last recorded size. Zero means any size change.
 
 |`resolve.clusters`
 |`False`
 |true or false; true needs `resolve.enabled`
-|Groups pairs into connected clusters over the review and merge links and decides them together. Needs `enabled`, and Neo4j with GDS.
+|Offers undecided pairs from connected groups of merge and review links. The resolver decides each pair separately. Needs `enabled` and Neo4j with GDS.
 
 |`resolve.cluster_max_size`
 |`6`

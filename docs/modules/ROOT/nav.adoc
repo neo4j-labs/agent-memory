@@ -35,6 +35,7 @@
 ** xref:how-to/curate-organizational-memory.adoc[Curate organizational memory]
 ** xref:how-to/tracing.adoc[Record an agent's calls as a trace]
 ** xref:how-to/enable-write-stage.adoc[Turn on a write stage]
+** xref:how-to/gds-write-steps.adoc[Use Graph Data Science in the write stages]
 ** xref:how-to/distill-skills.adoc[Distil and publish a skill]
 ** xref:how-to/flush.adoc[Process pending messages with flush()]
 * Reading
