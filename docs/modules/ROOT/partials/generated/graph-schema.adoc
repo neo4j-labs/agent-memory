@@ -4749,7 +4749,7 @@ Written: A refused guarded write attempts duplicate keys. The transaction rolls 
 |Once per run at set creation.
 
 |`PROPOSES`
-|`Proposal` → any node
+|`Proposal` → `Observation`, `Reflection`, `Statement`
 |The memory considered for publication.
 |From the proposal to its candidate.
 
