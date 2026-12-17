@@ -3,7 +3,7 @@
 import pytest
 
 from neo4j_agent_memory import Memory, NotFoundError, Scope, StaleError, VisibilityError, queries as Q
-from support.curation_scenarios import assert_removal_outcome
+from support.curation_scenarios import assert_failed_removal, assert_stale_removal
 from support.recording import RecordingStore, dump
 
 
@@ -290,9 +290,7 @@ async def test_removal_rechecks_the_authorized_group_at_commit(store, config, mo
     assert after_peer == [await dump(store)]
 
 
-@pytest.mark.parametrize("operation", ["remove", "identifier", "published-head"])
-@pytest.mark.parametrize("stale", [False, True], ids=["store-failure", "stale"])
-async def test_removal_uses_the_transaction_outcome(store, config, monkeypatch, operation, stale):
+async def _removal_request(store, config, operation):
     # A four-method store reports the failure after another writer has changed the evidence.
     wrapper = RecordingStore(store)
     memory = Memory(wrapper, config=config.with_values({
@@ -319,7 +317,21 @@ async def test_removal_uses_the_transaction_outcome(store, config, monkeypatch, 
     else:
         rev = owner.rev if operation == "published-head" else None
         request = memory.forget_memory(Scope.workspace(), owner.identifier, rev=rev, reason="legal")
-    await assert_removal_outcome(wrapper, monkeypatch, stale, peer_change, request)
+    return wrapper, request, peer_change
+
+
+@pytest.mark.parametrize("operation", ["remove", "identifier", "published-head"])
+async def test_removal_stale_transaction_outcome(store, config, monkeypatch, operation):
+    wrapper, request, peer_change = await _removal_request(store, config, operation)
+    message = ("curated revision changed before forget" if operation == "published-head"
+               else "curated item or membership changed before removal")
+    await assert_stale_removal(wrapper, monkeypatch, request, peer_change, message)
+
+
+@pytest.mark.parametrize("operation", ["remove", "identifier", "published-head"])
+async def test_removal_failed_transaction_outcome(store, config, monkeypatch, operation):
+    wrapper, request, peer_change = await _removal_request(store, config, operation)
+    await assert_failed_removal(wrapper, monkeypatch, request, peer_change)
 
 
 async def test_remove_scrubs_reasons_and_preserves_each_decision(store, config):

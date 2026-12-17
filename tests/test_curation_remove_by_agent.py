@@ -7,7 +7,7 @@ import pytest
 
 from neo4j_agent_memory import Memory, NotFoundError, Scope, StaleError, forgetting
 from neo4j_agent_memory.write.remove_contributions import remove_selected
-from support.curation_scenarios import assert_removal_outcome
+from support.curation_scenarios import assert_failed_removal, assert_stale_removal
 from support.recording import RecordingStore, dump
 from test_write_extract import Embedder, said
 from write_fakes import ScriptedLLM, ent, extract_reply
@@ -212,8 +212,7 @@ async def test_stale_or_failed_selection_is_atomic(store, config, monkeypatch, c
     assert await dump(store) == expected
 
 
-@pytest.mark.parametrize("stale", [False, True], ids=["store-failure", "stale"])
-async def test_remove_by_agent_uses_the_transaction_outcome(store, config, monkeypatch, stale):
+async def _removal_request(store, config):
     wrapper = RecordingStore(store)
     memory = await _memory(wrapper, config)
     await memory.long_term.add_entity(A, "Sole", "Company", description="Only")
@@ -224,4 +223,14 @@ async def test_remove_by_agent_uses_the_transaction_outcome(store, config, monke
                           {"id": item["id"], "runs": item.get("runIds") if restore else ["extra"]})
 
     request = memory.review.remove_by_agent(W, "a", item["createdAt"])
-    await assert_removal_outcome(wrapper, monkeypatch, stale, peer_change, request)
+    return wrapper, request, peer_change
+
+
+async def test_remove_by_agent_stale_transaction_outcome(store, config, monkeypatch):
+    wrapper, request, peer_change = await _removal_request(store, config)
+    await assert_stale_removal(wrapper, monkeypatch, request, peer_change, "entity contribution selection changed")
+
+
+async def test_remove_by_agent_failed_transaction_outcome(store, config, monkeypatch):
+    wrapper, request, peer_change = await _removal_request(store, config)
+    await assert_failed_removal(wrapper, monkeypatch, request, peer_change)

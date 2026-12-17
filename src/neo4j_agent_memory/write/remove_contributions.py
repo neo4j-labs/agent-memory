@@ -277,6 +277,6 @@ async def remove_selected(memory: Memory, agent_id: str, selected: Sequence[Mapp
     expected = {i: {field: e[field] for field in fields} for i, e in entities.items()}
     ids = sorted(entities)
     guard = (_CHECK, {"ids": ids, "expected": expected})
-    batch = await memory._prepare_batch(ops, "metadata")
-    await forgetting.commit_deletion(memory.store, [guard], batch, _STALE)
+    plan = forgetting.RemovalPlan(ops, [guard], _STALE)
+    await forgetting.commit_deletion(memory, plan)
     return len(wanted)

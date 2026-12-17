@@ -3433,7 +3433,7 @@ EmbeddingLengthError = "The preceding push checks journal updates without embedd
 text = "Manage shared memories with `curation.enabled`. The application owns review permissions."
 
 ["CurationMemory.remove"]
-text = "Delete curated items, merged members and their history. Each deleted identifier gets its own tombstone."
+text = "Delete curated items, merged members and their history. Each deleted identifier gets its own tombstone. A local cache rejects removal with `LocalStoreError`. Before writing, the library raises `SchemaError` if the schema record is missing or `UpgradeRequiredError` if the store needs migration."
 scope = "Use a workspace scope or a session with read and forget permission on the affected space."
 returns = "Number of curated items removed."
 ["CurationMemory.remove".params]
@@ -3445,13 +3445,9 @@ ids = "Internal ids of curated memories."
 StaleError = "An item or its group membership changed before removal."
 StoreError = "The store returned an invalid result while checking the items or their membership."
 ConflictError = "An id is ambiguous or the item is outside curated team and workspace memory."
-LocalStoreError = "A local cache cannot remove curated memories."
 NotFoundError = "A requested item is missing or unreadable. The entire batch is unchanged."
-EmbeddingLengthError = "An embedding has the wrong size."
 ReadOnlyError = "The store is read-only."
-SchemaError = "The schema record is missing."
 TypeError = "An argument has the wrong type."
-UpgradeRequiredError = "The store needs migration."
 ValueError = "An id or argument value is invalid."
 VisibilityError = "The caller lacks permission to remove the items."
 ["CurationMemory.remove".ignore]
