@@ -77,6 +77,11 @@ A session with no grants can neither read nor change memory.
 Use a new context when a principal's grants change, and stop using any old views.
 See xref:explanation/scope-and-isolation.adoc#session-permissions[Session permissions].
 
+The https://github.com/neo4j-labs/agent-memory/blob/{repository-branch}/examples/06-hostile-client.ipynb[authorization notebook] follows two shop desks from a session to an HTTP refresh and an offline copy.
+It runs permission checks and labels separate evidence from the regression suite.
+Use embedded Relate or a fresh, empty, disposable Neo4j database with GDS.
+It needs no model and leaves the example data on Neo4j.
+
 == Sharing a memory more widely
 
 With xref:explanation/curated-memory.adoc[curation] enabled, a reviewer can make an agent's memory available to a team or the workspace.

@@ -221,6 +221,44 @@ def check_outputs(nb: Any, name: str, tmp_path: Path | None = None) -> None:
     assert not timed, f"{name}: cells {timed} keep their execution timings"
 
 
+def check_refusal_references(nb: Any) -> None:
+    """Keep notebook 06 tied to #506 without running its adversarial inputs in the kernel."""
+    files = [*ROOT.glob("tests/test_hostile_*.py"), ROOT / "tests/test_slices_hostile.py"]
+    suite = {
+        f"tests/{path.name}::{test.name}": test
+        for path in files for test in ast.parse(path.read_text()).body
+        if isinstance(test, ast.AsyncFunctionDef) and test.name.startswith("test_")
+    }
+    runs = evidence = 0
+    for cell in nb.cells:
+        if cell.cell_type != "markdown":
+            continue
+        if "### Run ·" in cell.source:
+            reference, = re.findall(r"`(tests/[^\n`]+)`", cell.source)
+            assert reference in suite, reference
+            runs += 1
+        if "### Suite evidence ·" in cell.source:
+            claims = [line for line in cell.source.splitlines() if line.startswith("- ")]
+            assert claims, "Missing regression evidence"
+            for claim in claims:
+                outcome, reference = re.findall(r"`([^`]+)`", claim)
+                assert reference in suite, reference
+                answers = set()
+                for call in ast.walk(suite[reference]):
+                    if not isinstance(call, ast.Call):
+                        continue
+                    name = ast.unparse(call.func)
+                    if name == "pytest.raises":
+                        answers.add(ast.unparse(call.args[0]))
+                    elif name == "refused":
+                        answers.add(ast.unparse(call.args[1]))
+                    elif name == "Ack" and len(call.args) == 3:
+                        answers.add(" / ".join(ast.literal_eval(arg) for arg in call.args[1:]))
+                assert outcome in answers, claim
+                evidence += 1
+    assert runs and evidence
+
+
 async def reset_neo4j_for_notebook() -> dict[str, str]:
     """Check the direct connection before the suite probes or wipes the disposable database."""
     uri = neo4j_uri()
@@ -237,6 +275,8 @@ async def reset_neo4j_for_notebook() -> dict[str, str]:
 def test_notebook_runs_top_to_bottom(engine: str, path: Path, tmp_path: Path) -> None:
     nb = nbformat.read(path, as_version=4)
     check_cells(nb, path.name)
+    if number(path) == "06":
+        check_refusal_references(nb)
     database = asyncio.run(reset_neo4j_for_notebook()) if engine == "neo4j" else None
     folder = tmp_path / "examples"
     shutil.copytree(EXAMPLES, folder, ignore=shutil.ignore_patterns(".cache", ".ipynb_checkpoints", "__pycache__", "*.ipynb"))
