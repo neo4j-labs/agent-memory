@@ -7,7 +7,7 @@ import pytest
 
 from neo4j_agent_memory import Memory, Scope, VisibilityError, engine
 from support.curation_scenarios import W, evidence, reviewer, scripted
-from support.scale_metrics import MeteredStore
+from support.scale_metrics import MeteredStore, profile
 
 
 @pytest.mark.parametrize("hook", [False, True])
@@ -101,7 +101,6 @@ async def test_relate_about_reads_do_not_grow_with_unlinked_entities(tmp_path, c
     # EXPLAIN can pass with an indexed lookup of *every* workspace entity per fact.
     from neo4j_agent_memory.stores import RelateStore
     from support.recording import RecordingStore
-    from test_workspace import profile
 
     def node_reads(plan):
         own = (plan.get("actual") or {}).get("node_reads", 0)

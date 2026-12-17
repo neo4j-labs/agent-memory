@@ -181,7 +181,10 @@ async def test_stale_supplied_run_times_cannot_recreate_erased_data(memory):
 
 
 @pytest.mark.parametrize("failure", [False, True])
-async def test_summary_reads_join_siblings(memory, failure):
+@pytest.mark.parametrize("method,args,reads", [
+    ("list", (), 4), ("stats", (), 5), ("daily", (1, "UTC"), 3), ("observations", (), 3),
+])
+async def test_summary_reads_join_siblings(memory, failure, method, args, reads):
     import asyncio
 
     from neo4j_agent_memory import StoreError
@@ -198,12 +201,12 @@ async def test_summary_reads_join_siblings(memory, failure):
                 return await super().read(cypher, params)
             assert params["ids"] == ["chat"]
             started.add(cypher)
-            if len(started) == 4:
+            if len(started) == reads:
                 ready.set()
             try:
                 await ready.wait()
-                if failure and ":Verdict" in cypher:
-                    raise StoreError("verdict read failed")
+                if failure and "t.completedAt IS NOT NULL" in cypher:
+                    raise StoreError("trace read failed")
                 await asyncio.Event().wait()
             finally:
                 await asyncio.sleep(0)
@@ -211,7 +214,7 @@ async def test_summary_reads_join_siblings(memory, failure):
 
     m = Memory(BarrierStore(memory.store), config=memory.config.with_values({"extract.enabled": True}), llm=ScriptedLLM())
     async with asyncio.timeout(5):
-        task = asyncio.create_task(m.runs.list(S))
+        task = asyncio.create_task(getattr(m.runs, method)(S, *args))
         try:
             await ready.wait()
         finally:
