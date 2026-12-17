@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 from collections import Counter
+from collections.abc import AsyncIterator
 from contextlib import ExitStack
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -27,6 +28,7 @@ try:
     from starlette.requests import Request
     from starlette.responses import JSONResponse, Response, StreamingResponse
     from starlette.routing import Route
+    from starlette.types import Receive, Scope, Send
 except ImportError as exc:
     raise ImportError("Install neo4j-agent-memory[server] to run the reference server") from exc
 
@@ -116,6 +118,26 @@ def _error(status: int, message: str) -> JSONResponse:
                         headers={"WWW-Authenticate": "Bearer"} if status == 401 else None)
 
 
+class _SliceResponse(StreamingResponse):
+    """Own the export even when a send stops before or between body iterations."""
+
+    def __init__(self, path: Path, files: ExitStack) -> None:
+        self._files = files
+
+        async def chunks() -> AsyncIterator[bytes]:
+            file = await enter_file(files, path.open, "rb")
+            while chunk := await file_call(file.read, 64 * 1024):
+                yield chunk
+
+        super().__init__(chunks(), media_type="application/x-ndjson")
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await file_call(self._files.close)
+
+
 async def _pull(session: Any, selection: PullRequest, budget: SliceBudget, audit: dict[str, Any]) -> Response:
     files = ExitStack()
     try:
@@ -124,19 +146,10 @@ async def _pull(session: Any, selection: PullRequest, budget: SliceBudget, audit
         info = await session.slices.export(users=selection.users, personal_vectors=selection.personal_vectors,
                                            pinned=selection.pinned, budget=budget, path=path)
         audit.update(nodes=info.nodes, relationships=info.relationships, withdrawn=len(info.withdrawn))
+        return _SliceResponse(path, files)
     except BaseException:
         await file_call(files.close)
         raise
-
-    async def chunks():
-        try:
-            file = await enter_file(files, path.open, "rb")
-            while chunk := await file_call(file.read, 64 * 1024):
-                yield chunk
-        finally:
-            await file_call(files.close)
-
-    return StreamingResponse(chunks(), media_type="application/x-ndjson")
 
 
 async def _push(memory: Memory, token: _Token, data: Any, audit: dict[str, Any]) -> Response:
