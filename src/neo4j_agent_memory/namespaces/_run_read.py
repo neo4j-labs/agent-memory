@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Sequence
 
 from neo4j_agent_memory._batching import batches, read_group
-from neo4j_agent_memory._scope_filter import run_query
+from neo4j_agent_memory._scope_filter import RunFields, criteria_query, run_query
 from neo4j_agent_memory._verdict_read import verdict_query
 from neo4j_agent_memory.config import WRITE_STAGES
 from neo4j_agent_memory.errors import VisibilityError
@@ -49,13 +49,40 @@ class RunCursor:
 class RunPage:
     limit: int
     after: RunCursor | None = None
-    report: str | None = None  # Only a public list (no report) needs lookahead.
+    report: RunFields | None = None  # Only a public list (no report) needs lookahead.
 
 
 @dataclass(frozen=True)
 class RunSelection:
     rows: list[dict]
     next_cursor: RunCursor | None = None
+
+
+@dataclass(frozen=True)
+class CriteriaPage:
+    """A report page consumes every run because only the last timestamp is projected."""
+
+    limit: int
+    after: RunCursor | None = None
+
+    def request(self, *, exact: bool, wildcard: bool, agent: str | None, since: bool) -> tuple[str, dict]:
+        query = criteria_query(exact=exact, wildcard=wildcard, agent=agent, since=since)
+        cursor = {"time": self.after.time, "id": self.after.id} if self.after else {}
+        return query, {"limit": self.limit, "cursor": cursor}
+
+    def decode(self, result: list[dict]) -> RunSelection:
+        [packed] = result
+        rows = packed.get("runs")
+        if packed.keys() != {"runs", "startedAt"} or not isinstance(rows, list) or len(rows) > self.limit:
+            raise ValueError("invalid packed criteria page")
+        timestamp = packed["startedAt"]
+        if not rows and timestamp is None:
+            return RunSelection(rows)
+        if not rows or not isinstance(timestamp, datetime) or timestamp.utcoffset() is None:
+            raise ValueError("invalid startedAt on packed criteria page")
+        if len(rows) == self.limit:
+            return RunSelection(rows, RunCursor(timestamp, required_id(rows[-1]["id"], "id")))
+        return RunSelection(rows)
 
 
 def user_reads(scope: Scope, *, numbers: bool) -> dict[str, str | None]:
@@ -66,13 +93,14 @@ def user_reads(scope: Scope, *, numbers: bool) -> dict[str, str | None]:
     return result
 
 
-async def select_runs(memory: Memory, scope: Scope, selection: str | RunPage, *,
+async def select_runs(memory: Memory, scope: Scope, selection: str | RunPage | CriteriaPage, *,
                       agent_id: str | None = None, text_only: bool = False,
                       since: datetime | None = None, end: datetime | None = None) -> RunSelection:
     """Select by id or page using the same grant policy."""
     _literal_id(agent_id)
-    listing = isinstance(selection, RunPage)
-    report = selection.report if isinstance(selection, RunPage) else None
+    listing = not isinstance(selection, str)
+    fields = selection.report if isinstance(selection, RunPage) else None
+    report = isinstance(selection, CriteriaPage) or fields is not None
     users = user_reads(scope, numbers=listing and not text_only)
     wildcard = "*" in users
     if agent_id is not None and not isinstance(agent_id, str):
@@ -87,7 +115,7 @@ async def select_runs(memory: Memory, scope: Scope, selection: str | RunPage, *,
                     agent_id = next(iter(agents))
                 # A separate, exact user grant reaches that user's runs with
                 # every agent. An explicit agent filter still narrows them.
-                if report is None:
+                if not report:
                     exact_users = [user for user in users if user != "*"]
         if agent_id is not None:
             check(scope, "read", "agent:" + agent_id)
@@ -97,7 +125,7 @@ async def select_runs(memory: Memory, scope: Scope, selection: str | RunPage, *,
         if agent_id is not None and scope.agent_id != agent_id:
             raise VisibilityError("read permission required on agent space")
         agent_id = scope.agent_id
-    elif scope._wide != "workspace" and agent_id is not None and report is None:
+    elif scope._wide != "workspace" and agent_id is not None and not report:
         raise ValueError("agent_id filter requires a workspace scope")
     values: dict[str, Any] = {"excluded": sorted(await memory._forget.excluded_users())}
     if not wildcard:
@@ -117,35 +145,20 @@ async def select_runs(memory: Memory, scope: Scope, selection: str | RunPage, *,
             values["prev"] = start - timedelta.resolution if start > datetime.min.replace(tzinfo=UTC) else start
         if end is not None:
             values["end"] = end.astimezone(UTC)
+    if isinstance(selection, CriteriaPage):
+        if end is not None:
+            raise ValueError("criteria pages do not accept daily bounds")
+        query, params = selection.request(exact=len(users) == 1, wildcard=wildcard, agent=agent_id, since=since is not None)
+        return selection.decode(await memory._read(query, {**values, **params}))
+
     query = run_query(mode="list" if listing else "get", exact=len(users) == 1, wildcard=wildcard,
-                      agent=agent_id, mixed=bool(exact_users), fields=report or "summary",
+                      agent=agent_id, mixed=bool(exact_users), fields=fields or "summary",
                       after=isinstance(selection, RunPage) and selection.after is not None,
                       since=since is not None, daily=end is not None)
     if isinstance(selection, str):
         values["conversationId"] = selection
         return RunSelection(await _flat_rows(memory, query, values))
-    if report == "criteria":
-        return await _criteria_page(memory, query, values, selection)
     return await _flat_page(memory, query, values, selection)
-
-
-async def _criteria_page(memory: Memory, query: str, values: dict, page: RunPage) -> RunSelection:
-    """The single projected timestamp belongs to the last run fetched. Consume them all."""
-    values["limit"] = page.limit
-    after = page.after
-    values["cursor"] = {"time": after.time, "id": after.id} if after else {}
-    [packed] = await memory._read(query, values)
-    rows = packed.get("runs")
-    if packed.keys() != {"runs", "startedAt"} or not isinstance(rows, list) or len(rows) > page.limit:
-        raise ValueError("invalid packed criteria page")
-    timestamp = packed["startedAt"]
-    if not rows and timestamp is None:
-        return RunSelection(rows)
-    if not rows or not isinstance(timestamp, datetime) or timestamp.utcoffset() is None:
-        raise ValueError("invalid startedAt on packed criteria page")
-    if len(rows) == page.limit:
-        return RunSelection(rows, RunCursor(timestamp, required_id(rows[-1]["id"], "id")))
-    return RunSelection(rows)
 
 
 async def _flat_rows(memory: Memory, query: str, values: dict) -> list[dict]:

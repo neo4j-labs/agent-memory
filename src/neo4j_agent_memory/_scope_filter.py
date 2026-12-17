@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import re
 from enum import Enum
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Literal, Mapping
 
 
 def _rewrite(text: str, old: str | re.Pattern[str], new: str | Callable[[re.Match[str]], str],
@@ -361,6 +361,7 @@ PENDING_SKILL_JOBS = (
 
 _START = "coalesce(c.startedAt,c.createdAt)"
 _INSTANT = "datetime({datetime:" + _START + ", timezone:'UTC'})"
+RunFields = Literal["summary", "metrics", "outcome", "ids"]
 _RUN_FIELDS = {
     "summary": ("userId", "agentId", "completedAt", "durationMs", "success", "kind", "subject", "task", "outcome"),
     "metrics": ("completedAt", "success"),
@@ -370,14 +371,30 @@ _RUN_FIELDS = {
 
 
 def run_query(*, mode: str, exact: bool, wildcard: bool, agent: str | None, after: bool = False,
-              mixed: bool = False, since: bool = False, daily: bool = False, fields: str = "summary") -> str:
+              mixed: bool = False, since: bool = False, daily: bool = False, fields: RunFields = "summary") -> str:
+    """Select flat rows for an ordinary lookup, list or report."""
+    if mode == "get" and (fields != "summary" or after or mixed):
+        raise ValueError("run lookup does not accept page options")
+    if fields not in _RUN_FIELDS:
+        raise ValueError("unknown flat run projection")
+    base, join = _run_seek(exact=exact, wildcard=wildcard, agent=agent, since=since,
+                           lookup=mode == "get", mixed=mixed, daily=daily)
+    if mode == "get":
+        return base + " RETURN " + _run_columns("summary")
+    if after:
+        base += join + "(" + _run_boundary("$afterTime", "$afterId") + ")"
+    return base + " RETURN " + _run_columns(fields) + _RUN_ORDER
+
+
+def _run_seek(*, exact: bool, wildcard: bool, agent: str | None, since: bool,
+              lookup: bool = False, mixed: bool = False, daily: bool = False) -> tuple[str, str]:
     """Keep the same grants on each seek, with one cursor and limit across the union."""
-    match = "MATCH (c:Conversation {id: $conversationId})" if mode == "get" else "MATCH (c:Conversation)"
+    match = "MATCH (c:Conversation {id: $conversationId})" if lookup else "MATCH (c:Conversation)"
     guards = ["c.userId IS NOT NULL", RUN_SPACE, "NOT c.userId IN $excluded"]
     if not wildcard:
         if exact:
             guards.append("c.userId = $userId")
-        elif not agent and mode != "get":
+        elif not agent and not lookup:
             match = "UNWIND $users AS u MATCH (c:Conversation {userId:u})"
         else:
             guards.append("c.userId IN $users")
@@ -389,10 +406,8 @@ def run_query(*, mode: str, exact: bool, wildcard: bool, agent: str | None, afte
     if daily:
         base += f" AND {_INSTANT} < datetime({{datetime:$end, timezone:'UTC'}})"
 
-    if mode == "get":
-        if fields != "summary" or after or mixed:
-            raise ValueError("run lookup does not accept page options")
-        return base + " RETURN " + _run_columns("summary")
+    if lookup:
+        return base, ""
 
     if mixed:
         # UNION collapses a run reached through both the agent and an exact grant.
@@ -405,17 +420,13 @@ def run_query(*, mode: str, exact: bool, wildcard: bool, agent: str | None, afte
         created = base + " AND c.startedAt IS NULL"
         base = "CALL () { " + recorded + " RETURN c UNION ALL " + created + " RETURN c } WITH c"
     join = " WHERE " if mixed or (since and agent) else " AND "
-    if fields == "criteria":
-        return _criteria_query(base + join)
-    if after:
-        base += join + "(" + _run_boundary("$afterTime", "$afterId") + ")"
-    return base + " RETURN " + _run_columns(fields) + _RUN_ORDER
+    return base, join
 
 
 _RUN_ORDER = " ORDER BY datetime({datetime:startedAt, timezone:'UTC'}) DESC, id LIMIT $limit"
 
 
-def _run_columns(fields: str) -> str:
+def _run_columns(fields: RunFields) -> str:
     return ", ".join(["c.id AS id", f"{_START} AS startedAt", *(f"c.{key} AS {key}" for key in _RUN_FIELDS[fields])])
 
 
@@ -424,10 +435,11 @@ def _run_boundary(time: str, identifier: str) -> str:
     return f"{_INSTANT} < {boundary} OR ({_INSTANT} = {boundary} AND c.id > {identifier})"
 
 
-def _criteria_query(base: str) -> str:
+def criteria_query(*, exact: bool, wildcard: bool, agent: str | None, since: bool) -> str:
+    base, join = _run_seek(exact=exact, wildcard=wildcard, agent=agent, since=since)
     # Keep the same map parameter and query plan on every page. Pack after
     # LIMIT so the driver decodes one cursor timestamp per page.
-    return (base + "($cursor.time IS NULL OR " + _run_boundary("$cursor.time", "$cursor.id") +
+    return (base + join + "($cursor.time IS NULL OR " + _run_boundary("$cursor.time", "$cursor.id") +
             f") WITH c.id AS id, {_START} AS startedAt, c.agentId AS agentId" + _RUN_ORDER +
             " RETURN collect({id:id, agentId:agentId}) AS runs, last(collect(startedAt)) AS startedAt")
 

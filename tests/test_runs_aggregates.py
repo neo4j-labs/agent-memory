@@ -442,13 +442,51 @@ async def test_page_meter_requires_the_requested_envelope(request_params, result
     (T.replace(tzinfo=None), "one", "startedAt"), (T, "", "id must not be empty"),
 ])
 async def test_criteria_rejects_invalid_page_boundary(timestamp, identifier, error):
-    from neo4j_agent_memory.namespaces._run_read import RunPage, select_runs
+    from neo4j_agent_memory.namespaces._run_read import CriteriaPage, select_runs
 
     memory = AsyncMock()
     memory._forget.excluded_users.return_value = set()
     memory._read.return_value = [{"runs": [{"id": identifier, "agentId": "a"}], "startedAt": timestamp}]
     with pytest.raises(ValueError, match=error):
+        await select_runs(memory, A, CriteriaPage(1))
+
+
+async def test_criteria_page_uses_one_query_and_the_last_packed_boundary():
+    from neo4j_agent_memory.namespaces._run_read import CriteriaPage, RunCursor, select_runs
+
+    memory = AsyncMock()
+    memory._forget.excluded_users.return_value = set()
+    runs = [{"id": name, "agentId": "a"} for name in ("x", "y", "a")]
+    memory._read.side_effect = [
+        [{"runs": runs[:2], "startedAt": T}],
+        [{"runs": runs[2:], "startedAt": T - timedelta(days=1)}],
+    ]
+    first = await select_runs(memory, A, CriteriaPage(2))
+    assert first.rows == runs[:2] and first.next_cursor == RunCursor(T, "y")
+    last = await select_runs(memory, A, CriteriaPage(2, first.next_cursor))
+    assert last.rows == runs[2:] and last.next_cursor is None
+
+    initial, following = memory._read.await_args_list
+    query, params = initial.args
+    assert "$cursor.time" in query and " AS runs" in query and "$afterTime" not in query
+    assert params == {"agentId": "a", "excluded": [], "limit": 2, "cursor": {}}
+    assert following.args == (query, {**params, "cursor": {"time": T, "id": "y"}})
+
+
+async def test_incompatible_criteria_page_shapes_are_rejected():
+    from neo4j_agent_memory.namespaces._run_read import CriteriaPage, RunPage, select_runs
+
+    memory = AsyncMock()
+    memory._forget.excluded_users.return_value = set()
+    with pytest.raises(ValueError, match="flat run projection"):
         await select_runs(memory, A, RunPage(1, report="criteria"))
+    with pytest.raises(ValueError, match="daily bounds"):
+        await select_runs(memory, A, CriteriaPage(1), since=T, end=T + timedelta(days=1))
+    memory._read.assert_not_awaited()
+
+    memory._read.return_value = [{"id": "x", "startedAt": T}]
+    with pytest.raises(ValueError, match="packed criteria page"):
+        await select_runs(memory, A, CriteriaPage(1))
 
 
 async def test_run_selection_seeks_only_the_requested_agent(report_memory):
