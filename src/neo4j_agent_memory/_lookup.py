@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Callable, Iterable
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Sequence
 
 from neo4j_agent_memory._levels import SpaceReader
 from neo4j_agent_memory._scope_filter import SpaceFilter
@@ -80,9 +80,9 @@ def match(label: str, f: SpaceFilter) -> str:
     return query + " RETURN properties(n) AS props, labels(n) AS labels"
 
 
-async def visibility(memory: Memory, scope: Scope) -> SpaceFilter:
+async def visibility(memory: Memory, scope: Scope, kinds: Sequence[str] = ()) -> SpaceFilter:
     if memory.config.agents.enabled:
-        return await memory._reader(scope).store.visibility()
+        return await memory._reader(scope, kinds).store.visibility()
     # Without agents the single partition also owns summaries and skills.
     spaces = readable(scope, enabled=False)
     keys = tuple(s.space for s in spaces if s.part is None)

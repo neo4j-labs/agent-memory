@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Sequence
 
 from neo4j_agent_memory import forgetting, queries as Q
 from neo4j_agent_memory._local_policy import local_unsupported
+from neo4j_agent_memory._lookup import visibility
 from neo4j_agent_memory.errors import ConflictError, StaleError, VisibilityError
 from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.scope import Scope, _SessionScope
@@ -34,6 +35,15 @@ def _require(scope: Scope, permission: str, space: str) -> None:
     if isinstance(scope, _SessionScope):
         _check_record(scope, permission, space)
         _check_record(scope, "read", space)
+
+
+async def _items(memory: Memory, scope: Scope, ids: Sequence[str]) -> list[dict]:
+    """Resolve all caller ids in the caller's scope before checking action permissions."""
+    if isinstance(ids, (str, bytes)) or not isinstance(ids, Sequence):
+        raise TypeError("ids must be a sequence of memory ids")
+    wanted = [required_id(i, "id") for i in ids]
+    allowed = await visibility(memory, scope, ("statement",))
+    return await publication.load_items(memory, wanted, allowed=allowed)
 
 
 def _removal_checks(items: Sequence[dict], members: Sequence[dict]) -> list[Op]:
@@ -134,7 +144,7 @@ class CurationMemory:
         forgetting.actor(scope, by, "error")
         self._m._writable()
         async with self._m._flush_lock():
-            items = await publication.load_items(self._m, ids, scope=scope)
+            items = await _items(self._m, scope, ids)
             if isinstance(scope, _SessionScope):
                 check(scope, "share", "org:")
             for item in items:
@@ -160,7 +170,7 @@ class CurationMemory:
         _workspace(scope)
         self._m._writable()
         async with self._m._flush_lock():
-            items = await publication.load_items(self._m, ids, scope=scope)
+            items = await _items(self._m, scope, ids)
             return await self._demote(scope, items, reason, by)
 
     async def _demote(self, scope: Scope, items: list[dict], reason: str, by: str | None) -> int:
@@ -197,7 +207,7 @@ class CurationMemory:
         self._m._writable()
         context = await forgetting.deletion_context(self._m, scope, reason, by)
         async with self._m._flush_lock():
-            items = await publication.load_items(self._m, ids, scope=scope)
+            items = await _items(self._m, scope, ids)
             for item in items:
                 _require(scope, "forget", item["space"])
                 if not item.get("curated") or not item["space"].startswith(("org:", "team:")):

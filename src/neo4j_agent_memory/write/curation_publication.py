@@ -3,35 +3,31 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Sequence, cast
+from typing import TYPE_CHECKING, Any, Sequence
 
 from neo4j_agent_memory import forgetting, keys, queries as Q, revisions
 from neo4j_agent_memory._lookup import _visible
 from neo4j_agent_memory._scope_filter import SpaceFilter, seek_ids
 from neo4j_agent_memory.errors import ConflictError, HookError, NotFoundError, StaleError
-from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.search import _used
-from neo4j_agent_memory.write.curation_candidates import WORDING_FIELDS, check_comparisons, wordings_differ
+from neo4j_agent_memory.write.curation_candidates import (
+    WORDING_FIELDS, check_comparisons, comparison_fields, wordings_differ,
+)
 from neo4j_agent_memory.write.curation_eligibility import (
-    REDACTION_CHANGED, admitted, commit, current, redact_text,
+    REDACTION_CHANGED, admitted, commit, current,
 )
 from neo4j_agent_memory.write.curation_queries import (
     CHARGE, CHECK_ONE, DECIDE, INVALIDATE, LABELS, PENDING_DECISION, quota_id,
 )
 from neo4j_agent_memory.write.distill import speaker_reference
+from neo4j_agent_memory.write.redaction import redact_text
 
 if TYPE_CHECKING:
     from neo4j_agent_memory._write_batch import Op
-    from neo4j_agent_memory._levels import SpaceReader
     from neo4j_agent_memory.memory import Memory
-
-
-def _ids(ids: Sequence[str]) -> list[str]:
-    if isinstance(ids, (str, bytes)) or not isinstance(ids, Sequence):
-        raise TypeError("ids must be a sequence of memory ids")
-    return list(dict.fromkeys(required_id(i, "id") for i in ids))
 
 
 def _item_query(label: str, allowed: SpaceFilter | None) -> str:
@@ -41,13 +37,9 @@ def _item_query(label: str, allowed: SpaceFilter | None) -> str:
     return query + " RETURN properties(n) AS props, labels(n) AS labels"
 
 
-async def load_items(memory: Memory, ids: Sequence[str], *, scope: Scope | None = None) -> list[dict]:
-    """Resolve caller ids before checking permissions. Internal batches need all affected items."""
-    wanted = _ids(ids)
-    allowed = None
-    if scope is not None:
-        reader = memory._reader(scope, ("statement",))
-        allowed = await cast("SpaceReader", reader.store).visibility()
+async def load_items(memory: Memory, ids: Sequence[str], *, allowed: SpaceFilter | None = None) -> list[dict]:
+    """Internal batches without a caller scope need all affected items."""
+    wanted = list(dict.fromkeys(ids))
     found = {}
     for label in dict.fromkeys(LABELS.values()):
         if allowed is not None and not allowed.keys[label]:
@@ -203,46 +195,70 @@ async def _redacted(memory: Memory, item: dict, proposal: dict, replacement: dic
     return {}
 
 
+@dataclass(frozen=True)
+class _Transition:
+    decision: dict
+    links: list[Op]
+    revision: dict | None
+    supersedes: str | None = None
+
+
+async def _transition(memory: Memory, proposal: dict, item: dict, target: str, *,
+                      replacement: dict, team_source: bool, automatic: bool) -> _Transition:
+    """Plan the stored decision without narrowing the evidence guarded at commit."""
+    if target != "org:":
+        # Only the representative moves. Retain the reviewed support for
+        # replacement wording so erasure can still find its source.
+        decision = comparison_fields((), None, None, False)
+        if not replacement:
+            decision.update(supportIds=[item["id"]], supportRevs=[item["rev"]])
+        detach = ("MATCH (p:Proposal {id:$id})-[r:TARGETS]->() DELETE r", {"id": proposal["id"]})
+        return _Transition(decision, [detach], revision=dict(space=target, teamId=target[5:]))
+
+    support = proposal["supportIds"]
+    if not team_source and not automatic and proposal["kind"] == "fact":
+        await check_comparisons(memory, proposal, support)
+    if owner := proposal.get("targetId"):
+        # A join contributes every member without revising either head.
+        links = _merge_members(owner, support)
+        if team_source:
+            links.insert(0, (Q.PROPOSAL_TARGET, {"id": proposal["id"], "target": owner}))
+        return _Transition({}, links, revision=None)
+
+    members = [i for i in support if i != item["id"]]
+    return _Transition({}, _merge_members(item["id"], members), revision=dict(space=target, teamId=None),
+                       supersedes=proposal["supersedesId"] if proposal.get("closeEarlier") else None)
+
+
 async def promotion_ops(memory: Memory, scope: Scope, proposal: dict, item: dict, *, target: str,
                         reason: str | None, by: str | None, automatic: bool, team_source: bool,
                         wording: dict | None = None, text: str | None = None) -> list[Op]:
-    now = memory._now()
-    decision = decision_fields(scope, by, reason, "promoted", now)
     replacement = {}
     if text is not None:
         replacement["text"] = text
     elif wording and wording["id"] != item["id"]:
         replacement = {k: wording[k] for k in WORDING_FIELDS}
+    plan = await _transition(memory, proposal, item, target, replacement=replacement,
+                             team_source=team_source, automatic=automatic)
+    now = memory._now()
+    decision = decision_fields(scope, by, reason, "promoted", now)
     changes = await _redacted(memory, item, proposal, replacement, text is not None)
     ops: list[Op] = []
+    prior = None
     if team_source:
+        if item.get("curated"):
+            prior = await _active(memory, item)
         ops.append((f"MATCH (n:{item['label']} {{id:$itemId}}) CREATE (p:Proposal) SET p=$props "
                     "MERGE (p)-[:PROPOSES]->(n)",
                     {"itemId": item["id"], "props": proposal}))
-        if proposal.get("targetId"):
-            ops.append((Q.PROPOSAL_TARGET, {"id": proposal["id"], "target": proposal["targetId"]}))
     if automatic:
         decision.update(rule="score", autoAgents=proposal["autoAgents"], autoAt=now)
         ops.extend(_charges(memory, proposal, now))
 
-    owner = proposal.get("targetId")
-    prior = None
-    if item.get("curated") and team_source:
-        prior = await _active(memory, item)
-    decision.update(targetSpace=target, sourceSpace=item["space"], priorPromotion=prior["id"] if prior else None)
-    if target != "org:":
-        # A team decision covers only the representative. Leave the rest
-        # available to the scorer and never close a workspace comparison.
-        owner = None
-        decision.update(targetId=None, supersedesId=None, comparisonRevs=[], closeEarlier=False)
-        if not replacement:
-            decision.update(supportIds=[item["id"]], supportRevs=[item["rev"]])
-        ops.append(("MATCH (p:Proposal {id:$id})-[r:TARGETS]->() DELETE r", {"id": proposal["id"]}))
-    else:
-        ops.extend(_merge_members(owner or item["id"], [i for i in proposal["supportIds"]
-                                                      if owner or i != item["id"]]))
-    if not owner:
-        # Joining an existing workspace fact does not publish new wording.
+    decision.update(plan.decision, targetSpace=target, sourceSpace=item["space"],
+                    priorPromotion=prior["id"] if prior else None)
+    ops.extend(plan.links)
+    if plan.revision is not None:
         if text is not None:
             decision["textEditedBy"] = decision["decidedBy"]
         elif item["itemKind"] == "fact" and not team_source:
@@ -250,18 +266,17 @@ async def promotion_ops(memory: Memory, scope: Scope, proposal: dict, item: dict
         rev = keys.new_rev()
         decision.update(promotedRev=rev, previousBinding=item.get("boundUserId") or item.get("userId"),
                         previousConversation=item.get("conversationId"), previousMessageIndex=item.get("messageIndex"))
-        fields = dict(changes, rev=rev, space=target, agentId=None, boundUserId=None, userId=None,
-                      conversationId=None, messageIndex=None,
-                      teamId=target[5:] if target.startswith("team:") else None, curated=True,
+        fields = dict(changes, **plan.revision, rev=rev, agentId=None, boundUserId=None, userId=None,
+                      conversationId=None, messageIndex=None, curated=True,
                       promotedFrom=item.get("promotedFrom", item.get("agentId")), promotedAt=now)
         ops.append(_revision(item, fields, decision))
         if changes and item["label"] == "Statement":
             context = await forgetting.deletion_context(memory, scope, "user_request", by)
             ops.extend(await _empty_history(memory, item, context))
-        if target == "org:" and proposal.get("closeEarlier"):
-            ops.extend(_supersede(proposal["supersedesId"], item["id"], decision, undo=False))
+        if plan.supersedes is not None:
+            ops.extend(_supersede(plan.supersedes, item["id"], decision, undo=False))
     ops.append((DECIDE, {"id": proposal["id"], "decision": decision}))
-    if item["label"] == "Statement" and (team_source or not owner):
+    if item["label"] == "Statement" and (team_source or plan.revision is not None):
         ops.append((Q.PROPOSAL_SUPPORT, {"ids": [proposal["id"]]}))
     return ops
 
@@ -274,8 +289,6 @@ async def move(memory: Memory, scope: Scope, proposal: dict, *, target: str,
     if wordings_differ(items) and wording is None and text is None:
         raise ValueError("choose a wording or supply edited text")
     members = {item["id"]: item for item in items}
-    if target == "org:" and proposal["kind"] == "fact" and not automatic:
-        await check_comparisons(memory, proposal, members.keys())
     ops = await promotion_ops(memory, scope, proposal, members[proposal["itemId"]], target=target, reason=reason,
                               by=by, automatic=automatic, team_source=False,
                               wording=members[wording] if wording is not None else None, text=text)

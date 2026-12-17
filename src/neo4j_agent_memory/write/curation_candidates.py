@@ -9,15 +9,16 @@ from typing import TYPE_CHECKING, Collection, Sequence
 from neo4j_agent_memory import keys, queries as Q
 from neo4j_agent_memory._batching import read_group
 from neo4j_agent_memory._scope_filter import scoped, seek_ids
-from neo4j_agent_memory.errors import StaleError
+from neo4j_agent_memory.errors import HookError, StaleError
 from neo4j_agent_memory.write.analyse import fingerprint
 from neo4j_agent_memory.write.curation_cursor import Cursor, policy
 from neo4j_agent_memory.write.curation_eligibility import (
-    admitted, excluded_users, owner_index, redaction_text, reviewed_summary, support,
+    admitted, excluded_users, owner_index, reviewed_summary, support,
 )
 from neo4j_agent_memory.write.curation_queries import CURATED, LABELS, LIVE, PRIVATE, STATEMENT
 from neo4j_agent_memory.write.distill import speaker_reference
 from neo4j_agent_memory.write.reconcile_candidates import Item
+from neo4j_agent_memory.write.redaction import call_redactor, redaction_text
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -324,8 +325,8 @@ async def prepare_summary(run: StageRun, cursor: Cursor, items: list[dict], prev
         if config.redact is None or not await admitted(run.memory, support(items)):
             return None
         try:
-            value = config.redact(head.pop("content"))
-        except Exception:
+            value = call_redactor(config.redact, head.pop("content"), "redaction failed")
+        except HookError:
             run.drop("redaction failed")
             return None
         text = redaction_text(value)
