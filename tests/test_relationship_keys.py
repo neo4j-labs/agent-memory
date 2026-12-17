@@ -112,18 +112,19 @@ def test_pair_writers_merge_on_endpoints_without_properties():
                    RESTATES CONTRADICTS INFLUENCED HAS_REVISION USES_ONTOLOGY""".split())
     written = set()
     link = re.compile(r"(CREATE|MERGE)\s*\(\w+\)\s*-\[\w*:([A-Z_]+)([^\]]*)\]->\(\w+\)")
-    for namespace in (Q, Q.Workbench):
-        for name, query in vars(namespace).items():
-            if isinstance(query, str):
-                for operation, kind, props in link.findall(query):
-                    if kind not in v2.REPEATABLE_RELATIONS:
-                        assert (operation, props) == ("MERGE", ""), name
-                        written.add(kind)
-    for label in set(LABELS.values()):
+    writers = [(name, link.findall(query)) for namespace in (Q, Q.Workbench)
+               for name, query in vars(namespace).items() if isinstance(query, str)]
+    for label in dict.fromkeys(LABELS.values()):
         for replace in (False, True):
             links = link.findall(proposal_write(label, replace))
-            assert links == [("MERGE", "PROPOSES", "")], (label, replace)
-            written.update(kind for _, kind, _ in links)
+            assert any(kind == "PROPOSES" for _, kind, _ in links), (label, replace)
+            writers.append(((label, replace), links))
+
+    for name, links in writers:
+        for operation, kind, props in links:
+            if kind not in v2.REPEATABLE_RELATIONS:
+                assert (operation, props) == ("MERGE", ""), name
+                written.add(kind)
     assert pairs <= written
 
 
