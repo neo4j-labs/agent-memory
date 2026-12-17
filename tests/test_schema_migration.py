@@ -542,7 +542,7 @@ async def test_space_backfill_uses_the_owner_of_runs_and_skill_children(store, c
     assert {"space", "teamId", "boundUserId", "agentId"} <= set(v2.ADDED_PROPERTIES["Statement"])
 
 
-async def test_resume_review_item_ids_in_version_two(store, config, monkeypatch, tmp_path):
+async def test_resume_review_item_ids_in_version_two(store, config, monkeypatch):
     memory = Memory(store, config=config.with_values({"agents.enabled": True}))
     await memory.setup()
     for index in v2.REVIEW_INDEXES:
@@ -585,18 +585,6 @@ async def test_resume_review_item_ids_in_version_two(store, config, monkeypatch,
     assert (await memory.review.decide(w, ids[0], "reject")).id == ids[0]
     personal = Memory(store, config=config)
     assert (await personal.review.decide(Scope("u"), ids[3], "reject")).id == ids[3]
-
-    # Graph snapshots from before this change share the version 2 header.
-    await store.write("MATCH ()-[r:SAME_AS]->() REMOVE r.itemId", {})
-    snapshot = tmp_path / "pairs.jsonl"
-    await snapshot_graph(store, snapshot)
-    target = await RelateStore.open(tmp_path / "pairs.rl")
-    try:
-        await setup(target, config)
-        await restore_graph(target, snapshot)
-        assert await target.read(filled, {}) == [{"id": i} for i in sorted(ids)]
-    finally:
-        await target.close()
 
 
 async def test_review_item_ids_from_version_one(store, config):

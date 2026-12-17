@@ -50,6 +50,11 @@ def sync(kind, tmp_path):
         memory.close()
 
 
+def test_fresh_store_rejects_unknown_backend(tmp_path):
+    with pytest.raises(ValueError, match="unsupported test backend: 'ne04j'"):
+        fresh_store("ne04j", tmp_path)
+
+
 def test_every_top_level_verb(sync):
     status = sync.setup()  # a second setup verifies the store
     assert status is not None
