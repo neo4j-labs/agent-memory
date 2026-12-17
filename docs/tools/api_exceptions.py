@@ -50,8 +50,11 @@ class Raises:
     those raise passes through unchanged, which the pages say once rather than per call."""
 
     def __init__(self, root: Path, namespaces: Mapping[str, type] | None = None) -> None:
+        namespaces = namespaces or {}
         self.namespaces = {name: _Instance(f"{cls.__module__}.{cls.__name__}")
-                           for name, cls in (namespaces or {}).items()}
+                           for name, cls in namespaces.items()}
+        self.namespace_classes = {f"{base.__module__}.{base.__name__}"
+                                  for cls in namespaces.values() for base in cls.__mro__ if base is not object}
         self.fields: dict[str, _Instance | None] = {}
         self.functions: dict[str, tuple[str, ast.FunctionDef | ast.AsyncFunctionDef, str | None]] = {}
         self.classes: set[str] = set()
@@ -104,10 +107,16 @@ class Raises:
 
     def _owner_fields(self, cls: str, node: ast.ClassDef, bindings: _Bindings) -> None:
         """Namespaces store their typed memory argument in self._m. Mixins declare the field."""
+        def record(name: str, owner: _Instance | None) -> None:
+            field = f"{cls}.{name}"
+            if name == "_m" and cls in self.namespace_classes and owner is not None and owner.owner == _MEMORY:
+                owner = _Instance(_MEMORY)
+            if owner or field in self.fields:
+                self.fields[field] = owner
+
         for item in node.body:
             if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
-                if owner := self._owner(item.annotation, bindings):
-                    self.fields[f"{cls}.{item.target.id}"] = owner
+                record(item.target.id, self._owner(item.annotation, bindings))
             elif isinstance(item, ast.FunctionDef) and item.name == "__init__":
                 args = item.args.posonlyargs + item.args.args + item.args.kwonlyargs
                 parameters = {arg.arg: self._owner(arg.annotation, bindings) for arg in args}
@@ -119,9 +128,7 @@ class Raises:
                         if isinstance(target, ast.Name):
                             parameters[target.id] = owner
                         elif isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) and target.value.id == "self":
-                            field = f"{cls}.{target.attr}"
-                            if owner or field in self.fields:
-                                self.fields[field] = owner
+                            record(target.attr, owner)
 
     def _resolve(self, expr: ast.expr | None, bindings: _Bindings) -> _Binding:
         if isinstance(expr, ast.Name):
@@ -138,9 +145,7 @@ class Raises:
             if isinstance(owner, _Instance):
                 if owner.owner in _OWNERS and expr.attr in self.namespaces:
                     return self.namespaces[expr.attr]
-                # Namespace implementations call back into Memory through their typed _m field.
-                backref = isinstance(expr.value, ast.Attribute) and expr.value.attr == "_m"
-                if owner.namespaces_only and not backref and expr.attr != "session":
+                if owner.namespaces_only and expr.attr != "session":
                     return None
                 member = f"{owner.owner}.{expr.attr}"
                 return self.fields.get(member, member)
@@ -148,8 +153,12 @@ class Raises:
                 return f"{owner}.{expr.attr}"
         return None
 
-    def _context_class(self, target: _Binding) -> str | None:
-        """The yielded package class of a typed context manager used in `with ... as obj`."""
+    def _context_binding(self, expr: ast.expr, bindings: _Bindings) -> _Instance | None:
+        """A Memory context returns itself. A typed context manager yields its declared class."""
+        binding = self._resolve(expr, bindings)
+        if isinstance(binding, _Instance) and binding.owner == _MEMORY:
+            return binding
+        target = self._resolve(expr.func, bindings) if isinstance(expr, ast.Call) else None
         if not isinstance(target, str) or target not in self.functions:
             return None
         module, node, _ = self.functions[target]
@@ -158,8 +167,9 @@ class Raises:
         if (isinstance(node.returns, ast.Subscript) and isinstance(node.returns.value, ast.Name)
                 and node.returns.value.id in ("Iterator", "AsyncIterator")
                 and any(self._resolve(d, names) in decorators for d in node.decorator_list)):
-            target = self._resolve(node.returns.slice, names)
-            return target if isinstance(target, str) else None
+            yielded = self._resolve(node.returns.slice, names)
+            if isinstance(yielded, str) and yielded in self.classes:
+                return _Instance(yielded)
         return None
 
     def _join(self, bindings: _Bindings, other: _Bindings) -> None:
@@ -200,7 +210,7 @@ class Raises:
                 bindings[item.id] = None
             elif isinstance(item, (ast.Assign, ast.AnnAssign, ast.withitem)):
                 if isinstance(item, ast.withitem):
-                    value = item.context_expr
+                    value: ast.expr | None = item.context_expr
                     targets = [item.optional_vars] if item.optional_vars else []
                 else:
                     value = item.value
@@ -208,15 +218,12 @@ class Raises:
                 if value is None:  # An annotation alone does not assign.
                     return
                 yield from walk(value, bindings)
-                binding = self._resolve(value, bindings)
-                if isinstance(item, ast.withitem) and not (isinstance(binding, _Instance) and binding.owner == _MEMORY):
-                    factory = self._resolve(value.func, bindings) if isinstance(value, ast.Call) else None
-                    yielded = self._context_class(factory)
-                    binding = _Instance(yielded) if yielded is not None and yielded in self.classes else None
-                for target in targets:
-                    yield from walk(target, bindings)
-                    if isinstance(target, ast.Name):
-                        bindings[target.id] = binding
+                binding = (self._context_binding(value, bindings) if isinstance(item, ast.withitem)
+                           else self._resolve(value, bindings))
+                for destination in targets:
+                    yield from walk(destination, bindings)
+                    if isinstance(destination, ast.Name):
+                        bindings[destination.id] = binding
                 return
             elif isinstance(item, ast.If):
                 yield from walk(item.test, bindings)

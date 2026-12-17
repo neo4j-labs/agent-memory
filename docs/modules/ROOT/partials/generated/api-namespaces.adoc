@@ -7239,6 +7239,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
 |The local record or the incoming slice failed validation.
 
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The local `Memory` or its store is read-only. With `outbox.enabled`, the check runs before contacting the remote. Otherwise it runs before applying the slice.
+
 |xref:reference/errors.adoc#api-remoteerror[`RemoteError`]
 |One journal entry exceeds the transfer byte limit, or the transport refuses the push or pull.
 
@@ -7338,8 +7341,17 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
 |The local store contains conflicting slice records.
 
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The local `Memory` or its store is read-only.
+
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The local store lacks a valid schema record.
+
 |`TypeError`
 |The ids are not a sequence of strings.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The local store needs a schema migration or a compatible library version.
 
 |===
 
@@ -7383,8 +7395,17 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
 |The local store contains conflicting slice records.
 
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The local `Memory` or its store is read-only.
+
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The local store lacks a valid schema record.
+
 |`TypeError`
 |The ids are not a sequence of strings.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The local store needs a schema migration or a compatible library version.
 
 |===
 
@@ -7425,14 +7446,23 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
 |The local store contains conflicting slice records.
 
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The local `Memory` or its store is read-only. The check runs even when the journal is empty.
+
 |xref:reference/errors.adoc#api-remoteerror[`RemoteError`]
 |One journal entry exceeds the transfer byte limit, or the transport refuses delivery.
+
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The local store lacks a valid schema record.
 
 |xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
 |The remote has a different origin or agent, or returned invalid acknowledgements.
 
 |`TypeError`
 |A journalled run update has a non-text value in a text field.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The local store needs a schema migration or a compatible library version.
 
 |`ValueError`
 |A journal entry has invalid fields or a time without a time zone.
