@@ -151,7 +151,7 @@ async def test_export_verdict_projection(store, config, tmp_path, runs, count):
 
 async def test_export_verdict_projection_matches_history(store, config, tmp_path):
     from neo4j_agent_memory import queries as Q
-    from neo4j_agent_memory.namespaces.verdicts import choose
+    from neo4j_agent_memory._verdict_read import choose
     from support.verdict_projection import mixed_histories
 
     m, records = await mixed_histories(store, config)

@@ -16,8 +16,7 @@ from neo4j_agent_memory.errors import ConflictError, NotFoundError, VisibilityEr
 from neo4j_agent_memory.models import RunSet, RunSetComparison, RunSetMetrics, RunSummary
 from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.namespaces.aggregates import failures, mean, measure, target
-from neo4j_agent_memory.namespaces.runs import _summary_rows
-from neo4j_agent_memory.namespaces._run_read import user_reads
+from neo4j_agent_memory.namespaces._run_read import summary_rows, user_reads
 from neo4j_agent_memory.queries import Workbench
 from neo4j_agent_memory.scope import Scope
 
@@ -131,7 +130,7 @@ class RunSetsMemory:
         item, runs = await self._find(agents, identifier)
         if "*" not in users and (not runs or any(c["userId"] not in users for c in runs)):
             raise VisibilityError("read permission required on every member's user space")
-        return item, await _summary_rows(self._m, scope, runs)
+        return item, await summary_rows(self._m, scope, runs)
 
     async def _metrics(self, scope: Scope, identifier: str, agents: set[str]) -> RunSetMetrics:
         item, rows = await self._members(scope, identifier, agents=agents)

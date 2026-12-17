@@ -9,7 +9,7 @@ from neo4j_agent_memory._relationships import has_other_relationship, merge_copi
 from neo4j_agent_memory.errors import StaleError
 from neo4j_agent_memory.forgetting import Op
 from neo4j_agent_memory.scope import Scope
-from neo4j_agent_memory.write.contributions import _choice
+from neo4j_agent_memory.write.contributions import _choices
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -121,7 +121,7 @@ async def _repair(memory: Memory, row: dict, selection: Survivor, context: dict,
     pruned, removed_norms, choices = selection
     ops = []
     if choices is not None:
-        ops.extend(await _choice(memory, row["key"], row, choices, aliases=pruned, identity=identity))
+        ops.extend(await _choices(memory, [(row["key"], row, choices)], aliases=pruned, identity=identity))
     if removed_norms:
         params = {**Scope("").params(), "targetId": row["id"]}
         if not ops and pruned is not None:

@@ -228,3 +228,22 @@ async def test_prepare_and_verdict_refresh_are_batched_even_when_winners_change(
         assert all((r["agent"], r["user"], r["support"], r["text"], r["chosen"], r["parents"]) ==
                    ("a", "u", [run], "supported", "supported", ["old"]) for r in selected)
     assert counts[0] == counts[1]
+
+
+async def test_refresh_shares_run_outcomes_across_entity_batches(store, config):
+    from support.verdict_projection import NOW, seeded
+
+    m, [run] = await seeded(store, config)
+    await store.write(
+        "UNWIND range(1, 1001) AS i WITH toString(i) AS name "
+        "CREATE (e:Entity {id:name, key:name, name:name, space:'org:', description:'chosen'}) "
+        "CREATE (:EntityContribution {id:'a'+name, source:'extract', runIds:[$run], "
+        "description:'chosen', updatedAt:$now})-[:CONTRIBUTES_TO]->(e) "
+        "CREATE (:EntityContribution {id:'b'+name, source:'extract', runIds:['missing'], "
+        "description:'other', updatedAt:$now})-[:CONTRIBUTES_TO]->(e) "
+        "CREATE (:EntityContribution {id:'c'+name, source:'explicit', runIds:['ignored'], "
+        "description:'explicit', updatedAt:$now})-[:CONTRIBUTES_TO]->(e)",
+        {"run": run, "now": NOW})
+    with m.store.projection([run, "missing"], returned=[run]):
+        await refresh(m, run)
+    assert (await store.read("MATCH (e:Entity) RETURN DISTINCT e.description AS chosen", {})) == [{"chosen": "chosen"}]

@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Sequence
 
 from neo4j_agent_memory import _slice_queries as S, forgetting, keys, queries as Q
+from neo4j_agent_memory._batching import BATCH_SIZE, batches
 from neo4j_agent_memory._file_io import enter_file, file_call, finish
 from neo4j_agent_memory._scope_filter import SpaceFilter, distinct_spaces
 from neo4j_agent_memory._slice_format import (
@@ -17,7 +18,6 @@ from neo4j_agent_memory._slice_format import (
     staged, string, write,
 )
 from neo4j_agent_memory.errors import LocalStoreError, ReadOnlyError, ScopeError, StoreError, VisibilityError
-from neo4j_agent_memory.namespaces._run_read import batches
 from neo4j_agent_memory.schema import v2
 from neo4j_agent_memory.schema.erasure_records import erasure_id
 from neo4j_agent_memory.schema.manager import transfer_schema
@@ -74,7 +74,7 @@ async def _deletions(memory: Memory, header: dict) -> list[dict]:
                for chunk in batches(header["spaces"])
                async for t in forgetting.tombstones(memory, spaces=chunk, since=since)
                if t.forgotten_at <= at]
-    if len(header["spaces"]) > 1000:
+    if len(header["spaces"]) > BATCH_SIZE:
         records.sort(key=lambda r: (r["at"], r["identifier"], r["rev"] is None, r["rev"]))
     for spaces in batches(s for s in header["spaces"] if s.startswith(("org:", "team:"))):
         rows = await memory._read(S.WITHDRAWALS, {"spaces": spaces, "since": since, "at": at})
@@ -110,7 +110,7 @@ class _Selection:
         self.personal = [s for s in header["spaces"] if s.startswith("user:")]
         # For an oversized custom vocabulary leave all filtering to _link.
         wire = RELATIONSHIPS.keys() | set(memory.config.long_term.allowed_relations)
-        self.wire = sorted(wire) if len(wire) <= 1000 else []
+        self.wire = sorted(wire) if len(wire) <= BATCH_SIZE else []
         self.nodes = {}
         self.taken = set()
         self.size = 0

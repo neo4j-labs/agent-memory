@@ -4,7 +4,8 @@ from datetime import UTC, datetime, timedelta
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._levels import filters
 from neo4j_agent_memory._scope_filter import observation_query, run_query, run_sets_query, skill_ids
-from neo4j_agent_memory.namespaces import aggregates, runs
+from neo4j_agent_memory._verdict_read import verdict_query
+from neo4j_agent_memory.namespaces import _run_read, aggregates
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.spaces import readable
 
@@ -59,14 +60,14 @@ def run_targets():
 
     ids = {"ids": ["u7-c1"]}
     for name, statement in (
-        ("skills", Q.WorkbenchSkills.SKILLS), ("summary", runs._SUMMARY_COUNTS),
-        ("stats", runs._STATS_COUNTS), ("daily", runs._DAILY_COUNTS),
-        ("trace", runs.trace_query(True)), ("success", runs.trace_query(False)), ("cursors", runs._CURSORS),
+        ("skills", Q.WorkbenchSkills.SKILLS), ("summary", _run_read._SUMMARY_COUNTS),
+        ("stats", _run_read._STATS_COUNTS), ("daily", _run_read._DAILY_COUNTS),
+        ("trace", _run_read.trace_query(True)), ("success", _run_read.trace_query(False)), ("cursors", _run_read._CURSORS),
         ("failures", aggregates._FAILURES), ("actions", aggregates._ACTIONS), ("criteria", aggregates._CRITERIA),
     ):
         yield "runs.details", name, statement, ids
     for field in ("stats", "summary", "outcome", "criteria"):
-        yield "runs.verdict", field, aggregates.verdict_query(field), ids
+        yield "runs.verdict", field, verdict_query(field), ids
     for workspace in (False, True):
         yield "run_sets.list", "workspace" if workspace else "agent", run_sets_query(workspace), {
             "agents": ["a"], "excluded": [],

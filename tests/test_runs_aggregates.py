@@ -395,12 +395,12 @@ async def test_run_selection_rows_and_batches(store, config, monkeypatch):
     assert recent.runs == 4 and rows == 8
     assert len((await measured("similar", W, "test", agent_id="a"))[0]) == 5
 
-    from neo4j_agent_memory.namespaces import runs
+    from neo4j_agent_memory.namespaces import aggregates
 
     async def no_summaries(*args):
         pytest.fail("this aggregate should not fetch full summaries")
 
-    monkeypatch.setattr(runs, "_summaries", no_summaries)
+    monkeypatch.setattr(aggregates, "summaries", no_summaries)
     for method in ("unmet_criteria", "step_vocabulary", "observations", "tool_usage", "tool_gaps"):
         assert (await measured(method, W, agent_id="a"))[0] == []
     for method in ("tool_usage", "tool_gaps"):
@@ -426,7 +426,7 @@ async def test_verdict_projection_on_one_run(store, config, count):
 
 async def test_verdict_projection_grants_and_history(store, config):
     from neo4j_agent_memory import queries as Q
-    from neo4j_agent_memory.namespaces.verdicts import choose
+    from neo4j_agent_memory._verdict_read import choose
     from support.verdict_projection import mixed_histories
 
     m, records = await mixed_histories(store, config)
