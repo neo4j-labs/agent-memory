@@ -461,7 +461,7 @@ async def test_divergent_choice_requires_one_current_supporter_or_an_attributed_
     memory, row = await differing(store, config)
     peer = row.support[1]["id"]
     before = await dump(store)
-    for choice in ({}, {"wording": peer, "text": "Edited"}, {"wording": "other"},
+    for choice in ({}, {"wording": peer, "text": "Edited"}, {"wording": "other"}, {"wording": ""},
                    {"by": "editor", "text": "  "}, {"text": "unattributed"},
                    {"by": "editor", "text": "The USER likes Acme."}):
         with pytest.raises(ValueError):
@@ -476,6 +476,51 @@ async def test_divergent_choice_requires_one_current_supporter_or_an_attributed_
     with pytest.raises(ValueError, match="no longer pending"):
         await reviewer(memory).review.decide(row.id, "promote", wording=peer)
     assert await dump(store) == before
+
+
+@pytest.mark.parametrize("choice", ["representative", "peer", "edit"])
+async def test_team_support_follows_the_selected_wording_before_redaction(store, config, choice):
+    memory, row = await differing(store, config, extra={"curation.redact": lambda text: text.replace("iris", "guest")})
+    ids = [s["id"] for s in row.support]
+    revs = [(await props(store, i))["rev"] for i in ids]
+    source = ids[1] if choice == "peer" else row.item_id
+    selection = {"text": "Edited."} if choice == "edit" else {"wording": source}
+    await reviewer(memory, team="red").review.decide(row.id, "promote", level="team", **selection)
+
+    [decision] = await store.read(
+        "MATCH (p:Proposal {id:$id})-[:SUPPORTED_BY]->(s:Statement) "
+        "RETURN p.supportIds AS ids, p.supportRevs AS revs, p.textFrom AS source, p.textEditedBy AS editor, "
+        "collect(s.id) AS links", {"id": row.id})
+    if choice == "representative":
+        assert "guest@example.test" in (await props(store, row.item_id))["text"]
+        ids, revs = ids[:1], revs[:1]
+    assert decision["ids"] == ids and decision["revs"] == revs
+    assert sorted(decision["links"]) == sorted(ids)
+    assert decision["source"] == (None if choice == "edit" else source)
+    assert decision["editor"] == ("curator" if choice == "edit" else None)
+
+
+@pytest.mark.parametrize("choice", ["automatic", "peer", "edit"])
+async def test_workspace_join_keeps_wording_attribution_on_the_original_revision(store, config, choice):
+    memory = await scripted(store, config, extra={"curation.promote_at": .6 if choice == "automatic" else 1.01})
+    for agents in ("ab", "cd"):
+        for agent in agents:
+            await evidence(memory, "user-" + agent, agent, verdict="success")
+        await memory.flush()
+        if choice != "automatic":
+            [row] = await memory.review.pending(W, kind="promotion")
+            selection = {}
+            if row.target_id:
+                selection = {"text": "Edited."} if choice == "edit" else {"wording": row.support[1]["id"]}
+            await reviewer(memory).review.decide(row.id, "promote", **selection)
+
+    [joined] = await store.read(
+        "MATCH (p:Proposal)-[:TARGETS]->(s:Statement)<-[:PROPOSES]-(original:Proposal) "
+        "RETURN p.status AS status, p.textFrom AS source, p.textEditedBy AS editor, p.promotedRev AS rev, "
+        "original.textFrom AS author, original.promotedRev AS published, s.id AS owner, s.rev AS current", {})
+    assert joined["status"] == "promoted"
+    assert joined["source"] is joined["editor"] is joined["rev"] is None
+    assert joined["author"] == joined["owner"] and joined["published"] == joined["current"]
 
 
 async def test_choose_peer_keeps_representative_and_empties_every_prior_revision(store, config):
