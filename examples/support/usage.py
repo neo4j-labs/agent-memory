@@ -1,4 +1,4 @@
-"""The last cell's `USAGE` line: what the run used, from the model-call ledger."""
+"""Stage counts and the last cell's `USAGE` line from the shared model-call ledger."""
 
 from __future__ import annotations
 
@@ -26,6 +26,13 @@ def usage(calls: ModelCaller, embedding: EmbeddingConfig) -> dict[str, int]:
         out[f"{kind}_output_tokens"] += int(row.output_tokens)
         out["cached_requests"] += int(row.cache_hits)
     return out
+
+
+def show_stage_usage(calls: ModelCaller) -> None:
+    """Show every stage in the ledger without printing model names or request contents."""
+    print("stage | requests | cache hits | failed requests")
+    for stage, row in calls.ledger.by_stage().items():
+        print(f"{stage} | {row.requests} | {row.cache_hits} | {row.failed_requests}")
 
 
 def print_usage(calls: ModelCaller, embedding: EmbeddingConfig) -> None:
