@@ -65,7 +65,7 @@ def run_targets():
         ("failures", aggregates._FAILURES), ("actions", aggregates._ACTIONS), ("criteria", aggregates._CRITERIA),
     ):
         yield "runs.details", name, statement, ids
-    for field in ("stats", "outcome", "criteria"):
+    for field in ("stats", "summary", "outcome", "criteria"):
         yield "runs.verdict", field, aggregates.verdict_query(field), ids
     for workspace in (False, True):
         yield "run_sets.list", "workspace" if workspace else "agent", run_sets_query(workspace), {

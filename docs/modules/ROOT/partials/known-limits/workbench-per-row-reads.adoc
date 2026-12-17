@@ -3,6 +3,7 @@
 ====
 `skills.list` reads the latest versions, steps and source trace ids in batches of up to 1,000 skills.
 `run_sets.list` fetches all readable sets and their surviving members together.
+`run_sets.export` reads verdicts once per batch of up to 1,000 surviving runs and reuses each summary's effective verdict.
 Use a small skill `limit`, or use `skills.get` or `run_sets.get` when you know the id.
 See xref:how-to/many-users.adoc#measured-costs[measured costs for listing skills and run sets].
 

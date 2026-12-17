@@ -405,3 +405,63 @@ async def test_run_selection_rows_and_batches(store, config, monkeypatch):
         assert (await measured(method, W, agent_id="a"))[0] == []
     for method in ("tool_usage", "tool_gaps"):
         assert await measured(method, A, since=T) == ([], 4)
+
+
+@pytest.mark.parametrize("count", [1, 1000])
+async def test_verdict_projection_on_one_run(store, config, count):
+    from support.verdict_projection import NOW, seeded
+
+    m, ids = await seeded(store, config, count=count)
+    with m.store.projection(ids):
+        [summary] = (await m.runs.list(W, limit=1)).items
+    assert (summary.verdict_count, summary.effective_verdict, summary.verdict_score) == (count, "success", .8)
+    with m.store.projection(ids):
+        assert (await m.runs.stats(A, since=NOW)).judged == 1
+    with m.store.projection([]):
+        assert not (await m.runs.stats(A, since=NOW + timedelta.resolution)).runs
+    records = await m.verdicts.list(W, conversation_id=ids[0])
+    assert [v.id for v in records] == [f"{ids[0]}-{i:04d}" for i in reversed(range(count))]
+    assert all(v.rationale == "private" for v in records)
+
+
+async def test_verdict_projection_grants_and_history(store, config):
+    from neo4j_agent_memory import queries as Q
+    from neo4j_agent_memory.namespaces.verdicts import choose
+    from support.verdict_projection import mixed_histories
+
+    m, records = await mixed_histories(store, config)
+    visible = [cid for cid, entries in records.items() if entries]
+    await m.runs.start(Scope("other", "denied", agent_id="b"))
+    await m.verdicts.record(W, conversation_id="denied", value="failure")
+    await m.runs.start(Scope("erasing", "hidden", agent_id="a"))
+    await m.verdicts.record(W, conversation_id="hidden", value="success")
+    await store.write(Q.FORGET_JOB_START, {"jobId": "forget:erasing"})
+    mixed = session(m, (*grants_agent_wide("a"), *grants_user_agent("u", "a")))
+    with m.store.projection(records, returned=visible):
+        page = await m.runs.list(Scope("u"))
+    with m.store.projection(records, returned=visible):
+        assert await mixed.runs.list() == page
+    assert len(page.items) == len(records)
+    for run in page.items:
+        entries = records[run.id]
+        expected = choose(entries)
+        assert run.verdict_count == len(entries)
+        assert run.effective_verdict == (expected.value if expected else None)
+        assert run.verdict_score == (expected.score if expected else None)
+    with m.store.projection([]), pytest.raises(VisibilityError):
+        await mixed.runs.list(agent_id="b")
+
+
+async def test_verdict_projection_stops_at_page_boundary(store, config):
+    from support.verdict_projection import NOW, seeded
+
+    m, ids = await seeded(store, config, runs=1001)
+    mixed = session(m, (*grants_agent_wide("a"), *grants_user_agent("u", "a")))
+    with m.store.projection(ids[:1000]):
+        page = await mixed.runs.list(limit=1000)
+    assert page.next
+    with m.store.projection(ids[1000:]):
+        last = await mixed.runs.list(limit=1000, after=page.next)
+    assert [s.id for s in (*page.items, *last.items)] == ids
+    with m.store.projection(ids):
+        assert (await mixed.runs.stats(since=NOW)).judged == 1001

@@ -10,6 +10,8 @@ Relate can also check the date after the agent lookup for runs with a recorded s
 
 Reports send selected run ids in batches of at most 1,000.
 Tool reports and similarity use pages of 128 runs.
+For run summaries and curation evidence, the store returns at most one verdict row per selected run.
+A long verdict history can still take time to sort inside the store.
 `runs.list` summarizes only its returned page, but finding a page can involve sorting the agent's history.
 Workspace-wide reports and listings can examine all conversations.
 Unassigned can also require a scan because a missing agent id has no index entry.

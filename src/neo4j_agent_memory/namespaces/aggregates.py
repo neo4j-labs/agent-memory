@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 from neo4j_agent_memory._local_policy import local_read, local_unsupported
 from neo4j_agent_memory import keys
+from neo4j_agent_memory._scope_filter import scoped
 from neo4j_agent_memory.checks import check_count
 from neo4j_agent_memory.context import excerpt
 from neo4j_agent_memory.errors import VisibilityError
@@ -106,13 +107,14 @@ def verdict_query(field: str) -> str:
     # Same priority as choose(). An inconclusive judge counts as a verdict
     # even if there is no effective verdict.
     value = {"stats": "v.score", "outcome": "v.value",
+             "summary": "{value:v.value, score:v.score, source:v.source}",
              "criteria": "{revision:v.criteriaRevisionId, criteria:v.criteria}"}[field]
-    count = ", count(v) AS n" if field == "stats" else ""
-    return (
+    count = ", count(v) AS n" if field in ("stats", "summary") else ""
+    return scoped(
         "UNWIND $ids AS id MATCH (c:Conversation {id:id})-[:HAS_VERDICT]->(v:Verdict) "
         "WITH c, v ORDER BY v.source, v.createdAt DESC, v.id DESC "
         "RETURN c.id AS id, head(collect(CASE WHEN v.source = 'human' OR v.value <> 'cannot_tell' "
-        f"THEN {{value:{value}}} END)).value AS effective" + count
+        f"THEN {{value:{value}}} END)).value AS effective" + count, exact=True
     )
 
 
