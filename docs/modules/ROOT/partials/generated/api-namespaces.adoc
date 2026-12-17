@@ -2964,6 +2964,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-staleerror[`StaleError`]
 |An item or its group membership changed before removal.
 
+|xref:reference/errors.adoc#api-storeerror[`StoreError`]
+|The store returned an invalid result while checking the items or their membership.
+
 |`TypeError`
 |An argument has the wrong type.
 
@@ -3058,6 +3061,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-staleerror[`StaleError`]
 |The selected entity contributions or their supporting records changed before removal.
+
+|xref:reference/errors.adoc#api-storeerror[`StoreError`]
+|The store returned an invalid result while checking the selected contributions.
 
 |`TypeError`
 |An argument has the wrong type.

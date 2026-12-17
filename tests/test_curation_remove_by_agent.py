@@ -7,7 +7,8 @@ import pytest
 
 from neo4j_agent_memory import Memory, NotFoundError, Scope, StaleError, forgetting
 from neo4j_agent_memory.write.remove_contributions import remove_selected
-from support.recording import dump
+from support.curation_scenarios import assert_removal_outcome
+from support.recording import RecordingStore, dump
 from test_write_extract import Embedder, said
 from write_fakes import ScriptedLLM, ent, extract_reply
 
@@ -172,14 +173,14 @@ async def test_stale_or_failed_selection_is_atomic(store, config, monkeypatch, c
     await add(B, "Delta", "Company", description="Clean")
     await add(A, "Delta", "Company", description="Wrong")
     selected = await _selected(store)
-    original = memory._write_metadata
+    original = store.write_guarded
     peer = await _memory(store, config)
     change_runs = "MATCH (c:EntityContribution {agentId:'a'}) SET c.runIds=['more']"
     if change == "before":
         await peer._write_metadata([(change_runs, {})])
     expected = await dump(store)
 
-    async def intervene(ops):
+    async def intervene(guards, ops):
         nonlocal expected
         if change == "support":
             await peer._write_metadata([(change_runs, {})])
@@ -199,9 +200,9 @@ async def test_stale_or_failed_selection_is_atomic(store, config, monkeypatch, c
         elif change == "abort":
             ops = [*ops, ("CREATE (:PipelineMeta {id:'store', workspaceId:''})", {})]
         expected = await dump(store)
-        await original(ops)
+        await original(guards, ops)
 
-    monkeypatch.setattr(memory, "_write_metadata", intervene)
+    monkeypatch.setattr(store, "write_guarded", intervene)
     failure = (pytest.raises(Exception, match=r"(?i)pipeline_meta_key|uniqueness|already exists")
                if change == "abort" else pytest.raises(ValueError, match="selection changed"))
     with failure as error:
@@ -209,3 +210,18 @@ async def test_stale_or_failed_selection_is_atomic(store, config, monkeypatch, c
     if change != "abort":
         assert isinstance(error.value, StaleError)
     assert await dump(store) == expected
+
+
+@pytest.mark.parametrize("stale", [False, True], ids=["store-failure", "stale"])
+async def test_remove_by_agent_uses_the_transaction_outcome(store, config, monkeypatch, stale):
+    wrapper = RecordingStore(store)
+    memory = await _memory(wrapper, config)
+    await memory.long_term.add_entity(A, "Sole", "Company", description="Only")
+    [item] = await _selected(store)
+
+    async def peer_change(*, restore=False):
+        await store.write("MATCH (c:EntityContribution {id:$id}) SET c.runIds=$runs",
+                          {"id": item["id"], "runs": item.get("runIds") if restore else ["extra"]})
+
+    request = memory.review.remove_by_agent(W, "a", item["createdAt"])
+    await assert_removal_outcome(wrapper, monkeypatch, stale, peer_change, request)

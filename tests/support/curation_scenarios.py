@@ -2,8 +2,11 @@
 
 import json
 
-from neo4j_agent_memory import Memory, Principal, Scope, SessionContext
+import pytest
+
+from neo4j_agent_memory import Memory, Principal, Scope, SessionContext, StaleError
 from neo4j_agent_memory.spaces import grants_workspace
+from support.recording import dump
 from write_fakes import ScriptedLLM, ent, extract_reply, item, targets
 
 W = Scope.workspace()
@@ -78,3 +81,36 @@ def intervene_after(monkeypatch, module, name, action):
         return result
 
     monkeypatch.setattr(module, name, race)
+
+
+async def assert_removal_outcome(wrapper, monkeypatch, stale, peer_change, request):
+    """Reverse the evidence after rollback, before a four-method store reports its error."""
+    before = await dump(wrapper.inner)
+    commit = wrapper.write_batch
+    failures = []
+
+    async def race(ops):
+        if stale:
+            await peer_change()
+        else:
+            # Fail after the tombstones and all membership changes.
+            ops = [*ops, ("CREATE (:PipelineMeta {id:'store', workspaceId:''})", {})]
+        at_commit = await dump(wrapper.inner)
+        with pytest.raises(Exception) as failure:
+            await commit(ops)
+        assert await dump(wrapper.inner) == at_commit
+        failures.append(failure.value)
+        await peer_change(restore=stale)
+        raise failure.value
+
+    monkeypatch.setattr(wrapper, "write_batch", race)
+    error = (pytest.raises(StaleError, match="changed") if stale else
+             pytest.raises(Exception, match=r"(?i)pipeline_meta_key|uniqueness|already exists"))
+    with error as caught:
+        await request
+    assert len(failures) == 1
+    if stale:
+        assert await dump(wrapper.inner) == before
+    else:
+        assert caught.value is failures[0]
+    assert wrapper.calls[-1][0] == "write_batch"
