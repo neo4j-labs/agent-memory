@@ -8,8 +8,8 @@ from neo4j_agent_memory import (
     ConfigError, Grant, Memory, Principal, Scope, ScopeError, SessionContext, StaleError, VisibilityError, engine,
 )
 from neo4j_agent_memory.spaces import grants_workspace
-from support.recording import dump
-from support.curation_scenarios import W, differing, evidence, intervene_after, scripted
+from support.curation_scenarios import W, differing, evidence, intervene_after, promotion_evidence, quota_memory, scripted
+from support.recording import dump, unchanged
 
 ORG = (Grant("org:", "share"), Grant("org:", "read"))
 SOURCE = (Grant("agent:a", "read"), Grant("user:sam", "read", "runs"))
@@ -457,69 +457,92 @@ async def test_review_cap_charges_each_agent_once_and_never_a_refresh(store, con
         {"id": f"curation-review:2026-12-10:{agent}", "used": 1} for agent in "ab"]
 
 
-@pytest.mark.parametrize("review", [True, False], ids=["admission", "promotion"])
-@pytest.mark.parametrize("collision", [False, True], ids=["quota", "store_failure"])
-async def test_curation_last_slot_race(store, config, monkeypatch, review, collision):
-    from neo4j_agent_memory import queries as Q
+async def _last_slot(store, config, review):
     from neo4j_agent_memory.write.curation_queries import quota_id
     from support.sync_cases import NOW
 
-    memory = await scripted(store, config, clock=lambda: NOW, extra={
-        "curation.promote_at": .6, "curation.max_review_per_agent_per_day": 1,
-        "curation.max_auto_per_agent_per_day": 1,
-    })
+    memory = await quota_memory(store, config, clock=lambda: NOW)
     if review:
         await memory.long_term.add_entity(Scope("sam", agent_id="a"), "Acme", "company")
-    for agent in "ab":
-        if review:
+        for agent in "ab":
             scope = Scope("user-" + agent, agent_id=agent)
             await memory.long_term.add_fact(scope, "Acme", "is", "open", level="agent")
-        else:
-            await evidence(memory, "user-" + agent, agent, verdict="success")
+    else:
+        await promotion_evidence(memory)
+    return memory, {"id": quota_id(NOW, "b", review=review), "limit": 1, "amount": 1}
+
+
+def _intercept_charge(monkeypatch, memory, peer, race):
     original = memory._write_metadata
-    other = quota_id(NOW, "b", review=review)
-    peer = {"id": other, "limit": 1, "amount": 1}
     failures = []
 
-    async def race(ops):
-        if not any(params.get("id") == other for _, params in ops):
+    async def intercept(ops):
+        if not any(params.get("id") == peer["id"] for _, params in ops):
             return await original(ops)
         monkeypatch.setattr(memory, "_write_metadata", original)
-        if collision:
-            # Fail after both charges, then let the peer spend the slot before the error reaches admission.
-            ops = [*ops, ("CREATE (:PipelineMeta {id:'store', workspaceId:''})", {})]
-        else:
-            await store.write(Q.QUOTA_CHARGE, peer)
-        before = await dump(store)
-        try:
-            await original(ops)
-        except Exception as error:
-            assert await dump(store) == before
-            failures.append(error)
-            if collision:
-                await store.write(Q.QUOTA_CHARGE, peer)
-            raise
+        failure = await race(ops)
+        failures.append(failure)
+        raise failure
 
-    monkeypatch.setattr(memory, "_write_metadata", race)
-    if collision:
-        with pytest.raises(Exception, match=r"(?i)pipeline_meta_key|uniqueness|already exists") as caught:
-            await memory.flush()
-        assert caught.value is failures[0]
-    else:
-        report = (await memory.flush()).stage("curation")
-        assert report.dropped == ({"review_cap": 1} if review else {})
-        assert report.written == ({} if review else {"proposals": 1})
-    assert len(failures) == 1
+    monkeypatch.setattr(memory, "_write_metadata", intercept)
+    return failures
+
+
+async def _rolled_back_write(memory, ops):
+    async with unchanged(memory.store):
+        with pytest.raises(Exception) as failure:
+            await memory._write_metadata(ops)
+    return failure.value
+
+
+async def _assert_peer_charge(memory, peer, blocks, bands):
     pending = await memory.review.pending(W, kind="promotion")
-    if review:
-        assert not pending
-    else:
-        [row] = pending
-        assert row.inputs["blocked"] == ([] if collision else ["daily_cap"])
-        assert await store.read("MATCH (p:Proposal) RETURN p.band AS band", {}) == [
-            {"band": "promote" if collision else "review"}]
-    assert await store.read("MATCH (q:PipelineMeta) WHERE q.id STARTS WITH 'curation' "
-                            "RETURN q.id AS id, q.used AS used", {}) == [{"id": other, "used": 1}]
+    assert [row.inputs["blocked"] for row in pending] == blocks
+    assert await memory.store.read("MATCH (p:Proposal) RETURN p.band AS band", {}) == bands
+    assert await memory.store.read("MATCH (q:PipelineMeta) WHERE q.id STARTS WITH 'curation' "
+                                   "RETURN q.id AS id, q.used AS used", {}) == [{"id": peer["id"], "used": 1}]
+
+
+@pytest.mark.parametrize("review,dropped,written,blocks,bands", [
+    pytest.param(True, {"review_cap": 1}, {}, [], [], id="admission"),
+    pytest.param(False, {}, {"proposals": 1}, [["daily_cap"]], [{"band": "review"}], id="promotion"),
+])
+async def test_curation_last_slot_race(store, config, monkeypatch, review, dropped, written, blocks, bands):
+    from neo4j_agent_memory import queries as Q
+
+    memory, peer = await _last_slot(store, config, review)
+
+    async def exhaust(ops):
+        await store.write(Q.QUOTA_CHARGE, peer)
+        return await _rolled_back_write(memory, ops)
+
+    failures = _intercept_charge(monkeypatch, memory, peer, exhaust)
+    report = (await memory.flush()).stage("curation")
+    assert len(failures) == 1
+    assert report.dropped == dropped and report.written == written
+    await _assert_peer_charge(memory, peer, blocks, bands)
+
+
+@pytest.mark.parametrize("review,blocks,bands", [
+    pytest.param(True, [], [], id="admission"),
+    pytest.param(False, [[]], [{"band": "promote"}], id="promotion"),
+])
+async def test_curation_last_slot_preserves_unrelated_write_failure(store, config, monkeypatch, review, blocks, bands):
+    from neo4j_agent_memory import queries as Q
+
+    memory, peer = await _last_slot(store, config, review)
+
+    async def collide(ops):
+        # Fail after both charges, then spend the slot before the error reaches admission.
+        failure = await _rolled_back_write(memory, [*ops, ("CREATE (:PipelineMeta {id:'store', workspaceId:''})", {})])
+        await store.write(Q.QUOTA_CHARGE, peer)
+        return failure
+
+    failures = _intercept_charge(monkeypatch, memory, peer, collide)
+    with pytest.raises(Exception, match=r"(?i)pipeline_meta_key|uniqueness|already exists") as caught:
+        await memory.flush()
+    assert len(failures) == 1 and caught.value is failures[0]
+    await _assert_peer_charge(memory, peer, blocks, bands)
 
 
 async def test_narrow_pass_retains_other_groups_and_retries_interrupted_work(store, config, monkeypatch):

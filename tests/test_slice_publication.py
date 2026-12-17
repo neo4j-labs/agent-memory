@@ -43,67 +43,62 @@ async def _sam_job(store):
     return rows[0] if rows else None
 
 
-@pytest.mark.parametrize("when", ["encoding", "selection", "pending"])
-async def test_peer_erasure_prevents_publication(store, config, tmp_path, monkeypatch, when):
-    from neo4j_agent_memory._slice_export import _Selection
-
-    source = await server(store, config)
-    peer = await server(store, config.with_values({"forget.batch_nodes": 2}))
-    path = tmp_path / "out" / "slice"
-    if when == "selection":
-        await peer.forget(Scope("sam"))
-        assert await _sam_job(store) == dict(erasedAt=NOW, generation=1, nextStatement=None)
-    else:
-        assert await _sam_job(store) is None
-        path.parent.mkdir()
-        path.write_bytes(b"previous\x00file")
-    await source.remember(A, [{"role": "user", "content": "synthetic secret"}])
+def _before_encoding(patch, store, path, checkpoint):
     loop = asyncio.get_running_loop()
     encode = _slice_format.encoded
-    select = _Selection.select
+
+    def encode_header(row):
+        if row.get("format") == _slice_format.FORMAT:
+            asyncio.run_coroutine_threadsafe(checkpoint(), loop).result(timeout=90)
+        return encode(row)
+
+    patch.setattr(_slice_format, "encoded", encode_header)
+
+
+def _after_selection(patch, store, path, checkpoint):
+    select = _slice_export._Selection.select
+
+    async def pause_selection(selection, **kwargs):
+        records = await select(selection, **kwargs)
+        assert "synthetic secret" in repr(records)
+        await checkpoint()
+        return records
+
+    patch.setattr(_slice_export._Selection, "select", pause_selection)
+
+
+@pytest.fixture
+async def erasure_export(store, config, tmp_path):
+    source = await server(store, config)
+    peer = await server(store, config.with_values({"forget.batch_nodes": 2}))
+    return source, peer, tmp_path / "out" / "slice"
+
+
+async def _refused_export(source, path, monkeypatch, intercept, previous, erase):
+    if previous is not None:
+        path.parent.mkdir()
+        path.write_bytes(previous)
+    await source.remember(A, [{"role": "user", "content": "synthetic secret"}])
     entered = False
 
     async def intervene():
         nonlocal entered
         assert not entered and source._flush_lock().locked() and source._forget._flushes
         entered = True
-        if when == "pending":
-            await peer._forget.start_erasure("sam", dict(at=NOW, reason="user_request", by=None, by_kind=None))
-            assert await _sam_job(store) == dict(erasedAt=None, generation=1, nextStatement=0)
-        else:
-            await peer.forget(Scope("sam"))
-            generation = 2 if when == "selection" else 1
-            assert await _sam_job(store) == dict(erasedAt=NOW, generation=generation, nextStatement=None)
-
-    def pause_header(row):
-        if not entered and row.get("format") == _slice_format.FORMAT:
-            asyncio.run_coroutine_threadsafe(intervene(), loop).result(timeout=90)
-        return encode(row)
-
-    async def pause_selection(selection, **kwargs):
-        records = await select(selection, **kwargs)
-        assert "synthetic secret" in repr(records)
-        await intervene()
-        return records
+        await erase()
 
     export = session(source).slices.export
     with monkeypatch.context() as patch:
-        if when == "selection":
-            patch.setattr(_Selection, "select", pause_selection)
-        else:
-            patch.setattr(_slice_format, "encoded", pause_header)
+        intercept(patch, source.store, path, intervene)
         with pytest.raises(VisibilityError, match="erasure"):
             await export(users=["sam"], path=path)
     assert entered
-    if when == "selection":
-        assert not path.exists()
-    else:
-        assert path.read_bytes() == b"previous\x00file"
+    assert (path.read_bytes() if path.exists() else None) == previous
     assert not path.parent.exists() or set(path.parent.iterdir()) <= {path}
-    if when == "pending":
-        with pytest.raises(VisibilityError, match="pending"):
-            await export(users=["sam"], path=path)
-        await peer.forget(Scope("sam"))
+    return export
+
+
+async def _assert_successful_retry(source, export, path, config, tmp_path):
     await source.remember(A, [{"role": "user", "content": "fresh text"}])
     info = await export(users=["sam"], path=path)
     assert read_info(path) == info and info.erasures == 1
@@ -116,6 +111,42 @@ async def test_peer_erasure_prevents_publication(store, config, tmp_path, monkey
         assert await cache.slices.apply(path) == info
     finally:
         await cache.close()
+
+
+@pytest.mark.parametrize("intercept,previous,prior_generation", [
+    pytest.param(_before_encoding, b"previous\x00file", 0, id="encoding"),
+    pytest.param(_after_selection, None, 1, id="selection"),
+])
+async def test_peer_erasure_prevents_publication(
+    erasure_export, config, tmp_path, monkeypatch, intercept, previous, prior_generation,
+):
+    source, peer, path = erasure_export
+    assert await _sam_job(peer.store) is None
+    if prior_generation:
+        await peer.forget(Scope("sam"))
+        assert await _sam_job(peer.store) == dict(erasedAt=NOW, generation=prior_generation, nextStatement=None)
+
+    async def erase():
+        await peer.forget(Scope("sam"))
+        assert await _sam_job(peer.store) == dict(erasedAt=NOW, generation=prior_generation + 1, nextStatement=None)
+
+    export = await _refused_export(source, path, monkeypatch, intercept, previous, erase)
+    await _assert_successful_retry(source, export, path, config, tmp_path)
+
+
+async def test_pending_peer_erasure_blocks_retry_until_completion(erasure_export, config, tmp_path, monkeypatch):
+    source, peer, path = erasure_export
+    assert await _sam_job(peer.store) is None
+
+    async def start():
+        await peer._forget.start_erasure("sam", dict(at=NOW, reason="user_request", by=None, by_kind=None))
+        assert await _sam_job(peer.store) == dict(erasedAt=None, generation=1, nextStatement=0)
+
+    export = await _refused_export(source, path, monkeypatch, _before_encoding, b"previous\x00file", start)
+    with pytest.raises(VisibilityError, match="pending"):
+        await export(users=["sam"], path=path)
+    await peer.forget(Scope("sam"))
+    await _assert_successful_retry(source, export, path, config, tmp_path)
 
 
 async def _publishers(store, user="sam"):
@@ -174,18 +205,6 @@ async def publication(store, config, tmp_path):
     yield source, path
     assert not source._flush_lock().locked() and not source._forget._flushes
     assert not await _publishers(store) and list(path.parent.iterdir()) == [path]
-
-
-def _before_encoding(patch, store, path, checkpoint):
-    loop = asyncio.get_running_loop()
-    encode = _slice_format.encoded
-
-    def encode_header(row):
-        if row.get("format") == _slice_format.FORMAT:
-            asyncio.run_coroutine_threadsafe(checkpoint(), loop).result(timeout=90)
-        return encode(row)
-
-    patch.setattr(_slice_format, "encoded", encode_header)
 
 
 def _before_replace(patch, store, path, checkpoint):
@@ -283,45 +302,19 @@ async def test_publication_joins_workers(publication, store, config, monkeypatch
         assert path.read_bytes() == b"previous"
 
 
-@pytest.mark.parametrize("when", ["lost_ack", "release"])
-async def test_stranded_marker_needs_explicit_recovery(store, config, tmp_path, monkeypatch, when):
+async def _assert_stranded_marker(memory, error, token, tmp_path):
     from neo4j_agent_memory import engine
     from neo4j_agent_memory.snapshot import snapshot_graph
 
-    memory = await server(store, config)
-    guarded, batch = store.write_guarded, store.write_batch
-    path = tmp_path / "out" / "slice"
-
-    async def register(guards, ops):
-        await guarded(guards, ops)
-        if when == "lost_ack":
-            raise StoreError("commit acknowledgement lost", committed=True)
-
-    async def release(ops):
-        if ops[0][0] == S.RELEASE:
-            raise StoreError("failed to release marker")
-        await batch(ops)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(store, "write_guarded", register)
-        patch.setattr(store, "write_batch", release)
-        with pytest.raises(StoreError) as exc:
-            await session(memory).slices.export(path=path, users=["sam"])
-    [token] = await _publishers(store)
-    assert token in exc.value.__notes__[0]
-    if when == "lost_ack":
-        assert exc.value.committed and not list(path.parent.iterdir())
-    else:
-        assert read_info(path).slice_id == token and list(path.parent.iterdir()) == [path]
+    assert token in error.__notes__[0]
     assert await engine.reclaim(memory) == 0
     snapshot = tmp_path / "snapshot"
-    await snapshot_graph(store, snapshot)
+    await snapshot_graph(memory.store, snapshot)
     assert token not in snapshot.read_text()
-    if when == "lost_ack":
-        await memory.reset()
-        await memory.setup()
-    else:
-        await memory.wipe(Scope.workspace(), keep_workbench=False)
+
+
+async def _assert_marker_recovery(memory, token):
+    store = memory.store
     jobs = [{"id": "forget:sam"}]
     await store.write(S.RELEASE, {"jobs": jobs, "token": "wrong"})
     assert await _publishers(store) == [token]
@@ -331,6 +324,43 @@ async def test_stranded_marker_needs_explicit_recovery(store, config, tmp_path, 
     await store.write(S.RELEASE, {"jobs": jobs, "token": token})
     await memory.forget(Scope("sam"))
     assert not await _publishers(store) and (await _sam_job(store))["generation"] == 1
+
+
+async def test_stranded_marker_after_lost_acknowledgement_survives_reset(store, config, tmp_path, monkeypatch):
+    memory = await server(store, config)
+    path = tmp_path / "out" / "slice"
+
+    async def lose_acknowledgement():
+        raise StoreError("commit acknowledgement lost", committed=True)
+
+    with monkeypatch.context() as patch:
+        _after_registration(patch, store, path, lose_acknowledgement)
+        with pytest.raises(StoreError, match="commit acknowledgement lost") as exc:
+            await session(memory).slices.export(path=path, users=["sam"])
+    [token] = await _publishers(store)
+    assert exc.value.committed and not list(path.parent.iterdir())
+    await _assert_stranded_marker(memory, exc.value, token, tmp_path)
+    await memory.reset()
+    await memory.setup()
+    await _assert_marker_recovery(memory, token)
+
+
+async def test_stranded_marker_after_failed_release_survives_wipe(store, config, tmp_path, monkeypatch):
+    memory = await server(store, config)
+    path = tmp_path / "out" / "slice"
+
+    async def fail_release():
+        raise StoreError("failed to release marker")
+
+    with monkeypatch.context() as patch:
+        _before_release(patch, store, path, fail_release)
+        with pytest.raises(StoreError, match="failed to release marker") as exc:
+            await session(memory).slices.export(path=path, users=["sam"])
+    [token] = await _publishers(store)
+    assert read_info(path).slice_id == token and list(path.parent.iterdir()) == [path]
+    await _assert_stranded_marker(memory, exc.value, token, tmp_path)
+    await memory.wipe(Scope.workspace(), keep_workbench=False)
+    await _assert_marker_recovery(memory, token)
 
 
 @pytest.mark.parametrize("change", ["origin", "last_chunk"])

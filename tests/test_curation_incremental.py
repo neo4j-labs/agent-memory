@@ -6,7 +6,7 @@ import random
 import pytest
 
 from neo4j_agent_memory import Memory, Scope, VisibilityError, engine
-from support.curation_scenarios import W, evidence, reviewer, scripted
+from support.curation_scenarios import W, evidence, promotion_evidence, quota_memory, reviewer, scripted
 from support.scale_metrics import MeteredStore, profile
 
 
@@ -51,8 +51,15 @@ async def test_unchanged_flush_row_bound(store, config, hook):
     assert meter.rows == expected_rows
 
 
-@pytest.mark.parametrize("review", [True, False])
-async def test_only_cap_blocked_group_retries_after_utc_rollover(store, config, review):
+async def _review_fact(memory):
+    await memory.long_term.add_fact(Scope("sam", agent_id="a"), "Museum", "opens", "daily", level="agent")
+
+
+@pytest.mark.parametrize("review,seed,blocks,written", [
+    pytest.param(True, _review_fact, [], {"proposals": 1}, id="admission"),
+    pytest.param(False, promotion_evidence, [["daily_cap"]], {"proposals": 1, "promoted": 1}, id="promotion"),
+])
+async def test_only_cap_blocked_group_retries_after_utc_rollover(store, config, review, seed, blocks, written):
     from datetime import timedelta
 
     from neo4j_agent_memory import queries as Q
@@ -60,27 +67,17 @@ async def test_only_cap_blocked_group_retries_after_utc_rollover(store, config, 
     from support.sync_cases import NOW
 
     now = NOW
-    memory = await scripted(store, config, clock=lambda: now, extra={
-        "curation.promote_at": .6, "curation.max_review_per_agent_per_day": 1,
-        "curation.max_auto_per_agent_per_day": 1,
-    })
+    memory = await quota_memory(store, config, clock=lambda: now)
     await store.write(Q.QUOTA_CHARGE, {"id": quota_id(now, "a", review=review), "amount": 1, "limit": 1})
-    if review:
-        await memory.long_term.add_fact(Scope("sam", agent_id="a"), "Museum", "opens", "daily", level="agent")
-    else:
-        for agent in "ab":
-            await evidence(memory, "user-" + agent, agent, verdict="success")
+    await seed(memory)
     await memory.flush()
     pending = await memory.review.pending(W, kind="promotion")
-    if review:
-        assert not pending
-    else:
-        assert pending[0].inputs["blocked"] == ["daily_cap"]
+    assert [row.inputs["blocked"] for row in pending] == blocks
     assert not (await memory.flush()).stage("curation").written
     assert not (await engine.run_stage(memory, "curation", W)).written
     now += timedelta(days=1)
     result = (await memory.flush()).stage("curation")
-    assert result.written == ({"proposals": 1} if review else {"proposals": 1, "promoted": 1})
+    assert result.written == written
     assert not (await engine.run_stage(memory, "curation", W)).written
     assert not (await memory.flush()).stage("curation").written
 
