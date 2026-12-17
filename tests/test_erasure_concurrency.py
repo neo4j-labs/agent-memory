@@ -199,9 +199,15 @@ async def check_erased(memory, before, deleted, messages):
     assert not await memory.store.read("MATCH (r:MemoryRevision) RETURN r.id AS id", {})
 
 
-@pytest.mark.parametrize("caller", CALLERS)
-@pytest.mark.parametrize("case", ["conversation", "message", "control"])
-async def test_flush_commit_before_delete(store, monkeypatch, caller, case):
+async def erase_conversation(client, *args):
+    await client.forget(*args)
+
+
+async def erase_message(client, *args):
+    assert await client.short_term.delete_message(*args, "target")
+
+
+async def prepare_delete(store, caller, erase, extra=()):
     agents = caller != "off"
     memory = Memory(store, config=MemoryConfig().with_values({"agents.enabled": agents}))
     await seed(memory, agents)
@@ -209,43 +215,57 @@ async def test_flush_commit_before_delete(store, monkeypatch, caller, case):
     await store.write(
         "MATCH (s:Statement {id:'other'}), (m:Message) WHERE m.id IN ['target','other'] "
         "SET s.kind='property' CREATE (s)-[:EXTRACTED_FROM]->(m)", {})
-    messages = {"foreign", "other"}
-    if case == "message":
-        await memory.remember(scope(agents), [{"id": "saved", "role": "user", "content": "keep me"}])
-        messages.add("saved")
-
-    async def erase(client, *args):
-        if case == "message":
-            assert await client.short_term.delete_message(*args, "target")
-        else:
-            await client.forget(*args)
-
+    if extra:
+        await memory.remember(scope(agents), extra)
     if agents:
         with pytest.raises(VisibilityError):
             await erase(session(memory, False))
-    async with peer(store, agents, "control" if case == "control" else "flush") as finish:
+    args = (session(memory, True),) if caller == "session" else (memory, scope(agents))
+    return memory, agents, args
+
+
+async def committed_flush(store, agents, finish):
+    assert await finish() == "committed"
+    before = await statements(store)
+    assert await sourced(store, agents) == before.keys() - {"other", "foreign"}
+    return before
+
+
+async def check_delete(memory, before, messages, conversations):
+    assert len(before) == 4
+    await check_erased(memory, before, before.keys() - {"other", "foreign"}, messages)
+    assert await memory.store.read("MATCH (c:Conversation {id:'c'}) RETURN c.id AS id", {}) == conversations
+    assert await memory.store.read(
+        "MATCH (:Statement {id:'other'})-[:EXTRACTED_FROM]->(m:Message) RETURN m.id AS id", {}
+    ) == [{"id": "other"}]
+
+
+@pytest.mark.parametrize("caller", CALLERS)
+async def test_precommitted_flush_before_conversation_delete(store, caller):
+    memory, agents, args = await prepare_delete(store, caller, erase_conversation)
+    async with peer(store, agents, "control") as finish:
+        before = await committed_flush(store, agents, finish)
+    await erase_conversation(*args)
+    await check_delete(memory, before, {"foreign", "other"}, [])
+
+
+@pytest.mark.parametrize("caller", CALLERS)
+@pytest.mark.parametrize(("erase", "extra", "messages", "conversations"), [
+    pytest.param(erase_conversation, [], {"foreign", "other"}, [], id="conversation"),
+    pytest.param(erase_message, [{"id": "saved", "role": "user", "content": "keep me"}],
+                 {"foreign", "other", "saved"}, [{"id": "c"}], id="message"),
+])
+async def test_flush_commit_before_delete(store, monkeypatch, caller, erase, extra, messages, conversations):
+    memory, agents, args = await prepare_delete(store, caller, erase, extra)
+    async with peer(store, agents, "flush") as finish:
         before = {}
 
         async def committed():
-            assert await finish() == "committed"
-            before.update(await statements(store))
-            assert await sourced(store, agents) == before.keys() - {"other", "foreign"}
+            before.update(await committed_flush(store, agents, finish))
 
-        if case == "control":
-            await committed()
-        else:
-            before_commit(monkeypatch, memory, "_commit_for_user", committed)
-        if caller == "session":
-            await erase(session(memory, True))
-        else:
-            await erase(memory, scope(agents))
-    assert len(before) == 4
-    await check_erased(memory, before, before.keys() - {"other", "foreign"}, messages)
-    assert await store.read("MATCH (c:Conversation {id:'c'}) RETURN c.id AS id", {}) == (
-        [{"id": "c"}] if case == "message" else [])
-    assert await store.read(
-        "MATCH (:Statement {id:'other'})-[:EXTRACTED_FROM]->(m:Message) RETURN m.id AS id", {}
-    ) == [{"id": "other"}]
+        before_commit(monkeypatch, memory, "_commit_for_user", committed)
+        await erase(*args)
+    await check_delete(memory, before, messages, conversations)
 
 
 @pytest.mark.parametrize("agents", [False, True])
