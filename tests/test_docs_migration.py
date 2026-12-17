@@ -1,0 +1,71 @@
+"""Keep the migration guide's 1.0 environment table in sync with the Python package."""
+
+import ast
+import re
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGE = ROOT / "src" / "neo4j_agent_memory"
+GUIDE = ROOT / "docs" / "modules" / "ROOT" / "pages" / "how-to" / "migrate-from-0-8.adoc"
+
+
+def _environment_reads(package: Path) -> set[str]:
+    names = set()
+    for path in package.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and ast.unparse(node.func) in {
+                "os.getenv", "getenv", "os.environ.get", "environ.get"
+            }:
+                key = node.args[0] if node.args else next(kw.value for kw in node.keywords if kw.arg == "key")
+            elif (isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load)
+                  and ast.unparse(node.value) in {"os.environ", "environ"}):
+                key = node.slice
+            else:
+                continue
+            assert isinstance(key, ast.Constant) and isinstance(key.value, str), (
+                f"{path}:{node.lineno}: cannot check a dynamic environment variable name"
+            )
+            names.add(key.value)
+    return names
+
+
+@pytest.fixture(scope="module")
+def package_names() -> set[str]:
+    return _environment_reads(PACKAGE)
+
+
+def _check_table(names: set[str], page: str) -> None:
+    start = "// tag::environment-variables[]"
+    end = "// end::environment-variables[]"
+    assert page.count(start) == page.count(end) == 1
+    tagged = page.split(start)[1].split(end)[0]
+    _, table, _ = tagged.split("|===")
+    documented = set(re.findall(r"`([A-Z_][A-Z0-9_]*)`", table))
+    assert documented == names
+
+
+def test_migration_table_matches_package(package_names):
+    _check_table(package_names, GUIDE.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("read", [
+    'os.getenv("EXTRA")', 'os.environ.get("EXTRA", "")', 'os.environ["EXTRA"]',
+])
+def test_undocumented_read_fails(tmp_path, read, package_names):
+    (tmp_path / "extra.py").write_text(f"import os\nvalue = {read}\n", encoding="utf-8")
+    with pytest.raises(AssertionError, match="EXTRA"):
+        _check_table(package_names | _environment_reads(tmp_path), GUIDE.read_text(encoding="utf-8"))
+
+
+def test_obsolete_table_entry_fails(package_names):
+    page = GUIDE.read_text(encoding="utf-8").replace("`NEO4J_PASSWORD`", "`NEO4J_PASSWORD` and `OBSOLETE`")
+    with pytest.raises(AssertionError, match="OBSOLETE"):
+        _check_table(package_names, page)
+
+
+def test_legacy_prose_outside_the_table_is_ignored(package_names):
+    page = GUIDE.read_text(encoding="utf-8")
+    _check_table(package_names, "`NAM_LEGACY`\n" + page + "\n`MEMORY_WORKSPACE_ID`")

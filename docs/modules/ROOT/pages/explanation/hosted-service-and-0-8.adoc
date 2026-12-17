@@ -19,6 +19,11 @@ What this page says about 0.8 was read from the source of 0.8.0, the latest 0.8 
 It is a Python client: a `MemoryClient` that stores memory in a Neo4j database over Bolt, or, with `backend="nams"`, sends it over HTTP to the hosted service.
 It bundles model providers, entity extraction, framework integrations, an MCP server and a command-line tool.
 
+In 1.0, the xref:how-to/migrate-from-0-8.adoc#integrations[LangChain and Pydantic AI adapters] have separate packages.
+For CrewAI, Google ADK, LlamaIndex, Microsoft Agent Framework, OpenAI Agents and AWS Strands, you can register the memory tools directly.
+Requests will guide which adapters return after 1.0.
+The 0.8 MCP server and command-line tool are retired. The project plans to ship xref:how-to/migrate-from-0-8.adoc#planned-tools[replacements] before 1.0.0. Neither is in this pre-release.
+
 *The hosted service*, the Neo4j Agent Memory Service (NAMS for short), is described by its own pages at memory.neo4jlabs.com as a hosted, graph-native memory layer for LLM agents, backed by Neo4j Aura, with a REST API and an MCP server.
 Clients call it at `https://memory.neo4jlabs.com/v1` (REST) or `https://memory.neo4jlabs.com/mcp` (MCP) with an API key that starts with `nams_`.
 Its data is kept per workspace, in a database the service manages or in an external database whose connection the workspace's owner gives it.
@@ -92,6 +97,7 @@ The service is run for you and reached over the network: clients call its REST A
 Version 0.8 joined the two in one client, with a switch between a Neo4j connection and the service.
 In 1.0, `Memory` manages the store directly. The `nams` extra provides a separate xref:how-to/connect-hosted-service.adoc[HTTP client] for the hosted REST API.
 The `server` extra runs a xref:how-to/run-reference-server.adoc[reference sync server]. It serves three sync endpoints for a single workspace.
+Your code configures `Memory`, its store and `MemoryConfig` directly, while the server command and the HTTP clients can read xref:how-to/migrate-from-0-8.adoc#environment-variables[environment variables].
 
 == What works with what
 

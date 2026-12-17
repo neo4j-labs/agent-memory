@@ -53,6 +53,7 @@ An `ImportError` or `ModuleNotFoundError` from one of the removed names is Pytho
 Use the table in the next section to find the replacement.
 ====
 
+[#api]
 == Map 0.8's calls to 1.0's
 
 For direct store connections, the table gives the 1.0 name for each of 0.8's main calls; the example after it makes the same calls in 1.0.
@@ -64,8 +65,8 @@ In 0.8, short-term and reasoning calls took a `session_id` string, and entities 
 |0.8 |1.0 |What changes
 
 |`MemoryClient`, `connect`, `async with MemoryClient` for direct database access
-|`Memory`, with `await memory.setup()` after it and `await memory.close()` at the end
-|`Memory` takes a store, and the models as objects. It is not an async context manager: close it in a `finally`.
+|`Memory` with `await memory.setup()`
+|`Memory` takes a store and model objects. Use `async with` to close the store on exit, or call `await memory.close()` in a `finally` block.
 
 |`MemorySettings` with `neo4j`
 |`Neo4jStore.connect`, or `RelateStore.open` for an embedded file
@@ -146,6 +147,7 @@ Where 0.8 took a provider name such as `"openai/text-embedding-3-small"`, 1.0 ta
 1.0's `context()` renders, by default, one section: excerpts of the messages that match the query, which is why the output above lists only `excerpts` although a matching fact was stored.
 Facts, preferences, entities and traces reach the context through sections that are off by default (xref:how-to/context-sections.adoc[]), within a token budget (xref:how-to/context-budget.adoc[]).
 
+[#missing-features]
 == Know what has no equivalent
 
 These parts of 0.8 have no counterpart in 1.0:
@@ -153,10 +155,19 @@ These parts of 0.8 have no counterpart in 1.0:
 * *The hosted service backend switch* and related settings, including `backend="nams"`, `NamsSettings`, `NamsMemoryClient` and `client.auth`. For HTTP connections use the separate `MemoryClient` in the `nams` extra.
 * *Client-wide calls*: `get_stats`, `get_graph`, `get_locations`, and the accessors `users`, `buffered`, `consolidation`, `eval`, `schema` (with its `adopt_existing_graph`) and `ontology`. See xref:how-to/ontologies-per-agent.adoc[] for 1.0's per-agent schemas.
 * *Calls of the namespaces*: `create_conversation` (1.0 creates a conversation with its first message or trace), `list_conversations` across users, `get_conversation_summary`, `get_observations`, `get_reflections`, `extract_entities_from_session`, `wait_for_extraction` (in 1.0, `flush()` returns when nothing is pending), `get_preferences_for`, `get_facts_about`, `supersede_preference`, `get_entity_relationships`, `get_entity_provenance`, `set_entity_feedback`, `get_entity_history`, `search_steps` and `link_trace_to_message`.
-* *Features*: buffered writes (`write_mode`), geocoding, enrichment, the streaming trace recorder `StreamingTraceRecorder`, the MCP server `Neo4jMemoryMCPServer`, and the `neo4j-agent-memory` command.
+* *Features* include buffered writes (`write_mode`), geocoding, enrichment and the streaming trace recorder `StreamingTraceRecorder`.
 
 0.8's `client.flush()` drained buffered writes. 1.0's `flush()` has the same name and a different job: it runs the write stages (xref:how-to/flush.adoc[]).
 
+[#planned-tools]
+== Check the plans for the MCP server and command-line tool
+
+The 0.8 implementations are retired. This pre-release includes neither replacement.
+
+* *MCP server.* The replacement for `Neo4jMemoryMCPServer` is planned before 1.0.0, along with an updated `.mcpb` bundle. It will expose the xref:how-to/memory-tools.adoc[memory tools] through sessions.
+* *Command-line tool.* The replacement for the `neo4j-agent-memory` command is planned before 1.0.0. It will let you set up and check a store, flush pending work, forget data, export a slice and run the sync server.
+
+[#data]
 == Keep or leave the stored data
 
 1.0 does not read or convert a database that 0.8 wrote.
@@ -234,10 +245,11 @@ include::example$migrate-from-0-8/copy_messages.out[]
 
 include::partial$known-limits/names-shared-across-users.adoc[]
 
-== Move to the integrations' new places
+[#integrations]
+== Move your framework integration
 
 0.8 shipped its framework integrations inside the package, under `neo4j_agent_memory.integrations`.
-1.0 has none inside the package:
+In 1.0, install the LangChain or Pydantic AI adapter separately. For other frameworks, you can register the memory tools yourself.
 
 [cols="3,5",options="header"]
 |===
@@ -255,7 +267,12 @@ include::partial$known-limits/names-shared-across-users.adoc[]
 |No counterpart
 |`neo4j_agent_memory.graphrag`: a message history, retrievers and pipeline components for neo4j-graphrag. See xref:how-to/neo4j-graphrag.adoc[].
 
-|`agentcore`, `crewai`, `google_adk`, `llamaindex`, `microsoft_agent`, `openai_agents`, `strands`
+|CrewAI (`crewai`), Google ADK (`google_adk`), LlamaIndex (`llamaindex`), Microsoft Agent Framework (`microsoft_agent`), OpenAI Agents (`openai_agents`) and AWS Strands (`strands`)
+|These six frameworks have no adapter in 1.0. The project plans to add adapters after 1.0 where there is demand.
+Give your agent the xref:how-to/memory-tools.adoc[memory tools] in `neo4j_agent_memory.tools`, using the xref:how-to/langchain.adoc[LangChain] and xref:how-to/pydantic-ai.adoc[Pydantic AI] adapters as patterns.
+To request an adapter, https://github.com/neo4j-labs/agent-memory/issues/new[open an issue] describing your framework and use case.
+
+|`agentcore`
 |None.
 |===
 
@@ -268,10 +285,30 @@ This is read from the packages' requirements and imports; it was not run.
 ====
 
 [#configuration]
-== Move the configuration out of the environment
+== Configure each component
 
 0.8's `MemorySettings` read its values from environment variables prefixed `NAM_` (with `__` between levels, such as `NAM_NEO4J__URI`), from a `.env` file, and from `MEMORY_API_KEY`, `MEMORY_ENDPOINT` and `MEMORY_WORKSPACE_ID`, the first of which switched the client to the hosted service.
-1.0 reads no environment variable and no `.env` file: your code passes every value.
+1.0 does not load `.env` files or read the `NAM_` settings or `MEMORY_WORKSPACE_ID`.
+If you keep your store settings in the environment, read them in your application and pass them to the store.
+
+// tag::environment-variables[]
+[#environment-variables]
+[cols="3,5",options="header"]
+|===
+|1.0 component |Environment variables it reads
+
+|`Memory`, `Neo4jStore`, `RelateStore` and `MemoryConfig`
+|None. Your code supplies the values.
+
+|The xref:how-to/run-reference-server.adoc[reference sync server] command
+|With a Neo4j store, `NEO4J_USERNAME` defaults to `neo4j` and `NEO4J_PASSWORD` is required. With Relate, the command reads neither.
+
+|The xref:how-to/connect-hosted-service.adoc[hosted REST client] (`MemoryClient`) and HTTP sync client (`NamsRemote`) in the `nams` extra
+|If you omit `endpoint`, the client reads `MEMORY_ENDPOINT`. If you omit `api_key`, it reads `MEMORY_API_KEY` or `NAMS_API_KEY`. Conflicting nonempty keys raise `ConfigError`.
+|===
+// end::environment-variables[]
+
+Use this table to replace your 0.8 settings.
 
 [cols="3,5",options="header"]
 |===
