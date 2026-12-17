@@ -148,6 +148,5 @@ class CurationMemory:
                     raise ConflictError("remove requires a curated item")
             if items:
                 plan = await forgetting.removal(self._m, items, context)
-                batch = await self._m._prepare_batch(plan.ops, "metadata")
-                await forgetting.commit_deletion(self._m.store, plan.guards, batch, plan.stale_message)
+                await forgetting.commit_deletion(self._m, plan)
         return len(items)

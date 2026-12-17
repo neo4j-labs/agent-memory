@@ -1,12 +1,13 @@
 """Seed curation evidence and reviewer sessions for proposal and sync tests."""
 
+from contextlib import asynccontextmanager
 import json
 
 import pytest
 
 from neo4j_agent_memory import Memory, Principal, Scope, SessionContext, StaleError
 from neo4j_agent_memory.spaces import grants_workspace
-from support.recording import dump
+from support.recording import unchanged
 from write_fakes import ScriptedLLM, ent, extract_reply, item, targets
 
 W = Scope.workspace()
@@ -83,34 +84,45 @@ def intervene_after(monkeypatch, module, name, action):
     monkeypatch.setattr(module, name, race)
 
 
-async def assert_removal_outcome(wrapper, monkeypatch, stale, peer_change, request):
-    """Reverse the evidence after rollback, before a four-method store reports its error."""
-    before = await dump(wrapper.inner)
+async def _removal_rollback(wrapper, monkeypatch, request, scenario, expected):
+    """Check atomicity before the peer changes evidence and the store reports its error."""
     commit = wrapper.write_batch
     failures = []
 
-    async def race(ops):
-        if stale:
-            await peer_change()
-        else:
-            # Fail after the tombstones and all membership changes.
-            ops = [*ops, ("CREATE (:PipelineMeta {id:'store', workspaceId:''})", {})]
-        at_commit = await dump(wrapper.inner)
-        with pytest.raises(Exception) as failure:
-            await commit(ops)
-        assert await dump(wrapper.inner) == at_commit
+    async def intercept(ops):
+        async with scenario(ops) as batch, unchanged(wrapper.inner):
+            with pytest.raises(Exception) as failure:
+                await commit(batch)
         failures.append(failure.value)
-        await peer_change(restore=stale)
         raise failure.value
 
-    monkeypatch.setattr(wrapper, "write_batch", race)
-    error = (pytest.raises(StaleError, match="changed") if stale else
-             pytest.raises(Exception, match=r"(?i)pipeline_meta_key|uniqueness|already exists"))
-    with error as caught:
+    monkeypatch.setattr(wrapper, "write_batch", intercept)
+    with expected as caught:
         await request
     assert len(failures) == 1
-    if stale:
-        assert await dump(wrapper.inner) == before
-    else:
-        assert caught.value is failures[0]
     assert wrapper.calls[-1][0] == "write_batch"
+    return caught.value, failures[0]
+
+
+async def assert_stale_removal(wrapper, monkeypatch, request, peer_change, message):
+    @asynccontextmanager
+    async def invalidate(ops):
+        await peer_change()
+        yield ops
+        await peer_change(restore=True)
+
+    async with unchanged(wrapper.inner):
+        error, _ = await _removal_rollback(wrapper, monkeypatch, request, invalidate, pytest.raises(StaleError))
+    assert str(error) == message
+
+
+async def assert_failed_removal(wrapper, monkeypatch, request, peer_change):
+    @asynccontextmanager
+    async def collide(ops):
+        # Fail after the tombstones and all membership changes.
+        yield [*ops, ("CREATE (:PipelineMeta {id:'store', workspaceId:''})", {})]
+        await peer_change()
+
+    expected = pytest.raises(Exception, match=r"(?i)pipeline_meta_key|uniqueness|already exists")
+    error, original = await _removal_rollback(wrapper, monkeypatch, request, collide, expected)
+    assert error is original

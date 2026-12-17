@@ -2903,7 +2903,7 @@ async def memory.curation.remove(
 ) -> int
 ----
 
-Delete curated items, merged members and their history. Each deleted identifier gets its own tombstone.
+Delete curated items, merged members and their history. Each deleted identifier gets its own tombstone. A local cache rejects removal with `LocalStoreError`. Before writing, the library raises `SchemaError` if the schema record is missing or `UpgradeRequiredError` if the store needs migration.
 
 A coroutine: call it with `await`.
 
@@ -2946,20 +2946,11 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-conflicterror[`ConflictError`]
 |An id is ambiguous or the item is outside curated team and workspace memory.
 
-|xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
-|An embedding has the wrong size.
-
-|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
-|A local cache cannot remove curated memories.
-
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |A requested item is missing or unreadable. The entire batch is unchanged.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The store is read-only.
-
-|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
-|The schema record is missing.
 
 |xref:reference/errors.adoc#api-staleerror[`StaleError`]
 |An item or its group membership changed before removal.
@@ -2969,9 +2960,6 @@ A coroutine: call it with `await`.
 
 |`TypeError`
 |An argument has the wrong type.
-
-|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store needs migration.
 
 |`ValueError`
 |An id or argument value is invalid.
