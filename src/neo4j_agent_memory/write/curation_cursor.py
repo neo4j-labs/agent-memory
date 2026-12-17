@@ -72,6 +72,14 @@ def _changes(kind: str) -> str:
         state += ", toString(sources), toString(votes), toString(own)"
     extension = " + entities" if label == "Statement" else ""
     extra = ", n.name AS name, n.normName AS norm, n.aliases AS aliases" if kind == "Entity" else ""
+    # Publication can invalidate a summary after scoring but before finish().
+    # A stale cursor save must not acknowledge the missing review text.
+    invalidated = ""
+    if kind in ("Observation", "Reflection"):
+        invalidated = (
+            "OR EXISTS { MATCH (n)<-[:PROPOSES*1..1]-(q:Proposal {status:'proposed'}) "
+            "WHERE q.itemId=n.id AND q.reviewText IS NULL } "
+        )
     # Bind both key components. A literal workspaceId makes Relate
     # look up every metadata row for each input.
     return scoped(
@@ -79,7 +87,7 @@ def _changes(kind: str) -> str:
         "OPTIONAL MATCH (p:PipelineMeta {id:$prefix+n.id}) WHERE p.workspaceId=workspace "
         "WITH n, p, stamp WHERE $full OR p IS NULL OR p.unitState<>stamp OR p.runConfig<>$config "
         "OR p.skipped='retry' OR (p.skipped IS NOT NULL AND p.skipped<>$review AND p.skipped<>$auto) "
-        "RETURN n.id AS id, stamp, p.runHash AS previous, p.digest AS tokens" + extra, exact=True)
+        f"{invalidated}RETURN n.id AS id, stamp, p.runHash AS previous, p.digest AS tokens" + extra, exact=True)
 
 
 def _records(kind: str) -> str:
