@@ -26,6 +26,7 @@ import json
 import os
 import shutil
 from collections import defaultdict
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import islice
@@ -33,7 +34,7 @@ from pathlib import Path
 from typing import IO, Any, AsyncIterator, Generator
 
 from neo4j_agent_memory import keys, queries as Q
-from neo4j_agent_memory._file_io import file_call
+from neo4j_agent_memory._file_io import enter_file, file_call
 from neo4j_agent_memory.errors import ReadOnlyError, SnapshotError
 from neo4j_agent_memory.schema import manager, v1
 from neo4j_agent_memory.schema.erasure_records import ERASURE_PREFIX
@@ -200,12 +201,13 @@ async def snapshot_graph(store: GraphStore, path: str | os.PathLike[str]) -> Sna
         raise SnapshotError(f"the store holds nodes with labels a snapshot cannot hold: {[row['labels'] for row in unknown]}")
 
     target = Path(path)
-    await asyncio.to_thread(target.parent.mkdir, parents=True, exist_ok=True)
+    await file_call(target.parent.mkdir, parents=True, exist_ok=True)
     temporary = target.with_name(target.name + ".partial")
     nodes = relationships = 0
+    files = ExitStack()
     try:
-        out = await file_call(_private, temporary, "w")
         try:
+            out = await enter_file(files, _private, temporary, "w")
             await file_call(_emit, out, {
                 "format": FORMAT, "version": 1, "origin": origin, **({"levelEntityKeys": True} if level_keys else {}),
                 "meta": {k: meta[k] for k in manager.current.META_PROPERTIES},
@@ -239,10 +241,10 @@ async def snapshot_graph(store: GraphStore, path: str | os.PathLike[str]) -> Sna
                     f"{expected_nodes} and {expected_relationships}; the store changed during the export"
                 )
         finally:
-            await file_call(out.close)
+            await file_call(files.close)
         await file_call(os.replace, temporary, target)
     except BaseException:
-        await asyncio.to_thread(temporary.unlink, missing_ok=True)
+        await file_call(temporary.unlink, missing_ok=True)
         raise
     return SnapshotInfo(nodes, relationships, meta["schemaVersion"], meta["embeddingModel"], meta["embeddingDimensions"])
 

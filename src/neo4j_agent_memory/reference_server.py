@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 from collections import Counter
+from contextlib import ExitStack
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from functools import partial
@@ -29,7 +30,7 @@ try:
 except ImportError as exc:
     raise ImportError("Install neo4j-agent-memory[server] to run the reference server") from exc
 
-from neo4j_agent_memory._file_io import file_call
+from neo4j_agent_memory._file_io import enter_file, file_call
 from neo4j_agent_memory._slice_export import _NonWorkspaceLimit, remote_budget
 from neo4j_agent_memory._slice_format import string as valid_identity
 from neo4j_agent_memory.config import AgentsConfig, EmbeddingConfig, MemoryConfig
@@ -116,26 +117,24 @@ def _error(status: int, message: str) -> JSONResponse:
 
 
 async def _pull(session: Any, selection: PullRequest, budget: SliceBudget, audit: dict[str, Any]) -> Response:
-    directory = await asyncio.to_thread(TemporaryDirectory)
-    path = Path(directory.name) / "slice.jsonl"
+    files = ExitStack()
     try:
+        directory = await enter_file(files, TemporaryDirectory)
+        path = Path(directory) / "slice.jsonl"
         info = await session.slices.export(users=selection.users, personal_vectors=selection.personal_vectors,
                                            pinned=selection.pinned, budget=budget, path=path)
         audit.update(nodes=info.nodes, relationships=info.relationships, withdrawn=len(info.withdrawn))
     except BaseException:
-        await asyncio.to_thread(directory.cleanup)
+        await file_call(files.close)
         raise
 
     async def chunks():
         try:
-            file = await asyncio.to_thread(path.open, "rb")
-            try:
-                while chunk := await file_call(file.read, 64 * 1024):
-                    yield chunk
-            finally:
-                await asyncio.to_thread(file.close)
+            file = await enter_file(files, path.open, "rb")
+            while chunk := await file_call(file.read, 64 * 1024):
+                yield chunk
         finally:
-            await asyncio.to_thread(directory.cleanup)
+            await file_call(files.close)
 
     return StreamingResponse(chunks(), media_type="application/x-ndjson")
 
