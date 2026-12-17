@@ -724,19 +724,37 @@ async def team_proposals(memory: Memory, items: Sequence[dict]) -> list[dict]:
     return proposals
 
 
-async def _write(memory: Memory, proposal: dict, items: Sequence[dict], *, review_agents: Sequence[str] = ()) -> bool:
-    """Recheck every member and its revision before letting the queue reference it."""
-    label = LABELS[proposal["kind"]]
+def _proposal_write(label: str, replace: bool) -> str:
     guard = _STATEMENT if label == "Statement" else "$redacted"
-    query = (
+    tail = Q._PROPOSAL_WRITE_TAIL
+    if replace:
+        # Keep the old review (and its retry signal) unless this exact pending
+        # row is still attached and a new proposal can take its place.
+        tail = (
+            "MATCH (old:Proposal {id:$prior, status:'proposed'})-[:PROPOSES]->(item) "
+            # Bolt can return a zone name for a stored offset. Compare the instant separately.
+            "WHERE old.createdAt.epochSeconds=$expected.createdAt.epochSeconds "
+            "AND old.createdAt.nanosecond=$expected.createdAt.nanosecond "
+            "AND old{.*, createdAt:$expected.createdAt}=$expected "
+            "CREATE (p:Proposal {id:$id}) SET p += $fields CREATE (p)-[:PROPOSES]->(item) DETACH DELETE old"
+        )
+    return scoped(
         f"UNWIND $members AS member MATCH (n:{label} {{id:member.id}}) "
         "WHERE n.rev = member.rev AND " + _PRIVATE + "AND " + guard +
         " WITH count(n) AS found WHERE found = size($members) "
-        f"MATCH (item:{label} {{id:$item}}) " + Q._PROPOSAL_WRITE_TAIL
-    )
+        f"MATCH (item:{label} {{id:$item}}) " + tail, exact=True)
+
+
+async def _write(memory: Memory, proposal: dict, items: Sequence[dict], *, review_agents: Sequence[str] = (),
+                 replace: dict | None = None) -> bool:
+    """Recheck every member and its revision before letting the queue reference it."""
+    label = LABELS[proposal["kind"]]
+    query = _proposal_write(label, replace is not None)
     params = dict(members=[{"id": item["id"], "rev": item["rev"]} for item in items],
                   redacted=memory.config.curation.redact is not None and "reviewText" in proposal,
                   item=proposal["itemId"], id=proposal["id"], fields=proposal)
+    if replace is not None:
+        params.update(prior=replace["id"], expected=replace)
     ops = [(query, params)]
     # The guarded write can match no members. Only charge if it created the proposal.
     for agent in review_agents:
@@ -896,6 +914,10 @@ async def execute(memory: Memory, scope: Scope | None, budget: FlushBudget | Non
             if config.redact is None:
                 continue
             if "reviewText" not in head:
+                # The invalidated proposal is the retry signal, even on a
+                # refused replacement. A source retry would outlive withdrawal.
+                if previous and "reviewText" not in previous:
+                    cursor.cover(items)
                 # A peer may have started erasure since discovery, including during quota reads.
                 if not await admitted(memory, _support([head])):
                     continue
@@ -903,22 +925,18 @@ async def execute(memory: Memory, scope: Scope | None, budget: FlushBudget | Non
                     text = config.redact(head.pop("content"))
                 except Exception:
                     run.drop("redaction failed")
-                    # An invalidated review is itself the retry signal. A
-                    # source retry would outlive withdrawal of that review.
-                    if previous and "reviewText" not in previous:
-                        cursor.cover(items)
                     continue
                 head["reviewText"] = _redaction_text(text)
             inputs["redaction"] = policy(config)
         comparison = _comparison_fields(curated, target, contrary, close)
         revs = [item["rev"] for item in items]
         ids = [item["id"] for item in items]
+        replace = None
         if previous and (previous.get("supportRevs") != revs or previous.get("supportIds") != ids
                          or any(previous.get(k) != v for k, v in comparison.items())
                          or previous.get("reviewText") != head.get("reviewText")
                          or ("reviewText" in head and not _reviewed(previous, config))):
-            await _discard(memory, previous)
-            previous = None  # a stale review id cannot approve a changed item
+            replace, previous = previous, None  # a stale review id cannot approve a changed item
         proposal = dict(
             id=previous["id"] if previous else keys.new_id(), kind=head["kind"], itemId=head["id"],
             agentId=head["agentId"], supportIds=ids, supportRevs=revs,
@@ -940,6 +958,10 @@ async def execute(memory: Memory, scope: Scope | None, budget: FlushBudget | Non
                 cursor.cover(items, cursor.review)
                 continue
             review_spent.update(charged)
+            run.count("proposals")
+        elif replace:
+            if not await _write(memory, proposal, items, replace=replace):
+                continue
             run.count("proposals")
         elif not previous or any(previous.get(k) != v for k, v in proposal.items()):
             if not await _write(memory, proposal, items):

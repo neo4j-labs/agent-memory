@@ -2,7 +2,7 @@
 
 import pytest
 
-from neo4j_agent_memory import ConfigError, HookError, Principal, StaleError
+from neo4j_agent_memory import ConfigError, HookError, NotFoundError, Principal, StaleError
 from support.curation_scenarios import differing, reviewer
 from support.recording import dump
 from test_caller_ids import CountingEmbedder
@@ -387,3 +387,104 @@ async def test_summary_retry_uses_current_revision_and_skips_withdrawn_reviews(s
     assert await store.read(
         "MATCH (p:Proposal {itemId:'edited'}) RETURN p.supportRevs AS revs", {}) == [{"revs": ["v2"]}]
     assert not (await memory.flush()).stage("curation").written and calls == ["replacement"]
+
+
+@pytest.mark.parametrize("label", ["Observation", "Reflection"])
+@pytest.mark.parametrize("event", ["cancel", "rollback", "ineligible", "withdraw", "reject", "refresh"])
+async def test_atomic_summary_replacement(store, config, monkeypatch, label, event):
+    import asyncio
+    import json
+
+    from neo4j_agent_memory.write.curation_cursor import policy
+    from support.curation_scenarios import scripted
+    from support.sync_cases import NOW
+
+    calls = []
+    result = "initial review"
+
+    def redact(text):
+        calls.append(text)
+        if result is None:
+            raise RuntimeError(text)
+        return result
+
+    memory = await scripted(store, config, clock=lambda: NOW, extra={
+        "curation.redact": redact, "curation.redact_version": "explicit-v2",
+    })
+    await store.write(
+        f"CREATE (:{label} {{id:'item', rev:'v1', agentId:'a', space:'agent:a', content:'private'}})", {})
+    assert (await memory.flush()).stage("curation").written == {"proposals": 1}
+    [old] = await memory.review.pending(W, kind="promotion")
+    assert old.text == result and calls == ["private"]
+    result = None
+    with pytest.raises(HookError, match="redaction failed"):
+        await memory.review.decide(W, old.id, "promote")
+    assert not await memory.review.pending(W, kind="promotion")
+
+    async def records():
+        assert await store.read("MATCH (q:PipelineMeta) WHERE q.used IS NOT NULL RETURN q.id AS id, q.used AS used",
+                                {}) == [{"id": "curation-review:2026-12-10:a", "used": 1}]
+        rows = await store.read(
+            f"MATCH (p:Proposal) OPTIONAL MATCH (p)-[:PROPOSES]->(n:{label}) "
+            "RETURN properties(p) AS proposal, n.id AS item", {})
+        assert all(row["item"] == "item" for row in rows)
+        assert "private" not in repr(rows) and "initial review" not in repr(rows)
+        return [row["proposal"] for row in rows]
+
+    [invalid] = await records()
+    assert invalid["id"] == old.id and invalid["status"] == "proposed" and "reviewText" not in invalid
+    result = "refreshed"
+    calls.clear()
+    write = store.write_batch
+
+    async def interrupt(ops):
+        if any(params.get("fields", {}).get("reviewText") == result for _, params in ops):
+            if event == "cancel":
+                raise asyncio.CancelledError
+            if event == "rollback":
+                # Fail the real store transaction after the proposal write.
+                ops = [*ops, ("CREATE (:PipelineMeta {id:'store', workspaceId:''})", {})]
+            elif event == "ineligible":
+                await store.write(f"MATCH (n:{label}) SET n.supersededById='other'", {})
+            else:
+                action = {"withdraw": "DETACH DELETE p", "reject": "SET p.status='rejected'",
+                          "refresh": "SET p.reviewText='peer'"}[event]
+                await store.write("MATCH (p:Proposal {id:$id}) " + action, {"id": old.id})
+        await write(ops)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "write_batch", interrupt)
+        if event == "cancel":
+            with pytest.raises(asyncio.CancelledError):
+                await memory.flush()
+        elif event == "rollback":
+            with pytest.raises(Exception, match=r"(?i)pipeline_meta_key|uniqueness|already exists"):
+                await memory.flush()
+        else:
+            assert not (await memory.flush()).stage("curation").written
+    assert calls == ["private"]
+    calls.clear()
+    if event in ("withdraw", "reject", "refresh"):
+        expected = {"withdraw": [], "reject": [dict(invalid, status="rejected")],
+                    "refresh": [dict(invalid, reviewText="peer")]}[event]
+        assert await records() == expected
+        assert not (await memory.flush()).stage("curation").written and not calls
+        assert await records() == expected
+        return
+
+    assert await records() == [invalid]
+    assert not await memory.review.pending(W, kind="promotion")
+    if event == "ineligible":
+        await store.write(f"MATCH (n:{label}) REMOVE n.supersededById", {})
+    assert (await memory.flush()).stage("curation").written == {"proposals": 1}
+    [fresh] = await memory.review.pending(W, kind="promotion")
+    assert fresh.id != old.id and fresh.text == fresh.support[0]["text"] == result
+    [saved] = await records()
+    assert saved["id"] == fresh.id and saved["reviewText"] == result and saved["supportRevs"] == ["v1"]
+    assert json.loads(saved["inputs"])["redaction"] == policy(memory.config.curation)
+    with pytest.raises(NotFoundError, match="unknown review item"):
+        await memory.review.decide(W, old.id, "promote")
+    assert calls == ["private"]
+    calls.clear()
+    assert not (await memory.flush()).stage("curation").written and not calls
+    assert await records() == [saved]

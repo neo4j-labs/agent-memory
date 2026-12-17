@@ -22,6 +22,11 @@ def curation_targets():
             yield "CURATION" + name, kind, text, params
     for name in ("_ABOUT", "_LINKED", "_UNLINKED"):
         yield "CURATION" + name, "as written", getattr(curation, name), params
+    for label in dict.fromkeys(curation.LABELS.values()):
+        for replace in (False, True):
+            yield "CURATION_WRITE", label + (" replace" if replace else ""), curation._proposal_write(label, replace), {
+                "id": "new", "item": "id", "members": [{"id": "id", "rev": "r"}], "redacted": True,
+                "fields": {"status": "proposed"}, "prior": "old", "expected": {"id": "old", "status": "proposed"}}
     params.update(id="id", inputs="{}", revs=["r"], reason="redaction failed", text="safe")
     for name in ("_PENDING", "_INVALIDATE"):
         yield "PUBLICATION" + name, "as written", getattr(moves, name), params
