@@ -201,3 +201,4 @@ include::partial$known-limits/personal-data-on-disk.adoc[]
 
 * xref:explanation/local-stores-and-sync.adoc[]
 * xref:reference/errors.adoc[]
+* https://github.com/neo4j-labs/agent-memory/blob/v1.0-graphrag-gds/examples/03-organisational-memory.ipynb[Notebook: organisational memory], three agents pulling from and pushing to a central store

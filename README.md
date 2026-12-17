@@ -709,6 +709,7 @@ When recovering an older graph snapshot, supply the current store or a newer gra
 | [Architecture decisions](docs/adr/README.md) | Numbered records and the Relate vault workflow. |
 | [Conformance](conformance/README.md) | How to run the compliance kit against the core. |
 | [Example notebooks](examples/README.md) | Jupyter notebooks that show 1.0 at work, from an empty store to the result; CI runs them on stand-in models. |
+| [One agent's memory](examples/01-one-agent-relate.ipynb) | The first notebook: one support agent's memory on embedded Relate, from its messages to facts that change, runs, a skill and context at several budgets. |
 
 ## Related documentation
 
