@@ -372,13 +372,13 @@ async def test_forget_between_discovery_and_commit_blocks_entire_batch(store, co
     original = curation._write
     observed = []
 
-    async def interrupted(memory, proposal, items):
+    async def interrupted(memory, proposal, items, **kwargs):
         observed.append(proposal["id"])
         if finish:
             await memory.forget(Scope("lee"))
         else:
             await store.write(Q.FORGET_JOB_START, {"jobId": "forget:lee"})
-        return await original(memory, proposal, items)
+        return await original(memory, proposal, items, **kwargs)
 
     monkeypatch.setattr(curation, "_write", interrupted)
     report = await engine.run_stage(memory, "curation", W)

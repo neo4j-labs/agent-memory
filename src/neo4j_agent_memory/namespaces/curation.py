@@ -15,8 +15,10 @@ from neo4j_agent_memory import forgetting, keys, queries as Q, revisions
 from neo4j_agent_memory.errors import ConflictError, HookError, NotFoundError, StaleError, VisibilityError
 from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.scope import Scope, _SessionScope
+from neo4j_agent_memory.schema.manager import ensure_batch_guard
 from neo4j_agent_memory.search import _used
 from neo4j_agent_memory.spaces import _check_record, check
+from neo4j_agent_memory.stores.base import _guard_abort_slot, abort_on_refusal
 from neo4j_agent_memory.write.curation import LABELS, REDACTION_CHANGED, WORDING_FIELDS, redact_text, wordings_differ
 from neo4j_agent_memory.write.distill import speaker_reference
 
@@ -108,16 +110,43 @@ def _supersede(earlier: str, later: str, decision: dict, *, undo: bool) -> list[
     return [op, (Q.RECONCILE_VALID_UNTIL, {"userId": None, "statementIds": [earlier]})]
 
 
-_INVALIDATE = scoped(
-    "MATCH (p:Proposal {id:$id, status:'proposed'}) WHERE p.inputs=$inputs "
-    "SET p.reason=$reason, p.band='review' REMOVE p.reviewText", exact=True)
+_REVIEWED = (
+    "MATCH (p:Proposal {id:$id, status:'proposed'}) "
+    "WHERE p.inputs=$inputs AND p.supportRevs=$revs AND p.supportIds=$ids "
+    "AND (p.reviewText=$text OR (p.reviewText IS NULL AND $text IS NULL)) "
+)
+_DECIDE = scoped("MATCH (p:Proposal {id:$id}) SET p += $decision", exact=True)
+_INVALIDATE = scoped(Q._FORGET_LOCK + _REVIEWED +
+                     "SET p.reason=$reason, p.band='review' REMOVE p.reviewText", exact=True)
+_PENDING = abort_on_refusal(scoped(
+    _REVIEWED + "WITH CASE WHEN count(p)=1 THEN 'committed' ELSE 'stale' END AS outcome RETURN outcome",
+    exact=True), ("stale",))
+
+
+def _review_params(proposal: dict) -> dict:
+    return dict(id=proposal["id"], inputs=proposal["inputs"], revs=proposal["supportRevs"],
+                ids=proposal["supportIds"], text=proposal.get("reviewText"))
+
+
+async def commit_decision(memory: Memory, proposal: dict, ops: list[Op]) -> None:
+    """Check the exact review under the same origin lock as invalidation, before any effects."""
+    from neo4j_agent_memory.write.curation import commit
+
+    await ensure_batch_guard(memory.store)
+    try:
+        if await commit(memory, proposal, [(_PENDING, _review_params(proposal)), *ops]):
+            return
+    except Exception as error:
+        # Only this guard's rollback key signals a stale review. Preserve other store errors.
+        if _guard_abort_slot(error) != 0:
+            raise
+    raise StaleError("review item is no longer pending")
 
 
 async def _failure(memory: Memory, proposal: dict, reason: str, *, redaction: bool = False) -> None:
     # Never write a hook's exception text. It can include the rejected input.
     if redaction and "reviewText" in proposal:
-        await memory._write_metadata([(_INVALIDATE, dict(id=proposal["id"], inputs=proposal["inputs"],
-                                                        reason=reason))])
+        await memory._write_metadata([(_INVALIDATE, dict(_review_params(proposal), reason=reason))])
         return
     await memory._write_metadata([(
         "MATCH (p:Proposal {id:$id, status:'proposed'}) SET p.reason=$reason, p.band='review'",
@@ -219,21 +248,9 @@ async def removal(memory: Memory, items: Sequence[dict], context: dict) -> Async
         raise
 
 
-# Use the same transaction-abort convention as curation.commit. A rejected
-# proposal must never be followed by an otherwise successful graph change.
+# Demotion checks the active promotion revision before changing the graph.
 _ABORT = ("WITH count(*) AS found FOREACH (_ IN CASE WHEN found=1 THEN [] ELSE [1] END | "
           "CREATE (:PipelineMeta {id:'store', workspaceId:''}))")
-
-
-_PENDING = scoped(
-    "MATCH (p:Proposal {id:$id, status:'proposed'}) "
-    "WHERE p.inputs=$inputs AND p.supportRevs=$revs AND p.supportIds=$ids "
-    "AND (p.reviewText=$text OR (p.reviewText IS NULL AND $text IS NULL)) " + _ABORT, exact=True)
-
-
-def _pending(proposal: dict) -> Op:
-    return _PENDING, dict(id=proposal["id"], inputs=proposal["inputs"], revs=proposal["supportRevs"],
-                          ids=proposal["supportIds"], text=proposal.get("reviewText"))
 
 
 def _check_wording(item: dict, edited: bool) -> None:
@@ -298,8 +315,6 @@ async def _promotion(memory: Memory, scope: Scope, proposal: dict, item: dict, *
                     {"itemId": item["id"], "props": proposal}))
         if proposal.get("targetId"):
             ops.append((Q.PROPOSAL_TARGET, {"id": proposal["id"], "target": proposal["targetId"]}))
-    else:
-        ops.append(_pending(proposal))
     if automatic:
         decision.update(rule="score", autoAgents=proposal["autoAgents"], autoAt=now)
         ops.extend(charges(memory, proposal, now))
@@ -339,7 +354,7 @@ async def _promotion(memory: Memory, scope: Scope, proposal: dict, item: dict, *
             ops.extend(await _empty_history(memory, item, context))
         if target == "org:" and proposal.get("closeEarlier"):
             ops.extend(_supersede(proposal["supersedesId"], item["id"], decision, undo=False))
-    ops.append(("MATCH (p:Proposal {id:$id}) SET p += $decision", {"id": proposal["id"], "decision": decision}))
+    ops.append((_DECIDE, {"id": proposal["id"], "decision": decision}))
     if item["label"] == "Statement" and (team_source or not owner):
         ops.append((Q.PROPOSAL_SUPPORT, {"ids": [proposal["id"]]}))
     return ops
@@ -349,8 +364,6 @@ async def move(memory: Memory, scope: Scope, proposal: dict, *, target: str,
                reason: str | None, by: str | None, automatic: bool = False,
                wording: str | None = None, text: str | None = None) -> None:
     """Run hooks without a database lock. Admit exactly this review at commit."""
-    from neo4j_agent_memory.write.curation import commit
-
     items = await check_promotion(memory, proposal)
     if wordings_differ(items) and wording is None and text is None:
         raise ValueError("choose a wording or supply edited text")
@@ -377,8 +390,7 @@ async def move(memory: Memory, scope: Scope, proposal: dict, *, target: str,
     ops = await _promotion(memory, scope, proposal, members[proposal["itemId"]], target=target, reason=reason,
                            by=by, automatic=automatic, team_source=False,
                            wording=members[wording] if wording is not None else None, text=text)
-    if not await commit(memory, dict(proposal, _publishing=True), ops):
-        raise StaleError("review item is no longer pending")
+    await commit_decision(memory, dict(proposal, _publishing=True), ops)
 
 
 async def _active(memory: Memory, item: dict) -> dict:

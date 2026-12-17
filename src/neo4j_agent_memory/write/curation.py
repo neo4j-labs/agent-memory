@@ -579,10 +579,6 @@ def _group_key(item: dict) -> tuple:
     return key if item["evidence"] else ("explicit", key)
 
 
-def _charged(items: Sequence[dict], inputs: dict) -> list[str]:
-    return inputs["agent_ids"]
-
-
 def _quota_id(now: datetime, agent: str, *, review: bool = False) -> str:
     prefix = "curation-review" if review else "curation"
     return f"{prefix}:{now.astimezone(timezone.utc).date().isoformat()}:{agent}"
@@ -615,7 +611,7 @@ def _support_blocks(inputs: dict) -> None:
         blocked.append("contradicts_curated")
 
 
-def _band(items: Sequence[dict], inputs: dict, config: CurationConfig, spent: Counter) -> str | None:
+def _band(items: Sequence[dict], inputs: dict, value: float, config: CurationConfig, spent: Counter) -> str | None:
     item = items[0]
     blocked = inputs["blocked"]
     if not equivalence(item):
@@ -624,11 +620,11 @@ def _band(items: Sequence[dict], inputs: dict, config: CurationConfig, spent: Co
         blocked.append("about" if not item["entities"] else "sources")
     if wordings_differ(items):
         blocked.append("wording")
-    elif not blocked and score(inputs) < config.review_at:
+    elif not blocked and value < config.review_at:
         return None
     _support_blocks(inputs)
-    if score(inputs) >= config.promote_at and not blocked:
-        if all(spent[agent] < config.max_auto_per_agent_per_day for agent in _charged(items, inputs)):
+    if value >= config.promote_at and not blocked:
+        if all(spent[agent] < config.max_auto_per_agent_per_day for agent in inputs["agent_ids"]):
             return "promote"
         blocked.append("daily_cap")
     return "review"
@@ -768,9 +764,7 @@ async def _write(memory: Memory, proposal: dict, items: Sequence[dict], *, revie
         ops.append((Q.PROPOSAL_SUPPORT, {"ids": [proposal["id"]]}))
     if proposal["targetId"]:
         ops.append((Q.PROPOSAL_TARGET, dict(id=proposal["id"], target=proposal["targetId"])))
-    group = dict(_support(items), targetId=proposal["targetId"], supersedesId=proposal["supersedesId"],
-                 comparisonRevs=proposal["comparisonRevs"])
-    if not await commit(memory, group, ops):
+    if not await commit(memory, dict(proposal, **_support(items)), ops):
         return False
     return bool(await memory._read(
         "MATCH (p:Proposal {id:$id}) WHERE p.status='proposed' AND p.inputs=$inputs "
@@ -810,6 +804,135 @@ class _Stage:
     calls_model = False
 
 
+class _Admission:
+    """Track separate review and automatic allowances across the groups in one pass."""
+
+    def __init__(self, run: StageRun, cursor: Cursor):
+        self.run, self.cursor = run, cursor
+        self.agents: list[str] = []
+        self.spent = Counter()
+        self.review_spent = Counter()
+        self.review_day = None
+
+    async def include(self, agents: set[str]) -> None:
+        if new := sorted(agents.difference(self.agents)):
+            self.agents.extend(new)
+            self.spent.update(await _today(self.run.memory, new))
+            self.review_day = None
+
+    async def consider(self, items: list[dict], previous: dict | None, inputs: dict, curated: list[dict]) -> bool:
+        """Return true only for a new workspace fact that can affect later comparisons."""
+        run, cursor = self.run, self.cursor
+        memory, config = run.memory, run.memory.config.curation
+        head = items[0]
+        value = score(inputs)
+        if previous and previous["status"] == "rejected":
+            if abs(previous["score"] - value) <= config.reopen_delta:
+                cursor.cover(items)
+                return False
+            previous = None  # Preserve the earlier decision when reopening.
+        try:
+            target, contrary, close = await _targets(run, items, curated)
+        except UserForgotten:
+            run.drop("the user is being forgotten")
+            return False
+        inputs["contradicts_curated"] = int(contrary is not None)
+        band = _band(items, inputs, value, config, self.spent)
+        if band is None:
+            if previous:
+                await _discard(memory, previous)
+            cursor.cover(items)
+            return False
+
+        # A refresh is exempt even if changing the evidence requires a new id.
+        unscored = value < config.review_at and any(
+            code in inputs["blocked"] for code in ("structured_fact", "about", "sources"))
+        review_agents = inputs["agent_ids"] if unscored and not previous else []
+        created = None
+        if review_agents:
+            limit = config.max_review_per_agent_per_day
+            created = memory._now()
+            day = created.astimezone(timezone.utc).date()
+            if day != self.review_day:
+                self.review_spent = await _today(memory, self.agents, review_time=created)
+                self.review_day = day
+            if any(self.review_spent[a] >= limit for a in review_agents):
+                cursor.cover(items, cursor.review)
+                return False
+
+        reviewed = dict(supportIds=[i["id"] for i in items], supportRevs=[i["rev"] for i in items],
+                        **_comparison_fields(curated, target, contrary, close))
+        if "content" in head:
+            if "reviewText" not in head:
+                # An invalidated review carries its own retry signal. A source
+                # retry would outlive withdrawal by another reviewer.
+                if previous and "reviewText" not in previous:
+                    cursor.cover(items)
+                if config.redact is None or not await admitted(memory, _support(items)):
+                    return False
+                try:
+                    text = config.redact(head.pop("content"))
+                except Exception:
+                    run.drop("redaction failed")
+                    return False
+                head["reviewText"] = _redaction_text(text)
+            reviewed["reviewText"] = head["reviewText"]
+            inputs["redaction"] = policy(config)
+        replace = None
+        if previous and (any(previous.get(k) != v for k, v in reviewed.items())
+                         or ("reviewText" in reviewed and not _reviewed(previous, config))):
+            replace, previous = previous, None
+        proposal = dict(reviewed, kind=head["kind"], itemId=head["id"], agentId=head["agentId"],
+                        id=previous["id"] if previous else keys.new_id(),
+                        createdAt=previous["createdAt"] if previous else created or memory._now(),
+                        score=value, inputs=json.dumps(inputs, sort_keys=True), band=band,
+                        targetSpace="org:", stage="curation", status="proposed")
+        if not previous or any(previous.get(k) != v for k, v in proposal.items()):
+            try:
+                if not await _write(memory, proposal, items, replace=replace, review_agents=review_agents):
+                    return False
+            except Exception:
+                # A competing admission can spend the last slot after preflight.
+                if not review_agents:
+                    raise
+                self.review_spent = await _today(memory, self.agents, review_time=created)
+                if all(self.review_spent[a] < limit for a in review_agents):
+                    raise
+                cursor.cover(items, cursor.review)
+                return False
+            self.review_spent.update(review_agents)
+            run.count("proposals")
+        if band == "promote":
+            return await self._promote(items, proposal, inputs)
+        cursor.cover(items, cursor.auto if "daily_cap" in inputs["blocked"] else None)
+        return False
+
+    async def _promote(self, items: list[dict], proposal: dict, inputs: dict) -> bool:
+        from neo4j_agent_memory.namespaces.curation import move
+
+        memory = self.run.memory
+        proposal["autoAgents"] = inputs["agent_ids"]
+        try:
+            await move(memory, Scope.workspace(), proposal, target="org:", reason=None, by=None, automatic=True)
+        except ValueError:
+            self.run.drop("review")
+            return False
+        except Exception:
+            self.spent = await _today(memory, self.agents)
+            if all(self.spent[a] < memory.config.curation.max_auto_per_agent_per_day for a in inputs["agent_ids"]):
+                raise
+            inputs["blocked"].append("daily_cap")
+            await memory._write_metadata([(
+                "MATCH (p:Proposal {id:$id, status:'proposed'}) SET p.band='review', p.inputs=$inputs",
+                dict(id=proposal["id"], inputs=json.dumps(inputs, sort_keys=True)))])
+            self.cursor.cover(items, self.cursor.auto)
+            return False
+        self.spent.update(inputs["agent_ids"])
+        self.run.count("promoted")
+        self.cursor.cover(items)
+        return not proposal["targetId"]
+
+
 async def execute(memory: Memory, scope: Scope | None, budget: FlushBudget | None = None, *,
                   full: bool = False) -> StageReport:
     """Consider each equivalent set once. Callers hold the flush lock."""
@@ -817,21 +940,16 @@ async def execute(memory: Memory, scope: Scope | None, budget: FlushBudget | Non
     if not run.checkpoint():
         return run.report()
     started = memory._timer()
-    config = memory.config.curation
     cursor = Cursor(memory, full)
     candidates, curated = await _catalogue(memory, cursor)
     pending = {}
     summaries = await _summaries(run, scope, cursor, pending)
     hidden = await _excluded(memory)
     verdicts, owners = {}, {}
-    agents = []
-    spent = Counter()
-    review_day = None
-    review_spent = Counter()
+    admission = _Admission(run, cursor)
     queue = []
 
     async def enqueue(statements, summaries=(), *, after=()):
-        nonlocal review_day
         if statements:
             pending.update(await _pending(memory, "Statement", statements))
             verdicts.update(await _evidence(memory, statements, hidden=hidden, known_runs=verdicts))
@@ -854,11 +972,7 @@ async def execute(memory: Memory, scope: Scope | None, budget: FlushBudget | Non
                 new_agents.add(item["agentId"])
                 cursor.record(LABELS[item["kind"]], item["id"], tokens=dependencies(item),
                               group=group, skipped="retry")
-        new_agents.difference_update(agents)
-        if new_agents:
-            agents.extend(sorted(new_agents))
-            spent.update(await _today(memory, sorted(new_agents)))
-            review_day = None
+        await admission.include(new_agents)
 
     await enqueue(candidates, summaries)
     while queue:
@@ -875,133 +989,17 @@ async def execute(memory: Memory, scope: Scope | None, budget: FlushBudget | Non
                 continue
         # Keep a stable representative if more agents corroborate an existing proposal.
         items.sort(key=lambda item: (item["id"] not in pending, item["agentId"], item["id"]))
-        head = items[0]
-        previous = pending.get(head["id"])
+        representative = items[0]["id"]
         for item in items[1:]:
             if item["id"] in pending:
                 await _discard(memory, pending[item["id"]])
-        inputs = _inputs(items, verdicts)
-        value = score(inputs)
-        if previous and previous["status"] == "rejected" and abs(previous["score"] - value) <= config.reopen_delta:
-            cursor.cover(items)
-            continue
-        try:
-            target, contrary, close = await _targets(run, items, curated)
-        except UserForgotten:
-            run.drop("the user is being forgotten")
-            continue
-        inputs["contradicts_curated"] = int(contrary is not None)
-        band = _band(items, inputs, config, spent)
-        if band is None:
-            if previous:
-                await _discard(memory, previous)
-            cursor.cover(items)
-            continue
-        if previous and previous["status"] == "rejected":
-            previous = None  # preserve the previous reviewer's decision
-        # A refresh can require a fresh id to invalidate the old decision.
-        unscored = not previous and value < config.review_at and any(
-            code in inputs["blocked"] for code in ("structured_fact", "about", "sources"))
-        if unscored:
-            charged = _charged(items, inputs)
-            limit = config.max_review_per_agent_per_day
-            created = memory._now()
-            day = created.astimezone(timezone.utc).date()
-            if day != review_day:
-                review_spent = await _today(memory, agents, review_time=created)
-                review_day = day
-            if any(review_spent[a] >= limit for a in charged):
-                cursor.cover(items, cursor.review)
-                continue
-        if "content" in head:
-            if config.redact is None:
-                continue
-            if "reviewText" not in head:
-                # The invalidated proposal is the retry signal, even on a
-                # refused replacement. A source retry would outlive withdrawal.
-                if previous and "reviewText" not in previous:
-                    cursor.cover(items)
-                # A peer may have started erasure since discovery, including during quota reads.
-                if not await admitted(memory, _support([head])):
-                    continue
-                try:
-                    text = config.redact(head.pop("content"))
-                except Exception:
-                    run.drop("redaction failed")
-                    continue
-                head["reviewText"] = _redaction_text(text)
-            inputs["redaction"] = policy(config)
-        comparison = _comparison_fields(curated, target, contrary, close)
-        revs = [item["rev"] for item in items]
-        ids = [item["id"] for item in items]
-        replace = None
-        if previous and (previous.get("supportRevs") != revs or previous.get("supportIds") != ids
-                         or any(previous.get(k) != v for k, v in comparison.items())
-                         or previous.get("reviewText") != head.get("reviewText")
-                         or ("reviewText" in head and not _reviewed(previous, config))):
-            replace, previous = previous, None  # a stale review id cannot approve a changed item
-        proposal = dict(
-            id=previous["id"] if previous else keys.new_id(), kind=head["kind"], itemId=head["id"],
-            agentId=head["agentId"], supportIds=ids, supportRevs=revs,
-            score=value, inputs=json.dumps(inputs, sort_keys=True), targetSpace="org:", stage="curation",
-            band=band, status="proposed", createdAt=previous["createdAt"] if previous else (created if unscored else memory._now()),
-            **comparison,
-        )
-        if "reviewText" in head:
-            proposal["reviewText"] = head["reviewText"]
-        if unscored:
-            try:
-                if not await _write(memory, proposal, items, review_agents=charged):
-                    continue
-            except Exception:
-                # A competing transaction can spend the last slot after preflight.
-                review_spent = await _today(memory, agents, review_time=created)
-                if all(review_spent[a] < limit for a in charged):
-                    raise
-                cursor.cover(items, cursor.review)
-                continue
-            review_spent.update(charged)
-            run.count("proposals")
-        elif replace:
-            if not await _write(memory, proposal, items, replace=replace):
-                continue
-            run.count("proposals")
-        elif not previous or any(previous.get(k) != v for k, v in proposal.items()):
-            if not await _write(memory, proposal, items):
-                continue
-            run.count("proposals")
-        if band == "promote":
-            from neo4j_agent_memory.namespaces.curation import move
-
-            proposal["autoAgents"] = _charged(items, inputs)
-            try:
-                await move(memory, Scope.workspace(), proposal, target="org:", reason=None, by=None, automatic=True)
-            except ValueError:
-                # A failed hook or unresolved heads leave the item for human review.
-                run.drop("review")
-                continue
-            except Exception:
-                # The atomic charge failed if another writer just consumed the last slot.
-                spent = await _today(memory, agents)
-                if all(spent[a] < config.max_auto_per_agent_per_day for a in proposal["autoAgents"]):
-                    raise
-                inputs["blocked"].append("daily_cap")
-                await memory._write_metadata([(
-                    "MATCH (p:Proposal {id:$id, status:'proposed'}) SET p.band='review', p.inputs=$inputs",
-                    dict(id=proposal["id"], inputs=json.dumps(inputs, sort_keys=True)))])
-                cursor.cover(items, cursor.auto)
-                continue
-            spent.update(proposal["autoAgents"])
-            run.count("promoted")
-            if not target:
-                # A move mints a revision and may replace the searchable text.
-                moved = await _statements(memory, "Curated", [head["id"]])
-                for fact in moved.values():
-                    curated.append(fact)
-                    extra = await cursor.related("Statement", tokens=dependencies(fact))
-                    if extra:
-                        await enqueue(await _expand_groups(memory, cursor, extra, curated), after=order)
-        cursor.cover(items, cursor.auto if "daily_cap" in inputs["blocked"] else None)
+        if await admission.consider(items, pending.get(representative), _inputs(items, verdicts), curated):
+            # A move mints a revision and may replace the searchable text.
+            for fact in (await _statements(memory, "Curated", [representative])).values():
+                curated.append(fact)
+                extra = await cursor.related("Statement", tokens=dependencies(fact))
+                if extra:
+                    await enqueue(await _expand_groups(memory, cursor, extra, curated), after=order)
     await cursor.finish()
     # Include prior same-day drops even when no group needed to be scored.
     params: dict[str, object] = {"review": cursor.review}
@@ -1009,7 +1007,7 @@ async def execute(memory: Memory, scope: Scope | None, budget: FlushBudget | Non
         params.update(agent=scope.agent_id, run=scope.conversation_id, viewer=scope.user_id or None,
                       wide=scope._wide == "agent")
     for label in dict.fromkeys(LABELS.values()):
-        if label == "Statement" or config.redact is not None:
+        if label == "Statement" or memory.config.curation.redact is not None:
             [row] = await memory._read(DROPS[label, narrow], params)
             run.drop("review_cap", row["total"])
     return run.report(started=started)

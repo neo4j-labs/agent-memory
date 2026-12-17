@@ -389,8 +389,61 @@ async def test_summary_retry_uses_current_revision_and_skips_withdrawn_reviews(s
     assert not (await memory.flush()).stage("curation").written and calls == ["replacement"]
 
 
+async def _lose_decision(memory, old, decision, monkeypatch):
+    from neo4j_agent_memory import Memory
+    from support.sync_cases import NOW
+
+    def fail(text):
+        raise RuntimeError(text)
+
+    store = memory.store
+    peer = Memory(store, config=memory.config.with_values({"curation.redact": fail}), clock=lambda: NOW)
+    await peer.setup()
+    write = store.write_batch
+    before = await dump(store)
+    [proposal] = [n["props"] for n in before["nodes"] if "Proposal" in n["labels"]]
+    del proposal["reviewText"]
+    proposal["reason"] = "redaction failed during promotion"
+
+    async def invalidate(ops):
+        # The first reviewer has prepared every write, including publication text.
+        monkeypatch.setattr(store, "write_batch", write)
+        with pytest.raises(HookError, match="redaction failed"):
+            await reviewer(peer).review.decide(old.id, "promote")
+        assert not await reviewer(peer).review.pending(kind="promotion")
+        assert await dump(store) == before  # same inputs, support, revision and quota
+        await write(ops)
+
+    monkeypatch.setattr(store, "write_batch", invalidate)
+    with pytest.raises(StaleError, match="review item is no longer pending") as error:
+        await memory.review.decide(W, old.id, decision, by="late reviewer")
+    assert isinstance(error.value, ValueError)
+    assert await dump(store) == before
+    with pytest.raises(StaleError, match="no longer pending"):
+        await reviewer(peer).review.decide(old.id, decision)
+
+
+@pytest.mark.parametrize("decision", ["promote", "reject"])
+async def test_decision_preserves_unrelated_store_failure(store, config, monkeypatch, decision):
+    from test_curation_proposals import pair
+
+    memory, proposed = await pair(store, config)
+    write = store.write_batch
+
+    async def collide(ops):
+        await write([*ops, ("CREATE (:PipelineMeta {id:'store', workspaceId:''})", {})])
+
+    before = await dump(store)
+    monkeypatch.setattr(store, "write_batch", collide)
+    with pytest.raises(Exception, match=r"(?i)pipeline_meta_key|uniqueness|already exists") as error:
+        await memory.review.decide(W, proposed.id, decision)
+    assert not isinstance(error.value, StaleError)
+    assert await dump(store) == before
+
+
 @pytest.mark.parametrize("label", ["Observation", "Reflection"])
-@pytest.mark.parametrize("event", ["cancel", "rollback", "ineligible", "withdraw", "reject", "refresh"])
+@pytest.mark.parametrize("event", ["cancel", "rollback", "ineligible", "withdraw", "reject", "refresh",
+                                   "stale-reject", "stale-promote"])
 async def test_atomic_summary_replacement(store, config, monkeypatch, label, event):
     import asyncio
     import json
@@ -412,13 +465,18 @@ async def test_atomic_summary_replacement(store, config, monkeypatch, label, eve
         "curation.redact": redact, "curation.redact_version": "explicit-v2",
     })
     await store.write(
-        f"CREATE (:{label} {{id:'item', rev:'v1', agentId:'a', space:'agent:a', content:'private'}})", {})
+        f"CREATE (:{label} {{id:'item', identifier:'summary', rev:'v1', agentId:'a', space:'agent:a', content:'private'}})", {})
     assert (await memory.flush()).stage("curation").written == {"proposals": 1}
     [old] = await memory.review.pending(W, kind="promotion")
     assert old.text == result and calls == ["private"]
-    result = None
-    with pytest.raises(HookError, match="redaction failed"):
-        await memory.review.decide(W, old.id, "promote")
+    stale = event.startswith("stale-")
+    if stale:
+        await _lose_decision(memory, old, event.removeprefix("stale-"), monkeypatch)
+        assert calls == ["private"] * (2 if event == "stale-promote" else 1)
+    else:
+        result = None
+        with pytest.raises(HookError, match="redaction failed"):
+            await memory.review.decide(W, old.id, "promote")
     assert not await memory.review.pending(W, kind="promotion")
 
     async def records():
@@ -452,18 +510,19 @@ async def test_atomic_summary_replacement(store, config, monkeypatch, label, eve
                 await store.write("MATCH (p:Proposal {id:$id}) " + action, {"id": old.id})
         await write(ops)
 
-    with monkeypatch.context() as patch:
-        patch.setattr(store, "write_batch", interrupt)
-        if event == "cancel":
-            with pytest.raises(asyncio.CancelledError):
-                await memory.flush()
-        elif event == "rollback":
-            with pytest.raises(Exception, match=r"(?i)pipeline_meta_key|uniqueness|already exists"):
-                await memory.flush()
-        else:
-            assert not (await memory.flush()).stage("curation").written
-    assert calls == ["private"]
-    calls.clear()
+    if not stale:
+        with monkeypatch.context() as patch:
+            patch.setattr(store, "write_batch", interrupt)
+            if event == "cancel":
+                with pytest.raises(asyncio.CancelledError):
+                    await memory.flush()
+            elif event == "rollback":
+                with pytest.raises(Exception, match=r"(?i)pipeline_meta_key|uniqueness|already exists"):
+                    await memory.flush()
+            else:
+                assert not (await memory.flush()).stage("curation").written
+        assert calls == ["private"]
+        calls.clear()
     if event in ("withdraw", "reject", "refresh"):
         expected = {"withdraw": [], "reject": [dict(invalid, status="rejected")],
                     "refresh": [dict(invalid, reviewText="peer")]}[event]
