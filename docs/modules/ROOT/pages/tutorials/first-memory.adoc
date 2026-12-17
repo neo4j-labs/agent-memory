@@ -159,6 +159,7 @@ The next tutorials build on this one:
 * Turn messages into a knowledge graph of people, places, facts and preferences, with no model: xref:tutorials/knowledge-graph.adoc[].
 * Build a chat agent that remembers, with an embedding model and a language model: xref:tutorials/chat-agent.adoc[].
 * Record what an agent did, its steps, tool calls and decisions: xref:tutorials/agent-traces.adoc[].
+* xref:tutorials/team-sharing.adoc[Share a team rule and check what another user can read].
 * Move the same program from embedded Relate to a Neo4j server: xref:tutorials/relate-to-neo4j.adoc[].
 
 Or go further on your own:
