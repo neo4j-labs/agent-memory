@@ -7,6 +7,7 @@
 * xref:tutorials/knowledge-graph.adoc[From messages to a knowledge graph]
 * xref:tutorials/chat-agent.adoc[A chat agent that remembers]
 * xref:tutorials/agent-traces.adoc[Record what an agent did]
+* xref:tutorials/team-sharing.adoc[Share memory between agents and a team]
 * xref:tutorials/relate-to-neo4j.adoc[Move a memory from Relate to Neo4j]
 
 .How-to guides

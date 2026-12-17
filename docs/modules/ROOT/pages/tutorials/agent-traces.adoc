@@ -209,6 +209,7 @@ With an embedder and settings that are off by default, the memory can also find 
 
 == Next steps
 
+* xref:tutorials/team-sharing.adoc[Share memory between agents and a team] and check what survives erasure.
 * Add an embedder and an LLM to a chat agent: xref:tutorials/chat-agent.adoc[].
 * Learn how traces fit with the other kinds of memory: xref:explanation/memory-model.adoc[].
 * Look up every method of `reasoning`: xref:reference/namespaces.adoc[].
