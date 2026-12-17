@@ -45,10 +45,10 @@ async def test_guard_rechecks_support_at_creation(store, config, monkeypatch):
 
     original = curation._write
 
-    async def changed(memory, proposal, items):
+    async def changed(memory, proposal, items, **kwargs):
         # Simulate an older writer flagging a non-representative member after discovery.
         await store.write("MATCH (n:Statement {id:$id}) SET n.aboutSpeaker=true", {"id": items[1]["id"]})
-        return await original(memory, proposal, items)
+        return await original(memory, proposal, items, **kwargs)
 
     monkeypatch.setattr(curation, "_write", changed)
     memory = await scripted(store, config)

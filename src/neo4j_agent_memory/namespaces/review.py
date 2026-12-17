@@ -252,20 +252,11 @@ class ReviewMemory:
             raise VisibilityError("read permission required on the proposed item")
         review = _decision(scope, by, reason)
         if decision == "reject":
-            from neo4j_agent_memory.write.curation import commit
+            from neo4j_agent_memory.namespaces.curation import _DECIDE, commit_decision
 
             props = dict(status="rejected", decidedBy=review["reviewedBy"], decidedByKind=review["reviewedByKind"],
                          reason=review["reviewReason"], decidedAt=self._m._now())
-            # A second reviewer or worker may change a row after the visibility
-            # checks. Never report that other decision as this caller's success.
-            reject = (
-                "MATCH (p:Proposal {id:$id, status:'proposed'}) "
-                "WHERE p.inputs=$inputs AND p.supportRevs=$revs SET p += $props",
-                {"id": proposal["id"], "inputs": proposal["inputs"], "revs": proposal["supportRevs"],
-                 "props": props},
-            )
-            if not await commit(self._m, proposal, [reject]):
-                raise StaleError("review item is no longer pending")
+            await commit_decision(self._m, proposal, [(_DECIDE, {"id": proposal["id"], "decision": props})])
         else:
             from neo4j_agent_memory.namespaces.curation import move
 

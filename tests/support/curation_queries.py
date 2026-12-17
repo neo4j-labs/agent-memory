@@ -28,5 +28,7 @@ def curation_targets():
                 "id": "new", "item": "id", "members": [{"id": "id", "rev": "r"}], "redacted": True,
                 "fields": {"status": "proposed"}, "prior": "old", "expected": {"id": "old", "status": "proposed"}}
     params.update(id="id", inputs="{}", revs=["r"], reason="redaction failed", text="safe")
-    for name in ("_PENDING", "_INVALIDATE"):
-        yield "PUBLICATION" + name, "as written", getattr(moves, name), params
+    yield "PUBLICATION_PENDING", "summary", moves._PENDING, params
+    yield "PUBLICATION_PENDING", "fact", moves._PENDING, {**params, "text": None}
+    yield "PUBLICATION_INVALIDATE", "summary", moves._INVALIDATE, params
+    yield "PUBLICATION_DECIDE", "as written", moves._DECIDE, {"id": "id", "decision": {"status": "rejected"}}
