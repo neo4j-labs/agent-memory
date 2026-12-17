@@ -196,22 +196,21 @@ async def _redacted(memory: Memory, item: dict, proposal: dict, replacement: dic
 
 
 @dataclass(frozen=True)
-class _Transition:
+class _Join:
+    owner: str
+    members: list[str]
     links: list[Op]
-    revision: dict | None
-    owner: str | None = None
-    supersedes: str | None = None
+    decision: dict
+    support: list[Op]
 
 
-def _workspace(proposal: dict, item: dict) -> _Transition:
-    support = proposal["supportIds"]
-    if owner := proposal.get("targetId"):
-        # A join contributes every member without revising either head.
-        return _Transition(_merge_members(owner, support), revision=None, owner=owner)
-
-    members = [i for i in support if i != item["id"]]
-    return _Transition(_merge_members(item["id"], members), revision=dict(space="org:", teamId=None),
-                       supersedes=proposal["supersedesId"] if proposal.get("closeEarlier") else None)
+@dataclass(frozen=True)
+class _Revision:
+    revision: dict
+    links: list[Op]
+    decision: dict
+    support: list[Op]
+    supersedes: str | None
 
 
 def _support(proposal: dict, item: dict) -> list[Op]:
@@ -220,16 +219,55 @@ def _support(proposal: dict, item: dict) -> list[Op]:
     return [(Q.PROPOSAL_SUPPORT, {"ids": [proposal["id"]]})]
 
 
-async def promotion_ops(memory: Memory, scope: Scope, proposal: dict, item: dict, plan: _Transition,
-                        decision: dict, changes: dict, by: str | None) -> list[Op]:
+def _plan(proposal: dict, item: dict, decision: dict, *, wording: str | None = None,
+          text: str | None = None) -> _Revision | _Join:
+    target = decision["targetSpace"]
+    members = proposal["supportIds"]
+    links: list[Op] = []
+    if target == "org:":
+        if owner := proposal.get("targetId"):
+            # Pending proposals already have both links. Team proposals are created in this batch.
+            support = []
+            if item["space"].startswith("team:"):
+                links.append((Q.PROPOSAL_TARGET, {"id": proposal["id"], "target": owner}))
+                support = _support(proposal, item)
+            return _Join(owner=owner, members=members, links=links, decision=decision, support=support)
+
+        links = _merge_members(item["id"], [i for i in members if i != item["id"]])
+        team_id = None
+        supersedes = proposal["supersedesId"] if proposal.get("closeEarlier") else None
+    else:
+        # Only the representative moves. Keep replacement sources for erasure,
+        # and guard the original evidence at commit regardless of stored support.
+        decision.update(comparison_fields((), None, None, False))
+        if text is None and wording == item["id"]:
+            decision.update(supportIds=[item["id"]], supportRevs=[item["rev"]])
+        links.append(("MATCH (p:Proposal {id:$id})-[r:TARGETS]->() DELETE r", {"id": proposal["id"]}))
+        team_id = target[5:]
+        supersedes = None
+
+    if text is not None:
+        decision["textEditedBy"] = decision["decidedBy"]
+    elif wording is not None and item["itemKind"] == "fact":
+        decision["textFrom"] = wording
+    rev = keys.new_rev()
+    revision = dict(space=target, teamId=team_id, rev=rev, agentId=None, boundUserId=None, userId=None,
+                    conversationId=None, messageIndex=None, curated=True,
+                    promotedFrom=item.get("promotedFrom", item.get("agentId")), promotedAt=decision["decidedAt"])
+    decision.update(promotedRev=rev, previousBinding=item.get("boundUserId") or item.get("userId"),
+                    previousConversation=item.get("conversationId"), previousMessageIndex=item.get("messageIndex"))
+    return _Revision(revision=revision, links=links, decision=decision, support=_support(proposal, item),
+                     supersedes=supersedes)
+
+
+async def promotion_ops(memory: Memory, scope: Scope, proposal: dict, item: dict, plan: _Revision | _Join,
+                        changes: dict, by: str | None) -> list[Op]:
+    decision = plan.decision
     ops = list(plan.links)
-    if plan.revision is not None:
-        rev = keys.new_rev()
-        decision.update(promotedRev=rev, previousBinding=item.get("boundUserId") or item.get("userId"),
-                        previousConversation=item.get("conversationId"), previousMessageIndex=item.get("messageIndex"))
-        fields = dict(changes, **plan.revision, rev=rev, agentId=None, boundUserId=None, userId=None,
-                      conversationId=None, messageIndex=None, curated=True,
-                      promotedFrom=item.get("promotedFrom", item.get("agentId")), promotedAt=decision["decidedAt"])
+    if isinstance(plan, _Join):
+        ops.extend(_merge_members(plan.owner, plan.members))
+    else:
+        fields = dict(changes, **plan.revision)
         ops.append(_revision(item, fields, decision))
         if changes and item["label"] == "Statement":
             context = await forgetting.deletion_context(memory, scope, "user_request", by)
@@ -237,23 +275,21 @@ async def promotion_ops(memory: Memory, scope: Scope, proposal: dict, item: dict
         if plan.supersedes is not None:
             ops.extend(_supersede(plan.supersedes, item["id"], decision, undo=False))
     ops.append((DECIDE, {"id": proposal["id"], "decision": decision}))
+    ops.extend(plan.support)
     return ops
 
 
 async def team_promotion_ops(memory: Memory, scope: Scope, proposal: dict, item: dict, *,
                              reason: str | None, by: str | None) -> list[Op]:
     """Create the team's attributed proposal and its links in the publication batch."""
-    plan = _workspace(proposal, item)
     decision = decision_fields(scope, by, reason, "promoted", memory._now())
     changes = await _redacted(memory, item, proposal, {}, False)
     prior = await _active(memory, item) if item.get("curated") else None
     decision.update(targetSpace="org:", sourceSpace=item["space"], priorPromotion=prior["id"] if prior else None)
     ops: list[Op] = [(f"MATCH (n:{item['label']} {{id:$itemId}}) CREATE (p:Proposal) SET p=$props "
                       "MERGE (p)-[:PROPOSES]->(n)", {"itemId": item["id"], "props": proposal})]
-    if plan.owner:
-        ops.append((Q.PROPOSAL_TARGET, {"id": proposal["id"], "target": plan.owner}))
-    ops.extend(await promotion_ops(memory, scope, proposal, item, plan, decision, changes, by))
-    ops.extend(_support(proposal, item))
+    plan = _plan(proposal, item, decision)
+    ops.extend(await promotion_ops(memory, scope, proposal, item, plan, changes, by))
     return ops
 
 
@@ -266,26 +302,15 @@ async def move(memory: Memory, scope: Scope, proposal: dict, *, target: str,
         raise ValueError("choose a wording or supply edited text")
     members = {item["id"]: item for item in items}
     item = members[proposal["itemId"]]
+    wording = wording or item["id"]
     replacement = {}
     if text is not None:
         replacement["text"] = text
-    elif wording is not None and wording != item["id"]:
+    elif wording != item["id"]:
         replacement = {k: members[wording][k] for k in WORDING_FIELDS}
 
-    if target == "org:":
-        if not automatic and proposal["kind"] == "fact":
-            await check_comparisons(memory, proposal, proposal["supportIds"])
-        plan = _workspace(proposal, item)
-        stored = {}
-    else:
-        # Only the representative moves. Keep replacement sources for erasure,
-        # and guard the original evidence at commit regardless of stored support.
-        stored = comparison_fields((), None, None, False)
-        if not replacement:
-            stored.update(supportIds=[item["id"]], supportRevs=[item["rev"]])
-        detach = ("MATCH (p:Proposal {id:$id})-[r:TARGETS]->() DELETE r", {"id": proposal["id"]})
-        plan = _Transition([detach], revision=dict(space=target, teamId=target[5:]))
-
+    if target == "org:" and not automatic and proposal["kind"] == "fact":
+        await check_comparisons(memory, proposal, proposal["supportIds"])
     now = memory._now()
     decision = decision_fields(scope, by, reason, "promoted", now)
     changes = await _redacted(memory, item, proposal, replacement, text is not None)
@@ -293,16 +318,9 @@ async def move(memory: Memory, scope: Scope, proposal: dict, *, target: str,
     if automatic:
         decision.update(rule="score", autoAgents=proposal["autoAgents"], autoAt=now)
         ops.extend(_charges(memory, proposal, now))
-    decision.update(stored, targetSpace=target, sourceSpace=item["space"], priorPromotion=None)
-    support = []
-    if plan.revision is not None:
-        support = _support(proposal, item)
-        if text is not None:
-            decision["textEditedBy"] = decision["decidedBy"]
-        elif item["itemKind"] == "fact":
-            decision["textFrom"] = wording or item["id"]
-    ops.extend(await promotion_ops(memory, scope, proposal, item, plan, decision, changes, by))
-    ops.extend(support)
+    decision.update(targetSpace=target, sourceSpace=item["space"], priorPromotion=None)
+    plan = _plan(proposal, item, decision, wording=wording, text=text)
+    ops.extend(await promotion_ops(memory, scope, proposal, item, plan, changes, by))
     await commit_decision(memory, dict(proposal, _publishing=True), ops)
 
 
