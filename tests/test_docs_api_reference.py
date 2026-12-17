@@ -326,17 +326,90 @@ def test_raises_follows_an_error_raised_through_a_variable(tmp_path):
     assert raises.raises("neo4j_agent_memory.m.built") == ["StoreError"]
 
 
-def test_raises_resolves_only_the_supplied_namespace_attributes(tmp_path):
+def test_raises_follows_long_reverse_exception_chains_and_cycles(tmp_path):
     (tmp_path / "stage.py").write_text(
+        "def execute(run):\n"
+        "    a = b = c = d = e = f = None\n"
+        "    for _ in range(6):\n"
+        "        a = b\n"
+        "        b = c\n"
+        "        c: Exception = d\n"
+        "        d = e\n"
+        "        e = f\n"
+        "        f = a\n"
+        "        try: run()\n"
+        "        except ScopeError as failure: f = failure\n"
+        "        else: f = StoreError()\n"
+        "    raise a\n"
+        "def unseeded(first, second):\n"
+        "    first = second\n"
+        "    second = first\n"
+        "    raise first\n",
+        encoding="utf-8")
+    raises = GEN.Raises(tmp_path)
+    assert raises.raises("neo4j_agent_memory.stage.execute") == ["ScopeError", "StoreError"]
+    assert raises.raises("neo4j_agent_memory.stage.unseeded") == []
+
+
+@pytest.mark.parametrize("body, errors", [
+    ("memory.custom.check()", ["WorkerError"]),
+    ("owner = memory\nworker = owner.custom\nworker.check()", ["WorkerError"]),
+    ("owner = Core()\nowner.custom.check()", ["WorkerError"]),
+    ("async with Core() as active: active.custom.check()", ["WorkerError"]),
+    ("check = memory.custom.check\ncheck()", ["WorkerError"]),
+    ("bound = memory.session(ctx)\nworker = bound.custom\nworker.check()", ["WorkerError"]),
+    ("session_alias = session\nsession_alias.custom.check()", ["WorkerError"]),
+    ("other.custom.check()", []),
+    ("session = other.session(ctx)\nsession.custom.check()", []),
+    ("owner = Other()\nowner.custom.check()", []),
+    ("owner = memory\nowner = other\nowner.custom.check()", []),
+    ("worker = memory.custom\nworker = other\nworker.check()", []),
+    ("if flag: memory = other\nmemory.custom.check()", []),
+    ("def nested(memory): memory.custom.check()", []),
+    ("[session.custom.check() for session in values]", []),
+    ("Core = Other\nowner = Core()\nowner.custom.check()", []),
+])
+def test_raises_resolves_only_the_supplied_namespace_attributes(tmp_path, body, errors):
+    from textwrap import indent
+
+    (tmp_path / "stage.py").write_text(
+        "from neo4j_agent_memory import Memory as Core\n"
+        "from neo4j_agent_memory.session import MemorySession as Session\n"
         "class Worker:\n"
         "    def check(self): raise WorkerError()\n"
-        "def execute(memory):\n"
-        "    memory.custom.check()\n",
+        "class Other: pass\n"
+        "async def execute(memory: Core, session: Session, other, ctx, flag, values):\n" + indent(body, "    "),
         encoding="utf-8")
     worker = type("Worker", (), {"__module__": "neo4j_agent_memory.stage"})
     entry = "neo4j_agent_memory.stage.execute"
-    assert GEN.Raises(tmp_path, namespaces={"custom": worker}).raises(entry) == ["WorkerError"]
+    assert GEN.Raises(tmp_path, namespaces={"custom": worker}).raises(entry) == errors
     assert GEN.Raises(tmp_path, namespaces={}).raises(entry) == []
+
+
+def test_raises_distinguishes_memory_back_references_from_unrelated_fields(tmp_path):
+    (tmp_path / "memory.py").write_text(
+        "class Memory:\n"
+        "    def check(self): raise MemoryError()\n"
+        "    def call(self): self.custom.check()\n"
+        "    def shadow(self):\n"
+        "        def nested(self): self.custom.check()\n",
+        encoding="utf-8")
+    (tmp_path / "stage.py").write_text(
+        "from typing import TYPE_CHECKING\n"
+        "if TYPE_CHECKING:\n"
+        "    from .memory import Memory\n"
+        "class Worker:\n"
+        "    def __init__(self, memory: 'Memory'): self._m = memory\n"
+        "    def check(self): self._m.check()\n"
+        "class Other:\n"
+        "    def __init__(self, other): self._m = other\n"
+        "    def check(self): self._m.custom.check()\n",
+        encoding="utf-8")
+    worker = type("Worker", (), {"__module__": "neo4j_agent_memory.stage"})
+    raises = GEN.Raises(tmp_path, namespaces={"custom": worker})
+    assert raises.raises("neo4j_agent_memory.memory.Memory.call") == ["MemoryError"]
+    assert raises.raises("neo4j_agent_memory.memory.Memory.shadow") == []
+    assert raises.raises("neo4j_agent_memory.stage.Other.check") == []
 
 
 def test_raises_follows_a_method_on_a_locally_constructed_object(tmp_path):

@@ -25,9 +25,17 @@ def _caller_error(name: str) -> bool:
 class _Instance(NamedTuple):
     """A receiver's class, distinct from a name bound to the constructor itself."""
     owner: str
+    # A type hint identifies a namespace owner without assuming every supplied
+    # object's other methods and callbacks have the package implementation.
+    namespaces_only: bool = False
 
 
-_Bindings = dict[str, str | _Instance | None]
+_Binding = str | _Instance | None
+_Bindings = dict[str, _Binding]
+
+_MEMORY = "neo4j_agent_memory.memory.Memory"
+_SESSION = "neo4j_agent_memory.session.MemorySession"
+_OWNERS = {_MEMORY: _MEMORY, "neo4j_agent_memory.Memory": _MEMORY, _SESSION: _SESSION}
 
 
 class Raises:
@@ -37,12 +45,14 @@ class Raises:
     A call resolves when it names (or is passed, to call later) a function of the same module, an imported name, an attribute
     of an imported module, a method of the same class (`self.m()`), a method on a local instance
     of a package class (`obj.m()` after `obj = Class()`), a method of `Memory` from a namespace
-    (`self._m.m()`), or a namespace method (`....short_term.m()`). Calls through an
+    (`self._m.m()`), or a namespace method of a known memory or session instance. Calls through an
     object the package does not define (the store, the embedder, the LLM) do not resolve: what
     those raise passes through unchanged, which the pages say once rather than per call."""
 
     def __init__(self, root: Path, namespaces: Mapping[str, type] | None = None) -> None:
-        self.namespaces = namespaces or {}
+        self.namespaces = {name: _Instance(f"{cls.__module__}.{cls.__name__}")
+                           for name, cls in (namespaces or {}).items()}
+        self.fields: dict[str, _Instance | None] = {}
         self.functions: dict[str, tuple[str, ast.FunctionDef | ast.AsyncFunctionDef, str | None]] = {}
         self.classes: set[str] = set()
         self.symbols: dict[str, _Bindings] = {}
@@ -57,11 +67,16 @@ class Raises:
             for node in tree.body:
                 if isinstance(node, (ast.Import, ast.ImportFrom)):
                     self._import(module, node, table)
+                elif isinstance(node, ast.If) and self._resolve(node.test, table) == "typing.TYPE_CHECKING":
+                    for item in node.body:
+                        if isinstance(item, (ast.Import, ast.ImportFrom)):
+                            self._import(module, item, table)
                 elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                     qualified = f"{module}.{node.name}"
                     table[node.name] = qualified
                     if isinstance(node, ast.ClassDef):
                         self.classes.add(qualified)
+                        self._owner_fields(qualified, node, table)
                         for item in node.body:
                             if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
                                 self.functions[f"{qualified}.{item.name}"] = (module, item, node.name)
@@ -79,37 +94,72 @@ class Raises:
                 name = alias.name if alias.asname else alias.name.split(".")[0]
                 bindings[alias.asname or name] = name
 
-    def _resolve(self, module: str, cls: str | None, func: ast.expr, bindings: _Bindings) -> str | None:
-        if isinstance(func, ast.Name):
-            symbol = bindings.get(func.id)
-            return symbol if isinstance(symbol, str) else None
-        if not isinstance(func, ast.Attribute):
-            return None
-        value = func.value
-        if isinstance(value, ast.Name) and value.id == "self" and cls:
-            return f"{module}.{cls}.{func.attr}"
-        if (isinstance(value, ast.Attribute) and isinstance(value.value, ast.Name)
-                and value.value.id == "self" and value.attr == "_m"):
-            return f"neo4j_agent_memory.memory.Memory.{func.attr}"
-        if isinstance(value, ast.Attribute) and value.attr in self.namespaces:
-            namespace_cls = self.namespaces[value.attr]
-            return f"{namespace_cls.__module__}.{namespace_cls.__name__}.{func.attr}"
-        owner = bindings.get(value.id) if isinstance(value, ast.Name) else self._resolve(module, cls, value, bindings)
-        if isinstance(owner, _Instance):
-            owner = owner.owner
-        return f"{owner}.{func.attr}" if owner else None
+    def _owner(self, annotation: ast.expr | None, bindings: _Bindings) -> _Instance | None:
+        """A parameter or field declared to hold a memory or session."""
+        if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):
+            name = bindings.get(annotation.value)
+        else:
+            name = self._resolve(annotation, bindings)
+        return _Instance(_OWNERS[name], namespaces_only=True) if isinstance(name, str) and name in _OWNERS else None
 
-    def _context_class(self, target: str | None) -> str | None:
+    def _owner_fields(self, cls: str, node: ast.ClassDef, bindings: _Bindings) -> None:
+        """Namespaces store their typed memory argument in self._m. Mixins declare the field."""
+        for item in node.body:
+            if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
+                if owner := self._owner(item.annotation, bindings):
+                    self.fields[f"{cls}.{item.target.id}"] = owner
+            elif isinstance(item, ast.FunctionDef) and item.name == "__init__":
+                args = item.args.posonlyargs + item.args.args + item.args.kwonlyargs
+                parameters = {arg.arg: self._owner(arg.annotation, bindings) for arg in args}
+                for stmt in item.body:
+                    if not isinstance(stmt, ast.Assign):
+                        continue
+                    owner = parameters.get(stmt.value.id) if isinstance(stmt.value, ast.Name) else None
+                    for target in stmt.targets:
+                        if isinstance(target, ast.Name):
+                            parameters[target.id] = owner
+                        elif isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) and target.value.id == "self":
+                            field = f"{cls}.{target.attr}"
+                            if owner or field in self.fields:
+                                self.fields[field] = owner
+
+    def _resolve(self, expr: ast.expr | None, bindings: _Bindings) -> _Binding:
+        if isinstance(expr, ast.Name):
+            return bindings.get(expr.id)
+        if isinstance(expr, ast.Call):
+            target = self._resolve(expr.func, bindings)
+            if isinstance(target, str):
+                if target == f"{_MEMORY}.session":
+                    return _Instance(_SESSION)
+                if target in _OWNERS or target in self.classes:
+                    return _Instance(_OWNERS.get(target, target))
+        if isinstance(expr, ast.Attribute):
+            owner = self._resolve(expr.value, bindings)
+            if isinstance(owner, _Instance):
+                if owner.owner in _OWNERS and expr.attr in self.namespaces:
+                    return self.namespaces[expr.attr]
+                # Namespace implementations call back into Memory through their typed _m field.
+                backref = isinstance(expr.value, ast.Attribute) and expr.value.attr == "_m"
+                if owner.namespaces_only and not backref and expr.attr != "session":
+                    return None
+                member = f"{owner.owner}.{expr.attr}"
+                return self.fields.get(member, member)
+            if isinstance(owner, str):
+                return f"{owner}.{expr.attr}"
+        return None
+
+    def _context_class(self, target: _Binding) -> str | None:
         """The yielded package class of a typed context manager used in `with ... as obj`."""
-        if target is None or target not in self.functions:
+        if not isinstance(target, str) or target not in self.functions:
             return None
         module, node, _ = self.functions[target]
         names = self.symbols[module]
         decorators = ("contextlib.contextmanager", "contextlib.asynccontextmanager")
         if (isinstance(node.returns, ast.Subscript) and isinstance(node.returns.value, ast.Name)
                 and node.returns.value.id in ("Iterator", "AsyncIterator")
-                and any(self._resolve(module, None, d, names) in decorators for d in node.decorator_list)):
-            return self._resolve(module, None, node.returns.slice, names)
+                and any(self._resolve(d, names) in decorators for d in node.decorator_list)):
+            target = self._resolve(node.returns.slice, names)
+            return target if isinstance(target, str) else None
         return None
 
     def _join(self, bindings: _Bindings, other: _Bindings) -> None:
@@ -123,6 +173,8 @@ class Raises:
     def _callees(self, qualname: str, *, forwards_scope: bool) -> Iterator[str]:
         """Direct calls and callbacks, with the bindings in effect at each call."""
         module, node, cls = self.functions[qualname]
+        positional = node.args.posonlyargs + node.args.args
+        receiver = positional[0] if cls and positional and positional[0].arg == "self" else None
 
         def walk(item: ast.AST, bindings: _Bindings) -> Iterator[str]:
             if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
@@ -140,7 +192,8 @@ class Raises:
                     yield from walk(expr, local)
                 return
             elif isinstance(item, ast.arg):
-                bindings[item.arg] = None
+                bindings[item.arg] = (_Instance(f"{module}.{cls}") if item is receiver
+                                      else self._owner(item.annotation, bindings))
             elif isinstance(item, (ast.Import, ast.ImportFrom)):
                 self._import(module, item, bindings)
             elif isinstance(item, ast.Name) and isinstance(item.ctx, (ast.Store, ast.Del)):
@@ -155,13 +208,15 @@ class Raises:
                 if value is None:  # An annotation alone does not assign.
                     return
                 yield from walk(value, bindings)
-                constructor = self._resolve(module, cls, value.func, bindings) if isinstance(value, ast.Call) else None
-                if isinstance(item, ast.withitem):
-                    constructor = self._context_class(constructor)
+                binding = self._resolve(value, bindings)
+                if isinstance(item, ast.withitem) and not (isinstance(binding, _Instance) and binding.owner == _MEMORY):
+                    factory = self._resolve(value.func, bindings) if isinstance(value, ast.Call) else None
+                    yielded = self._context_class(factory)
+                    binding = _Instance(yielded) if yielded is not None and yielded in self.classes else None
                 for target in targets:
                     yield from walk(target, bindings)
-                    if isinstance(target, ast.Name) and constructor is not None and constructor in self.classes:
-                        bindings[target.id] = _Instance(constructor)
+                    if isinstance(target, ast.Name):
+                        bindings[target.id] = binding
                 return
             elif isinstance(item, ast.If):
                 yield from walk(item.test, bindings)
@@ -205,8 +260,8 @@ class Raises:
                 if not forwards_scope or any(isinstance(arg, ast.Name) and arg.id == "scope" for arg in args):
                     # Include callbacks such as `asyncio.to_thread(_copy, ...)`.
                     for candidate in (item.func, *item.args):
-                        target = self._resolve(module, cls, candidate, bindings)
-                        if target is not None and target in self.functions:
+                        target = self._resolve(candidate, bindings)
+                        if isinstance(target, str) and target in self.functions:
                             yield target
             for child in ast.iter_child_nodes(item):
                 yield from walk(child, bindings)
@@ -228,18 +283,29 @@ class Raises:
                     out.add(name)
             return out
         bound: dict[str, set[str]] = {}
+        aliases: dict[str, set[str]] = {}
         for item in ast.walk(node):
             if isinstance(item, ast.ExceptHandler) and item.name:
                 bound.setdefault(item.name, set()).update(names(item.type))
-        for _ in range(3):  # follow `e = other` a few steps
-            for item in ast.walk(node):
-                if isinstance(item, (ast.Assign, ast.AnnAssign)) and item.value is not None:
-                    targets = item.targets if isinstance(item, ast.Assign) else [item.target]
-                    found = names(item.value) if isinstance(item.value, ast.Call) else (
-                        bound.get(item.value.id, set()) if isinstance(item.value, ast.Name) else set())
-                    for target in targets:
-                        if isinstance(target, ast.Name) and found:
-                            bound.setdefault(target.id, set()).update(found)
+            elif isinstance(item, (ast.Assign, ast.AnnAssign)):
+                targets = item.targets if isinstance(item, ast.Assign) else [item.target]
+                for target in targets:
+                    if not isinstance(target, ast.Name):
+                        continue
+                    if isinstance(item.value, ast.Name):
+                        aliases.setdefault(item.value.id, set()).add(target.id)
+                    elif isinstance(item.value, ast.Call) and (errors := names(item.value)):
+                        bound.setdefault(target.id, set()).update(errors)
+
+        # Each (variable, exception) pair propagates once, even around an alias cycle.
+        pending = [(name, error) for name, errors in bound.items() for error in errors]
+        while pending:
+            name, error = pending.pop()
+            for alias in aliases.get(name, ()):
+                known = bound.setdefault(alias, set())
+                if error not in known:
+                    known.add(error)
+                    pending.append((alias, error))
         return bound
 
     @classmethod
