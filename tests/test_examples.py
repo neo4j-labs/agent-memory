@@ -120,10 +120,14 @@ def usage_line(nb: Any, name: str = "the notebook") -> dict[str, int]:
     return counts
 
 
-async def reset_neo4j_for_notebook() -> None:
-    """Wipe the test database and close its driver on the same event loop."""
+async def reset_neo4j_for_notebook(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Wipe the test database, close its driver and point the kernel at it."""
     store = await open_neo4j()
     await store.close()
+    monkeypatch.setenv("NEO4J_URI", os.environ["NAM_TEST_NEO4J_URI"])
+    monkeypatch.setenv("NEO4J_USERNAME", NEO4J_AUTH[0])
+    monkeypatch.setenv("NEO4J_PASSWORD", NEO4J_AUTH[1])
+    monkeypatch.setenv("NEO4J_DATABASE", NEO4J_DATABASE)
 
 
 @pytest.mark.parametrize(("engine", "path"), cases())
@@ -135,11 +139,7 @@ def test_notebook_runs_top_to_bottom(engine: str, path: Path, tmp_path: Path, mo
     # The kernel is the environment's own (ipykernel installs it in sys.prefix), not one a user installed.
     monkeypatch.setenv("JUPYTER_DATA_DIR", str(tmp_path / "jupyter"))
     if engine == "neo4j":
-        asyncio.run(reset_neo4j_for_notebook())
-        monkeypatch.setenv("NEO4J_URI", os.environ["NAM_TEST_NEO4J_URI"])
-        monkeypatch.setenv("NEO4J_USERNAME", NEO4J_AUTH[0])
-        monkeypatch.setenv("NEO4J_PASSWORD", NEO4J_AUTH[1])
-        monkeypatch.setenv("NEO4J_DATABASE", NEO4J_DATABASE)
+        asyncio.run(reset_neo4j_for_notebook(monkeypatch))
     folder = tmp_path / "examples"
     shutil.copytree(EXAMPLES, folder, ignore=shutil.ignore_patterns(".cache", ".ipynb_checkpoints", "__pycache__", "*.ipynb"))
     nb = nbformat.read(path, as_version=4)
@@ -156,9 +156,9 @@ def test_notebook_runs_top_to_bottom(engine: str, path: Path, tmp_path: Path, mo
     assert not leaks, f"{path.name} on {engine}: outputs show a local path in cells {sorted({i for i, _ in leaks})}"
 
 
-def test_notebook_needs_a_target(missing_target, tmp_path, monkeypatch):
+async def test_notebook_needs_a_target(missing_target, monkeypatch):
     with missing_target:
-        test_notebook_runs_top_to_bottom("neo4j", tmp_path / "unused.ipynb", tmp_path, monkeypatch)
+        await reset_neo4j_for_notebook(monkeypatch)
 
 
 def test_a_failing_cell_fails_the_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

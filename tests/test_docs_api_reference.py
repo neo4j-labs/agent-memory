@@ -19,6 +19,7 @@ import asyncio
 import importlib.util
 import re
 import tomllib
+from dataclasses import fields
 from pathlib import Path
 
 import pytest
@@ -54,10 +55,14 @@ def test_every_export_is_documented_here_or_in_the_configuration_reference():
     from neo4j_agent_memory import stores, tools
 
     keys = {entry.key for entry in GEN.all_entries(GEN.inventory())}
-    undocumented = [name for name in nam.__all__ if name not in keys and not name.endswith("Config")]
+    sections = tomllib.loads((DOCS / "tools" / "configuration_notes.toml").read_text(encoding="utf-8"))
+    config = nam.MemoryConfig()
+    config_types = {type(getattr(config, f.name)).__name__ for f in fields(config) if f.name in sections}
+    documented = keys | config_types | {"MemoryConfig"}
+    undocumented = [name for name in nam.__all__ if name not in documented]
     undocumented += [f"stores.{name}" for name in stores.__all__ if f"stores.{name}" not in keys]
     undocumented += [f"tools.{name}" for name in tools.__all__ if f"tools.{name}" not in keys]
-    assert not undocumented, f"exported but not in the API reference: {undocumented}"
+    assert not undocumented, f"exported but missing from the API and configuration references: {undocumented}"
 
 
 def test_every_public_method_of_memory_and_its_namespaces_is_documented():

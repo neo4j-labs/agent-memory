@@ -7,6 +7,8 @@ import json
 import subprocess
 import sys
 
+from support.missing_target import missing_target as missing_target
+
 SCRIPT = r"""
 import asyncio, json, sys, tempfile, os
 
@@ -532,13 +534,26 @@ def test_the_graph_values_on_relate_import_nothing_heavy():
     assert json.loads(result.stdout.strip().splitlines()[-1])["loaded"] == []
 
 
-def test_the_gds_values_on_neo4j_never_import_the_client():
+def _run_gds_probe() -> subprocess.CompletedProcess[str]:
     from support.neo4j_target import checked_neo4j_uri
 
     checked_neo4j_uri()
-    result = subprocess.run([sys.executable, "-I", "-c", GDS_SCRIPT], capture_output=True, text=True, timeout=120)
+    return subprocess.run([sys.executable, "-I", "-c", GDS_SCRIPT], capture_output=True, text=True, timeout=120)
+
+
+def test_the_gds_values_on_neo4j_never_import_the_client():
+    result = _run_gds_probe()
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout.strip().splitlines()[-1])["graphdatascience"] == []
+
+
+def test_gds_probe_needs_a_target(missing_target, monkeypatch):
+    def unexpected_subprocess(*args, **kwargs):
+        raise AssertionError("the GDS subprocess must not run without a test URI")
+
+    monkeypatch.setattr(subprocess, "run", unexpected_subprocess)
+    with missing_target:
+        _run_gds_probe()
 
 
 # The integration modules: importing the package loads none

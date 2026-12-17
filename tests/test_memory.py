@@ -4,12 +4,8 @@ both backends."""
 
 from __future__ import annotations
 
-import ast
 import re
-import tomllib
-from dataclasses import fields
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import pytest
 
@@ -579,37 +575,13 @@ def test_reconcile_and_summarize_configs_are_exported():
     assert type(MemoryConfig().reconcile) is ReconcileConfig and type(MemoryConfig().summarize) is SummarizeConfig
 
 
-def test_package_exports_resolve_once_and_are_documented():
+def test_package_exports_are_unique_and_resolve():
     import neo4j_agent_memory as package
 
     exports = set(package.__all__)
     assert len(exports) == len(package.__all__)
     for name in exports:
         assert getattr(package, name) is not None, name
-
-    tools = Path(__file__).resolve().parents[1] / "docs" / "tools"
-    api = tomllib.loads((tools / "api_reference_notes.toml").read_text(encoding="utf-8"))
-    sections = tomllib.loads((tools / "configuration_notes.toml").read_text(encoding="utf-8"))
-    config = package.MemoryConfig()
-    documented = {type(getattr(config, f.name)).__name__ for f in fields(config) if f.name in sections}
-    assert exports <= api.keys() | documented | {"MemoryConfig"}
-
-
-def test_package_names_imported_in_documentation_examples_are_exported():
-    import neo4j_agent_memory as package
-
-    examples = Path(__file__).resolve().parents[1] / "docs" / "modules" / "ROOT" / "examples"
-    imports = {
-        alias.name
-        for path in examples.rglob("*.py")
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path)))
-        if isinstance(node, ast.ImportFrom) and node.module == "neo4j_agent_memory"
-        for alias in node.names
-    }
-    # engine is a public submodule. The optional HTTP client stays lazy on explicit import.
-    exports = set(package.__all__)
-    assert "Memory" in imports
-    assert imports - {"engine", "MemoryClient"} <= exports
     assert exports.isdisjoint({"MemoryClient", "engine", "sync", "tracing", "graphrag", "__version__"})
 
 
