@@ -364,6 +364,12 @@ async def test_summary_retry_uses_current_revision_and_skips_withdrawn_reviews(s
     for item in ("edited", "withdrawn", "superseded"):
         with pytest.raises(HookError):
             await memory.review.decide(W, old[item], "promote")
+    calls.clear()
+    report = (await memory.flush()).stage("curation")
+    assert report.dropped == {"redaction failed": 3}
+    await memory.flush(Scope("other", agent_id="b"))
+    assert sorted(calls) == ["edited", "superseded", "withdrawn"]
+    assert not await memory.review.pending(W, kind="promotion")
     # A peer edits one source, supersedes another and withdraws a proposal.
     await store.write("MATCH (p:Proposal {itemId:'withdrawn'}) DETACH DELETE p", {})
     await store.write("MATCH (n:Reflection {id:'superseded'}) SET n.supersededById='edited'", {})
