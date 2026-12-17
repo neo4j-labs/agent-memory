@@ -48,12 +48,9 @@ include::example$add-llm/llm.py[tags=llm]
 
 == Use the structured output the stages need
 
-Every write stage that calls a model asks for its reply in a fixed JSON shape, through the LLM's structured output.
-When `flush()` starts, it checks that the LLM reports supporting it, by its `supports_structured_output` attribute, and raises `ConfigError` naming the stage and the LLM's class when it does not.
-In neo4j-graphrag 1.24:
-
-* `OpenAILLM`, `AnthropicLLM` and `VertexAILLM` support it.
-* `AzureOpenAILLM`, `OllamaLLM`, `MistralAILLM`, `CohereLLM`, `GeminiLLM` and `BedrockLLM` do not.
+Most stages require structured output.
+When `flush()` starts, it checks the LLM’s `supports_structured_output` attribute and raises `ConfigError` naming the stage and the LLM’s class if the check fails.
+See xref:reference/model-outputs.adoc#providers[provider support] and xref:reference/model-outputs.adoc[the reply fields for each stage].
 
 `OpenAILLM` with a `base_url` is meant to reach any server with an OpenAI-compatible API, such as Ollama: see xref:how-to/local-models.adoc[]; the library's tests construct it this way but have not run it against such a server.
 For `AzureOpenAILLM`, `MistralAILLM`, `CohereLLM`, `GeminiLLM` and `BedrockLLM` there is no route that has been tried: the stages that need structured output refuse them, and nothing has been run against Azure or these providers.

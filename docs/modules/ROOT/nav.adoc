@@ -78,6 +78,7 @@
 ** xref:reference/stores.adoc[Stores and schema]
 ** xref:reference/tools.adoc[Memory tools]
 * xref:reference/configuration.adoc[Configuration values]
+* xref:reference/model-outputs.adoc[Model outputs and scripted models]
 * xref:reference/search-legs.adoc[Search legs]
 * xref:reference/context-sections.adoc[Context sections]
 * Data

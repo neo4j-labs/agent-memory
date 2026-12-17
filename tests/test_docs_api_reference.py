@@ -52,7 +52,7 @@ def test_api_reference_is_what_the_code_generates():
 
 def test_every_export_is_documented_here_or_in_the_configuration_reference():
     import neo4j_agent_memory as nam
-    from neo4j_agent_memory import stores, tools
+    from neo4j_agent_memory import stores, testing, tools
 
     keys = {entry.key for entry in GEN.all_entries(GEN.inventory())}
     sections = tomllib.loads((DOCS / "tools" / "configuration_notes.toml").read_text(encoding="utf-8"))
@@ -62,6 +62,7 @@ def test_every_export_is_documented_here_or_in_the_configuration_reference():
     undocumented = [name for name in nam.__all__ if name not in documented]
     undocumented += [f"stores.{name}" for name in stores.__all__ if f"stores.{name}" not in keys]
     undocumented += [f"tools.{name}" for name in tools.__all__ if f"tools.{name}" not in keys]
+    undocumented += [f"testing.{name}" for name in testing.__all__ if f"testing.{name}" not in keys]
     assert not undocumented, f"exported but missing from the API and configuration references: {undocumented}"
 
 

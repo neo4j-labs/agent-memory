@@ -24,6 +24,7 @@ What the public API is (the line this script draws, in `inventory()`):
 - the errors: every exception class in `neo4j_agent_memory.errors`, exported or not;
 - the stores: what `neo4j_agent_memory.stores` exports, `setup` and `migrate`, and the
   public functions of `neo4j_agent_memory.snapshot`;
+- the stand-ins: what `neo4j_agent_memory.testing` exports and their own public methods;
 - the tools: what `neo4j_agent_memory.tools` exports, and each tool's schema.
 
 Left out, and covered elsewhere: the configuration classes (the configuration reference,
@@ -70,6 +71,7 @@ from neo4j_agent_memory import session as nam_session
 from neo4j_agent_memory import snapshot as nam_snapshot
 from neo4j_agent_memory import spaces as nam_spaces
 from neo4j_agent_memory import stores as nam_stores
+from neo4j_agent_memory import testing as nam_testing
 from neo4j_agent_memory import tools as nam_tools
 from neo4j_agent_memory.config import MemoryConfig
 from neo4j_agent_memory.namespaces import _args as nam_args
@@ -80,7 +82,7 @@ HERE = Path(__file__).resolve().parent
 NOTES = HERE / "api_reference_notes.toml"
 OUT_DIR = HERE.parent / "modules" / "ROOT" / "partials" / "generated"
 SRC = Path(nam.__file__).resolve().parent
-PAGES = ("memory", "namespaces", "scope", "results", "sync", "errors", "stores", "tools")
+PAGES = ("memory", "namespaces", "scope", "results", "sync", "errors", "stores", "tools", "model-outputs")
 
 if __package__:
     from .api_exceptions import Raises
@@ -195,6 +197,28 @@ def _namespaces() -> dict[str, type]:
     return out
 
 
+def _exports(module: Any, page: str) -> Iterator[Entry]:
+    """A module's exported functions and classes with their constructors and methods."""
+    prefix = module.__name__.rsplit(".", 1)[-1]
+    for name in module.__all__:
+        obj = getattr(module, name)
+        key = f"{prefix}.{name}"
+        if isinstance(obj, type):
+            entry = Entry(key, "class", page, anchor(name), obj, title=name, access=name)
+            if "__init__" in obj.__dict__ and not getattr(obj, "_is_protocol", False):
+                entry.members.append(Entry(f"{key}.__init__", "constructor", page, anchor(name, "constructor"),
+                                           obj, key, f"{name}()", access=name))
+            for member_name, member in _public_methods(obj):
+                kind = "property" if isinstance(member, property) else "method"
+                entry.members.append(Entry(f"{key}.{member_name}", kind, page, anchor(name, member_name),
+                                           getattr(obj, member_name), key,
+                                           member_name if kind == "property" else f"{member_name}()", access=name))
+        else:
+            entry = Entry(key, "function", page, anchor(name), obj, title=f"{name}()",
+                          access=module.__name__)
+        yield entry
+
+
 def inventory() -> dict[str, list[Entry]]:
     pages: dict[str, list[Entry]] = {page: [] for page in PAGES}
 
@@ -289,23 +313,8 @@ def inventory() -> dict[str, list[Entry]]:
             pages["errors"].append(entry)
 
     # stores: what neo4j_agent_memory.stores exports, setup and migrate, and the snapshot functions.
-    for name in nam_stores.__all__:
-        obj = getattr(nam_stores, name)
-        key = f"stores.{name}"
-        if isinstance(obj, type):
-            entry = Entry(key, "class", "stores", anchor(name), obj, title=name, access=name)
-            if "__init__" in obj.__dict__ and not getattr(obj, "_is_protocol", False):
-                entry.members.append(Entry(f"{key}.__init__", "constructor", "stores", anchor(name, "constructor"),
-                                           obj, key, f"{name}()", access=name))
-            for member_name, member in _public_methods(obj):
-                kind = "property" if isinstance(member, property) else "method"
-                entry.members.append(Entry(f"{key}.{member_name}", kind, "stores", anchor(name, member_name),
-                                           getattr(obj, member_name), key,
-                                           member_name if kind == "property" else f"{member_name}()", access=name))
-        else:
-            entry = Entry(key, "function", "stores", anchor(name), obj, title=f"{name}()",
-                          access="neo4j_agent_memory.stores")
-        pages["stores"].append(entry)
+    pages["stores"].extend(_exports(nam_stores, "stores"))
+    pages["model-outputs"].extend(_exports(nam_testing, "model-outputs"))
     for name in ("setup", "migrate"):
         pages["stores"].append(Entry(name, "function", "stores", anchor(name), getattr(nam, name),
                                      title=f"{name}()", access="neo4j_agent_memory"))

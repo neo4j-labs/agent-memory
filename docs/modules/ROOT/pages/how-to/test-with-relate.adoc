@@ -13,7 +13,7 @@ A fixture opens a store, sets it up, hands the `Memory` to the test, and closes 
 
 [source,python]
 ----
-include::example$test-with-relate/test_trip_memory.py[tags=fixture]
+include::example$test-with-relate/test_trip_memory.py[tags=imports;fixture]
 ----
 
 `":memory:"` gives a store that is never written to disk and is gone when it is closed, so tests share nothing and leave nothing behind (xref:how-to/use-relate.adoc#_keep_a_store_in_memory_only[]).
@@ -42,18 +42,29 @@ Writing the seed data again for each test keeps the tests independent, and an in
 
 == Stand in for the models
 
-A test should not call a real embedding model or LLM: it would be slow, cost money and give different answers from run to run.
-Give `Memory` deterministic stand-ins that subclass neo4j-graphrag's own interfaces, so the library takes the same path it takes with a provider's class:
+Use the models in `neo4j_agent_memory.testing` for tests and examples only.
+They work without a key or a server.
+This standalone check teaches the script to read the current plan from a message.
+Run it in your test environment to check that distillation stores a searchable fact.
 
 [source,python]
 ----
-include::example$test-with-relate/test_trip_memory.py[tags=scripted-models]
+include::example$scripted-models/check_plan.py[]
 ----
 
-* The embedder only has to return vectors of the length that `embedding.dimensions` says. This one puts each word at a position its hash gives, so texts that share words are near each other and a vector search finds something, though not what a model would find. Give it an `embedding.model` name of its own, so a store set up with it is never mistaken for one with a real model's vectors.
-* A write stage asks the LLM for structured output: it passes a Pydantic class as `response_format`, and the reply must be JSON valid for that class. The scripted LLM above answers from a table keyed by the class's name, and records the calls, so a test can check which stages called it. Read the schema a reply must follow from the class itself, with Pydantic's `model_json_schema`.
+The scripted model gives this result.
 
-Leave the stand-ins out of the tests that do not need them: every write stage is off by default, and without an embedder search uses its fulltext leg only.
+[source,text]
+----
+include::example$scripted-models/check_plan.out[]
+----
+
+The pattern captures `Premium`, and the slot supplies `Northwind` and `plan`.
+Use `scripted_embedding` with the same dimension count as `ScriptedEmbedder` and keep these vectors in a test store.
+To return the same reply on every call, supply a function keyed by the output class name, as in the final test below.
+See xref:reference/model-outputs.adoc[] for the reply fields and the defaults for each stage.
+
+Leave the models out of tests that need only explicit writes and full-text search.
 
 == Write the tests
 
