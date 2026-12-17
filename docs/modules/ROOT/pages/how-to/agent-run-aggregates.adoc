@@ -82,3 +82,9 @@ Filtering its results by success can leave fewer than `k` runs.
 By default it classifies a negative recorded outcome or a verdict other than success as `bad`.
 Other observations, including those without runs, are `good`.
 Pass `classify=False` to skip classification.
+
+== Try the notebook
+
+In https://github.com/neo4j-labs/agent-memory/blob/{repository-branch}/examples/05-evaluate-and-improve.ipynb[Evaluate and improve a support agent], the team traces a missing order to a successful tool call with an empty JSON answer.
+Run it without a model key on embedded Relate or give it exclusive use of a fresh, empty Neo4j database with GDS.
+It leaves the graph in Neo4j.
