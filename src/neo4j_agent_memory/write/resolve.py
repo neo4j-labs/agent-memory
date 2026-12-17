@@ -291,8 +291,8 @@ class Confirmation:
 
     identity: dict[str, Any]
     now: datetime
-    op: tuple[str, dict[str, Any]]
-    condition: CommitCondition | None
+    operations: Callable[[], list[tuple[str, dict[str, Any]]]]
+    condition: CommitCondition | None = None
 
 
 class ResolveStage:
@@ -619,21 +619,17 @@ class ResolveStage:
         origins = {row["id"]: row["origin"] for row in await memory._read(
             Q.RESOLVE_ORIGINS, {**params, "entityIds": sorted({first["id"], second["id"]})})}
         target, source = survivor(first, second, origins)
-        if isinstance(confirmation, Confirmation):
-            identity, now = confirmation.identity, confirmation.now
-        else:
+        if isinstance(confirmation, str):
             identity = (mint("resolve", self.same_name if best.held else self.prompt, run.model)
                         if confirmation == "judge" else mint("resolve"))
-            now = memory._now()
+            # Automatic decisions timestamp SAME_AS after the relationship reads.
+            operations = partial(self._same_as, run, scope, source["id"], target["id"], "confirmed", best,
+                                 method=method, evidence=evidence, reviewed_by=confirmation, merged=True)
+            confirmation = Confirmation(identity, memory._now(), operations)
+        identity, now = confirmation.identity, confirmation.now
         ops, alias_count = await merge_ops(memory, scope, source, target, identity, now,
                                            workspace_merge=memory.config.agents.enabled)
-        if isinstance(confirmation, Confirmation):
-            ops.append(confirmation.op)
-            condition = confirmation.condition
-        else:
-            ops += self._same_as(run, scope, source["id"], target["id"], "confirmed", best, method=method, evidence=evidence,
-                                 reviewed_by=confirmation, merged=True)
-            condition = None
+        ops.extend(confirmation.operations())
         if not target["description"] and source["description"]:
             embedding = None
             if memory.embedder is not None:
@@ -643,7 +639,7 @@ class ResolveStage:
                                                        "now": now}))
         counts = Q.MENTION_COUNTS_WRITE_SHARED if scope.shared else Q.MENTION_COUNTS_WRITE_USER
         ops.append((counts, {**params, "entityIds": [target["id"]]}))
-        if not await run.write_in_scope(scope, ops, condition=condition):
+        if not await run.write_in_scope(scope, ops, condition=confirmation.condition):
             return False
         run.count("merges")
         run.count("aliases", alias_count)

@@ -137,7 +137,8 @@ async def test_single_decision_loses_to_peer_at_commit(store, config, monkeypatc
 @pytest.mark.parametrize("bound", [False, True])
 async def test_ordered_overlapping_confirmations(store, config, monkeypatch, bound):
     monkeypatch.setattr(_batching, "BATCH_SIZE", 2)
-    memory, ids = await queue(store, config, 4)
+    meter = MeteredStore(store)
+    memory, ids = await queue(meter, config, 4)
     # The best pair merges to-0 into from-0. This invalidates the second
     # pair in the same page. All three remaining independent pairs still apply.
     await store.write(
@@ -152,11 +153,15 @@ async def test_ordered_overlapping_confirmations(store, config, monkeypatch, bou
                 await session(memory, (Grant("org:", permission),)).review.decide_many(
                     min_similarity=.8, decision=decision)
     assert (await memory.review.counts(W))["pending"] == 5
+    meter.reset()
     if bound:
         review = session(memory, grants_workspace()).review
         assert await review.decide_many(min_similarity=.8, decision="confirm") == 4
     else:
         assert await memory.review.decide_many(W, min_similarity=.8, decision="confirm", by="editor") == 4
+    # Three pages, four merges, one stale pair read and a grant lookup for the session.
+    assert meter.statements == 3 + 4 * 11 + 1 + int(bound)
+    assert meter.list_lengths["reviewPairs"] == [1, 1] * 4  # Each guard and decision covers one pair.
     assert await memory.review.counts(W) == dict(pending=0, confirmed=4, rejected=0, auto_merged=0)
     history = await memory.review.history(W)
     assert {item.id for item in history} == set(ids)

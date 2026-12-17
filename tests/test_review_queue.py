@@ -145,7 +145,12 @@ async def test_personal_pair_decision(store, decision, bound):
         assert decided.decided_by == "editor"
     assert decided.status == {"confirm": "confirmed", "reject": "rejected"}[decision]
     assert not await reader.pending()
-    assert sum(bool(e.get("mergedInto")) for e in (await entities(memory)).values()) == (decision == "confirm")
+    found = await entities(memory)
+    assert sum(bool(e.get("mergedInto")) for e in found.values()) == (decision == "confirm")
+    if decision == "confirm":
+        [survivor] = [e for e in found.values() if not e.get("mergedInto")]
+        assert survivor["stage"] == "review"
+        assert (survivor["principalId"], survivor.get("principalKind")) == (decided.decided_by, decided.decided_by_kind)
 
 
 async def test_personal_pair_refusals(store):
