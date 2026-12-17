@@ -31,13 +31,17 @@ def slow_call(monkeypatch, owner, name):
 
 
 @pytest.mark.parametrize("salvage", [False, True])
-async def test_file_cache_allows_async_peer(config, tmp_path, monkeypatch, salvage):
+@pytest.mark.parametrize("custom", [False, True], ids=["built-in", "custom"])
+async def test_file_cache_allows_async_peer(config, tmp_path, monkeypatch, salvage, custom):
     files = FileCache(tmp_path / "cache")
+    if custom:  # Only the two synchronous Cache methods are required.
+        files = SimpleNamespace(get=files.get, set=files.set)
     reads = slow_call(monkeypatch, files, "get")
     writes = slow_call(monkeypatch, files, "set")
     memory = SimpleNamespace(config=config, calls=ModelCaller(files))
 
     async def invoke():
+        assert fresh, "the second request should hit the cache"
         return SimpleNamespace(content="reply")
 
     def validate(content, reply):

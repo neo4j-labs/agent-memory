@@ -22,8 +22,9 @@ import os
 import tempfile
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Iterator, Mapping, Protocol, TypeVar, runtime_checkable
+from typing import Any, Awaitable, Callable, Iterator, Mapping, Protocol, Sequence, TypeVar, runtime_checkable
 
+from neo4j_agent_memory._file_io import file_call
 from neo4j_agent_memory.errors import ConfigError
 
 T = TypeVar("T")
@@ -38,13 +39,20 @@ def cache_key(kind: str, model: str, request: Mapping[str, Any]) -> str:
 # --- Caches --------------------------------------------------------------------------
 
 
+_CacheValue = str | int | float | bool | Sequence["_CacheValue | None"] | Mapping[str, "_CacheValue | None"]
+_Value = TypeVar("_Value", bound=_CacheValue)
+
+
 @runtime_checkable
-class Cache(Protocol):
-    """`get` returns None on a miss. Values are JSON-serialisable and not None."""
+class Cache(Protocol[_Value]):
+    """Synchronous JSON cache. ModelCaller runs both operations on workers.
 
-    def get(self, key: str) -> Any | None: ...
+    A top-level None means a miss. Nested JSON nulls are ordinary data.
+    """
 
-    def set(self, key: str, value: Any) -> None: ...
+    def get(self, key: str) -> _Value | None: ...
+
+    def set(self, key: str, value: _Value) -> None: ...
 
 
 class MemoryCache:
@@ -53,11 +61,11 @@ class MemoryCache:
     def __init__(self) -> None:
         self._entries: dict[str, str] = {}
 
-    def get(self, key: str) -> Any | None:
+    def get(self, key: str) -> _CacheValue | None:
         text = self._entries.get(key)
         return None if text is None else json.loads(text)
 
-    def set(self, key: str, value: Any) -> None:
+    def set(self, key: str, value: _CacheValue) -> None:
         self._entries[key] = json.dumps(value)
 
     def __len__(self) -> int:
@@ -75,14 +83,14 @@ class FileCache:
     def _path(self, key: str) -> Path:
         return self.directory / key[:2] / f"{key}.json"
 
-    def get(self, key: str) -> Any | None:
+    def get(self, key: str) -> _CacheValue | None:
         try:
             text = self._path(key).read_text()
         except FileNotFoundError:
             return None
         return json.loads(text)  # a corrupt entry raises: it is never read as a miss
 
-    def set(self, key: str, value: Any) -> None:
+    def set(self, key: str, value: _CacheValue) -> None:
         path = self._path(key)
         path.parent.mkdir(parents=True, exist_ok=True)
         text = json.dumps(value)
@@ -99,17 +107,12 @@ class FileCache:
         return sum(1 for _ in self.directory.glob("*/*.json"))
 
 
-async def _cache_get(cache: Cache, key: str) -> Any:
-    if isinstance(cache, FileCache):
-        return await asyncio.to_thread(cache.get, key)
-    return cache.get(key)
+async def _cache_get(cache: Cache[_Value], key: str) -> _Value | None:
+    return await file_call(cache.get, key)
 
 
-async def _cache_set(cache: Cache, key: str, value: Any) -> None:
-    if isinstance(cache, FileCache):
-        await asyncio.to_thread(cache.set, key, value)
-    else:
-        cache.set(key, value)
+async def _cache_set(cache: Cache[_Value], key: str, value: _Value) -> None:
+    await file_call(cache.set, key, value)
 
 
 # --- Usage ---------------------------------------------------------------------------

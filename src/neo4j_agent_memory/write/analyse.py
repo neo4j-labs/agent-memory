@@ -280,10 +280,20 @@ async def each_user(run: StageRun, step: str, config: str, fraction: float,
     One user's failure (a GDS timeout among them) is recorded and leaves it as it was; the others
     go on, and `flush()` raises `ProcessingError` at the end (ADR 0076)."""
     memory = run.memory
-    sizes = await user_sizes(memory, run.selection)
-    if memory.config.agents.enabled and step in ("salience", "structural"):
-        sizes.update({r["space"]: r["size"] for r in await memory._read(Q.ANALYSIS_AGENT_SIZES, {})})
-    known = await records(memory, step, run.selection)
+    try:
+        async with asyncio.TaskGroup() as group:
+            users = group.create_task(user_sizes(memory, run.selection))
+            existing = group.create_task(records(memory, step, run.selection))
+            agents = None
+            if memory.config.agents.enabled and step in ("salience", "structural"):
+                agents = group.create_task(memory._read(Q.ANALYSIS_AGENT_SIZES, {}))
+    except ExceptionGroup as errors:
+        # All sibling reads have finished. Keep the original store exception.
+        raise errors.exceptions[0] from None
+    sizes = users.result()
+    if agents is not None:
+        sizes.update({r["space"]: r["size"] for r in agents.result()})
+    known = existing.result()
     for user in run.selection.users(sizes):
         if not run.checkpoint():
             break

@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import time
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from types import MappingProxyType
 from functools import partial
 from datetime import datetime, timezone
@@ -299,13 +300,18 @@ class Memory:
             return FlushResult((), 0, 0)
         from neo4j_agent_memory.write import runner, telemetry  # lazy when every stage is off
 
+        def complete(result: FlushResult) -> FlushResult:
+            timed = replace(result, elapsed_seconds=self._timer() - started)
+            telemetry.flush_finished(timed)
+            return timed
+
         try:
             async with self._flush_lock():
                 result = await runner.flush(self) if scope is None else await runner.flush(self, scope=scope)
         except ProcessingError as error:
-            error.result = telemetry.finish_flush(error.result, self._timer() - started)
+            error.result = complete(error.result)
             raise
-        return telemetry.finish_flush(result, self._timer() - started)
+        return complete(result)
 
     @local_read
     async def search(

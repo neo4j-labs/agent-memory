@@ -51,7 +51,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any, AsyncIterator, Awaitable, Callable, Mapping, Protocol, Sequence, cast
+from typing import TYPE_CHECKING, Any, AsyncIterator, Awaitable, Callable, Mapping, Protocol, Sequence
 
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._write_batch import CommitCondition, Op, WriteOutcome
@@ -315,7 +315,7 @@ async def _flush(memory: Memory, budget: FlushBudget, stages: Sequence[WindowSta
                     worked = await run.stage.item_pass(run, failed[run.stage.name]) or worked
                     continue
                 one_pass = _unit_pass if is_unit_stage(run.stage) else _window_pass
-                worked = await one_pass(run, failed[run.stage.name], state) or worked
+                worked = await one_pass(run, failed[run.stage.name], state, budget) or worked
         if not worked:
             break
         passes += 1
@@ -515,10 +515,10 @@ def _caught_up(row: Mapping[str, Any], cursor: Mapping[str, Any] | None,
             and (end is None or (cursor["throughIndex"], cursor["throughId"]) >= end))
 
 
-async def _window_pass(run: StageRun, failed_call: set[str], state: _PassState) -> bool:
+async def _window_pass(run: StageRun, failed_call: set[str], state: _PassState, budget: FlushBudget) -> bool:
     """One pass of a window stage over the pass's conversations. True when it did any work."""
     stage = run.stage
-    leases = cast(FlushBudget, run.budget).leases  # flush supplies the budget for every pass
+    leases = budget.leases
     conversations = await state.conversations()
     cursors = await state.cursors(stage.name)
     _note_unmatched(run, conversations, cursors)
@@ -640,7 +640,7 @@ async def _unit_end(memory: Memory, row: Mapping[str, Any], conversation: Conver
     return min(ends)
 
 
-async def _unit_pass(run: StageRun, failed_call: set[str], pass_state: _PassState) -> bool:
+async def _unit_pass(run: StageRun, failed_call: set[str], pass_state: _PassState, budget: FlushBudget) -> bool:
     """One pass of a unit stage: users in id order (shared last), each user's
     conversations in id order, one unit each, up to the upstream stages' cursors.
 
@@ -648,7 +648,7 @@ async def _unit_pass(run: StageRun, failed_call: set[str], pass_state: _PassStat
     `(index, id)` within the range (the cursor moves there), True (work was done and the
     cursor stays) or False (nothing to do: no cursor write, and not counted as work)."""
     memory, stage = run.memory, run.stage
-    leases = cast(FlushBudget, run.budget).leases  # flush supplies the budget for every pass
+    leases = budget.leases
     conversations = await pass_state.conversations()
     own = await pass_state.cursors(stage.name)
     _note_unmatched(run, conversations, own)
