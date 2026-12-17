@@ -10,6 +10,7 @@ from neo4j_agent_memory import (
     keys, queries as Q,
 )
 from neo4j_agent_memory.spaces import grants_agent_wide, grants_workspace
+from support.entity_merges import pair_row, seed_pairs
 from support.recording import dump
 from support.scale_metrics import MeteredStore
 from test_write_resolve import BAND, ON, Names, entities, make, naming, say
@@ -209,22 +210,6 @@ async def test_documented_pending_query_and_manual_merge(store):
     assert (await memory.long_term.get_entity(user, item.source_id)).merged_into == item.target_id
     assert not await memory.review.pending(user)
     assert not await store.read(query, {})
-
-
-async def seed_pairs(store, rows):
-    """One entity on each end, with independent pair properties and a known directed id."""
-    await store.write(
-        "UNWIND $rows AS row "
-        "CREATE (a:Entity {id:row.a, key:row.a, identifier:row.a, name:row.a, type:'place', space:'org:'}) "
-        "CREATE (b:Entity {id:row.b, key:row.b, identifier:row.b, name:row.b, type:'place', space:'org:'}) "
-        "CREATE (a)-[r:SAME_AS]->(b) SET r = row.props, a.mergedInto = row.merged",
-        {"rows": rows})
-
-
-def pair_row(i, created, *, merged=None, status="pending", **props):
-    a, b = f"from-{i}", f"to-{i}"
-    return dict(a=a, b=b, merged=merged, props=dict(itemId=keys.derived_id("same_as", a, b),
-                                                   createdAt=created, status=status, **props))
 
 
 async def test_pair_rows_are_bounded_across_populations(store, config, monkeypatch):

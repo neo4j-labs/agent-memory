@@ -74,8 +74,26 @@ async def test_apply_allows_async_peer(cache, config, tmp_path, monkeypatch):
         await memory.close()
 
 
-_FILE_CASES = [("open", 1), ("open", 2), ("work", 2), ("close", 1), ("close", 2),
-               ("cleanup", 2), ("error", 0), ("error", 2), ("success", 0)]
+_REMOVAL = ["cleanup", "removed"]
+
+
+def _transfer(calls):
+    return ["open", "opened"] + ["work", "finished"] * calls + ["close", "closed"]
+
+
+def _file_cases(completed):
+    """Expected outcome and handle events, before the caller's cleanup."""
+    return [
+        pytest.param("open", 1, asyncio.CancelledError, _transfer(0), id="open-1"),
+        pytest.param("open", 2, asyncio.CancelledError, _transfer(0), id="open-2"),
+        pytest.param("work", 2, asyncio.CancelledError, _transfer(1), id="work-2"),
+        pytest.param("close", 1, asyncio.CancelledError, completed, id="close-1"),
+        pytest.param("close", 2, asyncio.CancelledError, completed, id="close-2"),
+        pytest.param("cleanup", 2, asyncio.CancelledError, completed, id="cleanup-2"),
+        pytest.param("error", 0, OSError, ["error"], id="error-0"),
+        pytest.param("error", 2, OSError, ["error"], id="error-2"),
+        pytest.param("success", 0, None, completed, id="success-0"),
+    ]
 
 
 def _watch_file(patch, opener, cleanup, when, cancellations):
@@ -144,7 +162,7 @@ def _watch_file(patch, opener, cleanup, when, cancellations):
                            cancel=cancel_at_worker, resume=resume.set)
 
 
-async def _exercise_file(monkeypatch, operation, opener, cleanup, when, cancellations):
+async def _exercise_file(monkeypatch, operation, opener, cleanup, when, cancellations, error):
     with monkeypatch.context() as patch:
         watch = _watch_file(patch, opener, cleanup, when, cancellations)
         task = asyncio.create_task(operation)
@@ -153,32 +171,29 @@ async def _exercise_file(monkeypatch, operation, opener, cleanup, when, cancella
                 await watch.cancel(task)
         finally:
             watch.resume()
-            if when == "error":
-                with pytest.raises(OSError) as exc:
-                    await task
-                assert exc.value is watch.failure
-            elif cancellations:
-                with pytest.raises(asyncio.CancelledError):
-                    await task
-            else:
+            if error is None:
                 await task
+            else:
+                with pytest.raises(error) as exc:
+                    await task
+                if error is OSError:
+                    assert exc.value is watch.failure
+    return watch
 
-    if when == "error":
-        assert not watch.handles and watch.events == ["error", "cleanup", "removed"]
-        return
-    [file] = watch.handles
-    assert file.closed
-    calls = {"open": 0, "work": 1}.get(when, watch.events.count("work"))
-    expected = ["open", "opened"] + ["work", "finished"] * calls + ["close", "closed"]
-    if when != "success" or cleanup != (Path, "unlink"):
-        expected += ["cleanup", "removed"]
+
+def _assert_file(watch, expected):
     assert watch.events == expected
-    return watch.reads
+    if "opened" in expected:
+        [file] = watch.handles
+        assert file.closed
+    else:
+        assert not watch.handles
 
 
-@pytest.mark.parametrize("when,cancellations", _FILE_CASES)
+# An empty graph writes only the snapshot header.
+@pytest.mark.parametrize("when,cancellations,error,events", _file_cases(_transfer(1)))
 @pytest.mark.parametrize("existing", [False, True])
-async def test_snapshot_file_ownership(tmp_path, config, monkeypatch, existing, when, cancellations):
+async def test_snapshot_file_ownership(tmp_path, config, monkeypatch, existing, when, cancellations, error, events):
     from neo4j_agent_memory import snapshot
 
     memory = await server(await RelateStore.open(tmp_path / "store.rl"), config)
@@ -199,12 +214,14 @@ async def test_snapshot_file_ownership(tmp_path, config, monkeypatch, existing, 
 
     monkeypatch.setattr(snapshot.os, "replace", publish)
     try:
-        await _exercise_file(monkeypatch, snapshot.snapshot_graph(memory.store, target),
-                             (snapshot, "_private"), (Path, "unlink"), when, cancellations)
+        watch = await _exercise_file(monkeypatch, snapshot.snapshot_graph(memory.store, target),
+                                     (snapshot, "_private"), (Path, "unlink"), when, cancellations, error)
         assert not partial.exists()
-        if when == "success":
+        if error is None:
+            _assert_file(watch, events)
             assert published == [target.read_bytes()] and snapshot.FORMAT.encode() in published[0]
         else:
+            _assert_file(watch, events + _REMOVAL)
             assert not published
             assert target.read_bytes() == b"previous" if existing else not target.exists()
     finally:
@@ -252,8 +269,9 @@ async def _stream_response():
     return response, path, data
 
 
-@pytest.mark.parametrize("when,cancellations", _FILE_CASES)
-async def test_stream_file_ownership(monkeypatch, when, cancellations):
+# Three body chunks followed by the EOF read.
+@pytest.mark.parametrize("when,cancellations,error,events", _file_cases(_transfer(4)))
+async def test_stream_file_ownership(monkeypatch, when, cancellations, error, events):
     from neo4j_agent_memory import reference_server
 
     response, path, data = await _stream_response()
@@ -264,17 +282,18 @@ async def test_stream_file_ownership(monkeypatch, when, cancellations):
 
     # ASGI 2.3 propagates an opener's OSError without translating it to ClientDisconnect.
     scope = {"type": "http", "asgi": {"spec_version": "2.3"}}
-    reads = await _exercise_file(monkeypatch, response(scope, asyncio.Event().wait, send), (Path, "open"),
-                                 (reference_server.TemporaryDirectory, "cleanup"), when, cancellations)
+    watch = await _exercise_file(monkeypatch, response(scope, asyncio.Event().wait, send), (Path, "open"),
+                                 (reference_server.TemporaryDirectory, "cleanup"), when, cancellations, error)
+    _assert_file(watch, events + _REMOVAL)
     assert not path.parent.exists()
-    if when == "success":
+    if error is None:
         start, *body, end = messages
         assert start["type"] == "http.response.start" and start["status"] == 200
         assert dict(start["headers"])[b"content-type"] == b"application/x-ndjson"
         assert all(m["type"] == "http.response.body" and m["more_body"] for m in body)
         assert end == {"type": "http.response.body", "body": b"", "more_body": False}
         chunks = [m["body"] for m in body]
-        assert reads == [65536] * 4
+        assert watch.reads == [65536] * 4
         assert [len(chunk) for chunk in chunks] == [65536, 65536, 4]
         assert b"".join(chunks) == data
 
@@ -329,9 +348,8 @@ async def test_stream_send_ownership(monkeypatch, phase, stop):
         # Retain the response and its suspended (or unstarted) iterator through these checks.
         assert not path.parent.exists(), (watch.events, [f.closed for f in watch.handles])
         if phase == "start":
-            assert not watch.handles and watch.events == ["cleanup", "removed"]
+            _assert_file(watch, _REMOVAL)
         else:
-            [file] = watch.handles
-            assert file.closed and watch.reads == [65536]
-            assert watch.events == ["open", "opened", "work", "finished", "close", "closed", "cleanup", "removed"]
+            _assert_file(watch, _transfer(1) + _REMOVAL)
+            assert watch.reads == [65536]
         assert response.status_code == 200

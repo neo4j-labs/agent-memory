@@ -6,9 +6,10 @@ import pytest
 
 from neo4j_agent_memory import Grant, Memory, Scope, VisibilityError, _batching, keys, queries as Q
 from neo4j_agent_memory.spaces import grants_workspace
+from support.entity_merges import pair_row, seed_pairs
 from support.recording import RecordingStore
 from support.scale_metrics import MeteredStore
-from test_review_queue import pair_row, seed_pairs, session
+from test_review_queue import session
 
 W = Scope.workspace()
 
