@@ -132,14 +132,14 @@ async def test_skills_curation_and_hook_privacy(store, config, monkeypatch, capl
         now += 1
         return "private-hook-output"
 
-    catalogue = curation._catalogue
+    catalogue = curation.catalogue
 
     async def timed_catalogue(*args, **kwargs):
         nonlocal now
         now += 5
         return await catalogue(*args, **kwargs)
 
-    monkeypatch.setattr(curation, "_catalogue", timed_catalogue)
+    monkeypatch.setattr(curation, "catalogue", timed_catalogue)
     config = config.with_values({"agents.enabled": True, "curation.enabled": True, "curation.redact": redact})
     memory = await skill_scenarios.setup(store, config)
     await skill_scenarios.run(memory, "private-conversation")

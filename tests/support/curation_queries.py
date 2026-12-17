@@ -1,7 +1,9 @@
 """All curation discovery and administration shapes for the EXPLAIN gate."""
 
-from neo4j_agent_memory.namespaces import curation as moves
-from neo4j_agent_memory.write import curation, curation_cursor as cursor
+from neo4j_agent_memory.write import (
+    curation_candidates as candidates, curation_cursor as cursor, curation_eligibility as eligibility,
+    curation_queries as queries,
+)
 
 
 def curation_targets():
@@ -17,29 +19,30 @@ def curation_targets():
         yield "CURATION_" + name, "as written", getattr(cursor, name), params
 
     params.update(ids=["id"], entities=["id"], names=["name"], slots=[{"subject": "s", "predicate": "p"}], strip=[","])
-    for name in ("_STATEMENTS", "_OWNERS", "_SUMMARIES", "_PENDING"):
-        for kind, text in getattr(curation, name).items():
+    for name, statements in (("_STATEMENTS", candidates._STATEMENTS), ("_OWNERS", eligibility._OWNERS),
+                             ("_SUMMARIES", candidates._SUMMARIES), ("_PENDING", candidates._PENDING)):
+        for kind, text in statements.items():
             yield "CURATION" + name, kind, text, params
     for name in ("_ABOUT", "_LINKED", "_UNLINKED"):
-        yield "CURATION" + name, "as written", getattr(curation, name), params
-    yield "CURATION_JOBS", "as written", curation._CHECK_JOBS, {
+        yield "CURATION" + name, "as written", getattr(candidates, name), params
+    yield "CURATION_JOBS", "as written", queries.CHECK_JOBS, {
         "jobs": [{"id": "forget:alice", "erasedAt": None, "generation": 0}]}
     charge = {"id": "quota", "limit": 1, "amount": 1}
-    yield "CURATION_CHARGE", "automatic", curation._CHARGE, charge
-    yield "CURATION_CHARGE", "review", curation._REVIEW_CHARGE, {**charge, "proposal": "new"}
-    for label in dict.fromkeys(curation.LABELS.values()):
+    yield "CURATION_CHARGE", "automatic", queries.CHARGE, charge
+    yield "CURATION_CHARGE", "review", queries.REVIEW_CHARGE, {**charge, "proposal": "new"}
+    for label in dict.fromkeys(queries.LABELS.values()):
         for compared in (False, True) if label == "Statement" else (False,):
             for publishing in (False, True):
-                guard = curation._source_guard(label, compared=compared, publishing=publishing)
+                guard = queries.source_guard(label, compared=compared, publishing=publishing)
                 shape = label + (" compared" if compared else "") + (" publish" if publishing else "")
                 yield "CURATION_SOURCE", shape, guard, {
                     "revisions": [{"id": "id", "rev": "r"}], "compared": ["id"] if compared else []}
         for replace in (False, True):
-            yield "CURATION_WRITE", label + (" replace" if replace else ""), curation._proposal_write(label, replace), {
+            yield "CURATION_WRITE", label + (" replace" if replace else ""), queries.proposal_write(label, replace), {
                 "id": "new", "item": "id", "members": [{"id": "id", "rev": "r"}], "redacted": True,
                 "fields": {"status": "proposed"}, "prior": "old", "expected": {"id": "old", "status": "proposed"}}
     params.update(id="id", inputs="{}", revs=["r"], reason="redaction failed", text="safe")
-    yield "PUBLICATION_PENDING", "summary", moves._PENDING, params
-    yield "PUBLICATION_PENDING", "fact", moves._PENDING, {**params, "text": None}
-    yield "PUBLICATION_INVALIDATE", "summary", moves._INVALIDATE, params
-    yield "PUBLICATION_DECIDE", "as written", moves._DECIDE, {"id": "id", "decision": {"status": "rejected"}}
+    yield "PUBLICATION_PENDING", "summary", queries.PENDING_DECISION, params
+    yield "PUBLICATION_PENDING", "fact", queries.PENDING_DECISION, {**params, "text": None}
+    yield "PUBLICATION_INVALIDATE", "summary", queries.INVALIDATE, params
+    yield "PUBLICATION_DECIDE", "as written", queries.DECIDE, {"id": "id", "decision": {"status": "rejected"}}

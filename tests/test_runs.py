@@ -180,46 +180,24 @@ async def test_stale_supplied_run_times_cannot_recreate_erased_data(memory):
     assert await m.runs.get(S) is None
 
 
-@pytest.mark.parametrize("failure", [False, True])
+@pytest.mark.parametrize("outcome", ["cancel", "error"])
 @pytest.mark.parametrize("method,args,reads", [
     ("list", (), 4), ("stats", (), 5), ("daily", (1, "UTC"), 3), ("observations", (), 3),
 ])
-async def test_summary_reads_join_siblings(memory, failure, method, args, reads):
-    import asyncio
-
-    from neo4j_agent_memory import StoreError
+async def test_summary_reads_join_siblings(memory, outcome, method, args, reads):
+    from support.read_barrier import ReadBarrier
     from support.recording import RecordingStore
     from write_fakes import ScriptedLLM
 
     await memory.runs.start(S)
-    started, finished = set(), set()
-    ready = asyncio.Event()
+    barrier = ReadBarrier(reads, outcome)
 
     class BarrierStore(RecordingStore):
         async def read(self, cypher, params):
             if "ids" not in params:
                 return await super().read(cypher, params)
             assert params["ids"] == ["chat"]
-            started.add(cypher)
-            if len(started) == reads:
-                ready.set()
-            try:
-                await ready.wait()
-                if failure and "t.completedAt IS NOT NULL" in cypher:
-                    raise StoreError("trace read failed")
-                await asyncio.Event().wait()
-            finally:
-                await asyncio.sleep(0)
-                finished.add(cypher)
+            await barrier.wait(cypher, fail="t.completedAt IS NOT NULL" in cypher)
 
     m = Memory(BarrierStore(memory.store), config=memory.config.with_values({"extract.enabled": True}), llm=ScriptedLLM())
-    async with asyncio.timeout(5):
-        task = asyncio.create_task(getattr(m.runs, method)(S, *args))
-        try:
-            await ready.wait()
-        finally:
-            if not failure or not ready.is_set():
-                task.cancel()
-        with pytest.raises(StoreError if failure else asyncio.CancelledError):
-            await task
-    assert started == finished
+    await barrier.check(getattr(m.runs, method)(S, *args))

@@ -85,7 +85,8 @@ async def _promotion_rows(memory: Memory, scope: Scope, proposals: list[dict]) -
     read a summary's original content or the text of a source message.
     """
     from neo4j_agent_memory._lookup import _visible, visibility
-    from neo4j_agent_memory.write.curation import LABELS, WORDING_FIELDS, wordings_differ
+    from neo4j_agent_memory.write.curation_candidates import WORDING_FIELDS, wordings_differ
+    from neo4j_agent_memory.write.curation_queries import LABELS
 
     allowed = await visibility(memory, scope)
     texts = {}
@@ -197,7 +198,7 @@ class ReviewMemory:
         if kind == "promotion":
             if not self._m.config.curation.enabled:
                 raise ConfigError("promotion review requires curation.enabled")
-            from neo4j_agent_memory.write.curation import current
+            from neo4j_agent_memory.write.curation_eligibility import current
 
             if min_similarity is not None:
                 raise ValueError("min_similarity is only available for entity pairs")
@@ -243,7 +244,7 @@ class ReviewMemory:
 
     async def _decide_promotion(self, scope: Scope, proposal: dict, decision: str, target: str,
                                 reason: str | None, by: str | None, wording: str | None, text: str | None) -> ReviewItem:
-        from neo4j_agent_memory.write.curation import current
+        from neo4j_agent_memory.write.curation_eligibility import current
 
         if isinstance(scope, _SessionScope):
             _check_record(scope, "read", "agent:" + proposal["agentId"])
@@ -254,13 +255,14 @@ class ReviewMemory:
             raise VisibilityError("read permission required on the proposed item")
         review = _decision(scope, by, reason)
         if decision == "reject":
-            from neo4j_agent_memory.namespaces.curation import _DECIDE, commit_decision
+            from neo4j_agent_memory.write.curation_publication import commit_decision
+            from neo4j_agent_memory.write.curation_queries import DECIDE
 
             props = dict(status="rejected", decidedBy=review["reviewedBy"], decidedByKind=review["reviewedByKind"],
                          reason=review["reviewReason"], decidedAt=self._m._now())
-            await commit_decision(self._m, proposal, [(_DECIDE, {"id": proposal["id"], "decision": props})])
+            await commit_decision(self._m, proposal, [(DECIDE, {"id": proposal["id"], "decision": props})])
         else:
-            from neo4j_agent_memory.namespaces.curation import move
+            from neo4j_agent_memory.write.curation_publication import move
 
             readable = {s["id"] for s in item.support if s["text"] is not None}
             if not readable.issuperset(proposal["supportIds"]):

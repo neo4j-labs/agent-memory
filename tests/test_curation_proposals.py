@@ -461,7 +461,7 @@ async def test_review_cap_charges_each_agent_once_and_never_a_refresh(store, con
 @pytest.mark.parametrize("collision", [False, True], ids=["quota", "store_failure"])
 async def test_curation_last_slot_race(store, config, monkeypatch, review, collision):
     from neo4j_agent_memory import queries as Q
-    from neo4j_agent_memory.write.curation import _quota_id
+    from neo4j_agent_memory.write.curation_queries import quota_id
     from support.sync_cases import NOW
 
     memory = await scripted(store, config, clock=lambda: NOW, extra={
@@ -477,7 +477,7 @@ async def test_curation_last_slot_race(store, config, monkeypatch, review, colli
         else:
             await evidence(memory, "user-" + agent, agent, verdict="success")
     original = memory._write_metadata
-    other = _quota_id(NOW, "b", review=review)
+    other = quota_id(NOW, "b", review=review)
     peer = {"id": other, "limit": 1, "amount": 1}
     failures = []
 
@@ -550,7 +550,7 @@ async def test_narrow_pass_retains_other_groups_and_retries_interrupted_work(sto
 
 async def test_only_changed_group_fetches_evidence_and_proposals(store, config):
     from neo4j_agent_memory import queries as Q
-    from neo4j_agent_memory.write import curation
+    from neo4j_agent_memory.write.curation_candidates import _PENDING
     from support.recording import RecordingStore
 
     recording = RecordingStore(store)
@@ -562,7 +562,7 @@ async def test_only_changed_group_fetches_evidence_and_proposals(store, config):
     await store.write("MATCH (s:Statement {id:$id}) SET s.rev='edited', s.text='changed'", {"id": first.id})
     recording.calls.clear()
     await memory.flush()
-    for query in (curation._PENDING["Statement"], Q.ERASE_SUPPORT_MESSAGES[False]):
+    for query in (_PENDING["Statement"], Q.ERASE_SUPPORT_MESSAGES[False]):
         assert [call[2]["ids"] for call in recording.calls if call[:2] == ["read", query]] == [[first.id]]
     assert not (await engine.run_stage(memory, "curation", W)).written
     assert {p.item_id for p in await memory.review.pending(W, kind="promotion")} == {first.id, second.id}

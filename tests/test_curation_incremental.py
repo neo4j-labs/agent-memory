@@ -56,7 +56,7 @@ async def test_only_cap_blocked_group_retries_after_utc_rollover(store, config, 
     from datetime import timedelta
 
     from neo4j_agent_memory import queries as Q
-    from neo4j_agent_memory.write.curation import _quota_id
+    from neo4j_agent_memory.write.curation_queries import quota_id
     from support.sync_cases import NOW
 
     now = NOW
@@ -64,7 +64,7 @@ async def test_only_cap_blocked_group_retries_after_utc_rollover(store, config, 
         "curation.promote_at": .6, "curation.max_review_per_agent_per_day": 1,
         "curation.max_auto_per_agent_per_day": 1,
     })
-    await store.write(Q.QUOTA_CHARGE, {"id": _quota_id(now, "a", review=review), "amount": 1, "limit": 1})
+    await store.write(Q.QUOTA_CHARGE, {"id": quota_id(now, "a", review=review), "amount": 1, "limit": 1})
     if review:
         await memory.long_term.add_fact(Scope("sam", agent_id="a"), "Museum", "opens", "daily", level="agent")
     else:
@@ -307,3 +307,34 @@ async def test_flush_reuses_verdict_projection_after_promotion(store, config, ou
     [row] = await memory.review.pending(W, kind="promotion")
     assert row.target_id == claim.item_id and row.inputs["verdict_balance"] == -1
     assert row.score == pytest.approx(.24 if early else .48)
+
+
+@pytest.mark.parametrize("phase", ["discovery", "enqueue"])
+@pytest.mark.parametrize("outcome", ["cancel", "error"])
+async def test_curation_joins_independent_reads(store, config, monkeypatch, phase, outcome):
+    from neo4j_agent_memory import queries as Q
+    from neo4j_agent_memory.write import curation_cursor as cursor
+    from neo4j_agent_memory.write.curation_candidates import _PENDING
+    from neo4j_agent_memory.write.curation_eligibility import _OWNERS
+    from support.read_barrier import ReadBarrier
+
+    memory = await scripted(store, config)
+    fact = await memory.long_term.add_fact(Scope("u", agent_id="a"), "Park", "opens", "daily", level="agent")
+    queries = ((cursor.CHANGES["Statement"], cursor.GONE["Statement"]) if phase == "discovery" else
+               (_PENDING["Statement"], Q.ERASE_SUPPORT_MESSAGES[False], _OWNERS["Statement"]))
+    barrier = ReadBarrier(len(queries), outcome)
+    original = memory._read
+
+    async def read(query, params):
+        if query not in queries:
+            return await original(query, params)
+        if phase == "enqueue":
+            assert params["ids"] == [fact.id]
+        await barrier.wait(query, fail=query == queries[0])
+
+    with monkeypatch.context() as patch:
+        patch.setattr(memory, "_read", read)
+        await barrier.check(engine.run_stage(memory, "curation", W))
+    assert barrier.finished == set(queries)
+    assert not await store.read("MATCH (p:PipelineMeta) WHERE p.id STARTS WITH 'curate:' RETURN p.id", {})
+    assert (await memory.flush()).stage("curation").written == {"proposals": 1}

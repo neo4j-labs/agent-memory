@@ -58,9 +58,9 @@ async def projections(store) -> list[str]:
 
 @pytest.mark.parametrize("outcome", ["success", "error", "cancel"])
 async def test_analysis_discovery_joins_reads(store, monkeypatch, outcome):
-    from neo4j_agent_memory import StoreError
     from neo4j_agent_memory.write import analyse, salience
     from neo4j_agent_memory.write.stage_run import StageRun
+    from support.read_barrier import ReadBarrier
 
     memory = Memory(store, config=CONFIG.with_values({"agents.enabled": True, "salience.enabled": True}))
     run = StageRun(memory, salience.SalienceStep(memory), asyncio.Semaphore(1))
@@ -69,46 +69,22 @@ async def test_analysis_discovery_joins_reads(store, monkeypatch, outcome):
         Q.ANALYSIS_AGENT_SIZES: [{"space": "agent:a", "size": 3}],
         Q.ANALYSIS_RECORDS: [dict(userId="org:", runConfig="current", runSize=2)],
     }
-    started, finished, visited = set(), set(), []
-    ready = asyncio.Event()
-    failure = StoreError("record read failed")
+    barrier = ReadBarrier(len(rows), outcome)
+    visited = []
 
     async def read(query, params):
-        started.add(query)
-        if started == rows.keys():
-            ready.set()
-        try:
-            await ready.wait()
-            if outcome == "success":
-                return rows[query]
-            if outcome == "error" and query == Q.ANALYSIS_RECORDS:
-                raise failure
-            await asyncio.Event().wait()
-        finally:
-            await asyncio.sleep(0)
-            finished.add(query)
+        await barrier.wait(query, fail=query == Q.ANALYSIS_RECORDS)
+        return rows[query]
 
     async def prepare(user, size):
         visited.append((user, size))
         return analyse.PreparedAnalysis({})
 
     monkeypatch.setattr(memory, "_read", read)
-    async with asyncio.timeout(5):
-        task = asyncio.create_task(analyse.each_user(run, "salience", "current", 0.1, prepare))
-        try:
-            await ready.wait()
-        finally:
-            if outcome == "cancel" or not ready.is_set():
-                task.cancel()
-        if outcome == "success":
-            await task
-            assert run.written == {"users_current": 1, "users_run": 1}
-        else:
-            with pytest.raises(StoreError if outcome == "error" else asyncio.CancelledError) as caught:
-                await task
-            if outcome == "error":
-                assert caught.value is failure
-    assert finished == rows.keys()
+    await barrier.check(analyse.each_user(run, "salience", "current", 0.1, prepare))
+    assert barrier.finished == rows.keys()
+    if outcome == "success":
+        assert run.written == {"users_current": 1, "users_run": 1}
     assert visited == ([("agent:a", 3)] if outcome == "success" else [])
 
 

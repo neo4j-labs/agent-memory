@@ -60,10 +60,10 @@ async def test_guard_rechecks_support_at_creation(store, config, monkeypatch):
     assert not await store.read("MATCH (p:Proposal) RETURN p", {})
 
 
-@pytest.mark.parametrize("after", ["_promotion_rows", "admitted", "_promotion"])
+@pytest.mark.parametrize("after", ["_promotion_rows", "admitted", "promotion_ops"])
 async def test_promotion_rechecks_after_another_reviewer_publishes(store, config, monkeypatch, after):
-    from neo4j_agent_memory.namespaces import curation, review
-    from neo4j_agent_memory.write import curation as scoring
+    from neo4j_agent_memory.namespaces import review
+    from neo4j_agent_memory.write import curation_publication as publication
 
     memory, row = await pair(store, config)
     peer = await setup(store, config)
@@ -71,7 +71,7 @@ async def test_promotion_rechecks_after_another_reviewer_publishes(store, config
     async def publish():
         await peer.review.decide(W, row.id, "promote", by="first")
 
-    module = {"_promotion_rows": review, "admitted": scoring, "_promotion": curation}[after]
+    module = review if after == "_promotion_rows" else publication
     intervene_after(monkeypatch, module, after, publish)
     with pytest.raises(StaleError, match="no longer pending"):
         await memory.review.decide(W, row.id, "promote", by="second")
@@ -79,25 +79,25 @@ async def test_promotion_rechecks_after_another_reviewer_publishes(store, config
 
 
 @pytest.mark.parametrize(("after", "message"), [
-    ("_items", "team item is no longer available"),
-    ("_promotion", "team item changed before promotion"),
-    ("_demotion", "item changed before demotion"),
+    ("load_items", "team item is no longer available"),
+    ("promotion_ops", "team item changed before promotion"),
+    ("demotion_ops", "item changed before demotion"),
 ])
 async def test_team_move_cannot_replace_a_peer_move(store, config, monkeypatch, after, message):
-    from neo4j_agent_memory.namespaces import curation
+    from neo4j_agent_memory.write import curation_publication as publication
 
     memory = await setup(store, config)
     peer = await setup(store, config)
     fact = await memory.long_term.add_fact(Scope("u", team_id="t"), "Park", "opens", "daily", level="team")
-    if after == "_demotion":
+    if after == "demotion_ops":
         await memory.curation.promote(W, [fact.id])
 
     async def move(worker):
-        if after == "_demotion":
+        if after == "demotion_ops":
             return await worker.curation.demote(W, [fact.id], reason="withdraw")
         return await worker.curation.promote(W, [fact.id])
 
-    intervene_after(monkeypatch, curation, after, lambda: move(peer))
+    intervene_after(monkeypatch, publication, after, lambda: move(peer))
     with pytest.raises(StaleError, match=message):
         await move(memory)
 

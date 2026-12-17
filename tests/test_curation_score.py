@@ -3,7 +3,8 @@
 import pytest
 
 from neo4j_agent_memory import ConfigError, MemoryConfig
-from neo4j_agent_memory.write.curation import _inputs, equivalence, score
+from neo4j_agent_memory.write.curation import _inputs, score
+from neo4j_agent_memory.write.curation_candidates import equivalence
 
 
 def fact(**fields):

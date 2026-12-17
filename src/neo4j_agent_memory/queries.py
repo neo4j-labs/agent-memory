@@ -4214,12 +4214,6 @@ def delete_message_statements(scope: Scope) -> tuple[str, ...]:
             DELETE_MESSAGE_RETENTION_REPAIR, DELETE_MESSAGE_CURSORS, DELETE_SCOPE_ANALYSIS_RECORDS)
 
 
-# Appended after curation's per-kind privacy and revision guards.
-_PROPOSAL_WRITE_TAIL = (
-    "MERGE (p:Proposal {id:$id}) WITH p, item WHERE p.status IS NULL OR p.status='proposed' "
-    "SET p += $fields MERGE (p)-[:PROPOSES]->(item) "
-    "WITH p OPTIONAL MATCH (p)-[r:TARGETS]->() DELETE r"
-)
 # A prefix predicate scans the label on Relate. The half-open range
 # selects exactly the team: prefix on both space indexes.
 CURATION_BY_AGENT = {
