@@ -372,9 +372,8 @@ class RunAggregates:
         agent = target(scope, agent_id)
         after = None
         while True:
-            selection = await select_runs(self._m, scope, RunPage(size or _PAGE_SIZE, after),
-                                          agent_id=agent, aggregate=True, text_only=text, since=since,
-                                          fields=fields, end=end)
+            page = RunPage(size or _PAGE_SIZE, after, report=fields)
+            selection = await select_runs(self._m, scope, page, agent_id=agent, text_only=text, since=since, end=end)
             if selection.rows:
                 yield selection.rows
             if selection.next_cursor is None:
