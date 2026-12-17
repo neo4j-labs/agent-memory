@@ -10,7 +10,7 @@ from heapq import nsmallest
 from math import fsum
 from collections import Counter, defaultdict
 from datetime import UTC, date, datetime, time, timedelta
-from typing import TYPE_CHECKING, Any, AsyncIterator, Iterable, Iterator, Literal, Sequence
+from typing import TYPE_CHECKING, Any, AsyncIterator, Iterable, Iterator, Sequence
 from zoneinfo import ZoneInfo
 
 from neo4j_agent_memory._local_policy import local_read, local_unsupported
@@ -71,6 +71,7 @@ class _Metrics:
     step_count: int = 0
     tool_call_count: int = 0
     token_count: int = 0
+    last_message_index: int | None = None
     extraction_state: dict[str, str] = field(default_factory=dict)
     verdict_count: int = 0
     verdict_score: float | None = None
@@ -255,18 +256,14 @@ class RunAggregates:
 
     _m: Memory
 
-    async def _metrics(self, page: list[dict], *, report: Literal["stats", "daily"]) -> list[tuple[_Metrics, int]]:
+    async def _metrics(self, page: list[dict], count_query: str) -> list[tuple[_Metrics, int]]:
         """Join the independent reads for one already-authorized page."""
         runs = [_Metrics(r["id"], r["startedAt"], r.get("completedAt"), r.get("success")) for r in page]
         ids = [r.id for r in runs]
-        query = _STATS_COUNTS if report == "stats" else _DAILY_COUNTS
         async with read_group() as group:
-            counts = group.create_task(self._m._read(query, {"ids": ids}))
+            counts = group.create_task(self._m._read(count_query, {"ids": ids}))
             traces = group.create_task(completed_traces(self._m, ids))
             failed = group.create_task(failures(self._m, runs))
-            if report == "stats":
-                stages = group.create_task(cursors_for(self._m, ids))
-                verdicts = group.create_task(self._m._read(verdict_query("stats"), {"ids": ids}))
 
         by_id = {r["id"]: r for r in counts.result()}
         for run in runs:
@@ -276,21 +273,32 @@ class RunAggregates:
             run.step_count = count["steps"]
             run.tool_call_count = count["tools"]
             run.token_count = count.get("tokens", 0)
-        if report == "stats":
-            votes = {r["id"]: r for r in verdicts.result()}
-            for run in runs:
-                run.extraction_state = extraction_state(self._m.config, stages.result()[run.id], by_id[run.id]["last"])
-                if run.id in votes:
-                    run.verdict_count = votes[run.id]["n"]
-                    run.verdict_score = votes[run.id]["effective"]
+            run.last_message_index = count.get("last")
         return [(run, failed.result()[run.id]) for run in runs]
+
+    async def _stats_metrics(self, page: list[dict]) -> list[tuple[_Metrics, int]]:
+        """Enrich one page with extraction states and effective verdicts for stats."""
+        ids = [row["id"] for row in page]
+        async with read_group() as group:
+            metrics = group.create_task(self._metrics(page, _STATS_COUNTS))
+            stages = group.create_task(cursors_for(self._m, ids))
+            verdicts = group.create_task(self._m._read(verdict_query("stats"), {"ids": ids}))
+
+        cursors = stages.result()
+        votes = {r["id"]: r for r in verdicts.result()}
+        for run, _ in metrics.result():
+            run.extraction_state = extraction_state(self._m.config, cursors[run.id], run.last_message_index)
+            if run.id in votes:
+                run.verdict_count = votes[run.id]["n"]
+                run.verdict_score = votes[run.id]["effective"]
+        return metrics.result()
 
     @local_read
     async def stats(self, scope: Scope, *, agent_id: str | None = None, since: datetime | None = None) -> AgentStats:
         """Count selected runs. Success rate covers completed runs with a known outcome."""
         totals = _Totals()
         async for page in self._run_pages(scope, agent_id, since, fields="metrics"):
-            for run, failed in await self._metrics(page, report="stats"):
+            for run, failed in await self._stats_metrics(page):
                 totals.add(run, failed)
         return totals.stats()
 
@@ -308,7 +316,7 @@ class RunAggregates:
         end = datetime.combine(today + timedelta(days=1), time.min, zone)
         groups: dict[date, _Totals] = defaultdict(_Totals)
         async for page in self._run_pages(scope, agent_id, first, end=end, fields="metrics"):
-            for run, failed in await self._metrics(page, report="daily"):
+            for run, failed in await self._metrics(page, _DAILY_COUNTS):
                 groups[run.started_at.astimezone(zone).date()].add(run, failed)
         points = []
         successes = known = 0

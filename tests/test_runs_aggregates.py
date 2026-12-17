@@ -6,7 +6,9 @@ from datetime import UTC, datetime, timedelta, timezone
 import pytest
 
 from neo4j_agent_memory import Memory, Principal, Scope, ScopeError, SessionContext, ToolGap, VisibilityError
+from neo4j_agent_memory._batching import BATCH_SIZE
 from neo4j_agent_memory.spaces import grants_agent_wide, grants_user, grants_user_agent, grants_workspace
+from support.run_pages import RunPageMeter, seed_runs
 from write_fakes import ScriptedLLM
 
 W = Scope.workspace()
@@ -374,76 +376,31 @@ async def test_step_vocabulary_counts_and_orders_across_pages(memory, monkeypatc
     assert await session(memory, grants_user_agent("u", "a")).runs.step_vocabulary(2) == [("a", 1), ("one", 1)]
 
 
-async def test_run_selection_rows_and_batches(store, config, monkeypatch):
-    import gc
-    from weakref import ref
-
-    from neo4j_agent_memory._batching import BATCH_SIZE
-    from neo4j_agent_memory._scope_filter import run_query
-    from support.scale_metrics import MeteredStore, profile
-
-    class RunId(str):
-        """A weak-referenceable value to detect retained ids or measurements."""
-
-    class PageMeter(MeteredStore):
-        """Each selected page feeds a detail query before the next page is read."""
-
-        def reset(self):
-            super().reset()
-            self.pending = None
-            self.pages = []
-            self.first_id = None
-
-        async def read(self, cypher, params):
-            if "excluded" in params and "MATCH (c:Conversation)" in cypher:
-                assert self.pending is None
-                assert params["limit"] <= BATCH_SIZE
-                if len(self.pages) == 2 and self.first_id is not None:
-                    gc.collect()  # Bolt driver results may still be in reference cycles.
-                    assert self.first_id() is None
-                rows = await super().read(cypher, params)
-                assert len(rows) <= params["limit"]
-                if rows:
-                    if not self.pages and self.method != "similar":  # Similar retains its best summaries.
-                        rows[0]["id"] = RunId(rows[0]["id"])
-                        self.first_id = ref(rows[0]["id"])
-                    self.pending = [r["id"] for r in rows]
-                    self.pages.append(len(rows))
-                return rows
-            rows = await super().read(cypher, params)
-            if self.pending is not None and params.get("ids") == self.pending:
-                self.pending = None
-            return rows
-
-    meter = PageMeter(store)
-    m = Memory(meter, config=config.with_values({"agents.enabled": True}), clock=lambda: T)
+@pytest.fixture
+async def report_memory(store, config):
+    m = Memory(RunPageMeter(store), config=config.with_values({"agents.enabled": True}), clock=lambda: T)
     await m.setup()
+    await seed_runs(store, "a", "recent", 4, T)
+    await seed_runs(store, "a", "older", 2, T - timedelta(days=30))
+    return m
 
-    async def seed(agent, prefix, n, when):
-        await store.write(
-            "UNWIND range(1, $n) AS i CREATE (:Conversation {id:$prefix+toString(i), space:'user:u', "
-            "userId:'u', agentId:$agent, success:false, createdAt:$when, startedAt:CASE WHEN i % 2 = 0 THEN $when END})",
-            {"n": n, "agent": agent, "prefix": prefix, "when": when})
 
-    async def measured(method, *args, **kwargs):
-        meter.reset()
-        meter.method = method
-        result = await getattr(m.runs, method)(*args, **kwargs)
-        assert meter.pending is None
-        assert all(n <= BATCH_SIZE for sizes in meter.list_lengths.values() for n in sizes)
-        return result, meter.rows
+async def test_run_selection_seeks_only_the_requested_agent(report_memory):
+    from neo4j_agent_memory._scope_filter import run_query
+    from support.scale_metrics import profile
+
+    m = report_memory
+    meter = m.store
 
     async def reports():
-        return [await measured(name, A) for name in ("stats", "tool_usage", "tool_gaps")] + [
-            await measured("daily", A, 7, "UTC")]
+        return [await meter.measure(method(A)) for method in (m.runs.stats, m.runs.tool_usage, m.runs.tool_gaps)] + [
+            await meter.measure(m.runs.daily(A, 7, "UTC"))]
 
-    await seed("a", "recent", 4, T)
-    await seed("a", "older", 2, T - timedelta(days=30))
     before = await reports()
-    await seed("b", "other", 2000, T)
+    await seed_runs(meter.inner, "b", "other", 2000, T)
     assert await reports() == before
     query = run_query(mode="list", fields="metrics", exact=False, wildcard=True, agent="a")
-    rows, plan = await profile(store, query, {"agentId": "a", "excluded": [], "limit": BATCH_SIZE})
+    rows, plan = await profile(meter.inner, query, {"agentId": "a", "excluded": [], "limit": BATCH_SIZE})
     assert len(rows) == 6
     while plan.get("children"):
         [plan] = plan["children"]
@@ -451,28 +408,48 @@ async def test_run_selection_rows_and_batches(store, config, monkeypatch):
     assert "agentId" in (plan.get("details") or plan["args"]["Details"])
     assert plan.get("actual", plan)["rows"] == 6
 
-    await seed("a", "past", 2000, T - timedelta(days=40))
-    assert await measured("daily", A, 7, "UTC") == before[-1]
-    assert (await measured("stats", A))[0].runs == 2006
-    assert meter.pages == [BATCH_SIZE, BATCH_SIZE, 6]
-    assert max(meter.list_lengths["ids"]) == BATCH_SIZE
-    assert (await measured("daily", A, 41, "UTC"))[0][0].runs == 2000
-    assert meter.pages == [BATCH_SIZE, BATCH_SIZE, 6]
-    recent, rows = await measured("stats", A, since=T)
-    assert recent.runs == 4 and rows == 8
-    assert len((await measured("similar", W, "test", agent_id="a"))[0]) == 5
 
+async def test_run_reports_release_completed_pages(report_memory):
+    m = report_memory
+    meter = m.store
+    before = await meter.measure(m.runs.daily(A, 7, "UTC"))
+    await seed_runs(meter.inner, "a", "past", 2000, T - timedelta(days=40))
+    assert await meter.measure(m.runs.daily(A, 7, "UTC")) == before
+
+    stats, _ = await meter.measure(m.runs.stats(A))
+    assert stats.runs == 2006
+    assert meter.pages == [BATCH_SIZE, BATCH_SIZE, 6]
+    assert meter.list_lengths["ids"] == [n for n in meter.pages for _ in range(4)]
+    days, _ = await meter.measure(m.runs.daily(A, 41, "UTC"))
+    assert days[0].runs == 2000
+    assert meter.pages == [BATCH_SIZE, BATCH_SIZE, 6]
+    assert meter.list_lengths["ids"] == [n for n in meter.pages for _ in range(3)]
+    # Similar deliberately retains the best summaries across pages.
+    best, _ = await meter.measure(m.runs.similar(W, "test", agent_id="a"), check_release=False)
+    assert len(best) == 5
+
+
+async def test_run_reports_project_only_needed_fields(report_memory, monkeypatch):
     from neo4j_agent_memory.namespaces import aggregates
+
+    m = report_memory
+    meter = m.store
+    await seed_runs(meter.inner, "a", "past", 2000, T - timedelta(days=40))
 
     async def no_summaries(*args):
         pytest.fail("this aggregate should not fetch full summaries")
 
     monkeypatch.setattr(aggregates, "summaries", no_summaries)
+    recent, rows = await meter.measure(m.runs.stats(A, since=T))
+    assert recent.runs == 4 and rows == 8
+    days, rows = await meter.measure(m.runs.daily(A, 7, "UTC"))
+    assert days[-1].runs == 4 and rows == 8
     for method in ("unmet_criteria", "step_vocabulary", "observations", "tool_usage", "tool_gaps"):
-        assert (await measured(method, W, agent_id="a"))[0] == []
+        result, _ = await meter.measure(getattr(m.runs, method)(W, agent_id="a"))
+        assert result == []
         assert sum(meter.pages) == 2006
-    for method in ("tool_usage", "tool_gaps"):
-        assert await measured(method, A, since=T) == ([], 4)
+    for method in (m.runs.tool_usage, m.runs.tool_gaps):
+        assert await meter.measure(method(A, since=T)) == ([], 4)
 
 
 @pytest.mark.parametrize("count", [1, 1000])
