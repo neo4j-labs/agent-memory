@@ -1,4 +1,4 @@
-"""Check links to the migration guide and its table of environment variables."""
+"""Check migration links, adapter guidance and the table of environment variables."""
 
 import ast
 import re
@@ -9,6 +9,10 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "src" / "neo4j_agent_memory"
 GUIDE = ROOT / "docs" / "modules" / "ROOT" / "pages" / "how-to" / "migrate-from-0-8.adoc"
+AGENTCORE_STATUS = (
+    "AgentCore has no adapter in 1.0. A rebuild after 1.0 depends on demand "
+    "and has no committed release date."
+)
 
 
 def test_unreleased_links_to_migration_sections():
@@ -22,6 +26,23 @@ def test_unreleased_links_to_migration_sections():
     for section in ("api", "data", "configuration", "missing-features", "integrations"):
         assert f"{guide}#{section}" in targets
         assert f"[#{section}]" in page
+
+
+def test_agentcore_has_its_own_migration_guidance():
+    table = GUIDE.read_text(encoding="utf-8").split("[#integrations]")[1].split("|===")[1]
+    rows = table.strip().split("\n\n")
+    [six] = [row for row in rows if "`crewai`" in row]
+    assert set(re.findall(r"`(\w+)`", six.splitlines()[0])) == {
+        "crewai", "google_adk", "llamaindex", "microsoft_agent", "openai_agents", "strands"
+    }
+    [agentcore] = [row for row in rows if "agentcore" in row.lower()]
+    label, guidance = agentcore.split("\n|")
+    assert label == "|AWS Bedrock AgentCore (`agentcore`)"
+    status, tools, request = guidance.splitlines()
+    assert status == AGENTCORE_STATUS
+    assert "xref:how-to/memory-tools.adoc[" in tools and "`neo4j_agent_memory.tools`" in tools
+    assert "https://github.com/neo4j-labs/agent-memory/issues/new[" in request
+    assert "concrete use case" in request
 
 
 def _environment_reads(package: Path) -> set[str]:

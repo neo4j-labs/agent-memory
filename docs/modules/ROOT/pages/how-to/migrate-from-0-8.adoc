@@ -272,8 +272,10 @@ In 1.0, install the LangChain or Pydantic AI adapter separately. For other frame
 Give your agent the xref:how-to/memory-tools.adoc[memory tools] in `neo4j_agent_memory.tools`, using the xref:how-to/langchain.adoc[LangChain] and xref:how-to/pydantic-ai.adoc[Pydantic AI] adapters as patterns.
 To request an adapter, https://github.com/neo4j-labs/agent-memory/issues/new[open an issue] describing your framework and use case.
 
-|`agentcore`
-|None.
+|AWS Bedrock AgentCore (`agentcore`)
+|AgentCore has no adapter in 1.0. A rebuild after 1.0 depends on demand and has no committed release date.
+Give your agent the framework-independent xref:how-to/memory-tools.adoc[memory tools] in `neo4j_agent_memory.tools`.
+To request an adapter, https://github.com/neo4j-labs/agent-memory/issues/new[open an issue] with a concrete use case.
 |===
 
 [NOTE]
