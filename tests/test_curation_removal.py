@@ -320,11 +320,13 @@ async def _removal_request(store, config, operation):
     return wrapper, request, peer_change
 
 
-@pytest.mark.parametrize("operation", ["remove", "identifier", "published-head"])
-async def test_removal_stale_transaction_outcome(store, config, monkeypatch, operation):
+@pytest.mark.parametrize(("operation", "message"), [
+    ("remove", "curated item or membership changed before removal"),
+    ("identifier", "curated item or membership changed before removal"),
+    ("published-head", "curated revision changed before forget"),
+])
+async def test_removal_stale_transaction_outcome(store, config, monkeypatch, operation, message):
     wrapper, request, peer_change = await _removal_request(store, config, operation)
-    message = ("curated revision changed before forget" if operation == "published-head"
-               else "curated item or membership changed before removal")
     await assert_stale_removal(wrapper, monkeypatch, request, peer_change, message)
 
 
