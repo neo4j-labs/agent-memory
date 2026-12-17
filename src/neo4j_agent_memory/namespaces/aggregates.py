@@ -23,7 +23,7 @@ from neo4j_agent_memory.errors import VisibilityError
 from neo4j_agent_memory.models import AgentStats, DayPoint, Marker, RunObservation, RunSummary, ToolGap, ToolUsage, UnmetCriterion
 from neo4j_agent_memory.namespaces._args import _aware, _text_arg
 from neo4j_agent_memory.namespaces._run_read import (
-    _DAILY_COUNTS, _STATS_COUNTS, CriteriaPage, RunPage, completed_traces, cursors_for, extraction_state,
+    _DAILY_COUNTS, _STATS_COUNTS, CriteriaPage, DailyWindow, ReportPage, completed_traces, cursors_for, extraction_state,
     select_runs, summaries, user_reads,
 )
 from neo4j_agent_memory.namespaces.agents import workspace
@@ -297,7 +297,7 @@ class RunAggregates:
     async def stats(self, scope: Scope, *, agent_id: str | None = None, since: datetime | None = None) -> AgentStats:
         """Count selected runs. Success rate covers completed runs with a known outcome."""
         totals = _Totals()
-        async for page in self._run_pages(scope, agent_id, since, RunPage(_PAGE_SIZE, report="metrics")):
+        async for page in self._run_pages(scope, agent_id, ReportPage(_PAGE_SIZE, "metrics", since)):
             for run, failed in await self._stats_metrics(page):
                 totals.add(run, failed)
         return totals.stats()
@@ -315,7 +315,7 @@ class RunAggregates:
         first = datetime.combine(today - timedelta(days=days + window - 2), time.min, zone)
         end = datetime.combine(today + timedelta(days=1), time.min, zone)
         groups: dict[date, _Totals] = defaultdict(_Totals)
-        async for page in self._run_pages(scope, agent_id, first, RunPage(_PAGE_SIZE, report="metrics", end=end)):
+        async for page in self._run_pages(scope, agent_id, ReportPage(_PAGE_SIZE, "metrics", DailyWindow(first, end))):
             for run, failed in await self._metrics(page, _DAILY_COUNTS):
                 groups[run.started_at.astimezone(zone).date()].add(run, failed)
         points = []
@@ -366,11 +366,11 @@ class RunAggregates:
         await self._m._write_metadata([(Workbench.MARKER, {"id": marker.id, "props": props})])
         return marker
 
-    async def _run_pages(self, scope: Scope, agent_id: str | None, since: datetime | None,
-                         page: RunPage | CriteriaPage, *, text: bool = False) -> AsyncIterator[list[dict]]:
+    async def _run_pages(self, scope: Scope, agent_id: str | None, page: ReportPage | CriteriaPage,
+                         *, text: bool = False) -> AsyncIterator[list[dict]]:
         agent = target(scope, agent_id)
         while True:
-            selection = await select_runs(self._m, scope, page, agent_id=agent, text_only=text, since=since)
+            selection = await select_runs(self._m, scope, page, agent_id=agent, text_only=text)
             if selection.rows:
                 yield selection.rows
             if selection.next_cursor is None:
@@ -382,7 +382,7 @@ class RunAggregates:
                          since: datetime | None = None) -> list[ToolUsage]:
         """Count every non-success status as failed, including pending and cancelled calls."""
         groups: dict[str, _Usage] = defaultdict(_Usage)
-        async for page in self._run_pages(scope, agent_id, since, RunPage(_CONTENT_PAGE_SIZE, report="ids")):
+        async for page in self._run_pages(scope, agent_id, ReportPage(_CONTENT_PAGE_SIZE, "ids", since)):
             rows = await self._m._read(
                 _CALLS + "OPTIONAL MATCH (a:Agent {id:c.agentId}) RETURN t.toolName AS name, count(t) AS calls, "
                 "sum(CASE WHEN t.status = 'success' THEN 0 ELSE 1 END) AS failed, "
@@ -427,7 +427,7 @@ class RunAggregates:
         users = user_reads(scope, numbers=True)
         empty_keys = self._m.config.runs.empty_answer_keys
         groups: dict[str, _Gap] = defaultdict(_Gap)
-        async for runs in self._run_pages(scope, agent_id, since, RunPage(_CONTENT_PAGE_SIZE, report="ids")):
+        async for runs in self._run_pages(scope, agent_id, ReportPage(_CONTENT_PAGE_SIZE, "ids", since)):
             async for page in self._call_pages([r["id"] for r in runs]):
                 for row in page:
                     gap = groups[row["name"]]
@@ -457,7 +457,7 @@ class RunAggregates:
                              since: datetime | None = None) -> list[UnmetCriterion]:
         """Count a criterion only while its revision belongs to the run's current agent."""
         unmet = defaultdict(set)
-        async for page in self._run_pages(scope, agent_id, since, CriteriaPage(_PAGE_SIZE)):
+        async for page in self._run_pages(scope, agent_id, CriteriaPage(_PAGE_SIZE, since=since)):
             agents = {r["id"]: r.get("agentId") or "" for r in page}
             async with read_group() as group:
                 revisions = group.create_task(self._m._read(_CRITERIA, {"ids": sorted(set(agents.values()) - {""})}))
@@ -478,7 +478,7 @@ class RunAggregates:
         check_count(limit, "limit")
         with _vocabulary() as counts:
             counts.execute("CREATE TABLE action (name TEXT PRIMARY KEY, n INTEGER) WITHOUT ROWID")
-            async for page in self._run_pages(scope, agent_id, since, RunPage(_PAGE_SIZE, report="ids"), text=True):
+            async for page in self._run_pages(scope, agent_id, ReportPage(_PAGE_SIZE, "ids", since), text=True):
                 rows = await self._m._read(_ACTIONS, {"ids": [r["id"] for r in page]})
                 counts.executemany(
                     "INSERT INTO action VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET n = n + excluded.n",
@@ -501,7 +501,7 @@ class RunAggregates:
         with_entities = any(s.space == "org:" for s in readable(scope))
         best: list[tuple[float, str, RunSummary]] = []
 
-        async for page in self._run_pages(scope, agent, since, RunPage(_CONTENT_PAGE_SIZE, report="summary"), text=True):
+        async for page in self._run_pages(scope, agent, ReportPage(_CONTENT_PAGE_SIZE, "summary", since), text=True):
             runs = await summaries(self._m, scope, page)
             base = {run.id: set(tokens(run.task or run.first_user_message)) | set(tokens(run.kind)) for run in runs}
             counts = (await _entity_overlap(self._m, base, terms) if with_entities else
@@ -526,8 +526,8 @@ class RunAggregates:
         query = observation_query(visibility, linked=True)
         params = {**visibility.params, "agentId": agent}
         rows = []
-        report = RunPage(_PAGE_SIZE, report="outcome" if classify else "ids")
-        async for page in self._run_pages(scope, agent, since, report, text=True):
+        report = ReportPage(_PAGE_SIZE, "outcome" if classify else "ids", since)
+        async for page in self._run_pages(scope, agent, report, text=True):
             ids = [r["id"] for r in page]
             async with read_group() as group:
                 linked = group.create_task(self._m._read(query, {**params, "ids": ids}))

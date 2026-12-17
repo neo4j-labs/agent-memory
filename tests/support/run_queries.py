@@ -12,28 +12,29 @@ from neo4j_agent_memory.spaces import readable
 
 def run_targets():
     now = datetime(2026, 1, 1, tzinfo=UTC)
-    cursors = (("", None), (" after", _run_read.RunCursor(now, "u7-c1")))
+    cursors = (None, _run_read.RunCursor(now, "u7-c1"))
 
     def lookup(**grants):
         return run_lookup_query(**grants), {"conversationId": "u7-c1"}
 
-    def flat(report, *, end=None):
-        # Keep the plan limit at 50 including the public list's lookahead.
-        limit = 49 if report is None else 50
-        return [(suffix, _run_read.RunPage(limit, after, report, end).request) for suffix, after in cursors]
+    def reports(name, fields, window=None):
+        if fields == "criteria":
+            requests = [(after, _run_read.CriteriaPage(50, after, since=window).request) for after in cursors]
+        else:
+            requests = [(after, _run_read.ReportPage(50, fields, window, after).request) for after in cursors]
+        since = window.start if isinstance(window, _run_read.DailyWindow) else window
+        projection = "" if fields == "summary" else " " + fields
+        return _grant_plans(name, projection, requests, since=since)
 
-    yield from _grant_plans("runs.get", "", [("", lookup)])
-    yield from _grant_plans("runs.daily", " metrics", flat("metrics", end=now + timedelta(days=7)), since=now)
-    yield from _grant_plans("runs.list", "", flat(None), mixed=True)
-    yield from _grant_plans("runs.since.list", "", flat("summary"), since=now)
-    for projection, requests in (
-        (" ids", flat("ids")),
-        (" metrics", flat("metrics")),
-        (" criteria", [(suffix, _run_read.CriteriaPage(50, after).request) for suffix, after in cursors]),
-        (" outcome", flat("outcome")),
-    ):
-        yield from _grant_plans("runs.list", projection, requests)
-        yield from _grant_plans("runs.since.list", projection, requests, since=now)
+    yield from _grant_plans("runs.get", "", [(None, lookup)])
+    yield from reports("runs.daily", "metrics", _run_read.DailyWindow(now, now + timedelta(days=7)))
+    # Keep the plan limit at 50 including the public list's lookahead.
+    pages = [(after, _run_read.RunPage(49, after).request) for after in cursors]
+    yield from _grant_plans("runs.list", "", pages, mixed=True)
+    yield from reports("runs.since.list", "summary", now)
+    for fields in ("ids", "metrics", "criteria", "outcome"):
+        yield from reports("runs.list", fields)
+        yield from reports("runs.since.list", fields, now)
 
     ids = {"ids": ["u7-c1"]}
     for name, statement in (
@@ -84,12 +85,17 @@ def _grant_plans(name, projection, requests, *, since=None, mixed=False):
                        agent=grant.get("agentId"))
         if "exactUsers" in grant:
             options["mixed"] = True
-        if since is not None:
-            options["since"] = True
-            params.update(since=since, prev=since - timedelta.resolution)
-        for suffix, request in requests:
+        if since is not None and not grant.get("agentId"):
+            # Keep the sample prev even on grants that do not seek by agent.
+            params["prev"] = since - timedelta.resolution
+        requires_union = "exactUsers" in grant or (since is not None and bool(grant.get("agentId")))
+        for after, request in requests:
             query, paging = request(**options)
             bound = {**params, **paging}
+            suffix = " after" if after is not None else ""
             yield name, shape + projection + suffix, query, bound
-            if query.startswith("CALL () { ") and not suffix:
-                yield name, shape + projection + " union", query.removeprefix("CALL () { ").split(" } WITH c")[0], bound
+            if requires_union and after is None:
+                body, closing, _ = query.removeprefix("CALL () { ").partition(" } WITH c")
+                if not query.startswith("CALL () { ") or not closing or " UNION " not in body:
+                    raise AssertionError(f"missing required union in {name} {shape}{projection}")
+                yield name, shape + projection + " union", body, bound

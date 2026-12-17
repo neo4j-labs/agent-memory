@@ -362,6 +362,7 @@ PENDING_SKILL_JOBS = (
 _START = "coalesce(c.startedAt,c.createdAt)"
 _INSTANT = "datetime({datetime:" + _START + ", timezone:'UTC'})"
 RunFields = Literal["summary", "metrics", "outcome", "ids"]
+RunSeek = Literal["all", "mixed", "since", "daily"]
 _RUN_FIELDS = {
     "summary": ("userId", "agentId", "completedAt", "durationMs", "success", "kind", "subject", "task", "outcome"),
     "metrics": ("completedAt", "success"),
@@ -385,28 +386,28 @@ def run_lookup_query(*, exact: bool, wildcard: bool, agent: str | None) -> str:
 
 
 def run_page_query(*, exact: bool, wildcard: bool, agent: str | None, after: bool = False,
-                   mixed: bool = False, since: bool = False, daily: bool = False, fields: RunFields = "summary") -> str:
+                   seek: RunSeek = "all", fields: RunFields = "summary") -> str:
     """Select flat rows for an ordinary list or report."""
     if fields not in _RUN_FIELDS:
         raise ValueError("unknown flat run projection")
-    base, join = _run_seek(exact=exact, wildcard=wildcard, agent=agent, since=since, mixed=mixed, daily=daily)
+    base, join = _run_seek(exact=exact, wildcard=wildcard, agent=agent, seek=seek)
     if after:
         base += join + "(" + _run_boundary("$afterTime", "$afterId") + ")"
     return base + " RETURN " + _run_columns(fields) + _RUN_ORDER
 
 
-def _run_seek(*, exact: bool, wildcard: bool, agent: str | None, since: bool,
-              mixed: bool = False, daily: bool = False) -> tuple[str, str]:
+def _run_seek(*, exact: bool, wildcard: bool, agent: str | None, seek: RunSeek) -> tuple[str, str]:
     """Keep the same grants on each seek, with one cursor and limit across the union."""
     by_user = not wildcard and not exact and not agent
     match = "UNWIND $users AS u MATCH (c:Conversation {userId:u})" if by_user else "MATCH (c:Conversation)"
     base = match + _run_guards(filter_users=not wildcard and not by_user, exact=exact, agent=agent)
+    since = seek in ("since", "daily")
     if since:
         base += f" AND {_INSTANT} >= datetime({{datetime:$since, timezone:'UTC'}})"
-    if daily:
+    if seek == "daily":
         base += f" AND {_INSTANT} < datetime({{datetime:$end, timezone:'UTC'}})"
 
-    if mixed:
+    if seek == "mixed":
         # UNION collapses a run reached through both the agent and an exact grant.
         users = "UNWIND $exactUsers AS u MATCH (c:Conversation {userId:u})" + _run_guards(
             filter_users=False, exact=False, agent=None)
@@ -414,10 +415,10 @@ def _run_seek(*, exact: bool, wildcard: bool, agent: str | None, since: bool,
     elif since and agent:
         # Seek the composite range for recorded starts. Missing starts have no
         # entry there, so seek the agent alone and check creation time instead.
-        recorded = base + " AND c.startedAt >= $prev" + (" AND c.startedAt < $end" if daily else "")
+        recorded = base + " AND c.startedAt >= $prev" + (" AND c.startedAt < $end" if seek == "daily" else "")
         created = base + " AND c.startedAt IS NULL"
         base = "CALL () { " + recorded + " RETURN c UNION ALL " + created + " RETURN c } WITH c"
-    join = " WHERE " if mixed or (since and agent) else " AND "
+    join = " WHERE " if seek == "mixed" or (since and agent) else " AND "
     return base, join
 
 
@@ -434,7 +435,7 @@ def _run_boundary(time: str, identifier: str) -> str:
 
 
 def criteria_query(*, exact: bool, wildcard: bool, agent: str | None, since: bool) -> str:
-    base, join = _run_seek(exact=exact, wildcard=wildcard, agent=agent, since=since)
+    base, join = _run_seek(exact=exact, wildcard=wildcard, agent=agent, seek="since" if since else "all")
     # Keep the same map parameter and query plan on every page. Pack after
     # LIMIT so the driver decodes one cursor timestamp per page.
     return (base + join + "($cursor.time IS NULL OR " + _run_boundary("$cursor.time", "$cursor.id") +
