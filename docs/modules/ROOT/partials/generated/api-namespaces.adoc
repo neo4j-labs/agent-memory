@@ -2691,6 +2691,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |A requested item is missing or unreadable. The entire batch is unchanged.
 
+|`OutputError`
+|During curation, the reconciliation model returned no usable decision for a pair of facts after retries.
+
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The store is read-only.
 

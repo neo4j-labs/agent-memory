@@ -128,6 +128,7 @@ returns = "One report per stage, pass and unindexed message counts, and work hel
 ["Memory.flush".params]
 scope = "The work to process: one user, one conversation, or shared items. `None`: the whole store. Any other type is refused before store access."
 ["Memory.flush".raises]
+OutputError = "During curation, the reconciliation model returned no usable decision for a pair of facts after retries."
 HookError = "`curation.redact` returned a non-string while preparing a summary for review."
 NotFoundError = "A proposed item disappeared during automatic promotion or a selected skill job became unavailable."
 StoreError = "A store lookup, job claim or write failed."
@@ -144,7 +145,6 @@ StaleError = "Automatic promotion catches `ValueError` and counts a changed prop
 ConflictError = "Automatic promotion catches `ValueError` and counts an ambiguous supporting id under `review`."
 RuntimeError = "The internal analysis order check depends on fixed stage definitions. Callers can select stages but cannot reorder them."
 KeyError = "The skills worker records internal lookup failures on the job."
-OutputError = "The skills worker converts model output errors to job failures."
 
 # --- Individual write stages and analyses ---------------------------------------------------
 
@@ -177,8 +177,10 @@ scope = "The conversation to process, the agent or workspace that can read the s
 message_ids = "One or more target message ids. For `skills`, supply the id of each requested job instead. Duplicates are ignored. For `curation`, omit this argument."
 ["engine.run_stage".ignore]
 KeyError = "The skills worker records internal lookup failures on the job."
-OutputError = "The worker converts model output errors to a job failure."
+StaleError = "Automatic promotion catches `ValueError` and counts a changed proposal under `review`."
+ConflictError = "Automatic promotion catches `ValueError` and counts an ambiguous supporting id under `review`."
 ["engine.run_stage".raises]
+OutputError = "During curation, the reconciliation model returned no usable decision for a pair of facts after retries."
 HookError = "`curation.redact` returned a non-string while preparing a summary for review."
 LocalStoreError = "Curation can run only on the server. Local caches cannot approve or publish items."
 NotFoundError = "A requested skill job is missing or inaccessible."
@@ -3467,6 +3469,7 @@ ids = "Internal ids of team memories."
 reason = "Explanation recorded with the decision."
 by = "Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`."
 ["CurationMemory.promote".raises]
+OutputError = "During curation, the reconciliation model returned no usable decision for a pair of facts after retries."
 StoreError = "The store returned an invalid result while checking the items for promotion."
 StaleError = "A team item changed or became unavailable before promotion."
 HookError = "`curation.redact` raised an exception or returned a non-string during promotion."

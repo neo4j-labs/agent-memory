@@ -438,6 +438,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |A proposed item disappeared during automatic promotion or a selected skill job became unavailable.
 
+|`OutputError`
+|During curation, the reconciliation model returned no usable decision for a pair of facts after retries.
+
 |xref:reference/errors.adoc#api-processingerror[`ProcessingError`]
 |After doing everything it could: a window or skill job failed, or some messages in the selected scope have no `index`. The error's `result` holds the `FlushResult`.
 
@@ -1339,6 +1342,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |A requested skill job is missing or inaccessible.
+
+|`OutputError`
+|During curation, the reconciliation model returned no usable decision for a pair of facts after retries.
 
 |xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
 |The scope has no `conversation_id`, the conversation does not exist in the scope, or a listed message is not in that conversation.
