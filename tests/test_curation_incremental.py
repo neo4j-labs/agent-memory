@@ -213,3 +213,64 @@ async def test_automatic_promotion_updates_unchanged_comparison_in_same_pass(sto
     assert denial.target_id == next(row.item_id for row in before if row.inputs["agent_ids"] == ["a", "b"])
     assert not (await engine.run_stage(memory, "curation", W)).written
     assert await memory.review.pending(W, kind="promotion") == [denial]
+
+
+@pytest.mark.parametrize("outcome,early", [("success", True), ("success", False), (None, False), ("cannot_tell", False)])
+async def test_flush_reuses_verdict_projection_after_promotion(store, config, outcome, early):
+    from support.verdict_projection import NOW, VerdictMeter
+
+    meter = VerdictMeter(store)
+    memory = await scripted(meter, config, extra={"curation.review_at": .2, "curation.promote_at": .55})
+    success = outcome == "success"
+    await evidence(memory, "sam", "a", verdict="success" if success else None)
+    await evidence(memory, "lee", "b", verdict="failure")
+    if not early:
+        await evidence(memory, "kai", "c", denial=True, verdict="failure")
+    if outcome == "cannot_tell":
+        await store.write(
+            "MATCH (c:Conversation {id:'run-a'}) CREATE (c)-[:HAS_VERDICT]->"
+            "(:Verdict {id:'judge', createdAt:$now, source:'judge', value:'cannot_tell'})", {"now": NOW})
+    await memory.flush()
+    # The same message supports a second Acme fact. Its id puts the denial
+    # before or after the corroborated fact in the (agent, id) queue.
+    await store.write(
+        "MATCH (s:Statement {agentId:'a'})-[:EXTRACTED_FROM]->(m:Message), (s)-[:ABOUT]->(e:Entity) "
+        "CREATE (d:Statement:Fact {id:$id, rev:'v', agentId:'a', space:'agent:a', denial:true, "
+        "subject:s.subject, predicate:s.predicate, object:s.object, text:s.text})-[:EXTRACTED_FROM]->(m) "
+        "CREATE (d)-[:ABOUT]->(e)", {"id": "!before" if early else "~after"})
+    await memory.flush()
+    before = await memory.review.pending(W, kind="promotion")
+    [claim] = [row for row in before if row.inputs["agent_ids"] == ["a", "b"]]
+    [denial] = [row for row in before if row != claim]
+    assert not denial.target_id
+
+    # Only B changed. Promoting A+B brings the unchanged denial back into
+    # enqueue, which needs A again and, in the later group, also C.
+    await memory.verdicts.record(W, conversation_id="run-b", value="success")
+    extra = [] if early else ["run-c"]
+    returned = ["run-b", *extra] if outcome is None else ["run-a", "run-b", *extra]
+    with meter.projection(["run-a", "run-b"], extra, returned=returned):
+        report = (await memory.flush()).stage("curation")
+    assert meter.requested == ["run-a", "run-b", *extra]
+    assert report.written == {"promoted": 1, "proposals": 1 if early else 2}
+    [promoted] = await store.read(
+        "MATCH (p:Proposal {status:'promoted'}) RETURN p.score AS score, p.inputs AS inputs", {})
+    assert promoted["score"] == pytest.approx(.68 if success else .58)
+    inputs = json.loads(promoted["inputs"])
+    assert inputs["agents"] == inputs["users"] == inputs["runs"] == 2
+    vote = {"success" if success else "none": 1}
+    assert [s["verdicts"] for s in inputs["support"]] == [vote, {"success": 1}]
+    [row] = await memory.review.pending(W, kind="promotion")
+    if early:
+        assert row == denial  # skipped by the order cutoff
+    else:
+        assert row.target_id == claim.item_id and row.inputs["contradicts_curated"] == 1
+        assert row.score == pytest.approx(.48) and row.inputs["runs"] == 2
+        assert {s["agent_id"]: s["verdicts"] for s in row.support} == {"a": vote, "c": {"failure": 1}}
+
+    await memory.verdicts.record(W, conversation_id="run-a", value="failure")
+    with meter.projection(["run-a", *extra]):
+        await memory.flush()
+    [row] = await memory.review.pending(W, kind="promotion")
+    assert row.target_id == claim.item_id and row.inputs["verdict_balance"] == -1
+    assert row.score == pytest.approx(.24 if early else .48)

@@ -17,7 +17,7 @@ class VerdictMeter(MeteredStore):
     _measuring = False
 
     @contextmanager
-    def projection(self, ids, *, returned=None):
+    def projection(self, ids, *later, returned=None):
         self.verdicts = MeteredStore(self.inner)
         self.requested, self.returned = [], []
         self._measuring = True
@@ -25,11 +25,13 @@ class VerdictMeter(MeteredStore):
             yield
         finally:
             self._measuring = False
-        expected = ids if returned is None else returned
-        assert self.verdicts.statements == (len(ids) + 999) // 1000
+        groups = (ids, *later)
+        requested = [cid for group in groups for cid in group]
+        expected = requested if returned is None else returned
+        assert self.verdicts.statements == sum((len(group) + 999) // 1000 for group in groups)
         assert self.verdicts.list_lengths.get("ids", []) == [
-            min(1000, len(ids) - i) for i in range(0, len(ids), 1000)]
-        assert sorted(self.requested) == sorted(ids)
+            min(1000, len(group) - i) for group in groups for i in range(0, len(group), 1000)]
+        assert sorted(self.requested) == sorted(requested)
         assert self.verdicts.rows == len(expected)
         assert sorted(self.returned) == sorted(expected)
 
