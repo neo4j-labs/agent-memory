@@ -88,9 +88,11 @@ The LangChain and Pydantic AI adapters are separate distributions with their own
 
 ## Example notebooks
 
-The notebooks in [`examples/`](examples/README.md) show 1.0 at work and double as tests: `make test-examples` runs each one top to bottom in a fresh kernel on the stand-in models of `neo4j_agent_memory.testing`, with no key, as the `relate / examples` CI job does. `examples/README.md` says how to run them with a key or on Neo4j.
+Run `make test-examples` for embedded Relate. For both engines, run `.github/scripts/run_suite.sh examples neo4j` with a direct Bolt URI on loopback and an exclusive disposable Neo4j database with GDS. The suite wipes it before each Neo4j case. Each notebook gets a fresh kernel with no inherited provider keys or reader database settings. Python socket connections are limited to loopback.
 
-To add one, follow "Adding a notebook" in `examples/README.md`: one models cell, tagged `models`, copied from `00-smoke.ipynb`; the engines in the notebook's metadata; checks on structure, never on a model's wording; and a last cell that closes every memory and prints the `USAGE` line. Commit it with the outputs of a run with a model, after checking that they show no local path, user name or secret and removing the cells' execution timings; `tests/test_examples.py` checks the committed outputs for local paths.
+Follow [Adding a notebook](examples/README.md#adding-a-notebook). Name the engines in metadata, use public calls, tag Cypher reads `graph-view` and assert on structure. Keep provider key reads, testing imports and model construction in one `models` cell copied from `00-smoke.ipynb`. Use the scripted stand-ins for tests. Close every resource and print one final `USAGE` line. A model-free story omits the models cell and reports zeros.
+
+[Record outputs separately](examples/README.md#recording-output). A maintainer handles real model runs with their own key. Remove execution timings, inspect all saved outputs for sensitive details and rerun the tests before committing.
 
 ## Architecture decisions
 
