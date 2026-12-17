@@ -15,23 +15,27 @@ so a notebook that stops working fails the build.
 | [`04-erasure-and-audit.ipynb`](04-erasure-and-audit.ipynb) | Audit a deletion across four levels of memory, an offline copy and an old backup | Relate, Neo4j |
 | [`05-evaluate-and-improve.ipynb`](05-evaluate-and-improve.ipynb) | Judge kettle returns, review and publish a skill, then compare two frozen run sets | Relate, Neo4j |
 
-Notebooks 04 and 05 have no saved output. Leave `OPENAI_API_KEY` unset for reproducible results.
-Other model-backed notebooks show the output of a run with a real model. Your own run will differ wherever
-a model's wording appears. Model-free notebooks run without a provider and report zero model use.
+Leave `OPENAI_API_KEY` unset for reproducible results. The [smoke notebook](https://github.com/neo4j-labs/agent-memory/pull/553)
+retains an earlier real-model recording. [Notebooks 01–03](https://github.com/neo4j-labs/agent-memory/pull/554)
+retain real-model outputs including cached responses. A fresh run may differ. Notebooks 04 and 05
+have no saved output. Model-free notebooks run without a provider and report zero model use.
 
 ## Install
 
 From the repository root, with [uv](https://docs.astral.sh/uv/) and Python 3.13:
 
 ```bash
-uv sync --group examples --extra relate --extra nams --extra server
+uv sync --locked --group examples --extra relate --extra nams --extra server
 ```
 
 The `examples` dependency group adds the kernel, the notebook runner, the OpenAI provider classes of
-neo4j-graphrag and `neo4j-viz`. Open the notebooks with any Jupyter front end on that environment, for
-example `uv run --group examples --with jupyterlab jupyter lab`, or VS Code with the environment's
-interpreter. Start the front end from the repository root or from `examples/`: a notebook imports its
-helpers from `examples/support/`, which must be on the kernel's path (the notebook's own folder is).
+neo4j-graphrag and `neo4j-viz`. Open the notebooks with VS Code using the environment's interpreter
+or launch JupyterLab from the repository root. Run each notebook in its own folder so the kernel
+can import the helpers in `examples/support/`.
+
+```bash
+uv run --locked --group examples --extra relate --extra nams --extra server --with jupyterlab jupyter lab
+```
 
 ## Without a model key
 
@@ -48,19 +52,22 @@ themselves are in the module's docstring.
 
 ## With a model key
 
-Set `OPENAI_API_KEY` before starting the kernel and the same models cell builds:
+If you set `OPENAI_API_KEY` before starting the kernel, running a model-backed notebook sends
+example data to OpenAI and can incur charges. The cell tagged `models` builds `OpenAIEmbeddings`
+with `text-embedding-3-small` (1536 dimensions). For chat, it builds `OpenAILLM` with
+`NAM_EXAMPLES_CHAT_MODEL` (default `gpt-6-luna`). Notebook 03 uses only embeddings and leaves
+`llm = None`.
 
-- `OpenAILLM(model_name=...)`, with the model named by `NAM_EXAMPLES_CHAT_MODEL` (default `gpt-6-luna`);
-- `OpenAIEmbeddings(model="text-embedding-3-small")`, with 1536 dimensions.
+Every memory shares one `ModelCaller` per run. The stand-ins cache calls in memory. For a real
+provider, `model_caller()` uses a `FileCache` in the ignored `examples/.cache/` directory.
+`NAM_EXAMPLES_CACHE` can point to a different private directory outside the checkout. Keep
+all caches private. Identical requests can hit the cache even within the first run.
 
-To use another provider, change only that cell. The stand-ins cache calls in memory. With a real
-provider, every model call goes through a `ModelCaller` with a cache on disk in `NAM_EXAMPLES_CACHE`
-or by default `examples/.cache` (git-ignored). Repeating a cached request avoids a new call.
-The last cell of each notebook prints one line, `USAGE` followed by
-the chat and embedding requests and tokens of the run and the calls the cache answered. Run a notebook
-again with the same cache and the cache answers the calls it has seen: the requests fall and
-`cached_requests` rises. A notebook never
-prints a key, a password or the model's name from the environment.
+In 01–05, the table before the final cell groups the ledger by stage. It separates requests,
+cache hits and failed requests. Earlier `show_flush` reports include cache hits in model calls.
+The last cell prints one `USAGE` line with requests and tokens by kind (chat or embedding)
+and total cache hits. Token counts may be estimates. The ledger cannot tell whether a failed
+request incurred a charge.
 
 ## With Neo4j
 
@@ -104,7 +111,7 @@ It never compares output text with the saved run. Run these commands from the re
 
 ```bash
 make test-examples                                   # every notebook on embedded Relate, as CI runs them
-NAM_TEST_NEO4J_URI=bolt://127.0.0.1:1 uv run --group examples --extra relate --extra nams --extra server \
+NAM_TEST_NEO4J_URI=bolt://127.0.0.1:1 uv run --locked --group examples --extra relate --extra nams --extra server \
   pytest -p no:cacheprovider tests/test_examples.py -k relate-00   # one notebook on one engine
 ```
 
@@ -143,8 +150,9 @@ no real model key.
 - Open local stores in a `tempfile.TemporaryDirectory()`. Close every memory, stop any servers,
   close caller-owned drivers and remove the folder before printing the only `USAGE` line.
 - For a model-backed notebook, pass the same `calls=calls` and matching `embedder` and `embedding`
-  to each memory so one ledger counts the whole run. Call `print_usage(calls, embedding)` once
-  and print nothing else in the last code cell.
+  to each memory so one ledger counts the whole run. Use `show_stage_usage(calls)` after the last
+  model call, as in 01–05. Call `print_usage(calls, embedding)` once in the last code cell and
+  print nothing else there.
 - Raw Cypher goes only in a cell tagged `graph-view`, whose point is to show the stored graph. It reads
   with the store's read call, `rows = await memory.store.read(cypher, params)` (`params` a dict, `{}`
   when there is none; on Neo4j it runs in a read transaction), and prints with `show_rows(rows)` from
@@ -162,13 +170,56 @@ and raw Cypher outside a `graph-view` cell. Use a tagged read for graph views. T
 the usual import, constructor, key and query forms. Review shared ledger use, cleanup, teaching
 and assertions when adding a story.
 
+## Maintainer checks with real models
+
+Only a maintainer runs the provider checks for [#532](https://github.com/neo4j-labs/agent-memory/issues/532)
+with their own credentials. Builders, reviewers and CI use stand-ins or no model.
+
+1. Run `make test-examples` and the [Neo4j test command](#running-them-as-tests) with a separate
+   disposable database. Note the checkout revision with `git rev-parse HEAD` and the installed
+   library version with `uv pip show neo4j-agent-memory`. Copy only the version number.
+2. Set the provider key in the environment before launching Jupyter. Never put a key in a cell
+   or repository file. To switch providers, edit only the `models` cell. Keep `calls = model_caller()`
+   and set `EmbeddingConfig` to the embedder's model name and vector length. Use a distinct chat
+   model name and a neo4j-graphrag class with structured output for 01, 02, 04 and 05. For 05,
+   keep `scripted = False` on the provider path. For 03, switch only the embedder.
+3. For each notebook, start a fresh kernel with **empty stores**. Relate uses new temporary files.
+   For [Neo4j](#with-neo4j), use an exclusive, empty disposable database for each run. Leave
+   `RESET_MEMORY` off. Reusing an old vector index can raise `EmbeddingMismatchError`. Start with
+   a new private cache directory for a fresh provider check. A warm cache can replay prior replies.
+4. Clear old cell output in your private copy and run all cells in order. Note the stage counts
+   and final `USAGE` line. If a cell fails, record the counts available so far and mark missing
+   counts unavailable. Close resources and start over with a fresh kernel and store for a retry.
+
+Copy this table once per notebook into the issue after reviewing and sanitizing the report.
+Report **06 as not applicable** because its story uses no model, has no swap cell and reports
+zero usage. Describe unexpected results in words even if every cell passed. Give the exception
+type and a sanitized message without request bodies, replies, account details, paths or hosts.
+
+| Field | Report |
+|---|---|
+| Notebook and Git revision | |
+| Run date | |
+| Provider | |
+| Chat and embedding model names | |
+| neo4j-agent-memory version | |
+| Stage counts and final `USAGE` counts | |
+| Failing cell and sanitized error | |
+| Symptoms and any cells where the narrative no longer fits | |
+
+Keep raw logs, caches, standalone replies and unreviewed notebooks private. For a regression,
+hand-reduce the failing structure with invented text. A maintainer must read the synthetic fixture
+in pull request review before it lands. Exercise the fix with scripted models on both engines.
+For provider schema checks, stub the client.
+
 ## Recording output
 
-Run `make test-examples` first and test each Neo4j case against a disposable target as above.
-CI never records outputs. For a model-backed story, a maintainer runs a separate session with
-their own provider key. Start a fresh kernel, use an empty store, run all cells in order and
-save the notebook. Keep reset off. For a model-free story, record the same way without a key.
+The [maintainer decision](https://github.com/neo4j-labs/agent-memory/issues/532#issuecomment-7813470862)
+allows a maintainer to publish an optional, reviewed demonstration notebook. A report alone
+is enough. The same review applies to replacements and to results served from a cache.
 
-Remove execution timing metadata. Review the diff, including HTML and widget output, for paths,
-credentials, hostnames and identifying details. Keep the cache private and out of Git. Run
-`make test-examples` once more to check the saved notebook before committing it.
+Follow the [maintainer checks](#maintainer-checks-with-real-models), omitting provider setup
+for a model-free story. Review all saved output and the entire diff, including text, HTML,
+widgets and metadata. Remove execution timings, credentials, identifying information, local
+paths, hostnames and unintended content. Run `make test-examples` and the disposable Neo4j
+checks again before committing the sanitized notebook. CI never records output.

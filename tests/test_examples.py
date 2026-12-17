@@ -386,6 +386,36 @@ def _stdout(text: str) -> Any:
     return nbformat.v4.new_output("stream", name="stdout", text=text)
 
 
+def test_stage_counts_and_usage_share_the_ledger(tmp_path: Path) -> None:
+    shutil.copytree(EXAMPLES / "support", tmp_path / "support")
+    nb = nbformat.v4.new_notebook(cells=[_cell("""
+from neo4j_agent_memory.model_calls import FileCache, Usage
+from neo4j_agent_memory.testing import scripted_embedding
+from support import model_caller, print_usage, show_stage_usage
+
+embedding = scripted_embedding()
+calls = model_caller()
+assert isinstance(calls.cache, FileCache)
+
+async def reply():
+    return "example"
+
+for _ in range(2):
+    await calls.call("chat", "demo", {}, reply, stage="distill", usage=lambda _: Usage(7, 3))
+calls.ledger.record("distill", embedding.model, Usage(4, 0))
+calls.ledger.record_failure("learn", "demo")
+show_stage_usage(calls)
+""", "models"), _cell("print_usage(calls, embedding)")])
+    execute(nb, tmp_path)
+    stages = "".join(o.text for o in nb.cells[0].outputs).splitlines()
+    assert stages == ["stage | requests | cache hits | failed requests", "distill | 2 | 1 | 0", "learn | 0 | 0 | 1"]
+    assert usage_line(nb) == {
+        "chat_requests": 1, "chat_input_tokens": 7, "chat_output_tokens": 3,
+        "embedding_requests": 1, "embedding_input_tokens": 4, "embedding_output_tokens": 0,
+        "cached_requests": 1,
+    }
+
+
 def test_the_usage_line_is_checked() -> None:
     good = {key: 0 for key in USAGE_KEYS} | {"chat_requests": 3}
     assert usage_line(_ran(_stdout("USAGE " + json.dumps(good) + "\n"))) == good
