@@ -74,7 +74,7 @@ _FILE_CASES = [("open", 1), ("open", 2), ("work", 2), ("close", 1), ("close", 2)
                ("cleanup", 2), ("error", 0), ("error", 2), ("success", 0)]
 
 
-async def _exercise_file(monkeypatch, operation, opener, cleanup, when, cancellations):
+def _watch_file(patch, opener, cleanup, when, cancellations):
     """Hold the actual worker at one boundary and observe file use through removal."""
     loop = asyncio.get_running_loop()
     loop_thread = threading.current_thread()
@@ -124,41 +124,52 @@ async def _exercise_file(monkeypatch, operation, opener, cleanup, when, cancella
         events.append("removed")
         return result
 
+    async def cancel_at_worker(task):
+        await asyncio.wait_for(entered.wait(), timeout=10)
+        for _ in range(cancellations):
+            assert task.cancel()
+            # Deliver each cancellation before the next one or the worker's release.
+            tick = loop.create_future()
+            loop.call_soon(tick.set_result, None)
+            await tick
+            assert not task.done() and events[-1] == when
+
+    patch.setattr(*opener, acquire)
+    patch.setattr(*cleanup, remove)
+    return SimpleNamespace(handles=handles, events=events, reads=reads, failure=failure,
+                           cancel=cancel_at_worker, resume=resume.set)
+
+
+async def _exercise_file(monkeypatch, operation, opener, cleanup, when, cancellations):
     with monkeypatch.context() as patch:
-        patch.setattr(*opener, acquire)
-        patch.setattr(*cleanup, remove)
+        watch = _watch_file(patch, opener, cleanup, when, cancellations)
         task = asyncio.create_task(operation)
-        result = None
         try:
             if cancellations:
-                await asyncio.wait_for(entered.wait(), timeout=10)
-                for _ in range(cancellations):
-                    assert task.cancel()
-                    await asyncio.sleep(0)  # Deliver each cancellation before releasing the worker.
-                    assert not task.done() and events[-1] == when
+                await watch.cancel(task)
         finally:
-            resume.set()
+            watch.resume()
             if when == "error":
                 with pytest.raises(OSError) as exc:
                     await task
-                assert exc.value is failure
+                assert exc.value is watch.failure
             elif cancellations:
                 with pytest.raises(asyncio.CancelledError):
                     await task
             else:
-                result = await task
+                await task
 
     if when == "error":
-        assert not handles and events == ["error", "cleanup", "removed"]
+        assert not watch.handles and watch.events == ["error", "cleanup", "removed"]
         return
-    [file] = handles
+    [file] = watch.handles
     assert file.closed
-    calls = {"open": 0, "work": 1}.get(when, events.count("work"))
+    calls = {"open": 0, "work": 1}.get(when, watch.events.count("work"))
     expected = ["open", "opened"] + ["work", "finished"] * calls + ["close", "closed"]
     if when != "success" or cleanup != (Path, "unlink"):
         expected += ["cleanup", "removed"]
-    assert events == expected
-    return result, reads
+    assert watch.events == expected
+    return watch.reads
 
 
 @pytest.mark.parametrize("when,cancellations", _FILE_CASES)
@@ -196,32 +207,127 @@ async def test_snapshot_file_ownership(tmp_path, config, monkeypatch, existing, 
         await memory.close()
 
 
-@pytest.mark.parametrize("when,cancellations", _FILE_CASES)
-async def test_stream_file_ownership(monkeypatch, when, cancellations):
+async def test_stream_export_failure(monkeypatch):
+    from neo4j_agent_memory import reference_server
+    from neo4j_agent_memory.remote import PullRequest
+    from neo4j_agent_memory.slices import SliceBudget
+
+    created = slow_call(monkeypatch, reference_server.TemporaryDirectory, "__init__")
+    removed = slow_call(monkeypatch, reference_server.TemporaryDirectory, "cleanup")
+    failure = OSError("export failed")
+
+    async def export(path, **kwargs):
+        await asyncio.to_thread(path.write_bytes, b"partial")
+        raise failure
+
+    source = SimpleNamespace(slices=SimpleNamespace(export=export))
+    with pytest.raises(OSError) as exc:
+        await reference_server._pull(source, PullRequest(), SliceBudget(1, 100), {})
+    assert exc.value is failure
+    [directory] = created
+    assert removed == [directory] and not Path(directory.name).exists()
+
+
+async def _stream_response():
     from neo4j_agent_memory import reference_server
     from neo4j_agent_memory.remote import PullRequest
     from neo4j_agent_memory.slices import SliceBudget
 
     data = b"x" * (2 * 65536) + b"tail"
-    paths = []
+    paths, audit = [], {}
 
     async def export(path, **kwargs):
         paths.append(path)
         await asyncio.to_thread(path.write_bytes, data)
-        return SimpleNamespace(nodes=0, relationships=0, withdrawn=())
+        return SimpleNamespace(nodes=3, relationships=2, withdrawn=("gone",))
 
     source = SimpleNamespace(slices=SimpleNamespace(export=export))
-    response = await reference_server._pull(source, PullRequest(), SliceBudget(1, len(data)), {})
-
-    async def consume():
-        return [chunk async for chunk in response.body_iterator]
-
-    result = await _exercise_file(monkeypatch, consume(), (Path, "open"),
-                                  (reference_server.TemporaryDirectory, "cleanup"), when, cancellations)
+    response = await reference_server._pull(source, PullRequest(), SliceBudget(3, len(data)), audit)
+    assert audit == {"nodes": 3, "relationships": 2, "withdrawn": 1}
     [path] = paths
+    return response, path, data
+
+
+@pytest.mark.parametrize("when,cancellations", _FILE_CASES)
+async def test_stream_file_ownership(monkeypatch, when, cancellations):
+    from neo4j_agent_memory import reference_server
+
+    response, path, data = await _stream_response()
+    messages = []
+
+    async def send(message):
+        messages.append(message)
+
+    # ASGI 2.3 propagates an opener's OSError without translating it to ClientDisconnect.
+    scope = {"type": "http", "asgi": {"spec_version": "2.3"}}
+    reads = await _exercise_file(monkeypatch, response(scope, asyncio.Event().wait, send), (Path, "open"),
+                                 (reference_server.TemporaryDirectory, "cleanup"), when, cancellations)
     assert not path.parent.exists()
     if when == "success":
-        chunks, reads = result
+        start, *body, end = messages
+        assert start["type"] == "http.response.start" and start["status"] == 200
+        assert dict(start["headers"])[b"content-type"] == b"application/x-ndjson"
+        assert all(m["type"] == "http.response.body" and m["more_body"] for m in body)
+        assert end == {"type": "http.response.body", "body": b"", "more_body": False}
+        chunks = [m["body"] for m in body]
         assert reads == [65536] * 4
         assert [len(chunk) for chunk in chunks] == [65536, 65536, 4]
         assert b"".join(chunks) == data
+
+
+@pytest.mark.parametrize("phase", ["start", "body"])
+@pytest.mark.parametrize("stop", ["cancel", "disconnect", "send_error", "recancel"])
+async def test_stream_send_ownership(monkeypatch, phase, stop):
+    from starlette.requests import ClientDisconnect
+
+    from neo4j_agent_memory import reference_server
+
+    response, path, data = await _stream_response()
+    sending, disconnect, fail = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def send(message):
+        if message["type"] == "http.response." + phase:
+            if phase == "body":
+                assert message["body"] == data[:65536] and message["more_body"]
+            sending.set()
+            await fail.wait()
+            raise OSError("send failed")
+
+    async def receive():
+        await disconnect.wait()
+        return {"type": "http.disconnect"}
+
+    # Starlette listens for disconnects before ASGI 2.4 and catches failed sends from 2.4.
+    version = "2.3" if stop == "disconnect" else "2.4"
+    scope = {"type": "http", "asgi": {"spec_version": version}}
+    with monkeypatch.context() as patch:
+        watch = _watch_file(patch, (Path, "open"), (reference_server.TemporaryDirectory, "cleanup"),
+                            "cleanup", 2 if stop == "recancel" else 0)
+        task = asyncio.create_task(response(scope, receive, send))
+        await asyncio.wait_for(sending.wait(), timeout=10)
+        if stop == "disconnect":
+            disconnect.set()
+            await task
+        elif stop == "send_error":
+            fail.set()
+            with pytest.raises(ClientDisconnect):
+                await task
+        else:
+            assert task.cancel()
+            try:
+                if stop == "recancel":
+                    await watch.cancel(task)
+            finally:
+                watch.resume()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+
+        # Retain the response and its suspended (or unstarted) iterator through these checks.
+        assert not path.parent.exists(), (watch.events, [f.closed for f in watch.handles])
+        if phase == "start":
+            assert not watch.handles and watch.events == ["cleanup", "removed"]
+        else:
+            [file] = watch.handles
+            assert file.closed and watch.reads == [65536]
+            assert watch.events == ["open", "opened", "work", "finished", "close", "closed", "cleanup", "removed"]
+        assert response.status_code == 200
