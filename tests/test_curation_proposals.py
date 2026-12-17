@@ -9,7 +9,7 @@ from neo4j_agent_memory import (
 )
 from neo4j_agent_memory.spaces import grants_workspace
 from support.recording import dump
-from support.curation_scenarios import W, differing, evidence, scripted
+from support.curation_scenarios import W, differing, evidence, intervene_after, scripted
 
 ORG = (Grant("org:", "share"), Grant("org:", "read"))
 SOURCE = (Grant("agent:a", "read"), Grant("user:sam", "read", "runs"))
@@ -236,11 +236,8 @@ async def test_rejection_checks_the_current_decision_and_support(store, config, 
     memory, proposed = await pair(store, config)
     peer = Memory(store, config=memory.config)
     await peer.setup()
-    original = review._promotion_rows
 
-    async def race(*args):
-        rows = await original(*args)
-        monkeypatch.setattr(review, "_promotion_rows", original)
+    async def race():
         if change == "erasing":
             await store.write(Q.FORGET_JOB_START, {"jobId": "forget:lee"})
         elif change in ("promote", "reject"):
@@ -249,13 +246,28 @@ async def test_rejection_checks_the_current_decision_and_support(store, config, 
             await peer.review.decide(W, proposed.id, change, by="another reviewer")
         else:
             await store.write("MATCH (p:Proposal {id:$id}) SET p.inputs='{}'", {"id": proposed.id})
-        return rows
 
-    monkeypatch.setattr(review, "_promotion_rows", race)
+    intervene_after(monkeypatch, review, "_promotion_rows", race)
     with pytest.raises(ValueError, match="no longer pending") as error:
         await memory.review.decide(W, proposed.id, "reject", by="late reviewer")
     assert isinstance(error.value, StaleError)
     assert not await store.read("MATCH (p:Proposal {decidedBy:'late reviewer'}) RETURN p.id", {})
+
+
+@pytest.mark.parametrize("decision", ["promote", "reject"])
+async def test_decision_preserves_unrelated_store_failure(store, config, monkeypatch, decision):
+    memory, proposed = await pair(store, config)
+    write = store.write_batch
+
+    async def collide(ops):
+        await write([*ops, ("CREATE (:PipelineMeta {id:'store', workspaceId:''})", {})])
+
+    before = await dump(store)
+    monkeypatch.setattr(store, "write_batch", collide)
+    with pytest.raises(Exception, match=r"(?i)pipeline_meta_key|uniqueness|already exists") as error:
+        await memory.review.decide(W, proposed.id, decision)
+    assert not isinstance(error.value, StaleError)
+    assert await dump(store) == before
 
 
 async def test_reviewer_without_source_grant_gets_only_the_space_kind(store, config):

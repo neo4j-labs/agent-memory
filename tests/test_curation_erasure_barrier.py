@@ -6,7 +6,7 @@ import pytest
 
 from neo4j_agent_memory import Memory, Scope, VisibilityError, engine, queries as Q
 from neo4j_agent_memory.write import curation
-from support.curation_scenarios import W, evidence, reviewer, scripted
+from support.curation_scenarios import W, evidence, intervene_after, reviewer, scripted
 from support.recording import dump, unchanged
 from test_curation_exit import reader
 from test_curation_moves import setup
@@ -325,7 +325,6 @@ async def test_pending_user_text_never_reaches_summary_redaction(store, config):
 @pytest.mark.parametrize("event", ["pending", "revised", "removed"])
 async def test_summary_rechecks_grounded_support_after_quota_read(store, config, monkeypatch, event):
     from neo4j_agent_memory import forgetting
-    from test_curation_guards import intervene_after
 
     seen = []
 

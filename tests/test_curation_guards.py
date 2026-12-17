@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from neo4j_agent_memory import Memory, Scope, StaleError
+from support.curation_scenarios import intervene_after
 from test_curation_precision import BY_ID, run_case
 from test_curation_moves import A, setup
 from test_curation_proposals import W, evidence, pair, scripted
@@ -57,19 +58,6 @@ async def test_guard_rechecks_support_at_creation(store, config, monkeypatch):
     await memory.flush()
     assert await store.read("MATCH (s:Statement {aboutSpeaker:true}) RETURN count(s) AS n", {}) == [{"n": 1}]
     assert not await store.read("MATCH (p:Proposal) RETURN p", {})
-
-
-def intervene_after(monkeypatch, module, name, action):
-    """Let a second Memory act once after the first has read or prepared its write."""
-    original = getattr(module, name)
-
-    async def race(*args, **kwargs):
-        result = await original(*args, **kwargs)
-        monkeypatch.setattr(module, name, original)
-        await action()
-        return result
-
-    monkeypatch.setattr(module, name, race)
 
 
 @pytest.mark.parametrize("after", ["_promotion_rows", "admitted", "_promotion"])

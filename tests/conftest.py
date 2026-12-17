@@ -24,7 +24,7 @@ from typing import Literal
 
 import pytest
 
-from neo4j_agent_memory import EmbeddingConfig, MemoryConfig
+from neo4j_agent_memory import EmbeddingConfig, Memory, MemoryConfig
 from neo4j_agent_memory.stores import Neo4jStore, RelateStore
 from support.neo4j_target import NEO4J_AUTH, NEO4J_DATABASE, checked_neo4j_uri
 
@@ -108,6 +108,13 @@ async def neo4j_store():
 @pytest.fixture
 def config() -> MemoryConfig:
     return MemoryConfig(embedding=EmbeddingConfig(model="test-embedder", dimensions=DIM))
+
+
+@pytest.fixture
+async def workbench(store, config):
+    memory = Memory(store, config=config.with_values({"agents.enabled": True}))
+    await memory.setup()
+    return memory
 
 
 def axis(i: int, scale: float = 1.0, tilt: float = 0.0) -> list[float]:

@@ -53,3 +53,16 @@ def reviewer(memory, grants=None, *, team=None):
         "desk", "", "", memory.origin, Principal("curator", "human"),
         grants_workspace() if grants is None else grants, team_id=team,
     ))
+
+
+def intervene_after(monkeypatch, module, name, action):
+    """Let a second Memory act once after the first has read or prepared its write."""
+    original = getattr(module, name)
+
+    async def race(*args, **kwargs):
+        result = await original(*args, **kwargs)
+        monkeypatch.setattr(module, name, original)
+        await action()
+        return result
+
+    monkeypatch.setattr(module, name, race)
