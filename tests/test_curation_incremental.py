@@ -310,22 +310,19 @@ async def test_flush_reuses_verdict_projection_after_promotion(store, config, ou
 
 
 @pytest.mark.parametrize("phase", ["discovery", "enqueue"])
-@pytest.mark.parametrize("failure", [False, True], ids=["cancel", "error"])
-async def test_curation_joins_independent_reads(store, config, monkeypatch, phase, failure):
-    import asyncio
-
-    from neo4j_agent_memory import StoreError, queries as Q
+@pytest.mark.parametrize("outcome", ["cancel", "error"])
+async def test_curation_joins_independent_reads(store, config, monkeypatch, phase, outcome):
+    from neo4j_agent_memory import queries as Q
     from neo4j_agent_memory.write import curation_cursor as cursor
     from neo4j_agent_memory.write.curation_candidates import _PENDING
     from neo4j_agent_memory.write.curation_eligibility import _OWNERS
+    from support.read_barrier import ReadBarrier
 
     memory = await scripted(store, config)
     fact = await memory.long_term.add_fact(Scope("u", agent_id="a"), "Park", "opens", "daily", level="agent")
     queries = ((cursor.CHANGES["Statement"], cursor.GONE["Statement"]) if phase == "discovery" else
                (_PENDING["Statement"], Q.ERASE_SUPPORT_MESSAGES[False], _OWNERS["Statement"]))
-    started, finished = set(), set()
-    ready = asyncio.Event()
-    error = StoreError("read failed")
+    barrier = ReadBarrier(len(queries), outcome)
     original = memory._read
 
     async def read(query, params):
@@ -333,31 +330,11 @@ async def test_curation_joins_independent_reads(store, config, monkeypatch, phas
             return await original(query, params)
         if phase == "enqueue":
             assert params["ids"] == [fact.id]
-        started.add(query)
-        if len(started) == len(queries):
-            ready.set()
-        try:
-            await ready.wait()
-            if failure and query == queries[0]:
-                raise error
-            await asyncio.Event().wait()
-        finally:
-            await asyncio.sleep(0)
-            finished.add(query)
+        await barrier.wait(query, fail=query == queries[0])
 
     with monkeypatch.context() as patch:
         patch.setattr(memory, "_read", read)
-        async with asyncio.timeout(5):
-            task = asyncio.create_task(engine.run_stage(memory, "curation", W))
-            try:
-                await ready.wait()
-            finally:
-                if not failure or not ready.is_set():
-                    task.cancel()
-            with pytest.raises(StoreError if failure else asyncio.CancelledError) as caught:
-                await task
-            if failure:
-                assert caught.value is error
-    assert finished == set(queries)
+        await barrier.check(engine.run_stage(memory, "curation", W))
+    assert barrier.finished == set(queries)
     assert not await store.read("MATCH (p:PipelineMeta) WHERE p.id STARTS WITH 'curate:' RETURN p.id", {})
     assert (await memory.flush()).stage("curation").written == {"proposals": 1}
