@@ -231,21 +231,18 @@ async def _candidates(store, config):
 
 
 async def test_pending_erasure_excludes_whole_group_before_reconciliation(store, config, monkeypatch):
-    memory = await _candidates(store, config)
+    from support.verdict_projection import VerdictMeter
+
+    meter = VerdictMeter(store)
+    memory = await _candidates(meter, config)
     await store.write(Q.FORGET_JOB_START, {"jobId": "forget:lee"})
 
     async def unexpected(*args):
         pytest.fail("a pending user's evidence reached reconciliation")
 
-    history = curation.history
-
-    async def permitted(memory, ids):
-        assert "run-b" not in ids
-        return await history(memory, ids)
-
-    monkeypatch.setattr(curation, "history", permitted)
     monkeypatch.setattr(curation, "_targets", unexpected)
-    result = await engine.run_stage(memory, "curation", W)
+    with meter.projection(["run-a"], returned=[]):
+        result = await engine.run_stage(memory, "curation", W)
     assert result.dropped == {"the user is being forgotten": 1}
     assert not await store.read("MATCH (p:Proposal) RETURN p.id", {})
 

@@ -18,7 +18,8 @@ from typing import TYPE_CHECKING, Callable, Sequence
 from neo4j_agent_memory import keys, queries as Q
 from neo4j_agent_memory._scope_filter import scoped, seek_ids
 from neo4j_agent_memory.errors import ConfigError, ConflictError, HookError, StaleError
-from neo4j_agent_memory.namespaces.verdicts import choose, history
+from neo4j_agent_memory.namespaces._run_read import batches
+from neo4j_agent_memory.namespaces.aggregates import verdict_query
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.schema.erasure_records import ERASURE_PREFIX, erasure_id
 from neo4j_agent_memory.write.analyse import fingerprint
@@ -282,8 +283,11 @@ async def _evidence(memory: Memory, items: dict[str, dict], *, excluding_runs: S
     for item_id in affected:
         if not items[item_id].get("sources"):
             del items[item_id]
-    records = await history(memory, sorted(runs))
-    return {cid: verdict.value if (verdict := choose(entries)) else None for cid, entries in records.items()}
+    values: dict[str, str | None] = dict.fromkeys(sorted(runs))
+    for ids in batches(values):
+        rows = await memory._read(verdict_query("outcome"), {"ids": ids})
+        values.update((row["id"], row["effective"]) for row in rows)
+    return values
 
 
 async def recount(memory: Memory, support_ids: Sequence[str], *, excluding_runs: Sequence[str] = (),

@@ -16,9 +16,8 @@ from neo4j_agent_memory.errors import ConflictError, NotFoundError, VisibilityEr
 from neo4j_agent_memory.models import RunSet, RunSetComparison, RunSetMetrics, RunSummary
 from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.namespaces.aggregates import failures, mean, measure, target
-from neo4j_agent_memory.namespaces.runs import _summaries
+from neo4j_agent_memory.namespaces.runs import _summary_rows
 from neo4j_agent_memory.namespaces._run_read import user_reads
-from neo4j_agent_memory.namespaces.verdicts import choose, history
 from neo4j_agent_memory.queries import Workbench
 from neo4j_agent_memory.scope import Scope
 
@@ -124,16 +123,19 @@ class RunSetsMemory:
         agents = await self._readers(scope)
         return (await self._find(agents, run_set_id))[0]
 
-    async def _members(self, scope: Scope, identifier: str, *, agents: set[str] | None) -> tuple[RunSet, list[RunSummary]]:
+    async def _members(
+        self, scope: Scope, identifier: str, *, agents: set[str] | None,
+    ) -> tuple[RunSet, list[tuple[RunSummary, dict | None]]]:
         # Export is authorized by text access to every user, independently of agent grants.
         users = user_reads(scope, numbers=agents is not None)
         item, runs = await self._find(agents, identifier)
         if "*" not in users and (not runs or any(c["userId"] not in users for c in runs)):
             raise VisibilityError("read permission required on every member's user space")
-        return item, await _summaries(self._m, scope, runs)
+        return item, await _summary_rows(self._m, scope, runs)
 
     async def _metrics(self, scope: Scope, identifier: str, agents: set[str]) -> RunSetMetrics:
-        item, runs = await self._members(scope, identifier, agents=agents)
+        item, rows = await self._members(scope, identifier, agents=agents)
+        runs = [summary for summary, _ in rows]
         stats = measure(runs, await failures(self._m, runs))
         distribution = Counter(run.effective_verdict or "none" for run in runs)
         return RunSetMetrics(
@@ -156,17 +158,15 @@ class RunSetsMemory:
     @local_read
     async def export(self, scope: Scope, run_set_id: str, path: str | os.PathLike[str]) -> int:
         """Create a private JSON Lines file, refusing existing paths and numbers-only reads."""
-        item, runs = await self._members(scope, run_set_id, agents=None)
-        verdicts = await history(self._m, item.conversation_ids)
+        _, runs = await self._members(scope, run_set_id, agents=None)
 
         def write() -> int:
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                for run in runs:
-                    v = choose(verdicts[run.id])
+                for run, verdict in runs:
                     record = dict(run_id=run.id, task=run.task, first_user_message=run.first_user_message,
                                   outcome=run.outcome, success=run.success,
-                                  effective_verdict=dict(value=v.value, score=v.score, source=v.source) if v else None)
+                                  effective_verdict=verdict)
                     stream.write(json.dumps(record, ensure_ascii=False) + "\n")
             return len(runs)
 

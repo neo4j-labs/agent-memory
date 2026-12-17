@@ -180,13 +180,18 @@ async def cursors_for(memory: Memory, ids: list[str]) -> dict[str, list[dict]]:
 
 
 async def _summaries(memory: Memory, scope: Scope, runs: list[dict]) -> list[RunSummary]:
+    return [summary for summary, _ in await _summary_rows(memory, scope, runs)]
+
+
+async def _summary_rows(memory: Memory, scope: Scope, runs: list[dict]) -> list[tuple[RunSummary, dict | None]]:
+    """Keep the effective verdict with its summary for run-set export."""
     result = []
     for group in batches(runs):
         result.extend(await _summary_batch(memory, scope, group))
     return result
 
 
-async def _summary_batch(memory: Memory, scope: Scope, runs: list[dict]) -> list[RunSummary]:
+async def _summary_batch(memory: Memory, scope: Scope, runs: list[dict]) -> list[tuple[RunSummary, dict | None]]:
     users = user_reads(scope, numbers=True)
     ids = [run["id"] for run in runs]
     # A rejected append stays attached for retry. Its parent may still be
@@ -194,17 +199,16 @@ async def _summary_batch(memory: Memory, scope: Scope, runs: list[dict]) -> list
     stats = {r["id"]: r for r in await memory._read(_SUMMARY_COUNTS, {"ids": ids})}
     fallback = await completed_traces(memory, ids, text=True)
     cursors = await cursors_for(memory, ids)
-    from neo4j_agent_memory.namespaces.verdicts import choose, history
-
-    batch = await history(memory, ids)
+    batch = {r["id"]: r for r in await memory._read(verdict_query("summary"), {"ids": ids})}
     result = []
     for c in runs:
         identifier = c["id"]
         count = stats[identifier]
-        verdict = choose(batch[identifier])
+        row = batch.get(identifier, {})
+        verdict = row.get("effective")
         text = users.get(c["userId"], users.get("*")) != "numbers"
         trace = fallback.get(identifier, {})
-        result.append(RunSummary(
+        summary = RunSummary(
             id=identifier, user_id=c["userId"], agent_id=c.get("agentId") or "",
             started_at=started_at(c), completed_at=c.get("completedAt"),
             duration_ms=c.get("durationMs"), token_count=count["tokens"], message_count=count["messages"],
@@ -213,9 +217,10 @@ async def _summary_batch(memory: Memory, scope: Scope, runs: list[dict]) -> list
             kind=c.get("kind") if text else None, subject=c.get("subject") if text else None,
             task=c.get("task", trace.get("task")) if text else None, outcome=c.get("outcome", trace.get("outcome")) if text else None,
             first_user_message=count["firstMessage"] if text else None,
-            effective_verdict=verdict.value if verdict else None, verdict_score=verdict.score if verdict else None,
-            verdict_count=len(batch[identifier]),
-        ))
+            effective_verdict=verdict["value"] if verdict else None, verdict_score=verdict["score"] if verdict else None,
+            verdict_count=row.get("n", 0),
+        )
+        result.append((summary, verdict))
     return result
 
 
