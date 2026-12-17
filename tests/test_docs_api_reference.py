@@ -326,6 +326,19 @@ def test_raises_follows_an_error_raised_through_a_variable(tmp_path):
     assert raises.raises("neo4j_agent_memory.m.built") == ["StoreError"]
 
 
+def test_raises_resolves_only_the_supplied_namespace_attributes(tmp_path):
+    (tmp_path / "stage.py").write_text(
+        "class Worker:\n"
+        "    def check(self): raise WorkerError()\n"
+        "def execute(memory):\n"
+        "    memory.custom.check()\n",
+        encoding="utf-8")
+    worker = type("Worker", (), {"__module__": "neo4j_agent_memory.stage"})
+    entry = "neo4j_agent_memory.stage.execute"
+    assert GEN.Raises(tmp_path, namespaces={"custom": worker}).raises(entry) == ["WorkerError"]
+    assert GEN.Raises(tmp_path, namespaces={}).raises(entry) == []
+
+
 def test_raises_follows_a_method_on_a_locally_constructed_object(tmp_path):
     (tmp_path / "stage.py").write_text(
         "class Worker:\n"
