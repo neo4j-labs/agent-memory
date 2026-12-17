@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from neo4j_agent_memory import Grant, Memory
-from neo4j_agent_memory.nams import NamsRemote
+from neo4j_agent_memory.http_remote import HttpRemote
 from neo4j_agent_memory.reference_server import create_app
 from support.sync_cases import NOW, local_cache
 from write_fakes import ScriptedLLM, item, items_reply
@@ -38,7 +38,7 @@ def write_tokens(path, grants=GRANTS):
 
 
 def client(app, token=TOKEN):
-    return NamsRemote(endpoint="http://testserver", api_key=token, transport=httpx.ASGITransport(app))
+    return HttpRemote(endpoint="http://testserver", api_key=token, transport=httpx.ASGITransport(app))
 
 
 @dataclass
@@ -53,7 +53,7 @@ class Clock:
 class Sync:
     server: Memory
     local: Memory
-    remote: NamsRemote
+    remote: HttpRemote
     clock: Clock
     path: Path
 
