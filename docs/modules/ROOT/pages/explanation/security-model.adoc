@@ -126,6 +126,9 @@ Erasure is narrower than it may look in three ways:
 Coordinate other processes that write to the same store while erasure runs. Raw database access can still see rows that a pending job has yet to delete.
 xref:explanation/forgetting-and-retention.adoc[] explains how forgetting differs from retention, and xref:how-to/forget-and-delete.adoc[] lists what remains.
 
+The https://github.com/neo4j-labs/agent-memory/blob/{repository-branch}/examples/04-erasure-and-audit.ipynb[erasure and audit notebook] checks what a session can read and what a trusted application can still find in stored properties.
+It deletes example data on embedded Relate or a fresh, empty, disposable Neo4j database with GDS.
+
 == What a hosted or multi-tenant deployment must add
 
 A deployment that serves many people, especially people who are customers of different organisations, has to add what an embedded library cannot provide:
