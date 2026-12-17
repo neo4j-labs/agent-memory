@@ -93,6 +93,196 @@ A coroutine: call it with `await`.
 // end::MemoryRemote.push[]
 // end::MemoryRemote[]
 
+// tag::HttpRemote[]
+// tag::HttpRemote.head[]
+[#api-httpremote]
+== `HttpRemote`
+
+`HttpRemote`, from `neo4j_agent_memory.http_remote`.
+
+An asynchronous `MemoryRemote` for the reference server. Install the `sync` extra before importing this class. Use `async with` to close the connection pool on exit. See xref:how-to/sync-over-http.adoc[] for a complete example.
+
+// end::HttpRemote.head[]
+
+// tag::HttpRemote.__init__[]
+[#api-httpremote-constructor]
+=== `HttpRemote()`
+
+[source,python]
+----
+HttpRemote(
+    endpoint: str,
+    api_key: str,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+)
+----
+
+Configure one agent's connection. The client requires explicit credentials, disables HTTPX environment discovery and refuses redirects.
+
+.Parameters of `HttpRemote()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+endpoint+`
+|`+str+`
+|required
+|HTTP or HTTPS base URL without credentials, query or fragment. The client appends `/v1` if absent. Use HTTPS beyond loopback.
+
+|`+api_key+`
+|`+str+`
+|required
+|Original nonempty printable ASCII token without spaces. The client adds the `Bearer` prefix.
+
+|`+transport+` (keyword only)
+|`+httpx.AsyncBaseTransport \| None+`
+|`+None+`
+|Optional HTTPX asynchronous transport, for example an in-process ASGI transport in a test.
+
+|===
+
+.Errors `HttpRemote()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The endpoint or bearer token fails validation.
+
+|===
+
+// end::HttpRemote.__init__[]
+
+// tag::HttpRemote.identify[]
+[#api-httpremote-identify]
+=== `identify()`
+
+[source,python]
+----
+async def HttpRemote.identify() -> RemoteInfo
+----
+
+Request current agent and workspace metadata and check the major API revision.
+
+A coroutine: call it with `await`.
+
+*Returns* `+RemoteInfo+`. The workspace origin, versions, embedding settings, authenticated agent and authorized users.
+
+.Errors `identify()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-remoteerror[`RemoteError`]
+|The request fails, the metadata is invalid or the server reports an unsupported major revision.
+
+|===
+
+// end::HttpRemote.identify[]
+
+// tag::HttpRemote.pull[]
+[#api-httpremote-pull]
+=== `pull()`
+
+[source,python]
+----
+async def HttpRemote.pull(request: PullRequest, target: Path) -> SliceInfo
+----
+
+Stream a complete slice to a temporary file beside the destination. Replace the destination after checking the file. Use xref:reference/namespaces.adoc#api-slices-pull[`memory.slices.pull`] to refresh a cache.
+
+A coroutine: call it with `await`.
+
+.Parameters of `pull()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+request+`
+|`+PullRequest+`
+|required
+|Users, pins, vector selection and budget for the authenticated agent.
+
+|`+target+`
+|`+Path+`
+|required
+|Destination file in an existing private directory.
+
+|===
+
+*Returns* `+SliceInfo+`. The downloaded slice's metadata.
+
+.Errors `pull()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-remoteerror[`RemoteError`]
+|Identification or download fails, or the slice is invalid or incomplete. A user outside the agent's grants gives HTTP 403.
+
+|===
+
+// end::HttpRemote.pull[]
+
+// tag::HttpRemote.push[]
+[#api-httpremote-push]
+=== `push()`
+
+[source,python]
+----
+async def HttpRemote.push(entries: Sequence[JournalEntry]) -> list[Ack]
+----
+
+Send one ordered batch. Use xref:reference/namespaces.adoc#api-outbox-push[`memory.outbox.push`] to manage batches and record acknowledgements in the cache.
+
+A coroutine: call it with `await`.
+
+.Parameters of `push()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+entries+`
+|`+Sequence[JournalEntry]+`
+|required
+|Journal entries in strictly increasing sequence order.
+
+|===
+
+*Returns* `+list[Ack]+`. One acknowledgement per entry in request order. Check each for rejection or blocking.
+
+.Errors `push()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-remoteerror[`RemoteError`]
+|Identification or delivery fails, the batch exceeds a request limit, or the acknowledgements are invalid or out of order.
+
+|`ValueError`
+|The sequence numbers repeat or decrease, or the operation data cannot be encoded as valid JSON.
+
+|===
+
+// end::HttpRemote.push[]
+
+// tag::HttpRemote.close[]
+[#api-httpremote-close]
+=== `close()`
+
+[source,python]
+----
+async def HttpRemote.close() -> None
+----
+
+Close the client's HTTP connection pool. The asynchronous context manager calls this automatically.
+
+A coroutine: call it with `await`.
+
+// end::HttpRemote.close[]
+// end::HttpRemote[]
+
 // tag::RemoteInfo[]
 // tag::RemoteInfo.head[]
 [#api-remoteinfo]

@@ -20,7 +20,8 @@ What the public API is (the line this script draws, in `inventory()`):
   and `SchemaStatus`; their fields, properties and methods, except `from_row`, which builds a
   result from a stored row for the library's own queries;
 - sync: the remote protocol `MemoryRemote`, its `PullRequest`, `RemoteInfo` and `Ack`,
-  `reference_server.create_app`, the slice types `SliceBudget` and `SliceInfo`, and the
+  `http_remote.HttpRemote` and its inherited methods, `reference_server.create_app`,
+  the slice types `SliceBudget` and `SliceInfo`, and the
   outbox types `JournalEntry` and `PushReport`;
 - the errors: every exception class in `neo4j_agent_memory.errors`, exported or not;
 - the stores: what `neo4j_agent_memory.stores` exports, `setup` and `migrate`, and the
@@ -126,7 +127,9 @@ def _source_order(cls: type) -> list[str]:
 
 
 def _public_methods(cls: type, *, inherited: bool = False) -> Iterator[tuple[str, Any]]:
-    classes = (cls, *(owner for owner in cls.__mro__[1:] if inherited and dataclasses.is_dataclass(owner)))
+    # Include methods from local base classes such as the HTTP transport mixins.
+    classes = (cls, *(owner for owner in cls.__mro__[1:] if inherited and
+                      (dataclasses.is_dataclass(owner) or owner.__module__ == cls.__module__)))
     for name in dict.fromkeys(name for owner in classes for name in _source_order(owner)):
         if name.startswith("_"):
             continue
@@ -292,12 +295,16 @@ def inventory() -> dict[str, list[Entry]]:
         _add_dataclass_members(entry, cls, "results")
         pages["results"].append(entry)
 
-    # Only building this inventory needs the optional server dependencies.
+    # Only building this inventory needs the optional sync and server dependencies.
+    from neo4j_agent_memory.http_remote import HttpRemote
     from neo4j_agent_memory.reference_server import create_app
 
-    for cls in (nam_remote.MemoryRemote, nam_remote.RemoteInfo, nam_remote.PullRequest, nam_remote.Ack,
+    for cls in (nam_remote.MemoryRemote, HttpRemote, nam_remote.RemoteInfo, nam_remote.PullRequest, nam_remote.Ack,
                 nam_slices.SliceBudget, nam_slices.SliceInfo, nam_outbox.JournalEntry, nam_outbox.PushReport):
         entry = Entry(cls.__name__, "class", "sync", anchor(cls.__name__), cls, title=cls.__name__)
+        if cls is HttpRemote:
+            entry.members.append(Entry("HttpRemote.__init__", "constructor", "sync", anchor("HttpRemote", "constructor"),
+                                       cls, entry.key, "HttpRemote()", access=entry.key))
         _add_dataclass_members(entry, cls, "sync")
         pages["sync"].append(entry)
     pages["sync"].append(Entry("reference_server.create_app", "function", "sync", anchor("create_app"),
