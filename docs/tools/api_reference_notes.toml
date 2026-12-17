@@ -1164,6 +1164,29 @@ team = "The team's id."
 TypeError = "The team id is not a string."
 ValueError = "The team id is empty or contains an asterisk."
 
+["spaces.check"]
+text = "Return `None` if the session has the requested permission on the space. A write includes read. A read can still be limited to runs or to run numbers alone. Use xref:reference/scope.adoc#api-readable[`readable()`] to see these restrictions."
+["spaces.check".params]
+session = "Pass a `MemorySession` or its `SessionContext`. The library uses `_SessionScope` internally."
+permission = "One of `read`, `write`, `forget` or `share`."
+space = "A space key such as `user:alice` or `org:`, or a pattern such as `user:*`. A pattern requires a matching wildcard grant."
+["spaces.check".raises]
+TypeError = "The permission or space is not a string."
+ValueError = "The permission or space is invalid."
+VisibilityError = "The grants do not cover this permission on this space."
+
+["spaces.readable"]
+text = "Describe read access without querying the store. Each memory operation through a session still enforces its own permissions. For example, a numbers-only read cannot retrieve conversation text."
+returns = "Each value gives a key or pattern in `space` and a read limit in `part` (`None` for full access, `runs` or `numbers`). For agent spaces, `bound_to` lists the users whose bound items are readable. An empty tuple permits only unbound items and `('*',)` permits every binding."
+["spaces.readable".params]
+caller = "A `MemorySession` or a trusted program `Scope`."
+enabled = "For a program scope, pass `False` when agents are off to describe just the user or shared partition. A session always uses its memory's `agents.enabled` setting."
+["spaces.readable".raises]
+ConfigError = "With `enabled=False`, the program scope names an agent or team or requests a wide read."
+["spaces.readable".ignore]
+TypeError = "The scope or session context already checked the types of the ids and grants."
+ValueError = "The scope or session context already validated the ids and grants."
+
 # --- Results ---------------------------------------------------------------------------------
 
 [Message]
