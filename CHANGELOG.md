@@ -25,7 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for LangChain and Pydantic AI. CrewAI, Google ADK, LlamaIndex, Microsoft Agent
   Framework, OpenAI Agents and AWS Strands have no adapter in 1.0. The project
   plans to add adapters for these six after 1.0 based on demand.
-- This pre-release has no AgentCore adapter.
+- [Use the memory tools with AWS Bedrock AgentCore](docs/modules/ROOT/pages/how-to/migrate-from-0-8.adoc#integrations).
+  AgentCore has no adapter in 1.0. A rebuild after 1.0 depends on demand
+  and has no committed release date.
+  [Request an adapter](https://github.com/neo4j-labs/agent-memory/issues/new) with a concrete use case.
 
 ### Changed
 
