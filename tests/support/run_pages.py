@@ -19,6 +19,7 @@ class RunPageMeter(MeteredStore):
         self.check_release = check_release
         self.pending = None
         self.pages = []
+        self.projections = set()
         self.first_id = None
 
     async def measure(self, report, *, check_release=True):
@@ -29,19 +30,22 @@ class RunPageMeter(MeteredStore):
         return result, self.rows
 
     async def read(self, cypher, params):
-        if "excluded" in params and "MATCH (c:Conversation)" in cypher:
+        if "excluded" in params and "limit" in params:
             assert self.pending is None
             assert params["limit"] <= BATCH_SIZE
             if len(self.pages) == 2 and self.first_id is not None:
                 gc.collect()  # Bolt driver results may still be in reference cycles.
                 assert self.first_id() is None
             result = await super().read(cypher, params)
-            rows = result
-            if result and "runs" in result[0]:
-                [page] = result
-                rows = page["runs"]
-                assert all(row.keys() == {"id", "agentId"} for row in rows)
+            if "cursor" in params:
+                assert len(result) == 1 and result[0].keys() == {"runs", "startedAt"}
+                rows = result[0]["runs"]
+                assert isinstance(rows, list)
+            else:
+                rows = result
+                assert all("runs" not in row and "startedAt" in row for row in rows)
             assert len(rows) <= params["limit"]
+            self.projections.update(frozenset(row) for row in rows)
             if rows:
                 if not self.pages and self.check_release:
                     rows[0]["id"] = _RunId(rows[0]["id"])

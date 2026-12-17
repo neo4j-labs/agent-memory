@@ -2,6 +2,7 @@
 
 import json
 from datetime import UTC, datetime, timedelta, timezone
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -410,13 +411,44 @@ async def test_unmet_criteria_pages_preserve_effective_verdicts(report_memory, m
     result, rows = await m.store.measure(m.runs.unmet_criteria(A))
     assert result == [UnmetCriterion("check", 3, ("older1", "recent1", "recent4"))]
     assert m.store.pages == [3, 3]
+    assert m.store.projections == {frozenset({"id", "agentId"})}
     # Two pages and the end cursor, two revision lookups and four verdicts.
     assert rows == 3 + 2 + 4
+    assert m.store.statements == 10
     wide = session(m, grants_agent_wide("a"))
     assert await wide.runs.unmet_criteria(since=T) == await m.runs.unmet_criteria(A, since=T) == [
         UnmetCriterion("check", 2, ("recent1", "recent4"))]
     await m.store.write(Q.FORGET_JOB_START, {"jobId": "forget:u"})
     assert await wide.runs.unmet_criteria() == await m.runs.unmet_criteria(A) == []
+
+
+@pytest.mark.parametrize("request_params,result", [
+    ({"cursor": {}}, []),
+    ({"cursor": {}}, [{"id": "a", "startedAt": T}]),
+    ({"cursor": {}}, [{"runs": []}]),
+    ({"cursor": {}}, [{"runs": None, "startedAt": None}]),
+    ({"cursor": {}}, [{"runs": [], "startedAt": None}] * 2),
+    ({}, [{"runs": [], "startedAt": None}]),
+])
+async def test_page_meter_requires_the_requested_envelope(request_params, result):
+    store = RunPageMeter(AsyncMock())
+    store.inner.read.return_value = result
+    with pytest.raises(AssertionError):
+        await store.read("MATCH (c:Conversation)", {"limit": 2, "excluded": [], **request_params})
+
+
+@pytest.mark.parametrize("timestamp,identifier,error", [
+    (None, "one", "startedAt"), ("", "one", "startedAt"), (T.isoformat(), "one", "startedAt"),
+    (T.replace(tzinfo=None), "one", "startedAt"), (T, "", "id must not be empty"),
+])
+async def test_criteria_rejects_invalid_page_boundary(timestamp, identifier, error):
+    from neo4j_agent_memory.namespaces._run_read import RunPage, select_runs
+
+    memory = AsyncMock()
+    memory._forget.excluded_users.return_value = set()
+    memory._read.return_value = [{"runs": [{"id": identifier, "agentId": "a"}], "startedAt": timestamp}]
+    with pytest.raises(ValueError, match=error):
+        await select_runs(memory, A, RunPage(1, report="criteria"))
 
 
 async def test_run_selection_seeks_only_the_requested_agent(report_memory):

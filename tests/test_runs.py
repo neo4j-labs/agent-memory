@@ -90,6 +90,34 @@ async def test_paging(memory):
             await memory.runs.list(W, limit=bad)
 
 
+async def test_list_cursor_follows_the_last_returned_run(memory):
+    # One page ends before an older run. The next ends inside a timestamp tie.
+    await memory.store.write(
+        "UNWIND $rows AS row CREATE (c:Conversation) SET c += row",
+        {"rows": [dict(id=cid, userId="u", space="user:u", createdAt=T - timedelta(days=age))
+                  for cid, age in (("x", 0), ("y", 0), ("a", 1), ("b", 1), ("c", 1), ("d", 1))]},
+    )
+    first = await memory.runs.list(S, limit=2)
+    assert first.next == f"{T.isoformat()}|y"
+    second = await memory.runs.list(S, limit=2, after=first.next)
+    assert second.next == f"{(T - timedelta(days=1)).isoformat()}|b"
+    third = await memory.runs.list(S, limit=2, after=second.next)
+    assert third.next is None
+    assert [run.id for page in (first, second, third) for run in page.items] == list("xyabcd")
+
+
+def test_run_lookup_has_no_paging_protocol():
+    from neo4j_agent_memory._scope_filter import run_query
+
+    grants = dict(mode="get", exact=True, wildcard=False, agent=None)
+    lookup = run_query(**grants)
+    assert "$conversationId" in lookup and " AS startedAt" in lookup
+    assert all(token not in lookup for token in ("$cursor", "$after", "$limit", "collect("))
+    for invalid in (dict(fields="criteria"), dict(after=True)):
+        with pytest.raises(ValueError):
+            run_query(**grants, **invalid)
+
+
 async def test_grants_and_scope(memory):
     m = memory
     user = sess(m, grants_user_agent("u", "a"), "u", "a")

@@ -49,6 +49,7 @@ class RunCursor:
 class RunPage:
     limit: int
     after: RunCursor | None = None
+    report: str | None = None  # Only a public list (no report) needs lookahead.
 
 
 @dataclass(frozen=True)
@@ -66,12 +67,12 @@ def user_reads(scope: Scope, *, numbers: bool) -> dict[str, str | None]:
 
 
 async def select_runs(memory: Memory, scope: Scope, selection: str | RunPage, *,
-                      agent_id: str | None = None, aggregate: bool = False,
-                      text_only: bool = False, fields: str = "summary",
+                      agent_id: str | None = None, text_only: bool = False,
                       since: datetime | None = None, end: datetime | None = None) -> RunSelection:
     """Select by id or page using the same grant policy."""
     _literal_id(agent_id)
-    listing = not isinstance(selection, str)
+    listing = isinstance(selection, RunPage)
+    report = selection.report if isinstance(selection, RunPage) else None
     users = user_reads(scope, numbers=listing and not text_only)
     wildcard = "*" in users
     if agent_id is not None and not isinstance(agent_id, str):
@@ -86,7 +87,7 @@ async def select_runs(memory: Memory, scope: Scope, selection: str | RunPage, *,
                     agent_id = next(iter(agents))
                 # A separate, exact user grant reaches that user's runs with
                 # every agent. An explicit agent filter still narrows them.
-                if not aggregate:
+                if report is None:
                     exact_users = [user for user in users if user != "*"]
         if agent_id is not None:
             check(scope, "read", "agent:" + agent_id)
@@ -96,7 +97,7 @@ async def select_runs(memory: Memory, scope: Scope, selection: str | RunPage, *,
         if agent_id is not None and scope.agent_id != agent_id:
             raise VisibilityError("read permission required on agent space")
         agent_id = scope.agent_id
-    elif scope._wide != "workspace" and agent_id is not None and not aggregate:
+    elif scope._wide != "workspace" and agent_id is not None and report is None:
         raise ValueError("agent_id filter requires a workspace scope")
     values: dict[str, Any] = {"excluded": sorted(await memory._forget.excluded_users())}
     if not wildcard:
@@ -116,34 +117,52 @@ async def select_runs(memory: Memory, scope: Scope, selection: str | RunPage, *,
             values["prev"] = start - timedelta.resolution if start > datetime.min.replace(tzinfo=UTC) else start
         if end is not None:
             values["end"] = end.astimezone(UTC)
-    after = None
-    match selection:
-        case str(conversation_id):
-            mode = "get"
-            values["conversationId"] = conversation_id
-        case RunPage(limit, after):
-            mode = "list"
-            # Reports consume the whole selection. Only public pages need a
-            # lookahead row to distinguish an exact last page from a continuation.
-            values["limit"] = limit if aggregate else limit + 1
-            if fields == "criteria":
-                values["cursor"] = {"time": after.time, "id": after.id} if after else {}
-            elif after is not None:
-                values.update(afterTime=after.time, afterId=after.id)
-    query = run_query(mode=mode, exact=len(users) == 1, wildcard=wildcard,
-                      agent=agent_id, mixed=bool(exact_users), after=after is not None,
-                      fields=fields, since=since is not None, daily=end is not None)
+    query = run_query(mode="list" if listing else "get", exact=len(users) == 1, wildcard=wildcard,
+                      agent=agent_id, mixed=bool(exact_users), fields=report or "summary",
+                      after=isinstance(selection, RunPage) and selection.after is not None,
+                      since=since is not None, daily=end is not None)
+    if isinstance(selection, str):
+        values["conversationId"] = selection
+        return RunSelection(await _flat_rows(memory, query, values))
+    if report == "criteria":
+        return await _criteria_page(memory, query, values, selection)
+    return await _flat_page(memory, query, values, selection)
+
+
+async def _criteria_page(memory: Memory, query: str, values: dict, page: RunPage) -> RunSelection:
+    """The single projected timestamp belongs to the last run fetched. Consume them all."""
+    values["limit"] = page.limit
+    after = page.after
+    values["cursor"] = {"time": after.time, "id": after.id} if after else {}
+    [packed] = await memory._read(query, values)
+    rows = packed.get("runs")
+    if packed.keys() != {"runs", "startedAt"} or not isinstance(rows, list) or len(rows) > page.limit:
+        raise ValueError("invalid packed criteria page")
+    timestamp = packed["startedAt"]
+    if not rows and timestamp is None:
+        return RunSelection(rows)
+    if not rows or not isinstance(timestamp, datetime) or timestamp.utcoffset() is None:
+        raise ValueError("invalid startedAt on packed criteria page")
+    if len(rows) == page.limit:
+        return RunSelection(rows, RunCursor(timestamp, required_id(rows[-1]["id"], "id")))
+    return RunSelection(rows)
+
+
+async def _flat_rows(memory: Memory, query: str, values: dict) -> list[dict]:
+    # Like properties(c), omit absent values so trace fallbacks still apply.
     rows = await memory._read(query, values)
-    cursor_time = None
-    if listing and fields == "criteria":
-        [page] = rows
-        rows, cursor_time = page["runs"], page["startedAt"]
-    else:
-        # Like properties(c), omit absent values so trace fallbacks still apply.
-        rows = [{k: v for k, v in row.items() if v is not None} for row in rows]
-    if isinstance(selection, RunPage) and len(rows) == values["limit"]:
-        rows = rows[:selection.limit]
-        return RunSelection(rows, RunCursor(cursor_time or started_at(rows[-1]), rows[-1]["id"]))
+    return [{k: v for k, v in row.items() if v is not None} for row in rows]
+
+
+async def _flat_page(memory: Memory, query: str, values: dict, page: RunPage) -> RunSelection:
+    values["limit"] = page.limit + 1 if page.report is None else page.limit
+    if page.after is not None:
+        values.update(afterTime=page.after.time, afterId=page.after.id)
+    rows = await _flat_rows(memory, query, values)
+    if len(rows) == values["limit"]:
+        rows = rows[:page.limit]
+        last = rows[-1]
+        return RunSelection(rows, RunCursor(started_at(last), last["id"]))
     return RunSelection(rows)
 
 

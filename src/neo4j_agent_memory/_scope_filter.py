@@ -364,7 +364,6 @@ _INSTANT = "datetime({datetime:" + _START + ", timezone:'UTC'})"
 _RUN_FIELDS = {
     "summary": ("userId", "agentId", "completedAt", "durationMs", "success", "kind", "subject", "task", "outcome"),
     "metrics": ("completedAt", "success"),
-    "criteria": ("agentId",),
     "outcome": ("success",),
     "ids": (),
 }
@@ -390,10 +389,11 @@ def run_query(*, mode: str, exact: bool, wildcard: bool, agent: str | None, afte
     if daily:
         base += f" AND {_INSTANT} < datetime({{datetime:$end, timezone:'UTC'}})"
 
-    columns = ["c.id AS id"]
-    if mode == "list" or fields in ("summary", "metrics"):
-        columns.append(f"{_START} AS startedAt")
-    columns.extend(f"c.{key} AS {key}" for key in _RUN_FIELDS[fields])
+    if mode == "get":
+        if fields != "summary" or after or mixed:
+            raise ValueError("run lookup does not accept page options")
+        return base + " RETURN " + _run_columns("summary")
+
     if mixed:
         # UNION collapses a run reached through both the agent and an exact grant.
         users = "UNWIND $exactUsers AS u MATCH (c:Conversation {userId:u}) WHERE " + " AND ".join(guards)
@@ -404,24 +404,32 @@ def run_query(*, mode: str, exact: bool, wildcard: bool, agent: str | None, afte
         recorded = base + " AND c.startedAt >= $prev" + (" AND c.startedAt < $end" if daily else "")
         created = base + " AND c.startedAt IS NULL"
         base = "CALL () { " + recorded + " RETURN c UNION ALL " + created + " RETURN c } WITH c"
-    if after or fields == "criteria":
-        time, identifier, first = "$afterTime", "$afterId", ""
-        if fields == "criteria":
-            # A map keeps both the query and parameter types the same on
-            # the first and remaining pages, so one plan serves the report.
-            time, identifier, first = "$cursor.time", "$cursor.id", "$cursor.time IS NULL OR "
-        boundary = f"datetime({{datetime:{time}, timezone:'UTC'}})"
-        base += " WHERE " if mixed or (since and agent) else " AND "
-        base += f"({first}{_INSTANT} < {boundary} OR ({_INSTANT} = {boundary} AND c.id > {identifier}))"
-    projection = ", ".join(columns)
-    if mode == "list":
-        projection += " ORDER BY datetime({datetime:startedAt, timezone:'UTC'}) DESC, id LIMIT $limit"
-        if fields == "criteria":
-            # Only the cursor needs a timestamp. Pack after LIMIT so the
-            # driver decodes one timestamp per page instead of one per run.
-            return (base + " WITH " + projection +
-                    " RETURN collect({id:id, agentId:agentId}) AS runs, last(collect(startedAt)) AS startedAt")
-    return base + " RETURN " + projection
+    join = " WHERE " if mixed or (since and agent) else " AND "
+    if fields == "criteria":
+        return _criteria_query(base + join)
+    if after:
+        base += join + "(" + _run_boundary("$afterTime", "$afterId") + ")"
+    return base + " RETURN " + _run_columns(fields) + _RUN_ORDER
+
+
+_RUN_ORDER = " ORDER BY datetime({datetime:startedAt, timezone:'UTC'}) DESC, id LIMIT $limit"
+
+
+def _run_columns(fields: str) -> str:
+    return ", ".join(["c.id AS id", f"{_START} AS startedAt", *(f"c.{key} AS {key}" for key in _RUN_FIELDS[fields])])
+
+
+def _run_boundary(time: str, identifier: str) -> str:
+    boundary = f"datetime({{datetime:{time}, timezone:'UTC'}})"
+    return f"{_INSTANT} < {boundary} OR ({_INSTANT} = {boundary} AND c.id > {identifier})"
+
+
+def _criteria_query(base: str) -> str:
+    # Keep the same map parameter and query plan on every page. Pack after
+    # LIMIT so the driver decodes one cursor timestamp per page.
+    return (base + "($cursor.time IS NULL OR " + _run_boundary("$cursor.time", "$cursor.id") +
+            f") WITH c.id AS id, {_START} AS startedAt, c.agentId AS agentId" + _RUN_ORDER +
+            " RETURN collect({id:id, agentId:agentId}) AS runs, last(collect(startedAt)) AS startedAt")
 
 
 def run_sets_query(workspace: bool) -> str:
