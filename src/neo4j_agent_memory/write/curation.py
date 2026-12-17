@@ -19,9 +19,10 @@ from neo4j_agent_memory import keys, queries as Q
 from neo4j_agent_memory._scope_filter import scoped, seek_ids
 from neo4j_agent_memory._verdict_read import outcomes
 from neo4j_agent_memory.errors import ConfigError, ConflictError, HookError, StaleError
-from neo4j_agent_memory.forgetting import JOB_VERSIONS, job_versions as _jobs
+from neo4j_agent_memory.forgetting import GUARD_JOBS, job_versions as _jobs
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.schema.erasure_records import ERASURE_PREFIX, erasure_id
+from neo4j_agent_memory.stores.base import GuardRefused, abort_on_refusal, guarded_batch
 from neo4j_agent_memory.write.analyse import fingerprint
 from neo4j_agent_memory.write.curation_cursor import (
     CURATED as _CURATED, DROPS, LIVE as _LIVE, PRIVATE as _PRIVATE, STATEMENT as _STATEMENT,
@@ -117,12 +118,22 @@ async def _excluded(memory: Memory) -> set[str]:
     return await memory._forget.excluded_users()
 
 
-# Lock against erasure starts and check every source in the write transaction.
-# Skill drafts consume the guard result directly. A stale curation batch
-# deliberately violates uniqueness, as QUOTA_CHARGE does, to roll back.
-_CHECK_JOBS = JOB_VERSIONS + (
-    "FOREACH (_ IN CASE WHEN changed>0 THEN [1] ELSE [] END | CREATE (:PipelineMeta {id:'store', workspaceId:''}))"
-)
+# Quota checks can follow a conditional proposal write, so the guards share
+# the ordered metadata batch, including on stores with only write_batch.
+GUARD_REASONS = ("erased", "stale", "quota")
+_CHECK_JOBS = abort_on_refusal(GUARD_JOBS, GUARD_REASONS)
+
+
+def _source_guard(label: str, *, compared: bool, publishing: bool) -> str:
+    # Reconciliation can close a fact without changing its content revision.
+    guard = "AND (NOT n.id IN $compared OR (" + _CURATED + ")) " if compared else ""
+    if publishing:
+        eligible = _STATEMENT if label == "Statement" else "true "
+        guard += "AND n.conflictId IS NULL AND (n.id IN $compared OR (" + _LIVE + "AND " + eligible + ")) "
+    return abort_on_refusal(scoped(
+        f"UNWIND $revisions AS row MATCH (n:{label} {{id:row.id}}) WHERE n.rev=row.rev " + guard +
+        "WITH CASE WHEN count(n)=size($revisions) THEN 'committed' ELSE 'stale' END AS outcome RETURN outcome",
+        exact=True), GUARD_REASONS)
 
 
 async def commit(memory: Memory, proposal: dict, ops: Sequence[tuple[str, dict]]) -> bool:
@@ -148,26 +159,15 @@ async def _all_owners(memory: Memory, groups: Sequence[dict]) -> set[str] | None
 async def commit_many(memory: Memory, proposals: Sequence[dict], ops: Sequence[tuple[str, dict]]) -> bool:
     """Admit all affected groups together, even for a batch of different kinds."""
     groups, checks = [], []
-    comparisons = set()
     for proposal in proposals:
         group = await _dependencies(memory, proposal)
         if group is None:
             return False
         groups.append(group)
         compared = _comparison_ids(group)
-        comparisons.update(compared)
         revisions = [{"id": i, "rev": rev} for i, rev in zip(group["supportIds"], group["supportRevs"])]
         label = LABELS[group["kind"]]
-        # Reconciliation can close a fact without changing its content revision.
-        guard = "AND (NOT n.id IN $compared OR (" + _CURATED + ")) " if compared else ""
-        if proposal.get("_publishing"):
-            eligible = _STATEMENT if label == "Statement" else "true "
-            guard += "AND n.conflictId IS NULL AND (n.id IN $compared OR (" + _LIVE + "AND " + eligible + ")) "
-        check = (
-            f"UNWIND $revisions AS row MATCH (n:{label} {{id:row.id}}) WHERE n.rev=row.rev " + guard +
-            "WITH count(n) AS found FOREACH (_ IN CASE WHEN found=size($revisions) THEN [] ELSE [1] END | "
-            "CREATE (:PipelineMeta {id:'store', workspaceId:''}))"
-        )
+        check = _source_guard(label, compared=bool(compared), publishing=bool(proposal.get("_publishing")))
         checks.append((check, {"revisions": revisions, "compared": sorted(compared)}))
     users = await _all_owners(memory, groups)
     if users is None:
@@ -179,11 +179,10 @@ async def commit_many(memory: Memory, proposals: Sequence[dict], ops: Sequence[t
         if jobs is None or users != await _all_owners(memory, groups):
             return False
         try:
-            await memory._write_metadata([(_CHECK_JOBS, {"jobs": jobs}), *checks, *ops])
-        except Exception:
-            if (users and await _jobs(memory, users) != jobs) or users != await _all_owners(memory, groups):
-                return False
-            if comparisons and (await _comparisons(memory, comparisons)).keys() != comparisons:
+            async with guarded_batch(memory.store, reasons=GUARD_REASONS):
+                await memory._write_metadata([(_CHECK_JOBS, {"jobs": jobs}), *checks, *ops])
+        except GuardRefused as refusal:
+            if refusal.reason in ("erased", "stale"):
                 return False
             raise
     return True
@@ -579,10 +578,18 @@ def _quota_id(now: datetime, agent: str, *, review: bool = False) -> str:
     return f"{prefix}:{now.astimezone(timezone.utc).date().isoformat()}:{agent}"
 
 
+# A proposal write may match no eligible members. In that case the review
+# charge matches nothing and the aggregate still returns one successful outcome.
+_CHARGE = abort_on_refusal(
+    Q._QUOTA_INCREMENT + "WITH count(CASE WHEN q.used > $limit THEN 1 END) AS overflow "
+    "WITH CASE WHEN overflow=0 THEN 'committed' ELSE 'quota' END AS outcome RETURN outcome", GUARD_REASONS)
+_REVIEW_CHARGE = "MATCH (:Proposal {id:$proposal, status:'proposed'}) " + _CHARGE
+
+
 def charges(memory: Memory, proposal: dict, now: datetime) -> list[tuple[str, dict]]:
-    """The quota constraint rolls back the whole move if a concurrent writer wins."""
-    return [(Q.QUOTA_CHARGE, dict(id=_quota_id(now, agent), limit=memory.config.curation.max_auto_per_agent_per_day,
-                                  amount=1)) for agent in sorted(proposal["autoAgents"])]
+    """Roll back the whole move if a concurrent writer wins."""
+    return [(_CHARGE, dict(id=_quota_id(now, agent), limit=memory.config.curation.max_auto_per_agent_per_day,
+                           amount=1)) for agent in sorted(proposal["autoAgents"])]
 
 
 async def _today(memory: Memory, agents: Sequence[str], *, review_time: datetime | None = None) -> Counter:
@@ -752,7 +759,7 @@ async def _write(memory: Memory, proposal: dict, items: Sequence[dict], *, revie
     ops = [(query, params)]
     # The guarded write can match no members. Only charge if it created the proposal.
     for agent in review_agents:
-        ops.append(("MATCH (:Proposal {id:$proposal, status:'proposed'}) " + Q.QUOTA_CHARGE, dict(
+        ops.append((_REVIEW_CHARGE, dict(
             proposal=proposal["id"], id=_quota_id(proposal["createdAt"], agent, review=True),
             limit=memory.config.curation.max_review_per_agent_per_day, amount=1)))
     if label == "Statement":
@@ -886,12 +893,8 @@ class _Admission:
             try:
                 if not await _write(memory, proposal, items, replace=replace, review_agents=review_agents):
                     return False
-            except Exception:
-                # A competing admission can spend the last slot after preflight.
-                if not review_agents:
-                    raise
-                self.review_spent = await _today(memory, self.agents, review_time=created)
-                if all(self.review_spent[a] < limit for a in review_agents):
+            except GuardRefused as refusal:
+                if refusal.reason != "quota":
                     raise
                 cursor.cover(items, cursor.review)
                 return False
@@ -912,9 +915,8 @@ class _Admission:
         except ValueError:
             self.run.drop("review")
             return False
-        except Exception:
-            self.spent = await _today(memory, self.agents)
-            if all(self.spent[a] < memory.config.curation.max_auto_per_agent_per_day for a in inputs["agent_ids"]):
+        except GuardRefused as refusal:
+            if refusal.reason != "quota":
                 raise
             inputs["blocked"].append("daily_cap")
             await memory._write_metadata([(

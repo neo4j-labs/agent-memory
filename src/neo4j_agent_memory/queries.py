@@ -4196,9 +4196,6 @@ def delete_message_statements(scope: Scope) -> tuple[str, ...]:
             DELETE_MESSAGE_RETENTION_REPAIR, DELETE_MESSAGE_CURSORS, DELETE_SCOPE_ANALYSIS_RECORDS)
 
 
-# Daily charges share the transaction with the data and its cursor. The SET
-# takes a write lock. On overflow force a duplicate key and thus a rollback,
-# including when another Memory consumed the final slot after our preflight.
 # Appended after curation's per-kind privacy and revision guards.
 _PROPOSAL_WRITE_TAIL = (
     "MERGE (p:Proposal {id:$id}) WITH p, item WHERE p.status IS NULL OR p.status='proposed' "
@@ -4227,8 +4224,11 @@ PROPOSAL_TARGET = (
 )
 
 QUOTA_COUNT = "MATCH (q:PipelineMeta {id:$id, workspaceId:''}) RETURN coalesce(q.used, 0) AS used"
-QUOTA_CHARGE = (
+# The SET locks the counter until the batch commits or its overflow guard rolls it back.
+_QUOTA_INCREMENT = (
     "MERGE (q:PipelineMeta {id:$id, workspaceId:''}) SET q.used = coalesce(q.used, 0) + $amount "
+)
+QUOTA_CHARGE = _QUOTA_INCREMENT + (
     "FOREACH (_ IN CASE WHEN q.used > $limit THEN [1] ELSE [] END | "
     "CREATE (:PipelineMeta {id:$id, workspaceId:''}))"
 )

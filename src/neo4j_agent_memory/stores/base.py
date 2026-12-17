@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 import reprlib
-from typing import Any, Callable, Mapping, Protocol, Sequence, runtime_checkable
+from contextlib import asynccontextmanager
+from typing import Any, AsyncIterator, Callable, Mapping, Protocol, Sequence, runtime_checkable
 
 from neo4j_agent_memory._counts import is_count
 from neo4j_agent_memory._scope_filter import ExactStatement, ScopedStatement, scoped
@@ -114,6 +115,23 @@ def _guard_abort_slot(error: Exception) -> int | None:
     return None
 
 
+@asynccontextmanager
+async def guarded_batch(store: GraphStore, *, reasons: tuple[str, ...]) -> AsyncIterator[None]:
+    """Decode a batch using abort_on_refusal, including guards interleaved with writes."""
+    from neo4j_agent_memory.schema.manager import ensure_batch_guard
+
+    await ensure_batch_guard(store)
+    try:
+        yield
+    except Exception as error:
+        slot = _guard_abort_slot(error)
+        if slot is None:
+            raise
+        if slot >= len(reasons):
+            raise StoreError("Invalid write guard result") from error
+        raise GuardRefused(None, reasons[slot]) from error
+
+
 async def write_guarded(store: GraphStore, guards: Sequence[tuple[str, Mapping[str, Any]]],
                         ops: Sequence[tuple[str, Mapping[str, Any]]], *, reasons: tuple[str, ...]) -> None:
     """Run every guard before the writes, reporting a refusal from the transaction itself."""
@@ -126,18 +144,8 @@ async def write_guarded(store: GraphStore, guards: Sequence[tuple[str, Mapping[s
                 raise StoreError("Invalid write guard result") from refusal
             raise
         return
-    from neo4j_agent_memory.schema.manager import ensure_batch_guard
-
-    await ensure_batch_guard(store)
-    try:
+    async with guarded_batch(store, reasons=reasons):
         await store.write_batch([*((abort_on_refusal(query, reasons), params) for query, params in guards), *ops])
-    except Exception as error:
-        slot = _guard_abort_slot(error)
-        if slot is None:
-            raise
-        if slot >= len(reasons):
-            raise StoreError("Invalid write guard result") from error
-        raise GuardRefused(None, reasons[slot]) from error
 
 
 # What a store that does not declare `fulltext_limits` is held to: FULLTEXT_CLAUSES terms, repeats

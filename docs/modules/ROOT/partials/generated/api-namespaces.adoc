@@ -2697,6 +2697,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-staleerror[`StaleError`]
 |A team item changed or became unavailable before promotion.
 
+|xref:reference/errors.adoc#api-storeerror[`StoreError`]
+|The store returned an invalid result while checking the items for promotion.
+
 |`TypeError`
 |An argument has the wrong type.
 
@@ -2776,6 +2779,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-staleerror[`StaleError`]
 |An item changed before demotion.
+
+|xref:reference/errors.adoc#api-storeerror[`StoreError`]
+|The store returned an invalid result while checking the items for withdrawal.
 
 |`TypeError`
 |An argument has the wrong type.
@@ -2862,6 +2868,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-staleerror[`StaleError`]
 |An item changed before demotion.
+
+|xref:reference/errors.adoc#api-storeerror[`StoreError`]
+|The store returned an invalid result while checking the items for withdrawal.
 
 |`TypeError`
 |An argument has the wrong type.
@@ -3356,6 +3365,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-staleerror[`StaleError`]
 |Another reviewer decided the item, a revision conflict needs resolution, or the evidence, comparison or redacted text changed.
+
+|xref:reference/errors.adoc#api-storeerror[`StoreError`]
+|The store returned an invalid result while checking the proposal.
 
 |`TypeError`
 |An argument has the wrong type.

@@ -15,11 +15,12 @@ from neo4j_agent_memory import forgetting, keys, queries as Q, revisions
 from neo4j_agent_memory.errors import ConflictError, HookError, NotFoundError, StaleError, VisibilityError
 from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.scope import Scope, _SessionScope
-from neo4j_agent_memory.schema.manager import ensure_batch_guard
 from neo4j_agent_memory.search import _used
 from neo4j_agent_memory.spaces import _check_record, check
-from neo4j_agent_memory.stores.base import _guard_abort_slot, abort_on_refusal
-from neo4j_agent_memory.write.curation import LABELS, REDACTION_CHANGED, WORDING_FIELDS, redact_text, wordings_differ
+from neo4j_agent_memory.stores.base import abort_on_refusal
+from neo4j_agent_memory.write.curation import (
+    GUARD_REASONS, LABELS, REDACTION_CHANGED, WORDING_FIELDS, redact_text, wordings_differ,
+)
 from neo4j_agent_memory.write.distill import speaker_reference
 
 if TYPE_CHECKING:
@@ -120,7 +121,7 @@ _INVALIDATE = scoped(Q._FORGET_LOCK + _REVIEWED +
                      "SET p.reason=$reason, p.band='review' REMOVE p.reviewText", exact=True)
 _PENDING = abort_on_refusal(scoped(
     _REVIEWED + "WITH CASE WHEN count(p)=1 THEN 'committed' ELSE 'stale' END AS outcome RETURN outcome",
-    exact=True), ("stale",))
+    exact=True), GUARD_REASONS)
 
 
 def _review_params(proposal: dict) -> dict:
@@ -132,15 +133,8 @@ async def commit_decision(memory: Memory, proposal: dict, ops: list[Op]) -> None
     """Check the exact review under the same origin lock as invalidation, before any effects."""
     from neo4j_agent_memory.write.curation import commit
 
-    await ensure_batch_guard(memory.store)
-    try:
-        if await commit(memory, proposal, [(_PENDING, _review_params(proposal)), *ops]):
-            return
-    except Exception as error:
-        # Only this guard's rollback key signals a stale review. Preserve other store errors.
-        if _guard_abort_slot(error) != 0:
-            raise
-    raise StaleError("review item is no longer pending")
+    if not await commit(memory, proposal, [(_PENDING, _review_params(proposal)), *ops]):
+        raise StaleError("review item is no longer pending")
 
 
 async def _failure(memory: Memory, proposal: dict, reason: str, *, redaction: bool = False) -> None:
