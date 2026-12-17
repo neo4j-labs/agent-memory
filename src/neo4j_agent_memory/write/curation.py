@@ -550,8 +550,8 @@ async def _summaries(run: StageRun, scope: Scope | None, cursor: Cursor, pending
         if not changed:
             continue
         rows = await memory._read(_SUMMARIES[label], {"ids": sorted(changed)})
-        for row in rows:
-            cursor.record(label, row["id"], skipped="retry")
+        # Summaries are independent. Leave unselected cursors alone so a
+        # scoped pass cannot turn a pending review into a source retry.
         rows = [row for row in rows if _selected(scope, row)]
         if not rows:
             continue
@@ -916,6 +916,10 @@ async def execute(memory: Memory, scope: Scope | None, budget: FlushBudget | Non
                     text = config.redact(head.pop("content"))
                 except Exception:
                     run.drop("redaction failed")
+                    # An invalidated review is itself the retry signal. A
+                    # source retry would outlive withdrawal of that review.
+                    if previous and "reviewText" not in previous:
+                        cursor.cover(items)
                     continue
                 head["reviewText"] = _redaction_text(text)
             inputs["redaction"] = policy(config)

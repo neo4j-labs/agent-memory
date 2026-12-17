@@ -110,16 +110,14 @@ def _supersede(earlier: str, later: str, decision: dict, *, undo: bool) -> list[
 
 _INVALIDATE = scoped(
     "MATCH (p:Proposal {id:$id, status:'proposed'}) WHERE p.inputs=$inputs "
-    "SET p.reason=$reason, p.band='review' REMOVE p.reviewText "
-    "WITH p MATCH (m:PipelineMeta {id:$key, workspaceId:''}) SET m.skipped='retry'", exact=True)
+    "SET p.reason=$reason, p.band='review' REMOVE p.reviewText", exact=True)
 
 
-async def _failure(memory: Memory, proposal: dict, reason: str) -> None:
+async def _failure(memory: Memory, proposal: dict, reason: str, *, redaction: bool = False) -> None:
     # Never write a hook's exception text. It can include the rejected input.
-    if "reviewText" in proposal and reason.startswith("redaction"):
-        key = f"curate:{LABELS[proposal['kind']]}:{proposal['itemId']}"
+    if redaction and "reviewText" in proposal:
         await memory._write_metadata([(_INVALIDATE, dict(id=proposal["id"], inputs=proposal["inputs"],
-                                                        reason=reason, key=key))])
+                                                        reason=reason))])
         return
     await memory._write_metadata([(
         "MATCH (p:Proposal {id:$id, status:'proposed'}) SET p.reason=$reason, p.band='review'",
@@ -266,10 +264,10 @@ async def _redacted(memory: Memory, item: dict, proposal: dict, replacement: dic
             elif isinstance(value, (list, tuple)):
                 fields[name] = [apply(s) for s in value]
     except HookError:
-        await _failure(memory, proposal, failure)
+        await _failure(memory, proposal, failure, redaction=True)
         raise
     if "reviewText" in proposal and fields.get("content") != proposal["reviewText"]:
-        await _failure(memory, proposal, REDACTION_CHANGED)
+        await _failure(memory, proposal, REDACTION_CHANGED, redaction=True)
         raise StaleError(REDACTION_CHANGED) from None
     if hook is not None and item["itemKind"] == "fact":
         _check_wording(fields, edited)

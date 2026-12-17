@@ -22,6 +22,6 @@ def curation_targets():
             yield "CURATION" + name, kind, text, params
     for name in ("_ABOUT", "_LINKED", "_UNLINKED"):
         yield "CURATION" + name, "as written", getattr(curation, name), params
-    params.update(id="id", inputs="{}", revs=["r"], reason="redaction failed", text="safe", key="id")
+    params.update(id="id", inputs="{}", revs=["r"], reason="redaction failed", text="safe")
     for name in ("_PENDING", "_INVALIDATE"):
         yield "PUBLICATION" + name, "as written", getattr(moves, name), params

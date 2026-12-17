@@ -232,3 +232,158 @@ async def test_failed_publication_invalidates_summary_redaction_and_retries(stor
     await memory.flush()
     [fresh] = await memory.review.pending(W, kind="promotion")
     assert fresh.id != new.id and fresh.text == result
+
+
+@pytest.mark.parametrize("label", ["Observation", "Reflection"])
+@pytest.mark.parametrize("error", [HookError, StaleError])
+async def test_publication_retry_survives_stale_pass(store, config, monkeypatch, label, error):
+    import json
+    from datetime import datetime, timezone
+
+    from neo4j_agent_memory import Grant, Memory, Scope, VisibilityError, engine
+    from neo4j_agent_memory.write.curation_cursor import Cursor, policy
+
+    calls = []
+    result = "reviewed"
+
+    def redact(text):
+        calls.append(text)
+        if result is None:
+            raise RuntimeError(text)
+        return result
+
+    settings = config.with_values({
+        "agents.enabled": True, "curation.enabled": True, "curation.max_review_per_agent_per_day": 1,
+        "curation.redact": redact, "curation.redact_version": "explicit-v2",
+    })
+    now = datetime(2026, 12, 10, tzinfo=timezone.utc)
+    memory = Memory(store, config=settings, clock=lambda: now)
+    peer = Memory(store, config=settings, clock=lambda: now)
+    await memory.setup()
+    await peer.setup()
+    await store.write(
+        f"CREATE (:{label} {{id:'a', agentId:'a', space:'agent:a', rev:'v1', content:'private'}}), "
+        f"(:{label} {{id:'b', agentId:'b', space:'agent:b', rev:'v1', content:'other'}})", {})
+    await memory.flush()
+    rows = await memory.review.pending(W, kind="promotion")
+    old, other = sorted(rows, key=lambda row: row.item_id)
+    assert old.text == "reviewed" and sorted(calls) == ["other", "private"]
+    calls.clear()
+
+    async def closed():
+        assert await store.read(
+            "MATCH (p:Proposal {itemId:'a'}) RETURN p.id AS id, p.status AS status, p.reviewText AS text",
+            {}) == [{"id": old.id, "status": "proposed", "text": None}]
+        pending = await reviewer(peer).review.pending(kind="promotion")
+        assert other in pending and "private" not in repr(pending)
+        if error is HookError:
+            assert pending == [other]
+        else:
+            [notice] = [row for row in pending if row.item_id == "a"]
+            assert notice.id == old.id and notice.text is None and notice.support[0]["text"] is None
+        with pytest.raises(StaleError, match="no longer pending"):
+            await peer.review.decide(W, old.id, "promote")
+        assert not await store.read(f"MATCH (n:{label} {{space:'org:'}}) RETURN n.id AS id", {})
+
+    finish = Cursor.finish
+
+    async def invalidate_before_save(cursor):
+        # Hold the full pass at its final write while the other Memory invalidates the review.
+        assert cursor.full and cursor.save[f"curate:{label}:a"]["skipped"] is None
+        assert not calls
+        message = "redaction failed" if error is HookError else "redaction changed"
+        with pytest.raises(error, match=message):
+            await peer.review.decide(W, old.id, "promote")
+        await closed()
+        await finish(cursor)
+
+    result = None if error is HookError else "changed"
+    with monkeypatch.context() as patch:
+        patch.setattr(Cursor, "finish", invalidate_before_save)
+        assert not (await engine.run_stage(memory, "curation", W)).written
+    assert calls == ["private"]
+    await closed()
+    if error is HookError:
+        for _ in range(2):
+            calls.clear()
+            report = (await memory.flush()).stage("curation")
+            assert calls == ["private"] and report.dropped == {"redaction failed": 1}
+            assert "private" not in repr(report)
+            await closed()
+
+    calls.clear()
+    result = "refreshed"
+    report = (await memory.flush()).stage("curation")
+    assert calls == ["private"] and report.written == {"proposals": 1}
+    pending = await memory.review.pending(W, kind="promotion")
+    fresh, unchanged = sorted(pending, key=lambda row: row.item_id)
+    assert unchanged == other and fresh.id != old.id and fresh.text == fresh.support[0]["text"] == result
+    [record] = await store.read(
+        "MATCH (p:Proposal {itemId:'a'}) RETURN p.id AS id, p.supportRevs AS revs, p.inputs AS inputs", {})
+    assert record["id"] == fresh.id and record["revs"] == ["v1"]
+    assert json.loads(record["inputs"])["redaction"] == policy(settings.curation)
+    assert await reviewer(peer).review.pending(kind="promotion") == pending
+    restricted = reviewer(peer, (Grant("org:", "share"), Grant("org:", "read")))
+    hidden = await restricted.review.pending(kind="promotion")
+    assert len(hidden) == 2 and all(row.text is None and row.support[0]["text"] is None for row in hidden)
+    with pytest.raises(VisibilityError):
+        await restricted.review.decide(fresh.id, "promote")
+    with pytest.raises(VisibilityError):
+        await peer.review.decide(Scope.agent("a"), fresh.id, "promote")
+    assert calls == ["private"]
+    calls.clear()
+    assert not (await memory.flush()).stage("curation").written and not calls
+    assert (await reviewer(peer).review.decide(fresh.id, "promote")).text == result
+    assert await store.read(f"MATCH (n:{label} {{space:'org:'}}) RETURN n.content AS text", {}) == [
+        {"text": "refreshed"}]
+
+
+async def test_summary_retry_uses_current_revision_and_skips_withdrawn_reviews(store, config):
+    from neo4j_agent_memory import Memory, Scope
+
+    calls = []
+    failing = False
+
+    def redact(text):
+        calls.append(text)
+        if failing:
+            raise RuntimeError(text)
+        return "safe"
+
+    memory = Memory(store, config=config.with_values({
+        "agents.enabled": True, "curation.enabled": True, "curation.redact": redact,
+    }))
+    await memory.setup()
+    await store.write(
+        "UNWIND ['edited','withdrawn','superseded','rejected'] AS id "
+        "CREATE (:Reflection {id:id, agentId:'a', space:'agent:a', rev:'v1', content:id})", {})
+    await memory.flush()
+    old = {row.item_id: row.id for row in await memory.review.pending(W, kind="promotion")}
+    await memory.review.decide(W, old["rejected"], "reject")
+    failing = True
+    for item in ("edited", "withdrawn", "superseded"):
+        with pytest.raises(HookError):
+            await memory.review.decide(W, old[item], "promote")
+    calls.clear()
+    report = (await memory.flush()).stage("curation")
+    assert report.dropped == {"redaction failed": 3}
+    await memory.flush(Scope("other", agent_id="b"))
+    assert sorted(calls) == ["edited", "superseded", "withdrawn"]
+    assert not await memory.review.pending(W, kind="promotion")
+    # A peer edits one source, supersedes another and withdraws a proposal.
+    await store.write("MATCH (p:Proposal {itemId:'withdrawn'}) DETACH DELETE p", {})
+    await store.write("MATCH (n:Reflection {id:'superseded'}) SET n.supersededById='edited'", {})
+    await store.write("MATCH (n:Reflection {id:'edited'}) SET n.rev='v2', n.content='replacement'", {})
+    await store.write("MATCH (p:Proposal {status:'rejected'}) REMOVE p.reviewText", {})
+    assert not await memory.review.pending(W, kind="promotion")
+    failing = False
+    calls.clear()
+    await memory.flush(Scope("other", agent_id="b"))
+    assert not calls
+    await memory.flush()
+    assert calls == ["replacement"]
+    [fresh] = await memory.review.pending(W, kind="promotion")
+    assert fresh.id != old["edited"] and fresh.item_id == "edited" and fresh.text == "safe"
+    assert await store.read(
+        "MATCH (p:Proposal {itemId:'edited'}) RETURN p.supportRevs AS revs", {}) == [{"revs": ["v2"]}]
+    assert not (await memory.flush()).stage("curation").written and calls == ["replacement"]
