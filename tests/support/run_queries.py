@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._levels import filters
-from neo4j_agent_memory._scope_filter import observation_query, run_query, run_sets_query, skill_ids
+from neo4j_agent_memory._scope_filter import observation_query, run_lookup_query, run_sets_query, skill_ids
 from neo4j_agent_memory._verdict_read import verdict_query
 from neo4j_agent_memory.namespaces import _run_read, aggregates
 from neo4j_agent_memory.scope import Scope
@@ -12,54 +12,28 @@ from neo4j_agent_memory.spaces import readable
 
 def run_targets():
     now = datetime(2026, 1, 1, tzinfo=UTC)
-    for mode, fields, bound in (
-        ("get", "summary", ""), ("list", "metrics", "daily"),
-        *(("list", projection, date) for projection in ("summary", "ids", "metrics", "criteria", "outcome")
-          for date in ("", "since")),
+    cursors = (("", None), (" after", _run_read.RunCursor(now, "u7-c1")))
+
+    def lookup(**grants):
+        return run_lookup_query(**grants), {"conversationId": "u7-c1"}
+
+    def flat(report, *, end=None):
+        # Keep the plan limit at 50 including the public list's lookahead.
+        limit = 49 if report is None else 50
+        return [(suffix, _run_read.RunPage(limit, after, report, end).request) for suffix, after in cursors]
+
+    yield from _grant_plans("runs.get", "", [("", lookup)])
+    yield from _grant_plans("runs.daily", " metrics", flat("metrics", end=now + timedelta(days=7)), since=now)
+    yield from _grant_plans("runs.list", "", flat(None), mixed=True)
+    yield from _grant_plans("runs.since.list", "", flat("summary"), since=now)
+    for projection, requests in (
+        (" ids", flat("ids")),
+        (" metrics", flat("metrics")),
+        (" criteria", [(suffix, _run_read.CriteriaPage(50, after).request) for suffix, after in cursors]),
+        (" outcome", flat("outcome")),
     ):
-        name = "runs." + (bound or mode)
-        if bound == "since":
-            name += ".list"
-        projection = "" if fields == "summary" else " " + fields
-        for shape, users, agent in (
-            ("user", 1, None), ("users", 2, None), ("workspace", 0, None),
-            ("agent", 0, "agent"), ("agent-user", 1, "agent"), ("agent-users", 2, "agent"),
-            ("unassigned", 0, ""), ("unassigned-user", 1, ""), ("unassigned-users", 2, ""),
-            ("mixed", 0, "agent"), ("mixed-unassigned", 0, ""),
-        ):
-            mixed = shape.startswith("mixed")
-            if mixed and (name != "runs.list" or fields != "summary"):
-                continue
-            for after in ((False, True) if mode == "list" else (False,)):
-                params = {"excluded": []}
-                if users == 1:
-                    params["userId"] = "u7"
-                elif users:
-                    params["users"] = ["u7", "u8"]
-                if agent is not None:
-                    params["agentId"] = agent
-                if mixed:
-                    params["exactUsers"] = ["u7"]
-                if bound:
-                    params.update(since=now, prev=now - timedelta.resolution)
-                if bound == "daily":
-                    params["end"] = now + timedelta(days=7)
-                grants = dict(exact=users == 1, wildcard=not users, agent=agent, since=bool(bound))
-                if fields == "criteria":
-                    page = _run_read.CriteriaPage(50, _run_read.RunCursor(now, "u7-c1") if after else None)
-                    query, paging = page.request(**grants)
-                    params.update(paging)
-                else:
-                    if mode == "list":
-                        params["limit"] = 50
-                    else:
-                        params["conversationId"] = "u7-c1"
-                    if after:
-                        params.update(afterTime=now, afterId="u7-c1")
-                    query = run_query(mode=mode, fields=fields, after=after, mixed=mixed, daily=bound == "daily", **grants)
-                yield name, shape + projection + (" after" if after else ""), query, params
-                if query.startswith("CALL () { ") and not after:
-                    yield name, shape + projection + " union", query.removeprefix("CALL () { ").split(" } WITH c")[0], params
+        yield from _grant_plans("runs.list", projection, requests)
+        yield from _grant_plans("runs.since.list", projection, requests, since=now)
 
     ids = {"ids": ["u7-c1"]}
     for name, statement in (
@@ -86,3 +60,36 @@ def run_targets():
         for shape, linked, since in (("linked", True, False), ("unlinked", False, False), ("since", False, True)):
             query = observation_query(f, linked=linked, since=since)
             yield "runs.observations", name + " " + shape, query, {**ids, **f.params, "agentId": "a", "since": now}
+
+
+def _grant_plans(name, projection, requests, *, since=None, mixed=False):
+    user = {"userId": "u7"}
+    users = {"users": ["u7", "u8"]}
+    shapes = [("user", user), ("users", users), ("workspace", {})]
+    for label, agent in (("agent", "agent"), ("unassigned", "")):
+        shapes.extend([
+            (label, {"agentId": agent}),
+            (label + "-user", {**user, "agentId": agent}),
+            (label + "-users", {**users, "agentId": agent}),
+        ])
+    if mixed:
+        shapes.extend([
+            ("mixed", {"agentId": "agent", "exactUsers": ["u7"]}),
+            ("mixed-unassigned", {"agentId": "", "exactUsers": ["u7"]}),
+        ])
+
+    for shape, grant in shapes:
+        params = {"excluded": [], **grant}
+        options = dict(exact="userId" in grant, wildcard="userId" not in grant and "users" not in grant,
+                       agent=grant.get("agentId"))
+        if "exactUsers" in grant:
+            options["mixed"] = True
+        if since is not None:
+            options["since"] = True
+            params.update(since=since, prev=since - timedelta.resolution)
+        for suffix, request in requests:
+            query, paging = request(**options)
+            bound = {**params, **paging}
+            yield name, shape + projection + suffix, query, bound
+            if query.startswith("CALL () { ") and not suffix:
+                yield name, shape + projection + " union", query.removeprefix("CALL () { ").split(" } WITH c")[0], bound

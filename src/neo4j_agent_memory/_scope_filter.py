@@ -370,48 +370,46 @@ _RUN_FIELDS = {
 }
 
 
-def run_query(*, mode: str, exact: bool, wildcard: bool, agent: str | None, after: bool = False,
-              mixed: bool = False, since: bool = False, daily: bool = False, fields: RunFields = "summary") -> str:
-    """Select flat rows for an ordinary lookup, list or report."""
-    if mode == "get" and (fields != "summary" or after or mixed):
-        raise ValueError("run lookup does not accept page options")
+def _run_guards(*, filter_users: bool, exact: bool, agent: str | None) -> str:
+    guards = ["c.userId IS NOT NULL", RUN_SPACE, "NOT c.userId IN $excluded"]
+    if filter_users:
+        guards.append("c.userId = $userId" if exact else "c.userId IN $users")
+    if agent is not None:
+        guards.append("c.agentId = $agentId" if agent else "coalesce(c.agentId, '') = $agentId")
+    return " WHERE " + " AND ".join(guards)
+
+
+def run_lookup_query(*, exact: bool, wildcard: bool, agent: str | None) -> str:
+    guards = _run_guards(filter_users=not wildcard, exact=exact, agent=agent)
+    return "MATCH (c:Conversation {id: $conversationId})" + guards + " RETURN " + _run_columns("summary")
+
+
+def run_page_query(*, exact: bool, wildcard: bool, agent: str | None, after: bool = False,
+                   mixed: bool = False, since: bool = False, daily: bool = False, fields: RunFields = "summary") -> str:
+    """Select flat rows for an ordinary list or report."""
     if fields not in _RUN_FIELDS:
         raise ValueError("unknown flat run projection")
-    base, join = _run_seek(exact=exact, wildcard=wildcard, agent=agent, since=since,
-                           lookup=mode == "get", mixed=mixed, daily=daily)
-    if mode == "get":
-        return base + " RETURN " + _run_columns("summary")
+    base, join = _run_seek(exact=exact, wildcard=wildcard, agent=agent, since=since, mixed=mixed, daily=daily)
     if after:
         base += join + "(" + _run_boundary("$afterTime", "$afterId") + ")"
     return base + " RETURN " + _run_columns(fields) + _RUN_ORDER
 
 
 def _run_seek(*, exact: bool, wildcard: bool, agent: str | None, since: bool,
-              lookup: bool = False, mixed: bool = False, daily: bool = False) -> tuple[str, str]:
+              mixed: bool = False, daily: bool = False) -> tuple[str, str]:
     """Keep the same grants on each seek, with one cursor and limit across the union."""
-    match = "MATCH (c:Conversation {id: $conversationId})" if lookup else "MATCH (c:Conversation)"
-    guards = ["c.userId IS NOT NULL", RUN_SPACE, "NOT c.userId IN $excluded"]
-    if not wildcard:
-        if exact:
-            guards.append("c.userId = $userId")
-        elif not agent and not lookup:
-            match = "UNWIND $users AS u MATCH (c:Conversation {userId:u})"
-        else:
-            guards.append("c.userId IN $users")
-    base = match + " WHERE " + " AND ".join(guards)
-    if agent is not None:
-        base += " AND " + ("c.agentId = $agentId" if agent else "coalesce(c.agentId, '') = $agentId")
+    by_user = not wildcard and not exact and not agent
+    match = "UNWIND $users AS u MATCH (c:Conversation {userId:u})" if by_user else "MATCH (c:Conversation)"
+    base = match + _run_guards(filter_users=not wildcard and not by_user, exact=exact, agent=agent)
     if since:
         base += f" AND {_INSTANT} >= datetime({{datetime:$since, timezone:'UTC'}})"
     if daily:
         base += f" AND {_INSTANT} < datetime({{datetime:$end, timezone:'UTC'}})"
 
-    if lookup:
-        return base, ""
-
     if mixed:
         # UNION collapses a run reached through both the agent and an exact grant.
-        users = "UNWIND $exactUsers AS u MATCH (c:Conversation {userId:u}) WHERE " + " AND ".join(guards)
+        users = "UNWIND $exactUsers AS u MATCH (c:Conversation {userId:u})" + _run_guards(
+            filter_users=False, exact=False, agent=None)
         base = "CALL () { " + base + " RETURN c UNION " + users + " RETURN c } WITH c"
     elif since and agent:
         # Seek the composite range for recorded starts. Missing starts have no

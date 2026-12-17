@@ -238,7 +238,7 @@ async def test_daily_calendar_boundaries_and_rolling_window(store, config, tz, m
 
     now = datetime(2026, 11, 2, 12, tzinfo=UTC)
     zone = ZoneInfo(tz)
-    m = Memory(store, config=config.with_values({"agents.enabled": True}), clock=lambda: now)
+    m = Memory(RunPageMeter(store), config=config.with_values({"agents.enabled": True}), clock=lambda: now)
     await m.setup()
     # The west coast switches back to standard time during this window.
     first = datetime(2026, 10, 31, tzinfo=zone)
@@ -263,7 +263,9 @@ async def test_daily_calendar_boundaries_and_rolling_window(store, config, tz, m
             )
         ]
     })
-    expected = await m.runs.daily(A, 2, tz, 2)
+    expected, _ = await m.store.measure(m.runs.daily(A, 2, tz, 2))
+    # Neither out-of-window run should reach enrichment, even at the exact end instant.
+    assert m.store.pages == [1, 1, 1]
     assert [(p.runs, p.success_rate) for p in expected] == [(1, .5), (1, .5)]
     assert await session(m, grants_agent_wide("a")).runs.daily(2, tz, 2) == expected
     assert await m.runs.daily(S, 2, tz, 2) == expected
@@ -480,8 +482,10 @@ async def test_incompatible_criteria_page_shapes_are_rejected():
     memory._forget.excluded_users.return_value = set()
     with pytest.raises(ValueError, match="flat run projection"):
         await select_runs(memory, A, RunPage(1, report="criteria"))
-    with pytest.raises(ValueError, match="daily bounds"):
+    with pytest.raises(TypeError, match="unexpected keyword argument 'end'"):
         await select_runs(memory, A, CriteriaPage(1), since=T, end=T + timedelta(days=1))
+    with pytest.raises(TypeError, match="unexpected keyword argument 'end'"):
+        CriteriaPage(1, end=T + timedelta(days=1))
     memory._read.assert_not_awaited()
 
     memory._read.return_value = [{"id": "x", "startedAt": T}]
@@ -490,7 +494,7 @@ async def test_incompatible_criteria_page_shapes_are_rejected():
 
 
 async def test_run_selection_seeks_only_the_requested_agent(report_memory):
-    from neo4j_agent_memory._scope_filter import run_query
+    from neo4j_agent_memory._scope_filter import run_page_query
     from support.scale_metrics import profile
 
     m = report_memory
@@ -503,7 +507,7 @@ async def test_run_selection_seeks_only_the_requested_agent(report_memory):
     before = await reports()
     await seed_runs(meter.inner, "b", "other", 2000, T)
     assert await reports() == before
-    query = run_query(mode="list", fields="metrics", exact=False, wildcard=True, agent="a")
+    query = run_page_query(fields="metrics", exact=False, wildcard=True, agent="a")
     rows, plan = await profile(meter.inner, query, {"agentId": "a", "excluded": [], "limit": BATCH_SIZE})
     assert len(rows) == 6
     while plan.get("children"):

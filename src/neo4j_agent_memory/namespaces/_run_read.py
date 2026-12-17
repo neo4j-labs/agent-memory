@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Sequence
 
 from neo4j_agent_memory._batching import batches, read_group
-from neo4j_agent_memory._scope_filter import RunFields, criteria_query, run_query
+from neo4j_agent_memory._scope_filter import RunFields, criteria_query, run_lookup_query, run_page_query
 from neo4j_agent_memory._verdict_read import verdict_query
 from neo4j_agent_memory.config import WRITE_STAGES
 from neo4j_agent_memory.errors import VisibilityError
@@ -50,6 +50,18 @@ class RunPage:
     limit: int
     after: RunCursor | None = None
     report: RunFields | None = None  # Only a public list (no report) needs lookahead.
+    end: datetime | None = None
+
+    def request(self, *, exact: bool, wildcard: bool, agent: str | None, since: bool = False,
+                mixed: bool = False) -> tuple[str, dict]:
+        query = run_page_query(exact=exact, wildcard=wildcard, agent=agent, since=since, mixed=mixed,
+                               fields=self.report or "summary", after=self.after is not None, daily=self.end is not None)
+        params: dict[str, Any] = {"limit": self.limit + 1 if self.report is None else self.limit}
+        if self.after is not None:
+            params.update(afterTime=self.after.time, afterId=self.after.id)
+        if self.end is not None:
+            params["end"] = self.end.astimezone(UTC)
+        return query, params
 
 
 @dataclass(frozen=True)
@@ -65,7 +77,7 @@ class CriteriaPage:
     limit: int
     after: RunCursor | None = None
 
-    def request(self, *, exact: bool, wildcard: bool, agent: str | None, since: bool) -> tuple[str, dict]:
+    def request(self, *, exact: bool, wildcard: bool, agent: str | None, since: bool = False) -> tuple[str, dict]:
         query = criteria_query(exact=exact, wildcard=wildcard, agent=agent, since=since)
         cursor = {"time": self.after.time, "id": self.after.id} if self.after else {}
         return query, {"limit": self.limit, "cursor": cursor}
@@ -95,12 +107,11 @@ def user_reads(scope: Scope, *, numbers: bool) -> dict[str, str | None]:
 
 async def select_runs(memory: Memory, scope: Scope, selection: str | RunPage | CriteriaPage, *,
                       agent_id: str | None = None, text_only: bool = False,
-                      since: datetime | None = None, end: datetime | None = None) -> RunSelection:
+                      since: datetime | None = None) -> RunSelection:
     """Select by id or page using the same grant policy."""
     _literal_id(agent_id)
     listing = not isinstance(selection, str)
-    fields = selection.report if isinstance(selection, RunPage) else None
-    report = isinstance(selection, CriteriaPage) or fields is not None
+    report = isinstance(selection, CriteriaPage) or (isinstance(selection, RunPage) and selection.report is not None)
     users = user_reads(scope, numbers=listing and not text_only)
     wildcard = "*" in users
     if agent_id is not None and not isinstance(agent_id, str):
@@ -134,6 +145,10 @@ async def select_runs(memory: Memory, scope: Scope, selection: str | RunPage | C
         values["agentId"] = agent_id
     if exact_users:
         values["exactUsers"] = exact_users
+    if isinstance(selection, str):
+        query = run_lookup_query(exact=len(users) == 1, wildcard=wildcard, agent=agent_id)
+        values["conversationId"] = selection
+        return RunSelection(await _flat_rows(memory, query, values))
     if since is not None:
         _aware(since, "since")
         if since.utcoffset() is None:
@@ -143,22 +158,12 @@ async def select_runs(memory: Memory, scope: Scope, selection: str | RunPage | C
             # Raw zoned comparisons break instant ties by offset. Widen the
             # index range slightly, then check the exact UTC instant in Cypher.
             values["prev"] = start - timedelta.resolution if start > datetime.min.replace(tzinfo=UTC) else start
-        if end is not None:
-            values["end"] = end.astimezone(UTC)
     if isinstance(selection, CriteriaPage):
-        if end is not None:
-            raise ValueError("criteria pages do not accept daily bounds")
         query, params = selection.request(exact=len(users) == 1, wildcard=wildcard, agent=agent_id, since=since is not None)
         return selection.decode(await memory._read(query, {**values, **params}))
-
-    query = run_query(mode="list" if listing else "get", exact=len(users) == 1, wildcard=wildcard,
-                      agent=agent_id, mixed=bool(exact_users), fields=fields or "summary",
-                      after=isinstance(selection, RunPage) and selection.after is not None,
-                      since=since is not None, daily=end is not None)
-    if isinstance(selection, str):
-        values["conversationId"] = selection
-        return RunSelection(await _flat_rows(memory, query, values))
-    return await _flat_page(memory, query, values, selection)
+    query, params = selection.request(exact=len(users) == 1, wildcard=wildcard, agent=agent_id,
+                                      since=since is not None, mixed=bool(exact_users))
+    return await _flat_page(memory, query, {**values, **params}, selection)
 
 
 async def _flat_rows(memory: Memory, query: str, values: dict) -> list[dict]:
@@ -168,9 +173,6 @@ async def _flat_rows(memory: Memory, query: str, values: dict) -> list[dict]:
 
 
 async def _flat_page(memory: Memory, query: str, values: dict, page: RunPage) -> RunSelection:
-    values["limit"] = page.limit + 1 if page.report is None else page.limit
-    if page.after is not None:
-        values.update(afterTime=page.after.time, afterId=page.after.id)
     rows = await _flat_rows(memory, query, values)
     if len(rows) == values["limit"]:
         rows = rows[:page.limit]
