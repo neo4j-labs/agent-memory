@@ -4,12 +4,48 @@ from datetime import timedelta
 
 import pytest
 
-from neo4j_agent_memory import Grant, NotFoundError, Scope
+from neo4j_agent_memory import Grant, LocalStoreError, NotFoundError, Scope
 from neo4j_agent_memory.outbox import entries
 from neo4j_agent_memory.remote import Ack
 from support.recording import dump
 from support.sync_cases import RUN, pair
 from support.sync_cases import NOW
+
+
+async def test_pending_lists_only_queued_operations_in_sequence_without_changing_the_journal(pair):
+    local, _, remote = pair
+    await local.slices.pull(remote, users=["sam"])
+    assert await local.outbox.pending() == []
+    await local.short_term.add_message(RUN, "user", "delivered")
+    assert (await local.outbox.push(remote)).applied == 1
+    assert await local.outbox.pending() == []
+
+    remote.grants = ()
+    await local.short_term.add_message(RUN, "user", "rejected")
+    await local.short_term.add_message(RUN, "assistant", "blocked")
+    report = await local.outbox.push(remote)
+    assert (report.rejected, report.blocked) == (1, 1)
+
+    another = Scope("sam", "another", agent_id="desk")
+    await local.short_term.add_message(another, "user", "first")
+    await local.short_term.add_message(another, "assistant", "second")
+    before = await dump(local.store)
+    pending = await local.outbox.pending()
+    assert [(entry.state, entry.args["content"]) for entry in pending] == [
+        ("pending", "first"), ("pending", "second")]
+    assert pending[0].seq < pending[1].seq
+    assert await local.outbox.rejected() == list(report.failures)
+    assert await dump(local.store) == before
+
+
+async def test_expired_cache_refuses_pending_but_can_still_deliver(pair, monkeypatch):
+    local, _, remote = pair
+    info = await local.slices.pull(remote, users=["sam"])
+    await local.short_term.add_message(RUN, "user", "private")
+    monkeypatch.setattr(local, "_clock", lambda: info.expires_at + timedelta(seconds=1))
+    with pytest.raises(LocalStoreError, match="expired"):
+        await local.outbox.pending()
+    assert (await local.outbox.push(remote)).applied == 1
 
 
 async def test_full_journal_keeps_local_identifiers_timing_and_relationship_attribution(pair):

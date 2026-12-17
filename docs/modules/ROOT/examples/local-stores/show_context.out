@@ -1,0 +1,11 @@
+Default ['excerpts']
+Expanded ['instructions', 'statements', 'entities', 'excerpts']
+[2026-12-17] preference (tours): Prefer mornings
+
+[2026-12-17] fact: Harbor Museum tours start at ten
+
+[2026-12-17] fact: Harbor Museum opens at nine (curated)
+
+Harbor Museum (place): On the pier.
+
+[2026-12-17] user: Book Harbor Museum tickets.

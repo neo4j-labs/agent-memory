@@ -117,6 +117,12 @@ The server calls `memory.slices.export` with the agent id, matching agent princi
 Passing an unbound user in this form raises `ScopeError`. A session without the required permission raises `VisibilityError`.
 To connect to an HTTP server instead, use xref:how-to/connect-hosted-service.adoc[`NamsRemote`] with a server-issued key.
 
+Use `await cache.outbox.pending()` to list queued entries in sequence order without sending them.
+These entries include arguments that can contain personal data.
+For a queue display, show only the count or the sequence numbers and operation names.
+
+Save this as `deliver.py` and run it to inspect the queue before and after a push.
+
 [source,python]
 ----
 include::example$local-stores/deliver.py[]
@@ -138,8 +144,39 @@ Use `await cache.outbox.push(remote)` to deliver pending operations without refr
 A pull pushes first and requests a complete replacement, including ids that local work depends on.
 After a transport failure the client can send the same entries again.
 The reply includes counts in `applied`, `duplicate`, `rejected` and `blocked`.
-Inspect `failures` for the operations requiring attention.
-Avoid logging the arguments, which can include personal text.
+An empty pending list can also mean that the server rejected a write.
+Check `failures` for rejected and blocked operations before reporting success.
+
+[#local-context]
+== See what you checked out in context
+
+Pulling a slice makes records available for local reads.
+Choose which records to include in `context()` on the cache.
+With the default context settings, this example shows only message excerpts.
+Agents also have the Skills section enabled by default, but this slice has no published skills.
+
+* Set `context.instructions` to include standing preferences even when the question does not mention them.
+* Set `context.statements` to include matching facts, such as the team's tour schedule and the workspace's opening hours.
+* Set `context.entities` to describe the places and other entities named in the question.
+
+Save `show_context.py` beside `deliver.py` so it can import the same in-process server.
+The server grants the guide access to the tours team and uses `curation.direct_writes` to add a workspace fact.
+Run the script to ask the same question twice.
+It closes the server after the first read and reopens the same local file with the three sections enabled.
+
+[source,python]
+----
+include::example$local-stores/show_context.py[]
+----
+
+[source,text]
+----
+include::example$local-stores/show_context.out[]
+----
+
+No second pull is needed.
+A section appears only when it has a visible line that fits the budget.
+See xref:how-to/context-sections.adoc[] for the requirements of each section.
 
 == Handle rejected work
 
@@ -182,7 +219,7 @@ This also works after reopening the cache. If the original write never arrived, 
 
 A slice lasts seven days by default.
 The library checks the local clock at setup and before use.
-After expiry, reads including `await cache.outbox.rejected()` raise `LocalStoreError`.
+After expiry, reads including `await cache.outbox.pending()` and `await cache.outbox.rejected()` raise `LocalStoreError`.
 If you already have the entry ids, you can still retry or discard failed operations before refreshing.
 The writable cache purges pulled and derived records, all personal nodes and acknowledged journal entries.
 Pending, blocked and rejected journal entries can still contain personal data, even after their personal nodes have been removed.
