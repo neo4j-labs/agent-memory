@@ -7,6 +7,7 @@ import pytest
 
 from neo4j_agent_memory import Memory, SchemaError, Scope, keys, queries as Q
 from neo4j_agent_memory.schema import slices, v1, v2
+from neo4j_agent_memory.write.curation_queries import LABELS, proposal_write
 from support.recording import RecordingStore
 
 
@@ -118,6 +119,11 @@ def test_pair_writers_merge_on_endpoints_without_properties():
                     if kind not in v2.REPEATABLE_RELATIONS:
                         assert (operation, props) == ("MERGE", ""), name
                         written.add(kind)
+    for label in set(LABELS.values()):
+        for replace in (False, True):
+            links = link.findall(proposal_write(label, replace))
+            assert links == [("MERGE", "PROPOSES", "")], (label, replace)
+            written.update(kind for _, kind, _ in links)
     assert pairs <= written
 
 

@@ -68,7 +68,7 @@ def proposal_write(label: str, replace: bool) -> str:
             "WHERE old.createdAt.epochSeconds=$expected.createdAt.epochSeconds "
             "AND old.createdAt.nanosecond=$expected.createdAt.nanosecond "
             "AND old{.*, createdAt:$expected.createdAt}=$expected "
-            "CREATE (p:Proposal {id:$id}) SET p += $fields CREATE (p)-[:PROPOSES]->(item) DETACH DELETE old"
+            "CREATE (p:Proposal {id:$id}) SET p += $fields MERGE (p)-[:PROPOSES]->(item) DETACH DELETE old"
         )
     else:
         tail = (
