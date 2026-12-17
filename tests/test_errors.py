@@ -20,13 +20,6 @@ from support.sync_cases import RUN, pair as pair
 A = Scope("sam", "run", agent_id="a")
 
 
-@pytest.fixture
-async def workbench(store, config):
-    memory = Memory(store, config=config.with_values({"agents.enabled": True}))
-    await memory.setup()
-    return memory
-
-
 def test_error_hierarchy():
     for error in (ConflictError, StaleError, HookError, ConfigError):
         assert issubclass(error, AgentMemoryError) and issubclass(error, ValueError)
