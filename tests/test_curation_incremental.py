@@ -56,7 +56,7 @@ async def test_only_cap_blocked_group_retries_after_utc_rollover(store, config, 
     from datetime import timedelta
 
     from neo4j_agent_memory import queries as Q
-    from neo4j_agent_memory.write.curation import _quota_id
+    from neo4j_agent_memory.write.curation_queries import quota_id
     from support.sync_cases import NOW
 
     now = NOW
@@ -64,7 +64,7 @@ async def test_only_cap_blocked_group_retries_after_utc_rollover(store, config, 
         "curation.promote_at": .6, "curation.max_review_per_agent_per_day": 1,
         "curation.max_auto_per_agent_per_day": 1,
     })
-    await store.write(Q.QUOTA_CHARGE, {"id": _quota_id(now, "a", review=review), "amount": 1, "limit": 1})
+    await store.write(Q.QUOTA_CHARGE, {"id": quota_id(now, "a", review=review), "amount": 1, "limit": 1})
     if review:
         await memory.long_term.add_fact(Scope("sam", agent_id="a"), "Museum", "opens", "daily", level="agent")
     else:
@@ -307,3 +307,57 @@ async def test_flush_reuses_verdict_projection_after_promotion(store, config, ou
     [row] = await memory.review.pending(W, kind="promotion")
     assert row.target_id == claim.item_id and row.inputs["verdict_balance"] == -1
     assert row.score == pytest.approx(.24 if early else .48)
+
+
+@pytest.mark.parametrize("phase", ["discovery", "enqueue"])
+@pytest.mark.parametrize("failure", [False, True], ids=["cancel", "error"])
+async def test_curation_joins_independent_reads(store, config, monkeypatch, phase, failure):
+    import asyncio
+
+    from neo4j_agent_memory import StoreError, queries as Q
+    from neo4j_agent_memory.write import curation_cursor as cursor
+    from neo4j_agent_memory.write.curation_candidates import _PENDING
+    from neo4j_agent_memory.write.curation_eligibility import _OWNERS
+
+    memory = await scripted(store, config)
+    fact = await memory.long_term.add_fact(Scope("u", agent_id="a"), "Park", "opens", "daily", level="agent")
+    queries = ((cursor.CHANGES["Statement"], cursor.GONE["Statement"]) if phase == "discovery" else
+               (_PENDING["Statement"], Q.ERASE_SUPPORT_MESSAGES[False], _OWNERS["Statement"]))
+    started, finished = set(), set()
+    ready = asyncio.Event()
+    error = StoreError("read failed")
+    original = memory._read
+
+    async def read(query, params):
+        if query not in queries:
+            return await original(query, params)
+        if phase == "enqueue":
+            assert params["ids"] == [fact.id]
+        started.add(query)
+        if len(started) == len(queries):
+            ready.set()
+        try:
+            await ready.wait()
+            if failure and query == queries[0]:
+                raise error
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0)
+            finished.add(query)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(memory, "_read", read)
+        async with asyncio.timeout(5):
+            task = asyncio.create_task(engine.run_stage(memory, "curation", W))
+            try:
+                await ready.wait()
+            finally:
+                if not failure or not ready.is_set():
+                    task.cancel()
+            with pytest.raises(StoreError if failure else asyncio.CancelledError) as caught:
+                await task
+            if failure:
+                assert caught.value is error
+    assert finished == set(queries)
+    assert not await store.read("MATCH (p:PipelineMeta) WHERE p.id STARTS WITH 'curate:' RETURN p.id", {})
+    assert (await memory.flush()).stage("curation").written == {"proposals": 1}

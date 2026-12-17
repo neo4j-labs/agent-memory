@@ -8,7 +8,7 @@ import pytest
 from neo4j_agent_memory import Memory, NotFoundError, Scope, VisibilityError, engine, queries as Q
 from neo4j_agent_memory.snapshot import restore_graph, snapshot_graph
 from neo4j_agent_memory.spaces import grants_user_agent
-from neo4j_agent_memory.write import curation
+from neo4j_agent_memory.write import curation_eligibility as eligibility
 from support.curation_scenarios import differing, reviewer, scripted
 from support.recording import dump
 from test_curation_erasure_barrier import _candidates
@@ -125,7 +125,7 @@ async def test_transaction_rechecks_a_compared_fact(store, config, monkeypatch, 
         await original(ops)
 
     monkeypatch.setattr(memory, "_write_metadata", race)
-    assert not await curation.commit(memory, record["proposal"], [
+    assert not await eligibility.commit(memory, record["proposal"], [
         ("MATCH (p:Proposal {id:$id}) SET p.status='promoted'", {"id": row.id}),
         (Q.QUOTA_CHARGE, {"id": "curation:test", "amount": 1, "limit": 10}),
     ])
@@ -357,8 +357,8 @@ async def test_private_source_reaches_unbound_explicit_publication(store, config
     await memory.review.decide(W, row.id, "promote", by="alice", reason="personal note")
     [published] = await memory.lookup(W, fact.identifier)
     assert published.item.conversation_id is None
-    assert await curation._owners(memory, dict(kind="fact", supportIds=[fact.id],
-                                               supportRevs=[published.rev])) == {"sam"}
+    assert await eligibility.owners_for(memory, dict(kind="fact", supportIds=[fact.id],
+                                                     supportRevs=[published.rev])) == {"sam"}
     await memory.forget(Scope("sam", "private-run" if erase == "conversation" else None), by="bob")
     with pytest.raises(NotFoundError):
         await memory.lookup(W, fact.identifier)

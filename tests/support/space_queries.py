@@ -7,7 +7,7 @@ from typing import Any, Iterator
 from neo4j_agent_memory import _lookup, _slice_queries, _workspace, forgetting, queries as Q
 from neo4j_agent_memory._levels import filters, variant
 from neo4j_agent_memory._scope_filter import PENDING_SKILL_JOBS, PERSONAL_ENTITY, SUMMARY_VECTORS, distinct_spaces, vector_label
-from neo4j_agent_memory.namespaces.curation import _item_query
+from neo4j_agent_memory.write.curation_publication import _item_query
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.spaces import readable
 from support.query_catalog import sample_params, statements

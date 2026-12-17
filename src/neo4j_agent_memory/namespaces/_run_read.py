@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections import defaultdict
-from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any, AsyncIterator, Sequence
+from typing import TYPE_CHECKING, Any, Sequence
 
-from neo4j_agent_memory._batching import batches
+from neo4j_agent_memory._batching import batches, read_group
 from neo4j_agent_memory._scope_filter import run_query
 from neo4j_agent_memory._verdict_read import verdict_query
 from neo4j_agent_memory.config import WRITE_STAGES
@@ -222,16 +220,6 @@ async def cursors_for(memory: Memory, ids: list[str]) -> dict[str, list[dict]]:
         for row in await memory._read(_CURSORS, {"ids": ids}):
             cursors[row["id"]].append(row)
     return cursors
-
-
-@asynccontextmanager
-async def read_group() -> AsyncIterator[asyncio.TaskGroup]:
-    """Join sibling reads on failure or cancellation and expose the original error."""
-    try:
-        async with asyncio.TaskGroup() as group:
-            yield group
-    except ExceptionGroup as errors:
-        raise errors.exceptions[0] from None
 
 
 async def summaries(memory: Memory, scope: Scope, runs: list[dict]) -> list[RunSummary]:

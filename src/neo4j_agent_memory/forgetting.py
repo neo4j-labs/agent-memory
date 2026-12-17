@@ -257,14 +257,14 @@ class _DeletionPlan(NamedTuple):
 async def _published_head(memory: Memory, label: str, props: dict, context: dict,
                           ops: list[Op]) -> AsyncIterator[_DeletionPlan]:
     """Erase just this revision. Retain older revisions and independent members."""
-    from neo4j_agent_memory.namespaces.curation import _ABORT
+    from neo4j_agent_memory.write.curation_queries import CHECK_ONE
 
     params = {k: props[k] for k in ("identifier", "rev", "space")}
     owner = f"MATCH (n:{label} {{identifier:$identifier, rev:$rev, space:$space, curated:true}}) "
     # A peer may have moved or edited the authorized head since lookup.
     # Serialize with curation and reject the entire batch if the head changed.
     before = [
-        (Q._FORGET_LOCK + owner + _ABORT, params),
+        (Q._FORGET_LOCK + owner + CHECK_ONE, params),
         (owner + "MATCH (p:Proposal)-[:PROPOSES|TARGETS]->(n) "
          "SET p += $changes" + Q._PRUNE_SUPPORT, {**params, "changes": retire_proposal(context)}),
     ]

@@ -5,7 +5,10 @@ from datetime import timedelta, timezone
 import pytest
 
 from neo4j_agent_memory import Memory, Scope, VisibilityError, engine, queries as Q
+from neo4j_agent_memory.forgetting import job_versions
 from neo4j_agent_memory.write import curation
+from neo4j_agent_memory.write.curation_eligibility import admitted, commit
+from neo4j_agent_memory.write.curation_queries import CHECK_JOBS, REVIEW_CHARGE
 from support.curation_scenarios import W, evidence, intervene_after, reviewer, scripted
 from support.recording import dump, unchanged
 from test_curation_exit import reader
@@ -73,7 +76,7 @@ async def test_pending_served_member_hides_comparison_and_review(store, config):
 async def _offset_erasure(memory):
     # Older records stored the UTC offset directly. Newer forget jobs read
     # their request back first, which can already give it a named UTC zone.
-    [job] = await curation._jobs(memory, {"alice"})
+    [job] = await job_versions(memory, {"alice"})
     await memory.store.write("MATCH (j:PipelineMeta {id:$id}) SET j.erasedAt=$at",
                              {"id": job["id"], "at": job["erasedAt"].astimezone(timezone.utc)})
 
@@ -89,7 +92,7 @@ async def test_team_batch_rechecks_served_users_at_commit(store, config, monkeyp
     before = []
 
     async def race(ops):
-        if ops[0][0] == curation._CHECK_JOBS:
+        if ops[0][0] == CHECK_JOBS:
             jobs = ops[0][1]["jobs"]
             assert [job["id"] for job in jobs] == ["forget:alice", "forget:bob"]
             at = jobs[0]["erasedAt"]
@@ -127,7 +130,7 @@ async def test_served_target_erasure_blocks_proposal_and_review_charge(store, co
     charged = []
 
     async def race(ops):
-        if any(query == curation._REVIEW_CHARGE for query, _ in ops):
+        if any(query == REVIEW_CHARGE for query, _ in ops):
             charged.extend(job["id"] for job in ops[0][1]["jobs"])
             await store.write(Q.FORGET_JOB_START, {"jobId": "forget:alice"})
         await original(ops)
@@ -169,7 +172,7 @@ async def test_curation_after_forget_proposes_and_promotes_new_fact(store, confi
 
 async def test_job_comparison_matches_read_back_instant(store, config):
     memory, _ = await _new_run_after_forget(store, config, offset=True)
-    jobs = await curation._jobs(memory, {"alice"})
+    jobs = await job_versions(memory, {"alice"})
     assert jobs and jobs[0]["erasedAt"] is not None
     assert await store.read(
         "UNWIND $jobs AS row MATCH (j:PipelineMeta {id:row.id, workspaceId:''}) "
@@ -183,7 +186,7 @@ async def test_curation_after_forget_rechecks_job_at_commit(store, config, monke
     observed = []
 
     async def race(ops):
-        if ops[0][0] == curation._CHECK_JOBS:
+        if ops[0][0] == CHECK_JOBS:
             [job] = ops[0][1]["jobs"]
             observed.append(job["id"])
             if event == "forget":
@@ -391,7 +394,7 @@ async def test_peer_change_at_transaction_boundary_rolls_back_approval_and_quota
     peer = Memory(store, config=memory.config)
     await peer.setup()
     proposal = (await store.read("MATCH (p:Proposal) RETURN properties(p) AS p", {}))[0]["p"]
-    assert await curation.admitted(memory, proposal)
+    assert await admitted(memory, proposal)
     original = memory._write_metadata
 
     async def race(ops):
@@ -404,7 +407,7 @@ async def test_peer_change_at_transaction_boundary_rolls_back_approval_and_quota
         await original(ops)
 
     monkeypatch.setattr(memory, "_write_metadata", race)
-    assert not await curation.commit(memory, proposal, [
+    assert not await commit(memory, proposal, [
         ("MATCH (p:Proposal {id:$id}) SET p.status='promoted'", {"id": row.id}),
         (Q.QUOTA_CHARGE, {"id": "curation:test", "amount": 1, "limit": 10}),
     ])

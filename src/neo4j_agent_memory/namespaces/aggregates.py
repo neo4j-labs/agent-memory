@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 
 from neo4j_agent_memory._local_policy import local_read, local_unsupported
 from neo4j_agent_memory import keys
-from neo4j_agent_memory._batching import BATCH_SIZE, batches
+from neo4j_agent_memory._batching import BATCH_SIZE, batches, read_group
 from neo4j_agent_memory._verdict_read import outcomes, verdict_query
 from neo4j_agent_memory.checks import check_count
 from neo4j_agent_memory.context import excerpt
@@ -24,7 +24,7 @@ from neo4j_agent_memory.models import AgentStats, DayPoint, Marker, RunObservati
 from neo4j_agent_memory.namespaces._args import _aware, _text_arg
 from neo4j_agent_memory.namespaces._run_read import (
     _DAILY_COUNTS, _STATS_COUNTS, RunPage, completed_traces, cursors_for, extraction_state,
-    read_group, select_runs, summaries, user_reads,
+    select_runs, summaries, user_reads,
 )
 from neo4j_agent_memory.namespaces.agents import workspace
 from neo4j_agent_memory.queries import Workbench

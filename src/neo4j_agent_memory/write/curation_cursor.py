@@ -13,30 +13,17 @@ from dataclasses import asdict
 from datetime import timezone
 from typing import TYPE_CHECKING
 
-from neo4j_agent_memory import keys
+from neo4j_agent_memory._batching import read_group
 from neo4j_agent_memory._scope_filter import scoped
 from neo4j_agent_memory.write.analyse import fingerprint
-from neo4j_agent_memory.write.reconcile_candidates import Item
+from neo4j_agent_memory.write.curation_queries import CURATED, LABELS, PRIVATE, STATEMENT
 
 if TYPE_CHECKING:
     from neo4j_agent_memory._write_batch import Op
     from neo4j_agent_memory.config import CurationConfig
     from neo4j_agent_memory.memory import Memory
+    from neo4j_agent_memory.scope import Scope
 
-
-LIVE = "n.mergedInto IS NULL AND n.validUntil IS NULL AND n.supersededById IS NULL "
-PRIVATE = "n.space = 'agent:' + n.agentId AND " + LIVE
-CURATED = "n:Fact AND n.space='org:' AND n.curated=true AND " + LIVE
-# Use *1..1 for ABOUT from a bound statement here and in curation._ABOUT.
-# Otherwise Relate can scan all candidate entities once per statement.
-STATEMENT = (
-    "(n:Fact OR n:Decision) AND NOT n:Preference AND n.userId IS NULL "
-    "AND NOT coalesce(n.aboutSpeaker, false) AND NOT coalesce(n.kind,'') IN ['preference','instruction'] "
-    "AND NOT toLower(trim(coalesce(n.subject,''))) IN ['user','the user'] "
-    "AND NOT toLower(trim(coalesce(n.object,''))) IN ['user','the user'] "
-    "AND NOT EXISTS { MATCH (n)-[:ABOUT*1..1]->(e:Entity) WHERE "
-    "toLower(trim(e.type)) = 'person' AND toLower(trim(coalesce(e.normName,e.name))) = 'user' } "
-)
 
 # A half-open range includes agent spaces without a registered Agent.
 _AGENT = "n.space >= 'agent:' AND n.space < 'agent;' AND " + PRIVATE
@@ -124,7 +111,7 @@ RELATED = {
 }
 DROPS = {
     (kind, narrow): _drops(kind, narrow)
-    for kind in ("Statement", "Observation", "Reflection") for narrow in (False, True)
+    for kind in dict.fromkeys(LABELS.values()) for narrow in (False, True)
 }
 SAVE = scoped("UNWIND $rows AS row MERGE (p:PipelineMeta {id:row.id,workspaceId:''}) SET p += row", exact=True)
 REMOVE = scoped("UNWIND $keys AS key MATCH (p:PipelineMeta {id:key,workspaceId:''}) DELETE p", exact=True)
@@ -132,21 +119,6 @@ REMOVE = scoped("UNWIND $keys AS key MATCH (p:PipelineMeta {id:key,workspaceId:'
 
 def policy(config: CurationConfig) -> str:
     return fingerprint({"enabled": config.redact is not None, "version": config.redact_version})
-
-
-def names(values) -> set[str]:
-    return {fingerprint({"name": name}) for name in values if name}
-
-
-def dependencies(item: dict) -> set[str]:
-    """Find comparisons through ABOUT, inferred explicit names and reconciliation slots."""
-    if item["kind"] != "fact":
-        return set()
-    tokens = {fingerprint({"entity": e}) for e in item["entities"]}
-    tokens.add(fingerprint({"slot": Item(item).slot()[:2]}))
-    if not item["sourced"] and not item["linked"]:
-        tokens.update(names(keys.normalise_name(item[field] or "") for field in ("subject", "object")))
-    return tokens
 
 
 class Cursor:
@@ -171,8 +143,11 @@ class Cursor:
     async def discover(self, kind: str) -> dict[str, dict]:
         params = dict(full=self.full, prefix=f"curate:{kind}:", config=self.config,
                       review=self.review, auto=self.auto)
-        rows = await self.memory._read(CHANGES[kind], params)
-        gone = await self.memory._read(GONE[kind], {"prefix": params["prefix"], "end": f"curate:{kind};"})
+        bounds = {"prefix": params["prefix"], "end": f"curate:{kind};"}
+        async with read_group() as reads:
+            changed = reads.create_task(self.memory._read(CHANGES[kind], params))
+            removed = reads.create_task(self.memory._read(GONE[kind], bounds))
+        rows, gone = changed.result(), removed.result()
         self.removed.extend(row["key"] for row in gone)
         self.rows[kind].update((row["id"], row) for row in rows)
         for row in rows + gone:
@@ -204,7 +179,7 @@ class Cursor:
 
     def cover(self, items: list[dict], skipped: str | None = None) -> None:
         for item in items:
-            label = "Statement" if item["kind"] in ("fact", "decision") else item["kind"].title()
+            label = LABELS[item["kind"]]
             self.save[f"curate:{label}:{item['id']}"]["skipped"] = skipped
 
     async def finish(self) -> None:
@@ -222,3 +197,16 @@ class Cursor:
             ops.append((SAVE, {"rows": list(self.save.values())}))
         if ops:
             await self.memory._write_metadata(ops)
+
+    async def review_drops(self, scope: Scope | None) -> int:
+        """Count deferred groups in scope, including earlier passes on this UTC day."""
+        total = 0
+        params: dict[str, object] = {"review": self.review}
+        if narrow := scope is not None and scope._wide != "workspace":
+            params.update(agent=scope.agent_id, run=scope.conversation_id, viewer=scope.user_id or None,
+                          wide=scope._wide == "agent")
+        for label in dict.fromkeys(LABELS.values()):
+            if label == "Statement" or self.memory.config.curation.redact is not None:
+                [row] = await self.memory._read(DROPS[label, narrow], params)
+                total += row["total"]
+        return total
