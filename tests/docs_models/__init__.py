@@ -27,12 +27,8 @@ from __future__ import annotations
 import re
 from typing import Any, Callable, Mapping
 
-from neo4j_graphrag.llm.base import LLMInterfaceV2
-from neo4j_graphrag.llm.types import LLMResponse, LLMUsage
-
-# The embedder is the one the package ships (neo4j_agent_memory.testing), so the vectors of the
-# recorded output are the ones a reader gets from it.
 from neo4j_agent_memory.testing import ScriptedEmbedder, scripted_embedding
+from neo4j_agent_memory.testing import ScriptedLLM as ShippedLLM
 
 DIMENSIONS = 256
 
@@ -89,34 +85,12 @@ def _distilled(input: Any) -> str:
     return json.dumps({"items": distilled_items(rendered(input))})
 
 
-# Replies by the name of the output model a stage asks for. `Distilled` (the distill stage):
-# `distilled_items` above, every kind of item the stage can write.
-DEFAULT_REPLIES: dict[str, Callable[[Any], str]] = {"Distilled": _distilled}
-
-
-class ScriptedLLM(LLMInterfaceV2):
-    """Replies by the output model a call asks for (`response_format`'s class name):
-    `replies[name](input)` gives the reply's content, where `input` is what the stage
-    sent (a list of messages, or one prompt string; `last_message` reads its text). A call
-    for an output model with no reply fails, naming it, rather than inventing one."""
-
-    supports_structured_output = True
+class ScriptedLLM(ShippedLLM):
+    """Only answer the formats a guide expects, even when the package knows more."""
 
     def __init__(
         self, replies: Mapping[str, Callable[[Any], str]] | None = None, *, model_name: str = "scripted-llm"
     ) -> None:
-        super().__init__(model_name=model_name)
-        self.replies = {**DEFAULT_REPLIES, **(replies or {})}
-
-    def invoke(self, input: Any, *, response_format: Any = None, **kwargs: Any) -> LLMResponse:
-        name = getattr(response_format, "__name__", None) or "text"
-        reply = self.replies.get(name)
-        if reply is None:
-            raise LookupError(
-                f"the scripted LLM has no reply for {name!r}: add one to the group's module in tests/docs_models/"
-            )
-        content = reply(input)
-        return LLMResponse(content=content, usage=LLMUsage(request_tokens=100, response_tokens=20, total_tokens=120))
-
-    async def ainvoke(self, input: Any, *, response_format: Any = None, **kwargs: Any) -> LLMResponse:
-        return self.invoke(input, response_format=response_format, **kwargs)
+        allowed = {"Distilled": _distilled, **(replies or {})}
+        super().__init__(allowed, model_name=model_name)
+        self._replies = allowed

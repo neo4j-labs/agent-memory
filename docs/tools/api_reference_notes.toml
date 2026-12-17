@@ -3728,3 +3728,69 @@ ReadOnlyError = "The store is read-only."
 TypeError = "An argument has the wrong type."
 ValueError = "An argument value is invalid."
 VisibilityError = "The caller lacks the necessary permissions."
+
+# Deterministic models for tests and examples
+
+["testing.ScriptedEmbedder"]
+text = "A deterministic embedder for tests and examples. The `calls` counter counts embedded texts."
+
+["testing.ScriptedEmbedder.__init__"]
+text = "Build a word-based embedder. Match `dimensions` to the embedding configuration."
+["testing.ScriptedEmbedder.__init__".params]
+dimensions = "Number of coordinates in each vector."
+["testing.ScriptedEmbedder.__init__".raises]
+ValueError = "The dimension count is not a positive integer."
+
+["testing.ScriptedEmbedder.embed_query"]
+text = "Hash the words in one text and normalize the vector."
+returns = "A unit vector, or the first axis if the word counts cancel or the text has no words."
+["testing.ScriptedEmbedder.embed_query".params]
+text = "Text to embed."
+kwargs = "Extra provider arguments are ignored."
+
+["testing.ScriptedLLM"]
+text = "A scripted chat model for tests and examples. Its `calls` counter records attempts by output class name, including unsuccessful ones."
+
+["testing.ScriptedLLM.__init__"]
+text = "Start with the default replies and supply the knowledge the script should use."
+["testing.ScriptedLLM.__init__".params]
+replies = "Map an output class name to a function that accepts the input and returns JSON text. Each entry adds or replaces one reply."
+entities = "Map each name to a pair of entity type and description. The description may be `None`."
+relations = "Tuples of source name, verb pattern, target name and relationship type."
+slots = "Tuples of pattern, subject and predicate. The last capture group supplies the value."
+model_name = "Name used for model selection and call records."
+["testing.ScriptedLLM.__init__".raises]
+TypeError = "An entity name is blank, a tuple has the wrong size or types, or a reply is not callable."
+ValueError = "A pattern is invalid or a slot pattern lacks a capture group."
+
+["testing.ScriptedLLM.last_prompt"]
+text = "Inspect what a stage sent."
+returns = "A copy of the latest input for this format, or `None` before its first call."
+["testing.ScriptedLLM.last_prompt".params]
+name = "Output class name or `text`."
+
+["testing.ScriptedLLM.invoke"]
+text = "Call the script synchronously."
+returns = "The reply text and fixed usage counts."
+["testing.ScriptedLLM.invoke".params]
+input = "A list of message dictionaries or a prompt string."
+response_format = "The requested output class. Omitting it selects `text`."
+kwargs = "Extra provider arguments are ignored."
+["testing.ScriptedLLM.invoke".raises]
+LookupError = "There is no reply for the named format."
+
+["testing.ScriptedLLM.ainvoke"]
+text = "Call the same script through the asynchronous interface the stages use."
+returns = "The reply text and fixed usage counts."
+["testing.ScriptedLLM.ainvoke".params]
+input = "A list of message dictionaries or a prompt string."
+response_format = "The requested output class. Omitting it selects `text`."
+kwargs = "Extra provider arguments are ignored."
+["testing.ScriptedLLM.ainvoke".raises]
+LookupError = "There is no reply for the named format."
+
+["testing.scripted_embedding"]
+text = "Build the configuration that matches `ScriptedEmbedder`."
+returns = "Settings for the model `scripted-embedder`."
+["testing.scripted_embedding".params]
+dimensions = "Number of coordinates used by the embedder."

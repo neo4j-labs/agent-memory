@@ -1,0 +1,194 @@
+= Model outputs and scripted models
+:description: Look up each write stage’s response format, validation rules and call frequency, and the replies the scripted models give in tests.
+
+include::partial$unreleased.adoc[]
+
+A stage requests structured output by passing a Pydantic class as `response_format` to the LLM’s `ainvoke` method.
+The reply’s `content` must be JSON that validates against that class.
+Use the class name to look up the fields below or to supply a reply in a test.
+
+== Which calls use each format
+
+By default the stages are off.
+`flush()` processes pending work for the stages you enable.
+A window is a group of messages from one conversation.
+The stage processes the messages marked `TARGET` and can read the others for context.
+The table counts one attempt per unit of work.
+A cache hit avoids a provider call, and a retry can add one.
+
+[cols="2,4,3,5",options="header"]
+|===
+|Stage |When enabled |Output class |One call per
+
+|Distill
+|`distill.enabled`
+|xref:#output-distilled[`Distilled`] or xref:#output-distilledv3[`DistilledV3`] for `distill.prompt` set to `distill-v3`
+|Message window.
+
+|Extract
+|`extract.enabled` without an ontology
+|xref:#output-extracted[`Extracted`]
+|Message window.
+
+|Extract with an ontology
+|`extract.enabled` with a schema or assigned ontology
+|xref:#ontology[neo4j-graphrag graph]
+|Message window.
+
+|Resolve
+|`resolve.enabled` and `resolve.judge`
+|xref:#output-judgement[`Judgement`]
+|Entity pair held for review and passed to the judge, including pairs from structural resolution.
+
+|Reconcile
+|`reconcile.enabled` and `reconcile.judge`
+|xref:#output-reconciled[`Reconciled`]
+|Batch of up to `reconcile.judge_pairs` statement pairs needing a judgement.
+
+|Summarize
+|`summarize.enabled`
+|xref:#output-summary[`Summary`]
+|Stretch of messages to summarize, then each reflection due at the conversation, period or recurring levels selected by `summarize.levels`.
+
+|Outcome
+|`outcome.enabled`
+|xref:#output-judged[`Judged`]
+|Completed trace due for judgement with no recorded success flag. With `outcome.conversations`, also each eligible conversation.
+
+|Run outcome
+|`outcome.runs` with `agents.enabled`
+|xref:#output-criteriajudgement[`CriteriaJudgement`]
+|Requested run judgement, even with zero criteria. Incompatible with `outcome.conversations`.
+
+|Learn
+|`learn.enabled` and an explicit call to `Memory.learn`
+|xref:#output-learned[`Learned`]
+|Family of related traces due for distillation. This runs separately from `flush`.
+
+|Skills
+|`agents.enabled` and jobs requested through `memory.skills.distill`
+|xref:#output-learned[`Learned`]
+|Claimed job with a usable family of traces, including a success. The worker uses the skill only.
+
+|Community summaries
+|`communities.summaries`
+|xref:#output-communitysummary[`CommunitySummary`] or xref:#output-communitysummaryv1[`CommunitySummaryV1`] for `communities.prompt` set to `community-summary-v1`
+|Community meeting `communities.summary_min_size` that needs a new or updated summary. Computing communities is a separate operation.
+|===
+
+[#providers]
+== Provider support
+
+In neo4j-graphrag 1.24, the provider classes advertise structured output through `supports_structured_output`.
+These flags describe the Python interface. The selected endpoint and model must also accept the requested schema.
+
+* Supported by `AnthropicLLM`, `OpenAILLM` and `VertexAILLM`.
+* Unsupported by `AzureOpenAILLM`, `BedrockLLM`, `CohereLLM`, `GeminiLLM`, `MistralAILLM` and `OllamaLLM`.
+
+For a stage that requires structured output, `flush()` checks the flag before processing and raises `ConfigError` naming the stage and the incompatible class.
+See xref:how-to/add-llm.adoc[] for model selection and provider configuration.
+
+[#ontology]
+== Extraction with an ontology
+
+With `extract.schema` set, neo4j-graphrag’s extractor requests a graph of nodes and relationships.
+With `agents.enabled`, the conversation’s assigned ontology takes the place of `extract.schema`, which the library ignores.
+Without an assignment, extraction uses `Extracted`.
+
+By default the extractor reads JSON from a text reply, applies neo4j-graphrag’s JSON repair and validates the result as `Neo4jGraph`.
+Turning on `extract.graphrag_structured_output` requires structured output and skips text repair.
+The extractor prunes the graph against the ontology.
+If `extract.graphrag_salvage` recovers a response that failed validation, the cache uses a separate key so calls with salvage off cannot reuse it.
+The scripted LLM has no default reply for either ontology mode.
+
+== Validation and retries
+
+All the library’s output classes reject extra fields, including in nested objects.
+The stage validates the reply before caching it and validates cache hits again.
+Several checks go beyond the JSON Schema constraints in the tables.
+
+* `Judgement.confidence` and `Judged.score` must be finite numbers from 0 to 1 inclusive. `Judged.reason` must contain non-whitespace text.
+* `Reconciled` needs a readable decision for every numbered pair, with finite confidence from 0 to 1. The first valid decision for each pair wins. A missing pair makes the whole reply unreadable.
+* For a run with _n_ criteria, `criteria.response(n)` builds a strict `CriteriaJudgement`. Every index from 1 through _n_ must occur exactly once. The validator sorts the results by index. Zero criteria require an empty array. The score must be finite.
+* Both community formats require a title and summary that remain nonempty after trimming.
+
+An unreadable reply stays out of the regular cache.
+For a failed message window, `flush.attempts` counts all tries in one `flush()`, including the first.
+After exhausting them, the runner records the failure, continues other work and reports it through `ProcessingError.result`.
+See xref:how-to/flush.adoc[] for subsequent calls and `flush.max_failures`.
+Learning retries a family up to `flush.attempts` times. A requested skill job records a failed attempt on the job itself.
+
+A valid reply can still contain items the stage discards before writing.
+
+* Distilled items need the number of a target message and nonempty text. Facts need a subject, predicate and object. Decisions need `chosen`. In `SpeakerItem`, `about_speaker` must be a JSON boolean.
+* Extracted entities need a type listed in `extract.entity_types` and a usable name. Relations refer to entities by name.
+* Learning uses references printed in the records. For example, `1.2` identifies step 2 of run 1, and `1.2.1` identifies its first tool call. Steps and components need at least one valid source. Steps can only name tools that appear in the records. A step supported only by failed runs is dropped. Rules must quote a displayed policy verbatim and cite its identifier, such as `P1`. A decision’s source must belong to its stated run.
+
+== Response fields
+
+Required means the key must appear in the JSON object.
+Nullable means its value may be `null`.
+For example, a `DistilledItem` always includes `subject`, even when a preference has no subject.
+Nested types have their own tables below the enclosing type.
+
+include::partial$generated/model-outputs.adoc[]
+
+[#scripted-models]
+== Scripted models for tests and examples
+
+Import the stand-ins from `neo4j_agent_memory.testing`.
+They run without credentials, a model server or network calls.
+Use them only for tests and examples, never in production.
+See xref:how-to/test-with-relate.adoc[] for a runnable check.
+
+`ScriptedEmbedder` lowercases text and hashes each run of ASCII letters or digits with BLAKE2b.
+Each word adds or subtracts one at a fixed coordinate in a vector of 256 dimensions by default.
+The embedder normalizes the vector to unit length.
+Word overlap can affect ranking, but the scores cannot measure a real model’s semantic relevance.
+
+`ScriptedLLM` matches text in the prompt.
+Teach it entity names and types, the verbs connecting them, and slots for facts that hold one value at a time.
+A slot supplies a subject and predicate, and its pattern captures the value.
+Both the slot and verb patterns are case-insensitive regular expressions.
+A provider model must infer these details from the records.
+
+[cols="2,6",options="header"]
+|===
+|Output class |Default reply
+
+|`Distilled`, `DistilledV3`
+|For each target, check first for “from now on”, “please always” or “please never” (instruction), then “we” or “I” followed by “decided” or “chose” (decision), then “I prefer”, “we prefer”, “I’d rather” or “I would rather” (preference).
+Independently add a fact for the first matching slot, taking the value from its last match.
+If neither rule applies, record what the user said as a fact.
+Version 3 sets `about_speaker` to true except for facts with a subject other than “the user”.
+
+|`Extracted`
+|Include each taught name once when it occurs as a whole name in a target message, ignoring case. Include a taught relation when both names and its verb pattern occur in the same target.
+
+|`Judgement`
+|Answer `yes` if one name contains the other, ignoring case, otherwise `no`. Confidence is 0.9, falling to 0.5 with a `no` if the script cannot read two names.
+
+|`Reconciled`
+|Return `supersedes` at 0.95 when both statements give different values for the same taught slot, ignoring case. Otherwise return `compatible` at 0.9.
+
+|`Summary`
+|Join the first sentence of each target, or use the last three nonempty lines for a reflection. The script cuts the text at 600 characters before adding a final period.
+
+|`Judged`
+|Return `succeeded` at 0.9 for “fixed”, “resolved”, “works” or “thanks” anywhere in the record. Otherwise return `cannot_tell` at 0.5.
+
+|`CriteriaJudgement`
+|Count a criterion as met if each word of four or more letters appears in the record outside the criteria. Score the share met, returning `success` for all, `failure` for none and `partial` otherwise. With no criteria return `cannot_tell` at 0.5.
+
+|`Learned`
+|Use the first task up to “ for ”, “ on ” or “ in ” for name and intent. Make a step per distinct successful tool in first-use order, citing each successful call outside failed runs. Fall back to one answer step. Include one success criterion and no rules or decisions.
+
+|`CommunitySummary`, `CommunitySummaryV1`
+|Build the title from the first organization or object, falling back to the first listed member. Name up to five members in the summary.
+|===
+
+The script reports a fixed 100 input and 20 output tokens per reply.
+Its `replies` argument can add or replace handlers.
+An unknown format raises `LookupError` naming the format, including `text` when no output class is requested.
+
+include::partial$generated/api-model-outputs.adoc[tags=**]
