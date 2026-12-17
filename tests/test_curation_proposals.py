@@ -445,29 +445,68 @@ async def test_review_cap_charges_each_agent_once_and_never_a_refresh(store, con
         {"id": f"curation-review:2026-12-10:{agent}", "used": 1} for agent in "ab"]
 
 
-async def test_review_cap_rolls_back_every_charge_when_one_agent_loses_the_last_slot(store, config, monkeypatch):
+@pytest.mark.parametrize("review", [True, False], ids=["admission", "promotion"])
+@pytest.mark.parametrize("collision", [False, True], ids=["quota", "store_failure"])
+async def test_curation_last_slot_race(store, config, monkeypatch, review, collision):
     from neo4j_agent_memory import queries as Q
+    from neo4j_agent_memory.write.curation import _quota_id
     from support.sync_cases import NOW
 
-    memory = await scripted(store, config, clock=lambda: NOW, extra={"curation.max_review_per_agent_per_day": 1})
-    await memory.long_term.add_entity(Scope("sam", agent_id="a"), "Acme", "company")
+    memory = await scripted(store, config, clock=lambda: NOW, extra={
+        "curation.promote_at": .6, "curation.max_review_per_agent_per_day": 1,
+        "curation.max_auto_per_agent_per_day": 1,
+    })
+    if review:
+        await memory.long_term.add_entity(Scope("sam", agent_id="a"), "Acme", "company")
     for agent in "ab":
-        scope = Scope("user-" + agent, agent_id=agent)
-        await memory.long_term.add_fact(scope, "Acme", "is", "open", level="agent")
+        if review:
+            scope = Scope("user-" + agent, agent_id=agent)
+            await memory.long_term.add_fact(scope, "Acme", "is", "open", level="agent")
+        else:
+            await evidence(memory, "user-" + agent, agent, verdict="success")
     original = memory._write_metadata
-    other = "curation-review:2026-12-10:b"
+    other = _quota_id(NOW, "b", review=review)
+    peer = {"id": other, "limit": 1, "amount": 1}
+    failures = []
 
     async def race(ops):
-        if any(Q.QUOTA_CHARGE in query for query, _ in ops):
-            monkeypatch.setattr(memory, "_write_metadata", original)
-            await store.write(Q.QUOTA_CHARGE, {"id": other, "limit": 1, "amount": 1})
-        await original(ops)
+        if not any(params.get("id") == other for _, params in ops):
+            return await original(ops)
+        monkeypatch.setattr(memory, "_write_metadata", original)
+        if collision:
+            # Fail after both charges, then let the peer spend the slot before the error reaches admission.
+            ops = [*ops, ("CREATE (:PipelineMeta {id:'store', workspaceId:''})", {})]
+        else:
+            await store.write(Q.QUOTA_CHARGE, peer)
+        before = await dump(store)
+        try:
+            await original(ops)
+        except Exception as error:
+            assert await dump(store) == before
+            failures.append(error)
+            if collision:
+                await store.write(Q.QUOTA_CHARGE, peer)
+            raise
 
     monkeypatch.setattr(memory, "_write_metadata", race)
-    report = (await memory.flush()).stage("curation")
-    assert report.dropped == {"review_cap": 1} and not report.written
-    assert not await memory.review.pending(W, kind="promotion")
-    assert await store.read("MATCH (q:PipelineMeta) WHERE q.id STARTS WITH 'curation-review:' "
+    if collision:
+        with pytest.raises(Exception, match=r"(?i)pipeline_meta_key|uniqueness|already exists") as caught:
+            await memory.flush()
+        assert caught.value is failures[0]
+    else:
+        report = (await memory.flush()).stage("curation")
+        assert report.dropped == ({"review_cap": 1} if review else {})
+        assert report.written == ({} if review else {"proposals": 1})
+    assert len(failures) == 1
+    pending = await memory.review.pending(W, kind="promotion")
+    if review:
+        assert not pending
+    else:
+        [row] = pending
+        assert row.inputs["blocked"] == ([] if collision else ["daily_cap"])
+        assert await store.read("MATCH (p:Proposal) RETURN p.band AS band", {}) == [
+            {"band": "promote" if collision else "review"}]
+    assert await store.read("MATCH (q:PipelineMeta) WHERE q.id STARTS WITH 'curation' "
                             "RETURN q.id AS id, q.used AS used", {}) == [{"id": other, "used": 1}]
 
 

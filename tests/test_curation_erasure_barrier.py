@@ -127,7 +127,7 @@ async def test_served_target_erasure_blocks_proposal_and_review_charge(store, co
     charged = []
 
     async def race(ops):
-        if any(Q.QUOTA_CHARGE in query for query, _ in ops):
+        if any(query == curation._REVIEW_CHARGE for query, _ in ops):
             charged.extend(job["id"] for job in ops[0][1]["jobs"])
             await store.write(Q.FORGET_JOB_START, {"jobId": "forget:alice"})
         await original(ops)

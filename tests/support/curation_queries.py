@@ -22,7 +22,18 @@ def curation_targets():
             yield "CURATION" + name, kind, text, params
     for name in ("_ABOUT", "_LINKED", "_UNLINKED"):
         yield "CURATION" + name, "as written", getattr(curation, name), params
+    yield "CURATION_JOBS", "as written", curation._CHECK_JOBS, {
+        "jobs": [{"id": "forget:alice", "erasedAt": None, "generation": 0}]}
+    charge = {"id": "quota", "limit": 1, "amount": 1}
+    yield "CURATION_CHARGE", "automatic", curation._CHARGE, charge
+    yield "CURATION_CHARGE", "review", curation._REVIEW_CHARGE, {**charge, "proposal": "new"}
     for label in dict.fromkeys(curation.LABELS.values()):
+        for compared in (False, True) if label == "Statement" else (False,):
+            for publishing in (False, True):
+                guard = curation._source_guard(label, compared=compared, publishing=publishing)
+                shape = label + (" compared" if compared else "") + (" publish" if publishing else "")
+                yield "CURATION_SOURCE", shape, guard, {
+                    "revisions": [{"id": "id", "rev": "r"}], "compared": ["id"] if compared else []}
         for replace in (False, True):
             yield "CURATION_WRITE", label + (" replace" if replace else ""), curation._proposal_write(label, replace), {
                 "id": "new", "item": "id", "members": [{"id": "id", "rev": "r"}], "redacted": True,
