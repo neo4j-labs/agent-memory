@@ -1,4 +1,9 @@
 # How tests/test_docs_examples.py runs this group: the scripts, in the order a reader runs them.
 # It needs a Neo4j server: the tests give it one through NEO4J_URI and the other NEO4J_* variables.
-run = ["setup_neo4j.py", "trip.py", "look.py"]
+run = ["run-setup.sh", "run-trip.sh", "run-look.sh"]
 backend = "neo4j"
+
+[not_run]
+"start-neo4j.sh" = "Pulls a Docker image over the network. CI supplies the Neo4j service."
+"stop-neo4j.sh" = "Stops the reader's Docker container. CI owns its Neo4j service."
+"neo4j-env.sh" = "Sets placeholder credentials for the reader's Docker container."

@@ -17,7 +17,7 @@
 #           disposable database that may be WIPED. There is no default URI.
 #           NAM_TEST_REQUIRE_NEO4J=1 makes an unreachable server fail. No skip is
 #           accepted (except the library's one test of Python 3.12 behaviour, below 3.12,
-#           and the documentation examples that need an adapter, below), and every test
+#           and the documentation examples delegated to another job, below), and every test
 #           of both halves must pass. Never run two suites against one database at the
 #           same time.
 #
@@ -26,7 +26,8 @@
 # langchain and pydantic-ai suites then run the documentation's test of those groups a second
 # time, in the adapter's environment, with its own result check: every group whose `requires`
 # names the adapter's module must have a passing case (the job fails when there is none), and
-# only the other adapter's skip is accepted.
+# only the other adapter's skip is accepted. The Relate TCK job likewise requires a pass of
+# the conformance kit shell test, whose exact skip the library accepts in both modes.
 #
 # check_junit.py makes the check; test_check_junit.py, which runs first, checks it.
 # nam_ci_backends.py, a pytest plugin, records which half each test belongs to.
@@ -45,7 +46,7 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 
 export OPENAI_API_KEY=stub-not-a-key OPENAI_BASE_URL=http://127.0.0.1:18765/v1
 export AZURE_OPENAI_API_KEY=stub-not-a-key AZURE_OPENAI_ENDPOINT=http://127.0.0.1:18765
-unset PYTHONPATH
+unset PYTHONPATH NAM_TEST_TCK_DOCS
 
 case $mode in
   relate)
@@ -66,6 +67,8 @@ neo4j_unreachable='Neo4j at bolt://127\.0\.0\.1:1 is unreachable \(ServiceUnavai
 # each adapter (tests/test_docs_examples.py, requires_reason), matched in full.
 docs_test='test_example_group_with_requires_runs_and_prints_what_the_pages_show'
 docs_scope="tests\.test_docs_examples::$docs_test\[[^]]+\]"
+tck_docs_test='test_conformance_kit_shell_snippets'
+tck_docs_scope="tests\.test_docs_examples::$tck_docs_test"
 docs_needs_pydantic_ai='needs neo4j_agent_memory_pydantic_ai, which this environment cannot import'
 docs_needs_langchain='needs neo4j_agent_memory_langchain, which this environment cannot import'
 
@@ -93,7 +96,8 @@ case $suite in
     else
       check+=(--half relate --half neo4j)
     fi
-    # The library's environment has neither adapter: their documentation groups skip, in both modes.
+    # These documentation tests run separately in their own jobs.
+    check+=(--allow "$tck_docs_scope" 'runs in the Relate TCK job')
     check+=(--allow "$docs_scope" "$docs_needs_pydantic_ai" --allow "$docs_scope" "$docs_needs_langchain")
     ;;
   examples)
@@ -174,6 +178,16 @@ PYTHONPATH="$root/.github/scripts" NAM_CI_BACKENDS_FILE="$backends" \
 
 python3 "$root/.github/scripts/check_junit.py" "$junit" --suite "$suite ($mode, Python $python)" \
   --backends "$backends" ${check[@]+"${check[@]}"} || status=1
+
+if [[ $suite == tck && $mode == relate ]]; then
+  # The two commands that run the full conformance kit belong to this job alone.
+  docs_junit="$out/junit-$suite-docs-$mode.xml"
+  rm -f "$docs_junit"
+  NAM_TEST_TCK_DOCS=1 uv run --no-sync python -m pytest -p no:cacheprovider -rfEs --junitxml="$docs_junit" \
+    "$root/tests/test_docs_examples.py::$tck_docs_test" || status=$?
+  python3 "$root/.github/scripts/check_junit.py" "$docs_junit" --suite "TCK documentation examples ($mode, Python $python)" \
+    --require-pass "$tck_docs_scope" || status=1
+fi
 
 if [[ -n ${docs_other:-} ]]; then
   # The documentation examples that need this adapter, in its environment (the root's pytest

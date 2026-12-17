@@ -7,3 +7,6 @@ run = ["agent.py", "history.py", "authority.py", "tools.py", "trace.py", "by_han
 models = ["models_openai.py", "models_ollama.py"]
 stand_in = "pydantic_ai_agent"
 requires = ["neo4j_agent_memory_pydantic_ai"]
+
+[not_run]
+"install.sh" = "Installs framework and provider packages from PyPI."
