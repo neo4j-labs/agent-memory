@@ -51,6 +51,40 @@ async def test_unchanged_flush_row_bound(store, config, hook):
     assert meter.rows == expected_rows
 
 
+@pytest.mark.parametrize("review", [True, False])
+async def test_only_cap_blocked_group_retries_after_utc_rollover(store, config, review):
+    from datetime import timedelta
+
+    from neo4j_agent_memory import queries as Q
+    from neo4j_agent_memory.write.curation import _quota_id
+    from support.sync_cases import NOW
+
+    now = NOW
+    memory = await scripted(store, config, clock=lambda: now, extra={
+        "curation.promote_at": .6, "curation.max_review_per_agent_per_day": 1,
+        "curation.max_auto_per_agent_per_day": 1,
+    })
+    await store.write(Q.QUOTA_CHARGE, {"id": _quota_id(now, "a", review=review), "amount": 1, "limit": 1})
+    if review:
+        await memory.long_term.add_fact(Scope("sam", agent_id="a"), "Museum", "opens", "daily", level="agent")
+    else:
+        for agent in "ab":
+            await evidence(memory, "user-" + agent, agent, verdict="success")
+    await memory.flush()
+    pending = await memory.review.pending(W, kind="promotion")
+    if review:
+        assert not pending
+    else:
+        assert pending[0].inputs["blocked"] == ["daily_cap"]
+    assert not (await memory.flush()).stage("curation").written
+    assert not (await engine.run_stage(memory, "curation", W)).written
+    now += timedelta(days=1)
+    result = (await memory.flush()).stage("curation")
+    assert result.written == ({"proposals": 1} if review else {"proposals": 1, "promoted": 1})
+    assert not (await engine.run_stage(memory, "curation", W)).written
+    assert not (await memory.flush()).stage("curation").written
+
+
 async def test_about_discovery_and_full_pass_follow_only_direct_links(store, config):
     memory = await scripted(store, config)
     await store.write(

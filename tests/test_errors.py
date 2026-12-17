@@ -16,7 +16,15 @@ from support import skill_scenarios as skills
 from support.curation_scenarios import W, differing, evidence, reviewer, scripted
 from support.recording import dump, unchanged
 from support.sync_cases import RUN, pair as pair
-from test_curation_moves import A, setup
+
+A = Scope("sam", "run", agent_id="a")
+
+
+@pytest.fixture
+async def workbench(store, config):
+    memory = Memory(store, config=config.with_values({"agents.enabled": True}))
+    await memory.setup()
+    return memory
 
 
 def test_error_hierarchy():
@@ -59,33 +67,31 @@ async def test_decision_and_relationship_conflicts(store, config):
         assert type(bad.value) is ValueError
 
 
-async def test_unmerge_requires_a_live_survivor(store, config):
-    memory = await setup(store, config)
-    a = await memory.long_term.add_entity(A, "NY", "place")
+async def test_unmerge_requires_a_live_survivor(store, workbench):
+    a = await workbench.long_term.add_entity(A, "NY", "place")
     with pytest.raises(ConflictError, match="not a merged entity"):
-        await memory.review.unmerge(W, a.id)
+        await workbench.review.unmerge(W, a.id)
     await store.write("MATCH (e:Entity {id:$id}) SET e.mergedInto='missing'", {"id": a.id})
     with pytest.raises(ConflictError, match="not a live entity"):
-        await memory.review.unmerge(W, a.id)
+        await workbench.review.unmerge(W, a.id)
 
 
-async def test_agent_and_run_conflicts(store, config):
-    memory = await setup(store, config)
-    await memory.agents.create(W, "retired", name="Old")
-    await memory.agents.delete(W, "retired")
+async def test_agent_and_run_conflicts(store, workbench):
+    await workbench.agents.create(W, "retired", name="Old")
+    await workbench.agents.delete(W, "retired")
     at = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    await memory.short_term.add_message(A, "user", "hello", created_at=at)
+    await workbench.short_term.add_message(A, "user", "hello", created_at=at)
     async with unchanged(store):
         with pytest.raises(ConflictError, match="cannot update a deleted agent"):
-            await memory.agents.update(W, "retired", name="New")
+            await workbench.agents.update(W, "retired", name="New")
         with pytest.raises(IdConflictError):
-            await memory.agents.create(W, "retired", name="New")
+            await workbench.agents.create(W, "retired", name="New")
         with pytest.raises(ConflictError, match="runs absent from agent"):
-            await memory.run_sets.create(W, agent_id="b", name="test", conversation_ids=[A.conversation_id])
+            await workbench.run_sets.create(W, agent_id="b", name="test", conversation_ids=[A.conversation_id])
         with pytest.raises(ConflictError, match="after the first message"):
-            await memory.runs.start(A, started_at=at + timedelta(seconds=1))
+            await workbench.runs.start(A, started_at=at + timedelta(seconds=1))
         with pytest.raises(ConflictError, match="before the start or last message"):
-            await memory.runs.complete(A, completed_at=at - timedelta(seconds=1))
+            await workbench.runs.complete(A, completed_at=at - timedelta(seconds=1))
 
 
 async def test_only_failed_outbox_entries_can_change(pair):
@@ -99,7 +105,8 @@ async def test_only_failed_outbox_entries_can_change(pair):
 
 
 async def test_curation_conflicts_and_required_hook(store, config):
-    memory = await setup(store, config)
+    memory = Memory(store, config=config.with_values({"agents.enabled": True, "curation.enabled": True}))
+    await memory.setup()
     team = Scope("sam", team_id="blue")
     fact = await memory.long_term.add_fact(A, "Park", "opens", "daily", level="agent")
     private = await memory.long_term.add_fact(team, "user", "likes", "trains", level="team")
