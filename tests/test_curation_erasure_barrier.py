@@ -322,6 +322,50 @@ async def test_pending_user_text_never_reaches_summary_redaction(store, config):
     assert not await store.read("MATCH (p:Proposal) RETURN p.id", {})
 
 
+@pytest.mark.parametrize("event", ["pending", "revised", "removed"])
+async def test_summary_rechecks_grounded_support_after_quota_read(store, config, monkeypatch, event):
+    from neo4j_agent_memory import forgetting
+    from test_curation_guards import intervene_after
+
+    seen = []
+
+    def redact(text):
+        seen.append(text)
+        return "safe"
+
+    memory = await setup(store, config, **{"curation.redact": redact})
+    peer = await setup(store, config, **{"forget.batch_nodes": 1})
+    await evidence(memory, "sam", "a")
+    # Both summaries depend on Sam only through grounding, one and two hops away.
+    await store.write(
+        "MATCH (m:Message {id:'m-run-a'}) "
+        "CREATE (o:Observation {id:'o', rev:'v1', agentId:'a', space:'agent:a', content:'private observation'})"
+        "-[:GROUNDED_IN]->(m), "
+        "(:Reflection {id:'r', rev:'v1', agentId:'a', space:'agent:a', content:'private reflection'})"
+        "-[:GROUNDED_IN]->(o), "
+        "(:Observation {id:'control', rev:'v1', agentId:'b', space:'agent:b', userId:'lee', content:'eligible'})", {})
+
+    async def change():
+        assert not seen
+        if event == "pending":
+            context = await forgetting.deletion_context(peer, Scope("sam"), "user_request", None)
+            await peer._forget.start_erasure("sam", context)
+            assert await store.read(Q.FORGET_JOB, {"jobId": "forget:sam"}) == [{"nextStatement": 0}]
+            assert not memory._forget.interrupted("sam")
+        else:
+            update = "SET n.rev='v2', n.content='edited'" if event == "revised" else "DETACH DELETE n"
+            await peer.store.write("MATCH (n) WHERE n.id IN ['o','r'] " + update, {})
+
+    intervene_after(monkeypatch, curation, "_today", change)
+    report = (await memory.flush()).stage("curation")
+    assert report.written == {"proposals": 1}
+    assert await store.read("MATCH (p:Proposal) RETURN p.itemId AS item", {}) == [{"item": "control"}]
+    assert await store.read(
+        "MATCH (q:PipelineMeta) WHERE q.used IS NOT NULL RETURN q.id ENDS WITH ':b' AS control, q.used AS used",
+        {}) == [{"control": True, "used": 1}]
+    assert seen == ["eligible"]
+
+
 @pytest.mark.parametrize("finish", [False, True])
 async def test_forget_between_discovery_and_commit_blocks_entire_batch(store, config, monkeypatch, finish):
     memory = await _candidates(store, config)
