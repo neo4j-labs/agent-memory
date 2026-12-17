@@ -18,9 +18,9 @@ from neo4j_agent_memory.scope import Scope, _SessionScope
 from neo4j_agent_memory.spaces import _access
 from neo4j_agent_memory.stores.base import GuardRefused, write_guarded
 from neo4j_agent_memory.write import learn
-from neo4j_agent_memory.write.curation_eligibility import redact_text
 from neo4j_agent_memory.write.families import Family, LearnTrace
 from neo4j_agent_memory.write.flush_budget import FlushBudget
+from neo4j_agent_memory.write.redaction import redact_text
 from neo4j_agent_memory.write.runner import check_stages
 from neo4j_agent_memory.write.stage_run import StageRun
 

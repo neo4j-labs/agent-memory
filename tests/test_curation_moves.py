@@ -116,6 +116,37 @@ async def test_team_move_is_solo_and_each_demotion_restores_one_binding(store, c
     await memory.review.decide(W, again.id, "promote")
 
 
+async def test_team_move_detaches_comparison_until_workspace_join(store, config):
+    memory, first = await pair(store, config)
+    await memory.review.decide(W, first.id, "promote")
+    owner = await props(store, first.item_id)
+    for agent in "cd":
+        await evidence(memory, "user-" + agent, agent)
+    await memory.flush()
+    [row] = await memory.review.pending(W, kind="promotion")
+    assert row.target_id == owner["id"]
+    peer = await props(store, row.support[1]["id"])
+
+    session = reviewer(memory, team="red")
+    await session.review.decide(row.id, "promote", level="team")
+    team = await props(store, row.item_id)
+    assert team["space"] == "team:red" and "mergedInto" not in team
+    assert await props(store, peer["id"]) == peer
+    [decision] = await store.read(
+        "MATCH (p:Proposal {id:$id}) OPTIONAL MATCH (p)-[:TARGETS]->(s) "
+        "RETURN p.supportIds AS ids, p.targetId AS target, p.comparisonRevs AS revs, s.id AS link",
+        {"id": row.id})
+    assert decision == dict(ids=[row.item_id], target=None, revs=[], link=None)
+
+    assert await session.curation.promote([row.item_id]) == 1
+    assert await props(store, owner["id"]) == owner
+    assert await props(store, row.item_id) == dict(team, mergedInto=owner["id"])
+    [join] = await store.read(
+        "MATCH (p:Proposal {sourceSpace:'team:red'})-[:TARGETS]->(s) "
+        "RETURN p.priorPromotion AS prior, p.promotedRev AS rev, p.textFrom AS wording, s.id AS target", {})
+    assert join == dict(prior=row.id, rev=None, wording=None, target=owner["id"])
+
+
 @pytest.mark.parametrize("kind", ["fact", "decision"])
 async def test_redaction_covers_content_vectors_and_archived_revisions(store, config, kind):
     seen = []

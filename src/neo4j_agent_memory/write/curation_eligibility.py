@@ -5,11 +5,10 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from contextlib import AsyncExitStack
-from typing import TYPE_CHECKING, Callable, Sequence
+from typing import TYPE_CHECKING, Sequence
 
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._scope_filter import scoped
-from neo4j_agent_memory.errors import HookError
 from neo4j_agent_memory.forgetting import job_versions
 from neo4j_agent_memory.schema.erasure_records import ERASURE_PREFIX, erasure_id
 from neo4j_agent_memory.stores.base import GuardRefused, guarded_batch
@@ -124,23 +123,6 @@ async def _dependencies(memory: Memory, proposal: dict) -> dict | None:
         return None
     return dict(proposal, supportIds=[*proposal["supportIds"], *compared],
                 supportRevs=[*proposal["supportRevs"], *compared.values()])
-
-
-def redaction_text(value: object) -> str:
-    if not isinstance(value, str):
-        raise HookError("curation.redact must return text", hook="curation.redact")
-    return value
-
-
-def redact_text(hook: Callable[[str], str], value: str, failure: str) -> str:
-    """Raise outside the handler so the hook exception cannot survive as context."""
-    try:
-        result = hook(value)
-    except Exception:
-        pass
-    else:
-        return redaction_text(result)
-    raise HookError(failure, hook="curation.redact")
 
 
 REDACTION_CHANGED = "redaction changed, refresh the review queue"

@@ -3442,6 +3442,8 @@ TypeError = "An argument has the wrong type."
 UpgradeRequiredError = "The store needs migration."
 ValueError = "An id or argument value is invalid."
 VisibilityError = "The caller lacks permission to remove the items."
+["CurationMemory.remove".ignore]
+ConfigError = "Curation requires agents, so lookup never uses the agents-disabled scope check."
 
 ["ReviewMemory.remove_by_agent"]
 text = "Remove entity contributions from one agent. Delete exclusive entities and choose a surviving description for shared ones."
@@ -3500,6 +3502,8 @@ ReadOnlyError = "The store is read-only."
 TypeError = "An argument has the wrong type."
 ValueError = "An argument value is invalid."
 VisibilityError = "The caller lacks the necessary permissions."
+["CurationMemory.demote".ignore]
+ConfigError = "Curation requires agents, so lookup never uses the agents-disabled scope check."
 
 ["CurationMemory.demote_by_agent"]
 text = "Withdraw workspace and team items supported by a particular agent. The cutoff applies to the creation time of the contributing item, including merged members."
