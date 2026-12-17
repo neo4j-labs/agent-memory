@@ -9,13 +9,15 @@ from pathlib import Path
 
 import pytest
 
-from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory import keys, queries as Q
+from support.recording import plain
 from support.recording_compatibility import RECORDING_ADDED, RECORDING_AFTER, RECORDING_BEFORE, RECORDING_CHANGED, RECORDING_STATEMENTS, RECORDING_STORE, Placed, translate
 from support.recording_statements import LEGACY_RECORDING_FILES
 
 pytestmark = pytest.mark.w0_exit
 
 FIXTURES = Path(__file__).parent / "fixtures"
+RECORDING_FILES = {**LEGACY_RECORDING_FILES, "key_scope": "key_scope_off_unchanged.json"}
 
 
 def test_the_translation_tables_evidence_entries_land_where_the_recordings_hold_them():
@@ -36,7 +38,7 @@ def test_the_translation_tables_evidence_entries_land_where_the_recordings_hold_
 
 def _parts(name: str) -> list:
     """The recording `name` as each engine's run holds it (one part for those recorded once)."""
-    loaded = json.loads((FIXTURES / LEGACY_RECORDING_FILES[name]).read_text())
+    loaded = json.loads((FIXTURES / RECORDING_FILES[name]).read_text())
     if "RelateStore" in loaded:
         return [loaded["RelateStore"], loaded["Neo4jStore"]]
     if "relate" in loaded:
@@ -45,11 +47,10 @@ def _parts(name: str) -> list:
 
 
 def test_each_stored_change_is_held_by_every_recording_it_names_and_translated_away():
-    """Each `RECORDING_CHANGED` entry's `before` is in every part of the recordings it names (schema version
-    2's record in the four that dump the store; the aliases in the two that run resolve); after
-    translation none is left and each `after` is there instead, and every recorded alias write is
-    translated to the new statement."""
-    assert Counter(c.adr for c in RECORDING_CHANGED) == {"0241": 1, "0250": 2, "identity": 30, "spaces": 21}
+    """Each stored change replaces its exact original in every engine's recording."""
+    assert Counter(c.adr for c in RECORDING_CHANGED) == {
+        "0241": 1, "0250": 2, "0475": 8, "identity": 30, "spaces": 21,
+    }
     for name in sorted({name for c in RECORDING_CHANGED for name in c.recordings}):
         for part in _parts(name):
             held, translated = json.dumps(part, sort_keys=True), json.dumps(translate(name, part), sort_keys=True)
@@ -57,8 +58,41 @@ def test_each_stored_change_is_held_by_every_recording_it_names_and_translated_a
                 before, after = json.dumps(change.before, sort_keys=True), json.dumps(change.after, sort_keys=True)
                 assert before in held, (name, change.before)
                 assert before not in translated and after in translated
-            assert held.count("UNWIND $norms AS norm MERGE (a:Alias") == translated.count(json.dumps(Q.RESOLVE_ALIASES_WRITE))
-            assert "UNWIND $norms AS norm MERGE (a:Alias" not in translated
+                if change.adr == "0475":
+                    row = change.before
+                    item_id = keys.derived_id("same_as", row["aid"], row["bid"])
+                    assert change.after == {**row, "props": {**row["props"], "itemId": item_id}}
+                    assert held.count(before) == translated.count(after)
+            old_alias = "UNWIND $norms AS norm MERGE (a:Alias"
+            current_alias = json.dumps(Q.RESOLVE_ALIASES_WRITE)
+            if name == "key_scope":
+                assert old_alias not in held
+                assert held.count(current_alias) == translated.count(current_alias) == 4
+            else:
+                assert held.count(old_alias) == translated.count(current_alias)
+            assert old_alias not in translated
+
+
+@pytest.mark.parametrize("name,path,count", [
+    ("key_scope", ("properties/judge-on/before_forget",), 6),
+    ("write_stages", ("general", "store"), 2),
+])
+def test_review_keys_only_change_exact_recorded_edges_and_reorder_changed_dumps(name, path, count):
+    rules = [c for c in RECORDING_CHANGED if c.adr == "0475" and name in c.recordings]
+    assert len(rules) == count
+    change = rules[0]
+    before = change.before
+    other = next(c.before for c in RECORDING_CHANGED if c.adr == "0475" and name not in c.recordings)
+    unknown = {**before, "aid": "unknown"}
+    keyed = {**before, "props": {**before["props"], "itemId": "existing"}}
+
+    def relationships(rows):
+        return translate(name, {"nodes": [], "relationships": rows}, at=path)["relationships"]
+
+    untouched = plain([unknown, keyed, other])
+    assert relationships(untouched) == untouched
+    expected = sorted([*untouched, plain(change.after)], key=json.dumps)
+    assert json.dumps(relationships([*untouched, before])) == json.dumps(expected)
 
 
 def _calls(value) -> list:

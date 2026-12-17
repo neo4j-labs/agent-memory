@@ -1,10 +1,11 @@
-"""Predict bounded whole-user forget calls in the committed compatibility recordings."""
+"""Predict erasure calls in the committed compatibility recordings."""
 
 from __future__ import annotations
 
 from typing import Any
 
 from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory._write_batch import WRITE_GUARD_REASONS
 from neo4j_agent_memory.stores.base import abort_on_refusal
 
 
@@ -115,3 +116,27 @@ def erasure_calls(items: list[Any]) -> list[Any]:
             routes.extend([("space", "user:" + user), ("boundUserId", user), ("userId", user)])
         out.extend(["read", Q.ERASE_EMPTY_HEADS[field], {"id": value}] for field, value in routes)
     return out
+
+
+def add_erasure_guards(recording: dict) -> None:
+    """ADR 0472. Derive the conversation precondition from each recorded pre-deletion dump."""
+    def insert(calls, nodes):
+        found = next(i for i, call in enumerate(calls) if call[:2] == ["read", Q.FORGET_CONVERSATION_FOUND])
+        scope = calls[found][2]
+        run = scope["conversationId"]
+        stages = ("distill", "extract", "resolve", "reconcile", "summarize", "outcome")
+        ids = [f"stage:{stage}:{run}" for stage in stages]
+        params = {"cursorIds": ids, "conversationId": run, "userId": scope["userId"]}
+        progress = sorted((node["props"] for node in nodes if node["props"].get("id") in ids), key=lambda p: p["id"])
+        checkpoints = [dict(id=p["id"], position=p["throughIndex"], last=p["throughId"],
+                            total=p["throughCount"], state="") for p in progress]
+        batch = next(call[1] for call in calls[found:] if call[0] == "write_batch")
+        calls.insert(found, ["read", Q.ERASE_PROGRESS, params])
+        batch.insert(1, [abort_on_refusal(Q.ERASE_PROGRESS_GUARD, WRITE_GUARD_REASONS),
+                         {**params, "stageProgress": checkpoints}])
+
+    if "before_delete" in recording:
+        insert(recording["calls"], recording["before_delete"]["nodes"])
+    for key in recording:
+        if key.endswith("/before_forget"):
+            insert(recording[key.removesuffix("/before_forget") + "/forget"]["calls"], recording[key]["nodes"])
