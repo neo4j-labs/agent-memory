@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory._write_batch import CommitCondition, WRITE_GUARD_REASONS, WriteOutcome
+from neo4j_agent_memory._write_batch import CommitCondition, WRITE_GUARD_REASONS, WriteOutcome, commit_guarded
 from neo4j_agent_memory.errors import ConflictError, ScopeError
 from neo4j_agent_memory.schema import manager as schema
 from neo4j_agent_memory.schema.erasure_records import ERASURE_PREFIX, erasure_id
@@ -170,13 +170,9 @@ class ForgetJobs:
                 return WriteOutcome.ERASED
             if fence is not None:
                 return await fence.write(ops, condition)
-            if condition is None:
-                await self.store.write_batch(ops)
-            else:
-                try:
-                    await write_guarded(self.store, [condition.op], ops, reasons=WRITE_GUARD_REASONS)
-                except GuardRefused:
-                    return condition.refused
+            if condition is not None:
+                return await commit_guarded(self.store, ops, condition)
+            await self.store.write_batch(ops)
             return WriteOutcome.COMMITTED
         finally:
             writers.remove(finished)

@@ -1,6 +1,10 @@
 """Seed workspace entity merges and inspect their deletion records."""
 
-from neo4j_agent_memory import Scope, keys
+from neo4j_agent_memory import Principal, Scope, SessionContext, keys
+
+
+def session(memory, grants):
+    return memory.session(SessionContext("s", "", "a", memory.origin, Principal("member", "human"), grants))
 
 
 async def merge_pair(memory, source, target, method):

@@ -4,12 +4,11 @@ import asyncio
 
 import pytest
 
-from neo4j_agent_memory import Grant, Memory, Scope, VisibilityError, _batching, keys, queries as Q
+from neo4j_agent_memory import Grant, Memory, Scope, StaleError, VisibilityError, _batching, keys, queries as Q
 from neo4j_agent_memory.spaces import grants_workspace
-from support.entity_merges import pair_row, seed_pairs
+from support.entity_merges import pair_row, seed_pairs, session
 from support.recording import RecordingStore
 from support.scale_metrics import MeteredStore
-from test_review_queue import session
 
 W = Scope.workspace()
 
@@ -114,6 +113,25 @@ async def test_changed_before_commit(store, config, monkeypatch, decision):
     assert {key for key, item in history.items() if item.decided_by == "editor"} == set(ids[2:])
     assert [p.id for p in await memory.review.pending(W)] == ids[1:2]
     assert not await store.read("MATCH (e:Entity {id:'to-0'}) WHERE e.mergedInto IS NOT NULL RETURN e.id", {})
+
+
+@pytest.mark.parametrize("decision", ["confirm", "reject"])
+async def test_single_decision_loses_to_peer_at_commit(store, config, monkeypatch, decision):
+    memory, [item_id] = await queue(store, config, 1)
+    review = session(memory, grants_workspace()).review
+    peer = Memory(RecordingStore(store), config=memory.config)
+    commit = store.write_guarded
+
+    async def compete(guards, ops):
+        await peer.review.decide(W, item_id, "reject", by="peer")
+        await commit(guards, ops)
+
+    monkeypatch.setattr(store, "write_guarded", compete)
+    with pytest.raises(StaleError, match="no longer pending"):
+        await review.decide(item_id, decision)
+    [item] = await review.history()
+    assert (item.id, item.status, item.decided_by) == (item_id, "rejected", "peer")
+    assert not await store.read("MATCH (e:Entity) WHERE e.mergedInto IS NOT NULL RETURN e.id", {})
 
 
 @pytest.mark.parametrize("bound", [False, True])

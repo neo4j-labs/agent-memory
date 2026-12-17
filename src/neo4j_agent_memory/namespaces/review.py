@@ -6,13 +6,13 @@ import asyncio
 import json
 import re
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Sequence
+from typing import TYPE_CHECKING, Any, Literal, Sequence
 
 from neo4j_agent_memory._local_policy import local_read, local_unsupported
 from neo4j_agent_memory import _batching, keys
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._quote import quote_block, quote_line
-from neo4j_agent_memory._write_batch import WRITE_GUARD_REASONS
+from neo4j_agent_memory._write_batch import CommitCondition, WriteOutcome
 from neo4j_agent_memory.checks import check_count
 from neo4j_agent_memory.errors import ConfigError, NotFoundError, ScopeError, StaleError, VisibilityError
 from neo4j_agent_memory.models import ReleaseResult, ReviewItem
@@ -21,7 +21,6 @@ from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.namespaces.agents import workspace
 from neo4j_agent_memory.schema.manager import require_schema_record
 from neo4j_agent_memory.scope import Scope, _SessionScope
-from neo4j_agent_memory.stores.base import GuardRefused, write_guarded
 from neo4j_agent_memory.spaces import _check_record, check, readable
 
 if TYPE_CHECKING:
@@ -324,25 +323,30 @@ class ReviewMemory:
                 raise StaleError("review item is no longer pending")
             return await self._pair(scope, item_id)
 
-    async def _reject(self, scope: Scope, pairs: list[dict], review: dict, threshold: float) -> bool:
-        now = self._m._now()
-        props = {**review, "status": "rejected", "reviewedAt": now}
+    def _pair_write(self, scope: Scope, pairs: list[dict], review: dict, threshold: float,
+                    status: Literal["rejected", "confirmed"], now: datetime
+                    ) -> tuple[tuple[str, dict[str, Any]], CommitCondition | None]:
+        """Keep the pending pair's evidence and confidence, guarding workspace decisions at commit."""
+        props = {**review, "status": status, "reviewedAt": now}
+        if status == "confirmed":
+            props["mergedAt"] = now
         if not self._m.config.agents.enabled:
             [pair] = pairs
-            async with self._m._scoped_write(scope) as commit:
-                await commit([(Q.SAME_AS_UPDATE, {**scope.params(), "now": now, "sameAs": props,
-                                                  "fromId": pair["aid"], "toId": pair["bid"]})])
-            return True
+            return (Q.SAME_AS_UPDATE, {**scope.params(), "now": now, "sameAs": props,
+                                       "fromId": pair["aid"], "toId": pair["bid"]}), None
         params = dict(space="org:", reviewPairs=pairs, minSimilarity=threshold)
-        ops = await self._m._prepare_batch([(Q.REVIEW_DECISION, {**params, "now": now, "sameAs": props})], "metadata")
-        try:
-            await write_guarded(self._m.store, [(Q.REVIEW_PENDING_GUARD, params)], ops, reasons=WRITE_GUARD_REASONS)
-        except GuardRefused:
-            return False
-        return True
+        condition = CommitCondition((Q.REVIEW_PENDING_GUARD, params), WriteOutcome.PRECONDITION_FAILED)
+        return (Q.REVIEW_DECISION, {**params, "now": now, "sameAs": props}), condition
+
+    async def _reject(self, scope: Scope, pairs: list[dict], review: dict, threshold: float) -> bool:
+        op, condition = self._pair_write(scope, pairs, review, threshold, "rejected", self._m._now())
+        if condition is None:
+            async with self._m._scoped_write(scope) as commit:
+                return bool(await commit([op]))
+        return bool(await self._m._write_guarded_metadata([op], condition))
 
     async def _confirm(self, scope: Scope, pair: dict, review: dict, by: str | None, threshold: float) -> bool:
-        from neo4j_agent_memory.write.resolve import ResolveStage, Scored
+        from neo4j_agent_memory.write.resolve import Confirmation, ResolveStage, Scored
         from neo4j_agent_memory.write.stage_run import StageRun
 
         owner = Scope("") if self._m.config.agents.enabled else scope
@@ -354,11 +358,10 @@ class ReviewMemory:
         stage.calls_model = False
         run = StageRun(self._m, stage, asyncio.Semaphore(1))
         best = Scored(rows[1], pair["confidence"], pair["method"] or "review")
-        workspace_review = (dict(space="org:", reviewPairs=[pair], minSimilarity=threshold)
-                            if owner.shared else None)
-        return await stage._merge(run, owner, rows[0], best, reviewed_by=review["reviewedBy"], review=review,
-                                  workspace_review=workspace_review,
-                                  identity=keys.mint("review", scope=scope, by=by))
+        now = self._m._now()
+        op, condition = self._pair_write(scope, [pair], review, threshold, "confirmed", now)
+        confirmation = Confirmation(keys.mint("review", scope=scope, by=by), now, op, condition)
+        return await stage._merge(run, owner, rows[0], best, confirmation=confirmation)
 
     @local_unsupported
     async def decide_many(self, scope: Scope, *, min_similarity: float, decision: str, by: str | None = None) -> int:

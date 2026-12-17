@@ -7,6 +7,8 @@ from datetime import datetime
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Literal, Mapping, Protocol, Sequence
 
+from neo4j_agent_memory.stores.base import GraphStore, GuardRefused, write_guarded
+
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
 
@@ -31,6 +33,15 @@ class CommitCondition:
 
 
 WRITE_GUARD_REASONS = ("erased", "superseded", "changed")
+
+
+async def commit_guarded(store: GraphStore, ops: Sequence[Op], condition: CommitCondition) -> WriteOutcome:
+    """Commit a prepared batch under one condition, without a lease or admission guard."""
+    try:
+        await write_guarded(store, [condition.op], ops, reasons=WRITE_GUARD_REASONS)
+    except GuardRefused:
+        return condition.refused
+    return WriteOutcome.COMMITTED
 
 
 RevisionKind = Literal["Entity", "Fact", "Preference", "Decision"]
