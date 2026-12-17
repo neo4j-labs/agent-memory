@@ -404,8 +404,6 @@ def run_query(*, mode: str, exact: bool, wildcard: bool, agent: str | None, afte
         # entry there, so seek the agent alone and check creation time instead.
         recorded = base + " AND c.startedAt >= $prev" + (" AND c.startedAt < $end" if daily else "")
         created = base + " AND c.startedAt IS NULL"
-        if mode != "list":
-            return recorded + projection + " UNION ALL " + created + projection
         base = "CALL () { " + recorded + " RETURN c UNION ALL " + created + " RETURN c } WITH c"
     if after:
         boundary = "datetime({datetime:$afterTime, timezone:'UTC'})"

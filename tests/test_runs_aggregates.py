@@ -48,6 +48,7 @@ async def test_aggregate_values(memory, monkeypatch, page_size):
     from neo4j_agent_memory.namespaces import aggregates
 
     monkeypatch.setattr(aggregates, "_PAGE_SIZE", page_size)
+    monkeypatch.setattr(aggregates, "_CONTENT_PAGE_SIZE", page_size)
     m = memory
     stats = await m.runs.stats(A)
     assert stats == await m.runs.stats(W, agent_id="a")
@@ -111,7 +112,10 @@ async def test_grants_and_markers(memory):
     assert not await m.runs.markers(Scope.agent("b"))
 
 
-async def test_observations(memory):
+async def test_observations(memory, monkeypatch):
+    from neo4j_agent_memory.namespaces import aggregates
+
+    monkeypatch.setattr(aggregates, "_PAGE_SIZE", 1)
     m = memory
     await m.store.write(
         "UNWIND $rows AS row CREATE (o:Observation) SET o += row",
@@ -222,8 +226,12 @@ async def test_tool_gap_raw_payloads_custom_empty_keys_and_excerpt_limit(store, 
 
 
 @pytest.mark.parametrize("tz", ["Asia/Tokyo", "America/Los_Angeles"])
-async def test_daily_calendar_boundaries_and_rolling_window(store, config, tz):
+async def test_daily_calendar_boundaries_and_rolling_window(store, config, tz, monkeypatch):
     from zoneinfo import ZoneInfo
+
+    from neo4j_agent_memory.namespaces import aggregates
+
+    monkeypatch.setattr(aggregates, "_PAGE_SIZE", 1)
 
     now = datetime(2026, 11, 2, 12, tzinfo=UTC)
     zone = ZoneInfo(tz)
@@ -262,39 +270,52 @@ async def test_daily_calendar_boundaries_and_rolling_window(store, config, tz):
     assert (await m.runs.stats(A, since=middle + timedelta.resolution)).runs == 2
 
 
-async def test_since_all_reports_and_grants(memory, monkeypatch):
+@pytest.mark.parametrize("method,args,project,expected,text_only", [
+    ("stats", (), lambda stats: (stats.runs, stats.judged), (2, 0), False),
+    ("tool_usage", (), list, [], False),
+    ("tool_gaps", (), list, [], False),
+    ("unmet_criteria", (), list, [], False),
+    ("step_vocabulary", (), list, [], True),
+    ("similar", ("calendar",), lambda runs: [r.id for r in runs], ["three", "two"], True),
+    ("observations", (), lambda rows: [o.id for o in rows], ["now"], True),
+])
+async def test_since_all_reports_and_grants(memory, monkeypatch, method, args, project, expected, text_only):
     from neo4j_agent_memory.namespaces import aggregates
 
     monkeypatch.setattr(aggregates, "_PAGE_SIZE", 1)
+    monkeypatch.setattr(aggregates, "_CONTENT_PAGE_SIZE", 1)
     m = memory
     first = T - timedelta(days=3)
     await m.store.write("UNWIND $rows AS row CREATE (o:Observation) SET o += row", {
         "rows": [dict(id=i, agentId="a", space="agent:a", content="text", createdAt=when, conversationId=run)
                  for i, when, run in (("linked", T, "one"), ("older", first, None), ("now", T, None))]
     })
-    for method, args in (("stats", ()), ("tool_usage", ()), ("tool_gaps", ()), ("unmet_criteria", ()),
-                         ("step_vocabulary", ()), ("similar", ("calendar",)), ("observations", ())):
-        call = getattr(m.runs, method)
-        kwargs = {"agent_id": "a"}
-        original = await call(W, *args, **kwargs)
-        assert original == await call(W, *args, **kwargs, since=None)
-        assert original == await call(W, *args, **kwargs, since=first)
-        later = await call(W, *args, **kwargs, since=first + timedelta.resolution)
-        assert later == await getattr(session(m, grants_workspace()).runs, method)(
-            *args, **kwargs, since=first + timedelta.resolution)
-        if method == "stats":
-            assert later.runs == 2 and later.judged == 0
-        elif method == "similar":
-            assert sorted(r.id for r in later) == ["three", "two"]
-        elif method == "observations":
-            assert [o.id for o in later] == ["now"]
-        else:
-            assert not later
-        with pytest.raises(ValueError, match="timezone-aware"):
-            await call(W, *args, **kwargs, since=T.replace(tzinfo=None))
+    call = getattr(m.runs, method)
+    original = await call(W, *args, agent_id="a")
+    assert original == await call(W, *args, agent_id="a", since=None)
+    assert original == await call(W, *args, agent_id="a", since=first)
+    later = await call(W, *args, agent_id="a", since=first + timedelta.resolution)
+    assert later == await getattr(session(m, grants_workspace()).runs, method)(
+        *args, agent_id="a", since=first + timedelta.resolution)
+    assert project(later) == expected
+    with pytest.raises(ValueError, match="timezone-aware"):
+        await call(W, *args, agent_id="a", since=T.replace(tzinfo=None))
+    with pytest.raises(VisibilityError):
+        await getattr(session(m, grants_user("u")).runs, method)(*args, agent_id="a", since=T)
+    if text_only:
         with pytest.raises(VisibilityError):
-            await getattr(session(m, grants_user("u")).runs, method)(*args, **kwargs, since=T)
+            await getattr(session(m, grants_agent_wide("a")).runs, method)(*args, agent_id="a", since=T)
+        with pytest.raises(VisibilityError):
+            await call(A, *args, agent_id="a", since=T)
 
+
+async def test_since_overlapping_grants(memory, monkeypatch):
+    from neo4j_agent_memory.namespaces import aggregates
+
+    monkeypatch.setattr(aggregates, "_PAGE_SIZE", 1)
+    monkeypatch.setattr(aggregates, "_CONTENT_PAGE_SIZE", 1)
+    m = memory
+    first = T - timedelta(days=3)
     exact = session(m, grants_user_agent("u", "a"))
     wide = session(m, grants_agent_wide("a"))
     mixed = session(m, (*grants_agent_wide("a"), *grants_user_agent("u", "a")))
@@ -302,14 +323,6 @@ async def test_since_all_reports_and_grants(memory, monkeypatch):
     assert await mixed.runs.stats(since=first) == await wide.runs.stats(since=first) == await m.runs.stats(A)
     assert (await mixed.runs.tool_gaps(since=first))[0].snippets
     assert not (await wide.runs.tool_gaps(since=first))[0].snippets
-    for method in ("step_vocabulary", "similar", "observations"):
-        kwargs = {"agent_id": "a", "since": T}
-        if method == "similar":
-            kwargs["query"] = "calendar"
-        with pytest.raises(VisibilityError):
-            await getattr(wide.runs, method)(**kwargs)
-        with pytest.raises(VisibilityError):
-            await getattr(m.runs, method)(A, **kwargs)
 
 
 async def test_unassigned_overlap_paging_and_exclusions(store, config, monkeypatch):
@@ -348,25 +361,76 @@ async def test_unassigned_overlap_paging_and_exclusions(store, config, monkeypat
     assert (await mixed.runs.daily(1, "UTC"))[0].runs == 2
 
 
-async def test_run_selection_rows_and_batches(store, config, monkeypatch):
-    from neo4j_agent_memory._scope_filter import run_query
-    from support.scale_metrics import MeteredStore
-    from test_workspace import profile
+async def test_step_vocabulary_counts_and_orders_across_pages(memory, monkeypatch):
+    from neo4j_agent_memory.namespaces import aggregates
 
-    meter = MeteredStore(store)
+    monkeypatch.setattr(aggregates, "_PAGE_SIZE", 1)
+    await memory.store.write(
+        "MATCH (c:Conversation {agentId:'a'}) "
+        "CREATE (c)-[:HAS_TRACE]->(rt:ReasoningTrace {space:c.space}) "
+        "WITH c, rt UNWIND ['z', c.id, 'a'] AS action "
+        "CREATE (rt)-[:HAS_STEP]->(:AgentStep {space:c.space, actionTaken:action})", {})
+    assert await memory.runs.step_vocabulary(W, 2) == [("a", 3), ("z", 3)]
+    assert await session(memory, grants_user_agent("u", "a")).runs.step_vocabulary(2) == [("a", 1), ("one", 1)]
+
+
+async def test_run_selection_rows_and_batches(store, config, monkeypatch):
+    import gc
+    from weakref import ref
+
+    from neo4j_agent_memory._batching import BATCH_SIZE
+    from neo4j_agent_memory._scope_filter import run_query
+    from support.scale_metrics import MeteredStore, profile
+
+    class RunId(str):
+        """A weak-referenceable value to detect retained ids or measurements."""
+
+    class PageMeter(MeteredStore):
+        """Each selected page feeds a detail query before the next page is read."""
+
+        def reset(self):
+            super().reset()
+            self.pending = None
+            self.pages = []
+            self.first_id = None
+
+        async def read(self, cypher, params):
+            if "excluded" in params and "MATCH (c:Conversation)" in cypher:
+                assert self.pending is None
+                assert params["limit"] <= BATCH_SIZE
+                if len(self.pages) == 2 and self.first_id is not None:
+                    gc.collect()  # Bolt driver results may still be in reference cycles.
+                    assert self.first_id() is None
+                rows = await super().read(cypher, params)
+                assert len(rows) <= params["limit"]
+                if rows:
+                    if not self.pages and self.method != "similar":  # Similar retains its best summaries.
+                        rows[0]["id"] = RunId(rows[0]["id"])
+                        self.first_id = ref(rows[0]["id"])
+                    self.pending = [r["id"] for r in rows]
+                    self.pages.append(len(rows))
+                return rows
+            rows = await super().read(cypher, params)
+            if self.pending is not None and params.get("ids") == self.pending:
+                self.pending = None
+            return rows
+
+    meter = PageMeter(store)
     m = Memory(meter, config=config.with_values({"agents.enabled": True}), clock=lambda: T)
     await m.setup()
 
     async def seed(agent, prefix, n, when):
         await store.write(
             "UNWIND range(1, $n) AS i CREATE (:Conversation {id:$prefix+toString(i), space:'user:u', "
-            "userId:'u', agentId:$agent, createdAt:$when, startedAt:CASE WHEN i % 2 = 0 THEN $when END})",
+            "userId:'u', agentId:$agent, success:false, createdAt:$when, startedAt:CASE WHEN i % 2 = 0 THEN $when END})",
             {"n": n, "agent": agent, "prefix": prefix, "when": when})
 
     async def measured(method, *args, **kwargs):
         meter.reset()
+        meter.method = method
         result = await getattr(m.runs, method)(*args, **kwargs)
-        assert all(n <= 1000 for sizes in meter.list_lengths.values() for n in sizes)
+        assert meter.pending is None
+        assert all(n <= BATCH_SIZE for sizes in meter.list_lengths.values() for n in sizes)
         return result, meter.rows
 
     async def reports():
@@ -378,8 +442,8 @@ async def test_run_selection_rows_and_batches(store, config, monkeypatch):
     before = await reports()
     await seed("b", "other", 2000, T)
     assert await reports() == before
-    query = run_query(mode="aggregate", fields="metrics", exact=False, wildcard=True, agent="a")
-    rows, plan = await profile(store, query, {"agentId": "a", "excluded": []})
+    query = run_query(mode="list", fields="metrics", exact=False, wildcard=True, agent="a")
+    rows, plan = await profile(store, query, {"agentId": "a", "excluded": [], "limit": BATCH_SIZE})
     assert len(rows) == 6
     while plan.get("children"):
         [plan] = plan["children"]
@@ -390,7 +454,10 @@ async def test_run_selection_rows_and_batches(store, config, monkeypatch):
     await seed("a", "past", 2000, T - timedelta(days=40))
     assert await measured("daily", A, 7, "UTC") == before[-1]
     assert (await measured("stats", A))[0].runs == 2006
-    assert max(meter.list_lengths["ids"]) == 1000
+    assert meter.pages == [BATCH_SIZE, BATCH_SIZE, 6]
+    assert max(meter.list_lengths["ids"]) == BATCH_SIZE
+    assert (await measured("daily", A, 41, "UTC"))[0][0].runs == 2000
+    assert meter.pages == [BATCH_SIZE, BATCH_SIZE, 6]
     recent, rows = await measured("stats", A, since=T)
     assert recent.runs == 4 and rows == 8
     assert len((await measured("similar", W, "test", agent_id="a"))[0]) == 5
@@ -403,6 +470,7 @@ async def test_run_selection_rows_and_batches(store, config, monkeypatch):
     monkeypatch.setattr(aggregates, "summaries", no_summaries)
     for method in ("unmet_criteria", "step_vocabulary", "observations", "tool_usage", "tool_gaps"):
         assert (await measured(method, W, agent_id="a"))[0] == []
+        assert sum(meter.pages) == 2006
     for method in ("tool_usage", "tool_gaps"):
         assert await measured(method, A, since=T) == ([], 4)
 
@@ -464,4 +532,5 @@ async def test_verdict_projection_stops_at_page_boundary(store, config):
         last = await mixed.runs.list(limit=1000, after=page.next)
     assert [s.id for s in (*page.items, *last.items)] == ids
     with m.store.projection(ids):
-        assert (await mixed.runs.stats(since=NOW)).judged == 1001
+        stats = await mixed.runs.stats(since=NOW)
+        assert (stats.judged, stats.average_score) == (1001, .8)

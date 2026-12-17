@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 from collections import defaultdict
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any, Sequence
+from typing import TYPE_CHECKING, Any, AsyncIterator, Sequence
 
 from neo4j_agent_memory._batching import batches
 from neo4j_agent_memory._scope_filter import run_query
@@ -66,11 +67,11 @@ def user_reads(scope: Scope, *, numbers: bool) -> dict[str, str | None]:
     return result
 
 
-async def select_runs(memory: Memory, scope: Scope, selection: str | RunPage | None = None, *,
+async def select_runs(memory: Memory, scope: Scope, selection: str | RunPage, *,
                       agent_id: str | None = None, aggregate: bool = False,
                       text_only: bool = False, fields: str = "summary",
                       since: datetime | None = None, end: datetime | None = None) -> RunSelection:
-    """Select by id, a page, or all matching runs using the same grant policy."""
+    """Select by id or page using the same grant policy."""
     _literal_id(agent_id)
     listing = not isinstance(selection, str)
     users = user_reads(scope, numbers=listing and not text_only)
@@ -124,17 +125,17 @@ async def select_runs(memory: Memory, scope: Scope, selection: str | RunPage | N
             values["conversationId"] = conversation_id
         case RunPage(limit, after):
             mode = "list"
-            values["limit"] = limit + 1
+            # Reports consume the whole selection. Only public pages need a
+            # lookahead row to distinguish an exact last page from a continuation.
+            values["limit"] = limit if aggregate else limit + 1
             if after is not None:
                 values.update(afterTime=after.time, afterId=after.id)
-        case None:
-            mode = "aggregate"
     query = run_query(mode=mode, exact=len(users) == 1, wildcard=wildcard,
                       agent=agent_id, mixed=bool(exact_users), after=after is not None,
                       fields=fields, since=since is not None, daily=end is not None)
     # Like properties(c), omit absent values so trace fallbacks still apply.
     rows = [{k: v for k, v in row.items() if v is not None} for row in await memory._read(query, values)]
-    if isinstance(selection, RunPage) and len(rows) > selection.limit:
+    if isinstance(selection, RunPage) and len(rows) == values["limit"]:
         rows = rows[:selection.limit]
         return RunSelection(rows, RunCursor(started_at(rows[-1]), rows[-1]["id"]))
     return RunSelection(rows)
@@ -223,6 +224,16 @@ async def cursors_for(memory: Memory, ids: list[str]) -> dict[str, list[dict]]:
     return cursors
 
 
+@asynccontextmanager
+async def read_group() -> AsyncIterator[asyncio.TaskGroup]:
+    """Join sibling reads on failure or cancellation and expose the original error."""
+    try:
+        async with asyncio.TaskGroup() as group:
+            yield group
+    except ExceptionGroup as errors:
+        raise errors.exceptions[0] from None
+
+
 async def summaries(memory: Memory, scope: Scope, runs: list[dict]) -> list[RunSummary]:
     return [summary for summary, _ in await summary_rows(memory, scope, runs)]
 
@@ -240,15 +251,11 @@ async def _summary_batch(memory: Memory, scope: Scope, runs: list[dict]) -> list
     ids = [run["id"] for run in runs]
     # A rejected append stays attached for retry. Its parent may still be
     # readable, so check each child's current space before counting or quoting it.
-    try:
-        async with asyncio.TaskGroup() as group:
-            counts = group.create_task(memory._read(_SUMMARY_COUNTS, {"ids": ids}))
-            traces = group.create_task(completed_traces(memory, ids, text=True))
-            stages = group.create_task(cursors_for(memory, ids))
-            verdicts = group.create_task(memory._read(verdict_query("summary"), {"ids": ids}))
-    except ExceptionGroup as errors:
-        # The group has joined all reads. Preserve the original store exception.
-        raise errors.exceptions[0] from None
+    async with read_group() as group:
+        counts = group.create_task(memory._read(_SUMMARY_COUNTS, {"ids": ids}))
+        traces = group.create_task(completed_traces(memory, ids, text=True))
+        stages = group.create_task(cursors_for(memory, ids))
+        verdicts = group.create_task(memory._read(verdict_query("summary"), {"ids": ids}))
 
     stats = {r["id"]: r for r in counts.result()}
     fallback = traces.result()

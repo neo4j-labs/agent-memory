@@ -14,7 +14,7 @@ from neo4j_agent_memory.spaces import grants_workspace, grants_workspace_admin
 from neo4j_agent_memory.write.graphrag_extract import schema_text
 from support.curation_scenarios import evidence, reviewer, scripted
 from support.recording import RecordingStore, dump
-from support.scale_metrics import MeteredStore
+from support.scale_metrics import MeteredStore, profile
 from support.sync_cases import RUN, pair
 from test_forget_complete import fill
 from test_write_read_integration import labels_left
@@ -250,20 +250,6 @@ async def test_wipe_requires_both_workspace_read_and_forget(store, config, keep_
         assert ("Agent" in counts.by_label) == keep_workbench
         if access == read:
             await memory.long_term.add_fact(Scope("bob"), "Porto", "in", "Portugal")
-
-
-async def profile(store, text, params):
-    """Run the real statement and inspect operator rows, which GraphStore does not expose."""
-    query = "PROFILE " + text
-    if hasattr(store, "_driver"):
-        result = await store._driver.execute_query(query, params, database_=store.database)
-        return [r.data() for r in result.records], result.summary.profile
-
-    def work():
-        result = store._execute(query, params)
-        return [r.data() for r in result], result.consume().plan["root"]
-
-    return await store._retrying(work)
 
 
 async def test_label_count_plan_and_wipe_batch_rows(store, config, monkeypatch):

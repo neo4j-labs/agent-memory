@@ -70,3 +70,17 @@ class MeteredStore:
 
             return single
         return member
+
+
+async def profile(store, text, params):
+    """Run the real statement and inspect operator rows, which GraphStore does not expose."""
+    query = "PROFILE " + text
+    if hasattr(store, "_driver"):
+        result = await store._driver.execute_query(query, params, database_=store.database)
+        return [r.data() for r in result.records], result.summary.profile
+
+    def work():
+        result = store._execute(query, params)
+        return [r.data() for r in result], result.consume().plan["root"]
+
+    return await store._retrying(work)

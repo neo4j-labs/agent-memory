@@ -13,16 +13,14 @@ from neo4j_agent_memory.spaces import readable
 def run_targets():
     now = datetime(2026, 1, 1, tzinfo=UTC)
     for mode, fields, bound in (
-        ("get", "summary", ""), ("list", "summary", ""), ("list", "ids", ""),
-        ("list", "summary", "since"), ("list", "ids", "since"),
-        ("aggregate", "metrics", "daily"),
-        *(("aggregate", projection, date) for projection in ("metrics", "criteria", "outcome", "ids")
+        ("get", "summary", ""), ("list", "metrics", "daily"),
+        *(("list", projection, date) for projection in ("summary", "ids", "metrics", "criteria", "outcome")
           for date in ("", "since")),
     ):
         name = "runs." + (bound or mode)
-        if bound == "since" and mode == "list":
+        if bound == "since":
             name += ".list"
-        projection = "" if fields in ("summary", "metrics") else " " + fields
+        projection = "" if fields == "summary" else " " + fields
         for shape, users, agent in (
             ("user", 1, None), ("users", 2, None), ("workspace", 0, None),
             ("agent", 0, "agent"), ("agent-user", 1, "agent"), ("agent-users", 2, "agent"),

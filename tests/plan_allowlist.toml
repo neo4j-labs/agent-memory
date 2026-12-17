@@ -734,63 +734,55 @@ shapes = ["levels-pending", "levels-workspace"]
 reason = "This workspace read includes all user spaces. Relate does not seek space for STARTS WITH."
 
 [[scan]]
-statement = "runs.aggregate"
-engines = ["relate"]
-shapes = ["workspace", "workspace criteria", "workspace outcome", "workspace ids"]
-reason = "All user spaces are selected. Relate cannot seek userId IS NOT NULL or a date expression across agents."
-
-[[scan]]
-statement = "runs.aggregate"
-engines = ["relate"]
-shapes = ["unassigned", "unassigned criteria", "unassigned outcome", "unassigned ids"]
-reason = "Unassigned includes missing and empty agentId. A range index omits missing values."
-
-[[scan]]
 statement = "runs.list"
 engines = ["relate"]
-shapes = ["workspace", "workspace after", "workspace ids", "workspace ids after"]
+shapes = [
+  "workspace", "workspace after", "workspace ids", "workspace ids after",
+  "workspace metrics", "workspace metrics after", "workspace criteria", "workspace criteria after",
+  "workspace outcome", "workspace outcome after",
+]
 reason = "All user spaces are selected. Relate cannot seek userId IS NOT NULL or a date expression across agents."
 
 [[scan]]
 statement = "runs.list"
 engines = ["relate"]
-shapes = ["unassigned", "unassigned after", "unassigned ids", "unassigned ids after", "mixed-unassigned union"]
+shapes = [
+  "unassigned", "unassigned after", "unassigned ids", "unassigned ids after",
+  "unassigned metrics", "unassigned metrics after", "unassigned criteria", "unassigned criteria after",
+  "unassigned outcome", "unassigned outcome after", "mixed-unassigned union",
+]
 reason = "Unassigned includes missing and empty agentId. A range index omits missing values."
 
 [[scan]]
 statement = "runs.daily"
 engines = ["relate"]
-shapes = ["workspace"]
+shapes = ["workspace metrics", "workspace metrics after"]
 reason = "All user spaces are selected. Relate cannot seek userId IS NOT NULL or a date expression across agents."
 
 [[scan]]
 statement = "runs.daily"
 engines = ["relate"]
-shapes = ["unassigned"]
-reason = "Unassigned includes missing and empty agentId. A range index omits missing values."
-
-[[scan]]
-statement = "runs.since"
-engines = ["relate"]
-shapes = ["workspace", "workspace criteria", "workspace outcome", "workspace ids"]
-reason = "All user spaces are selected. Relate cannot seek userId IS NOT NULL or a date expression across agents."
-
-[[scan]]
-statement = "runs.since"
-engines = ["relate"]
-shapes = ["unassigned", "unassigned criteria", "unassigned outcome", "unassigned ids"]
+shapes = ["unassigned metrics", "unassigned metrics after"]
 reason = "Unassigned includes missing and empty agentId. A range index omits missing values."
 
 [[scan]]
 statement = "runs.since.list"
 engines = ["relate"]
-shapes = ["workspace", "workspace after", "workspace ids", "workspace ids after"]
+shapes = [
+  "workspace", "workspace after", "workspace ids", "workspace ids after",
+  "workspace metrics", "workspace metrics after", "workspace criteria", "workspace criteria after",
+  "workspace outcome", "workspace outcome after",
+]
 reason = "All user spaces are selected. Relate cannot seek userId IS NOT NULL or a date expression across agents."
 
 [[scan]]
 statement = "runs.since.list"
 engines = ["relate"]
-shapes = ["unassigned", "unassigned after", "unassigned ids", "unassigned ids after"]
+shapes = [
+  "unassigned", "unassigned after", "unassigned ids", "unassigned ids after",
+  "unassigned metrics", "unassigned metrics after", "unassigned criteria", "unassigned criteria after",
+  "unassigned outcome", "unassigned outcome after",
+]
 reason = "Unassigned includes missing and empty agentId. A range index omits missing values."
 
 [[scan]]
