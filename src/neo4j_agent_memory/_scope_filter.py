@@ -411,15 +411,14 @@ def _run_seek(*, exact: bool, wildcard: bool, agent: str | None, seek: RunSeek) 
         # UNION collapses a run reached through both the agent and an exact grant.
         users = "UNWIND $exactUsers AS u MATCH (c:Conversation {userId:u})" + _run_guards(
             filter_users=False, exact=False, agent=None)
-        base = "CALL () { " + base + " RETURN c UNION " + users + " RETURN c } WITH c"
-    elif since and agent:
+        return "CALL () { " + base + " RETURN c UNION " + users + " RETURN c } WITH c", " WHERE "
+    if since and agent:
         # Seek the composite range for recorded starts. Missing starts have no
         # entry there, so seek the agent alone and check creation time instead.
         recorded = base + " AND c.startedAt >= $prev" + (" AND c.startedAt < $end" if seek == "daily" else "")
         created = base + " AND c.startedAt IS NULL"
-        base = "CALL () { " + recorded + " RETURN c UNION ALL " + created + " RETURN c } WITH c"
-    join = " WHERE " if seek == "mixed" or (since and agent) else " AND "
-    return base, join
+        return "CALL () { " + recorded + " RETURN c UNION ALL " + created + " RETURN c } WITH c", " WHERE "
+    return base, " AND "
 
 
 _RUN_ORDER = " ORDER BY datetime({datetime:startedAt, timezone:'UTC'}) DESC, id LIMIT $limit"
