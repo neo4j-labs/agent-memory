@@ -3,7 +3,7 @@
 > neo4j-agent-memory 1.0 is unreleased. These notebooks run against the `v1.0-graphrag-gds` branch.
 
 Jupyter notebooks that show the 1.0 library at work, each telling one story from an empty store to the
-result. They double as tests: CI runs every one of them top to bottom on deterministic stand-in models,
+result. They double as tests: CI runs every one of them top to bottom with deterministic stand-ins or no model,
 so a notebook that stops working fails the build.
 
 | Notebook | What it shows | Engines |
@@ -14,10 +14,11 @@ so a notebook that stops working fails the build.
 | [`03-organisational-memory.ipynb`](03-organisational-memory.ipynb) | Neo4j (or an embedded Relate file) as the organisation's memory for three agents that each keep their own on Relate | Relate, Neo4j |
 | [`04-erasure-and-audit.ipynb`](04-erasure-and-audit.ipynb) | Audit a deletion across four levels of memory, an offline copy and an old backup | Relate, Neo4j |
 | [`05-evaluate-and-improve.ipynb`](05-evaluate-and-improve.ipynb) | Judge kettle returns, review and publish a skill, then compare two frozen run sets | Relate, Neo4j |
+| [`06-hostile-client.ipynb`](06-hostile-client.ipynb) | Check session grants, a refused HTTP refresh and offline erasure, with separate evidence from the regression suite | Relate, Neo4j |
 
 Leave `OPENAI_API_KEY` unset for reproducible results. The [smoke notebook](https://github.com/neo4j-labs/agent-memory/pull/553)
 retains an earlier real-model recording. [Notebooks 01–03](https://github.com/neo4j-labs/agent-memory/pull/554)
-retain real-model outputs including cached responses. A fresh run may differ. Notebooks 04 and 05
+retain real-model outputs including cached responses. A fresh run may differ. Notebooks 04–06
 have no saved output. Model-free notebooks run without a provider and report zero model use.
 
 ## Install
@@ -73,7 +74,7 @@ request incurred a charge.
 
 Set `NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD` and `NEO4J_DATABASE` for an **empty, disposable
 Neo4j 2026.x database with Graph Data Science**. The username and database default to `neo4j`.
-Notebook 02 requires Neo4j. With `NEO4J_URI` unset, 00, 03, 04 and 05 use embedded Relate.
+Notebook 02 requires Neo4j. With `NEO4J_URI` unset, 00 and 03–06 use embedded Relate.
 
 Notebook 04 deletes example data and keeps the remaining graph on Neo4j. Use a fresh, empty database
 with exclusive access for every run. The notebook refuses a nonempty database, including one with
@@ -82,6 +83,11 @@ erasure records left by a reset. It removes its temporary files at the end.
 Notebook 05 leaves its runs and published skill on Neo4j. Use a fresh, empty database with
 exclusive access for every run. It refuses to seed an existing memory and removes its temporary
 export when it closes. The example scripts the improvement in the second batch of returns.
+
+Notebook 06 runs without a model. It starts a loopback server with temporary tokens and
+removes its Relate files on cleanup. It refuses a nonempty database and leaves the sample on
+Neo4j. Give it a fresh, empty, exclusive database for every run. Report any authorization
+regression [privately](../SECURITY.md).
 
 Give 02 and 03 exclusive access to their database. On a fresh database, `setup()` creates the schema.
 Both notebooks default to `RESET_MEMORY = False` and stop before seeding an existing memory.
