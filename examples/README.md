@@ -25,8 +25,12 @@ have no saved output. Model-free notebooks run without a provider and report zer
 From the repository root, with [uv](https://docs.astral.sh/uv/) and Python 3.13:
 
 ```bash
-uv sync --locked --group examples --extra relate --extra nams --extra server
+uv sync --locked --group examples --extra relate --extra sync --extra server
 ```
+
+Notebook 03 uses `HttpRemote` from the `sync` extra. Each agent passes a loopback endpoint and
+its own token. The notebook also hosts the reference server, so it needs the `server` extra.
+For separate processes, see [Sync a local store over HTTP](../docs/modules/ROOT/pages/how-to/sync-over-http.adoc).
 
 The `examples` dependency group adds the kernel, the notebook runner, the OpenAI provider classes of
 neo4j-graphrag and `neo4j-viz`. Open the notebooks with VS Code using the environment's interpreter
@@ -34,7 +38,7 @@ or launch JupyterLab from the repository root. Run each notebook in its own fold
 can import the helpers in `examples/support/`.
 
 ```bash
-uv run --locked --group examples --extra relate --extra nams --extra server --with jupyterlab jupyter lab
+uv run --locked --group examples --extra relate --extra sync --extra server --with jupyterlab jupyter lab
 ```
 
 ## Without a model key
@@ -111,7 +115,7 @@ It never compares output text with the saved run. Run these commands from the re
 
 ```bash
 make test-examples                                   # every notebook on embedded Relate, as CI runs them
-NAM_TEST_NEO4J_URI=bolt://127.0.0.1:1 uv run --locked --group examples --extra relate --extra nams --extra server \
+NAM_TEST_NEO4J_URI=bolt://127.0.0.1:1 uv run --locked --group examples --extra relate --extra sync --extra server \
   pytest -p no:cacheprovider tests/test_examples.py -k relate-00   # one notebook on one engine
 ```
 
