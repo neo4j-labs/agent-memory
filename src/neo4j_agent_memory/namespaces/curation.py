@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Sequence
+from typing import TYPE_CHECKING, Sequence
 
 from neo4j_agent_memory import forgetting, queries as Q
 from neo4j_agent_memory._local_policy import local_unsupported
@@ -20,9 +18,6 @@ from neo4j_agent_memory.write.curation_eligibility import commit_many
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
-
-
-Op = tuple[str, dict[str, Any]]
 
 
 def _workspace(scope: Scope) -> None:
@@ -44,66 +39,6 @@ async def _items(memory: Memory, scope: Scope, ids: Sequence[str]) -> list[dict]
     wanted = [required_id(i, "id") for i in ids]
     allowed = await visibility(memory, scope, ("statement",))
     return await publication.load_items(memory, wanted, allowed=allowed)
-
-
-def _removal_checks(items: Sequence[dict], members: Sequence[dict]) -> list[Op]:
-    """Check the authorized versions and the complete membership, including newly attached members."""
-    checks = []
-    for label in dict.fromkeys(i["label"] for i in items):
-        rows = [{key: i[key] for key in ("id", "identifier", "rev", "space")} for i in items if i["label"] == label]
-        selection = (f"UNWIND $rows AS row MATCH (n:{label} {{id:row.id}}) "
-                     "WHERE n.identifier=row.identifier AND n.space=row.space AND n.rev=row.rev AND n.curated=true "
-                     "WITH count(n) AS found ")
-        checks.append((selection, {"rows": rows, "expected": len(rows)}))
-    owners = [i["id"] for i in items if i["label"] == "Statement"]
-    if owners:
-        selection = (
-            "UNWIND $owners AS id MATCH (m:Statement)-[:PROMOTED_FROM]->(n:Statement {id:id}) "
-            "WITH count(m) AS total, count(CASE WHEN m.mergedInto=id AND "
-            "{owner:id, identifier:m.identifier, id:m.id, rev:m.rev, space:m.space} IN $members THEN m END) AS known "
-            "WITH CASE WHEN total=known THEN total ELSE -1 END AS found "
-        )
-        checks.append((selection, {"owners": owners, "members": members, "expected": len(members)}))
-    return checks
-
-
-@asynccontextmanager
-async def removal(memory: Memory, items: Sequence[dict], context: dict) -> AsyncIterator[list[Op]]:
-    """Prepare the removal and report a stale selection only if its transaction fails."""
-    owners = [i["id"] for i in items if i["label"] == "Statement"]
-    members = await memory._read(
-        "UNWIND $owners AS id MATCH (m:Statement)-[:PROMOTED_FROM]->(:Statement {id:id}) "
-        "RETURN id AS owner, m.identifier AS identifier, m.id AS id, m.rev AS rev, m.space AS space",
-        {"owners": owners})
-    targets = [*items, *(dict(m, label="Statement") for m in members)]
-    ids = [i["id"] for i in targets]
-    previous = await memory._read(
-        "UNWIND $owners AS id MATCH (s:Statement)-[r:SUPERSEDED_BY]->(:Statement {id:id}) "
-        "WHERE r.closed=true RETURN DISTINCT s.id AS id", {"owners": owners})
-    ops: list[Op] = [(
-        "MATCH (p:Proposal) WHERE p.itemId IN $ids OR p.targetId IN $owners "
-        "SET p += $changes" + Q._PRUNE_SUPPORT,
-        dict(ids=ids, owners=owners, changes=forgetting.retire_proposal(context, removal=True)),
-    )]
-    for item in targets:
-        ops.extend(forgetting.remove_ops(item["label"], item["identifier"]))
-    if previous:
-        ops.append((Q.RECONCILE_VALID_UNTIL, {"userId": None, "statementIds": [r["id"] for r in previous]}))
-    ops.append(forgetting.record_op(targets, **context))
-    # Serialize with promotion and erasure across Memory instances. As with
-    # proposal admission, a failed guard aborts the entire batch, including
-    # tombstones and changes to earlier claims.
-    checks = _removal_checks(items, members)
-    abort = ("FOREACH (_ IN CASE WHEN found=$expected THEN [] ELSE [1] END | "
-             "CREATE (:PipelineMeta {id:'store', workspaceId:''}))")
-    guards = [(Q._FORGET_LOCK + query + abort, params) for query, params in checks]
-    try:
-        yield [*guards, *ops]
-    except Exception:
-        for query, params in checks:
-            if await memory._read(query + "RETURN found=$expected AS ok", params) == [{"ok": False}]:
-                raise StaleError("curated item or membership changed before removal") from None
-        raise
 
 
 def _cutoff(agent_id: str, since: datetime) -> dict:
@@ -213,6 +148,6 @@ class CurationMemory:
                 if not item.get("curated") or not item["space"].startswith(("org:", "team:")):
                     raise ConflictError("remove requires a curated item")
             if items:
-                async with removal(self._m, items, context) as ops:
+                async with forgetting.removal(self._m, items, context) as ops:
                     await self._m._write_metadata(ops)
         return len(items)

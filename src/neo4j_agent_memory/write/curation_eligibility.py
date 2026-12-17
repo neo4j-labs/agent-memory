@@ -5,12 +5,12 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from contextlib import AsyncExitStack
-from typing import TYPE_CHECKING, Sequence
+from typing import TYPE_CHECKING, Iterable, Sequence
 
-from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory._batching import batches
 from neo4j_agent_memory._scope_filter import scoped
 from neo4j_agent_memory.forgetting import job_versions
-from neo4j_agent_memory.schema.erasure_records import ERASURE_PREFIX, erasure_id
+from neo4j_agent_memory.schema.erasure_records import erasure_id
 from neo4j_agent_memory.stores.base import GuardRefused, guarded_batch
 from neo4j_agent_memory.write.curation_cursor import policy
 from neo4j_agent_memory.write.curation_queries import (
@@ -45,11 +45,12 @@ _OWNERS = {
 }
 
 
-async def owner_index(memory: Memory, label: str, ids) -> dict[tuple, set[str]]:
+async def owner_index(memory: Memory, label: str, ids: Iterable[str]) -> dict[tuple, set[str]]:
     owners: dict[tuple, set[str]] = defaultdict(set)
-    for row in await memory._read(_OWNERS[label], {"ids": list(ids)}):
-        owners[row["id"], row["rev"]].update(user for user in (
-            row["bound"], row["owner"], row["served"], row["direct"], *row["users"]) if user)
+    for group in batches(dict.fromkeys(ids)):
+        for row in await memory._read(_OWNERS[label], {"ids": group}):
+            owners[row["id"], row["rev"]].update(user for user in (
+                row["bound"], row["owner"], row["served"], row["direct"], *row["users"]) if user)
     return owners
 
 
@@ -60,13 +61,7 @@ async def owners_for(memory: Memory, proposal: dict) -> set[str] | None:
     depends on its merged members. A period reflection can reach multiple
     users via conversation summaries or another period reflection.
     """
-    ids = proposal["supportIds"]
-    revs = proposal["supportRevs"]
-    if not ids or len(ids) != len(revs):
-        return None
-    label = LABELS[proposal["kind"]]
-    owners = await owner_index(memory, label, ids)
-    return support_users(proposal, owners)
+    return await _all_owners(memory, [proposal])
 
 
 def support_users(proposal: dict, owners: dict) -> set[str] | None:
@@ -85,14 +80,6 @@ async def admitted(memory: Memory, proposal: dict) -> bool:
         return False
     users = await owners_for(memory, group)
     return users is not None and (not users or await job_versions(memory, users) is not None)
-
-
-async def excluded_users(memory: Memory) -> set[str]:
-    # A different worker can have started a bounded job even if this one
-    # has single-transaction erasure configured.
-    if memory._forget.batch_nodes is None:
-        return {r["id"].removeprefix(ERASURE_PREFIX) for r in await memory._read(Q.FORGET_JOBS, {})}
-    return await memory._forget.excluded_users()
 
 
 def _comparison_ids(proposal: dict) -> set[str]:
@@ -148,7 +135,7 @@ async def current(memory: Memory, proposals: Sequence[dict], *, show_changed: bo
             " RETURN n.id AS id, n.rev AS rev", {"ids": sorted(ids)})
         valid.update((label, row["id"], row["rev"]) for row in rows)
     compared = await _comparisons(memory, {i for p in proposals for i in _comparison_ids(p)})
-    excluded = await excluded_users(memory)
+    excluded = await memory._forget.excluded_users()
     return [p for p in proposals if p["supportIds"] and len(p.get("supportRevs", ())) == len(p["supportIds"])
             and all((LABELS[p["kind"]], i, rev) in valid for i, rev in zip(p["supportIds"], p["supportRevs"]))
             and (LABELS[p["kind"]] == "Statement" or reviewed_summary(p, memory.config.curation, show_changed=show_changed))
@@ -167,12 +154,21 @@ async def commit(memory: Memory, proposal: dict, ops: Sequence[Op]) -> bool:
 
 
 async def _all_owners(memory: Memory, groups: Sequence[dict]) -> set[str] | None:
-    users = set()
+    by_label: dict[str, list[dict]] = defaultdict(list)
     for group in groups:
-        owners = await owners_for(memory, group)
-        if owners is None:
+        if not group["supportIds"] or len(group["supportIds"]) != len(group["supportRevs"]):
             return None
-        users.update(owners)
+        by_label[LABELS[group["kind"]]].append(group)
+
+    users = set()
+    for label, proposals in by_label.items():
+        ids = (i for proposal in proposals for i in proposal["supportIds"])
+        owners = await owner_index(memory, label, ids)
+        for proposal in proposals:
+            contributors = support_users(proposal, owners)
+            if contributors is None:
+                return None
+            users.update(contributors)
     return users
 
 

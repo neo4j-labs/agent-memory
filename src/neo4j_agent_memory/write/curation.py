@@ -28,7 +28,7 @@ from neo4j_agent_memory.write.curation_candidates import (
 )
 from neo4j_agent_memory.write.curation_cursor import Cursor
 from neo4j_agent_memory.write.curation_eligibility import (
-    admitted, commit, excluded_users, owner_index, owners_for, reviewed_summary, support, support_users,
+    admitted, commit, owner_index, owners_for, reviewed_summary, support, support_users,
 )
 from neo4j_agent_memory.write.curation_publication import move
 from neo4j_agent_memory.write.curation_queries import LABELS, REVIEW_CHARGE, proposal_write, quota_id
@@ -428,7 +428,7 @@ async def execute(memory: Memory, scope: Scope | None, budget: FlushBudget | Non
     candidates, curated = await catalogue(memory, cursor)
     pending = {}
     summaries = await summaries_for(memory, scope, cursor, pending)
-    hidden = await excluded_users(memory)
+    hidden = await memory._forget.excluded_users()
     verdicts, owners = {}, {}
     admission = _Admission(run, cursor)
     queue = []
