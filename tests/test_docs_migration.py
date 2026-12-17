@@ -27,6 +27,13 @@ def test_unreleased_links_to_migration_sections():
         assert f"{guide}#{section}" in targets
         assert f"[#{section}]" in page
 
+    breaking = unreleased.split("### Breaking changes from 0.8\n")[1].partition("\n### ")[0]
+    [agentcore] = [item for item in breaking.split("\n- ") if "AgentCore" in item]
+    link, *status, request = agentcore.strip().splitlines()
+    assert "AWS Bedrock AgentCore" in link and f"({guide}#integrations)" in link
+    assert " ".join(line.strip() for line in status) == AGENTCORE_STATUS
+    assert "https://github.com/neo4j-labs/agent-memory/issues/new" in request
+
 
 def test_agentcore_has_its_own_migration_guidance():
     table = GUIDE.read_text(encoding="utf-8").split("[#integrations]")[1].split("|===")[1]
