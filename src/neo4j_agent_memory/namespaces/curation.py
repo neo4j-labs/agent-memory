@@ -91,9 +91,8 @@ class CurationMemory:
             for proposal, item in zip(proposals, items, strict=True):
                 if target := proposal.pop("_batchTarget", None):
                     proposal = dict(proposal, targetId=target)
-                ops.extend(await publication.promotion_ops(
-                    self._m, scope, proposal, item, target="org:", reason=reason,
-                    by=by, automatic=False, team_source=True))
+                ops.extend(await publication.team_promotion_ops(
+                    self._m, scope, proposal, item, reason=reason, by=by))
             checked = [dict(p, _publishing=True) for p in proposals]
             if ops and not await commit_many(self._m, checked, ops):
                 raise StaleError("team item changed before promotion")

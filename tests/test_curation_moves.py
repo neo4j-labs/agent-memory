@@ -95,6 +95,7 @@ async def test_team_move_is_solo_and_each_demotion_restores_one_binding(store, c
     [record] = await store.read(
         "MATCH (p:Proposal {sourceSpace:'team:red'}) RETURN properties(p) AS p", {})
     assert record["p"]["decidedBy"] == "curator" and "score" not in record["p"]
+    assert record["p"]["priorPromotion"] == proposal.id and "textFrom" not in record["p"]
     original.update(stage="curation", principalId="curator", principalKind="human")
     original.pop("model")
     original.pop("prompt")

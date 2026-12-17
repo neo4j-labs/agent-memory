@@ -558,7 +558,9 @@ async def test_judge_decides_the_review_band(store, tmp_path):
             found = await entities(memory)
             if outcome == "merged":
                 assert props["status"] == "confirmed" and props["method"] == "llm" and props["reviewedBy"] == "judge"
-                assert found["Lisboa"]["mergedInto"] == found["Lisbon"]["id"]
+                live = found["Lisbon"]
+                assert found["Lisboa"]["mergedInto"] == live["id"]
+                assert (live["stage"], live["prompt"], live["model"]) == ("resolve", JUDGE.resolve.prompt, llm.model_name)
             elif outcome == "rejected":
                 assert props["status"] == "rejected" and props["reviewedBy"] == "judge" and props["reviewedAt"] == CLOCK
             else:

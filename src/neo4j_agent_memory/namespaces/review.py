@@ -360,7 +360,7 @@ class ReviewMemory:
         best = Scored(rows[1], pair["confidence"], pair["method"] or "review")
         now = self._m._now()
         op, condition = self._pair_write(scope, [pair], review, threshold, "confirmed", now)
-        confirmation = Confirmation(keys.mint("review", scope=scope, by=by), now, op, condition)
+        confirmation = Confirmation(keys.mint("review", scope=scope, by=by), now, lambda: [op], condition)
         return await stage._merge(run, owner, rows[0], best, confirmation=confirmation)
 
     @local_unsupported
