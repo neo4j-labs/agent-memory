@@ -422,7 +422,7 @@ A coroutine: call it with `await`.
 
 |===
 
-*Returns* `+FlushResult+`. One report per stage, pass and unindexed message counts, and work held by other flushers. Repeat with the same scope while `deferred` is true. Wait between calls when `held` is nonempty.
+*Returns* `+FlushResult+`. One report per stage, pass and unindexed message counts, and work held by other flushers. If a proposal changes, a supporting id is ambiguous or redaction fails during automatic promotion, the curation stage counts the attempt under `review` in `dropped`. Repeat with the same scope while `deferred` is true. Wait between calls when `held` is nonempty.
 
 .Errors `flush()` raises
 [cols="2,7",options="header"]
