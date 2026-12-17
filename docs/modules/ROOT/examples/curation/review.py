@@ -37,6 +37,7 @@ async def main() -> None:
             [row] = await reviewer.review.pending(kind="promotion")
             print(row.item_kind, row.text)
             print("Target", row.target_space, "Source runs", row.inputs["runs"])
+            print("Blocked", *row.inputs["blocked"])
             print("Enter team, workspace or reject. Press Enter to defer.")
             choice = input().strip()
             if choice == "reject":

@@ -1,0 +1,3 @@
+run = ["worker.py"]
+backend = "neo4j"
+uses = ["server-curation/notice.py"]

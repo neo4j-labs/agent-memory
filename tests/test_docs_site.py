@@ -185,6 +185,32 @@ def test_every_further_check_in_the_code_is_stated():
     assert not missing, "state these rules in configuration_notes.toml [accepts]:\n" + "\n".join(missing)
 
 
+def test_curation_guide_lists_every_promotion_block():
+    source = CONFIG_SOURCE.parent / "write" / "curation.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    codes = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        if ast.unparse(node.func.value) not in {"blocked", "inputs['blocked']"}:
+            continue
+        assert node.func.attr == "append", f"check how curation writes blocked codes at line {node.lineno}"
+        [value] = node.args
+        if isinstance(value, ast.Name):
+            # The support checks append the loop variable for each count below its minimum.
+            [loop] = [n for n in ast.walk(tree) if isinstance(n, ast.For)
+                      and ast.unparse(n.target) == value.id and node in ast.walk(n)]
+            codes.update(ast.literal_eval(loop.iter))
+        elif isinstance(value, ast.IfExp):
+            codes.update((ast.literal_eval(value.body), ast.literal_eval(value.orelse)))
+        else:
+            codes.add(ast.literal_eval(value))
+
+    page = MODULE / "pages" / "how-to" / "curate-organizational-memory.adoc"
+    table = page.read_text(encoding="utf-8").split("[#blocked]")[1].split("|===")[1]
+    assert set(re.findall(r"^\|`([a-z_]+)`$", table, re.M)) == codes
+
+
 # --- No code or output typed into a page -----------------------------------------------------
 
 # Example files whose content something runs or produces: Python and Cypher are run, a `.out`
