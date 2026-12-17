@@ -475,15 +475,42 @@ async def test_criteria_page_uses_one_query_and_the_last_packed_boundary():
     assert following.args == (query, {**params, "cursor": {"time": T, "id": "y"}})
 
 
+async def test_mixed_grants_and_report_windows_are_disjoint():
+    from neo4j_agent_memory.namespaces._run_read import DailyWindow, ReportPage, RunPage, select_runs
+
+    grants = dict(exact=False, wildcard=True, agent="a")
+    listing = RunPage(1)
+    query, params = listing.request(**grants, mixed=True)
+    assert "$exactUsers" in query and "$since" not in query and "$end" not in query
+    assert params == {"limit": 2}
+    with pytest.raises(TypeError, match="unexpected keyword argument 'since'"):
+        listing.request(**grants, mixed=True, since=T)
+    with pytest.raises(TypeError, match="unexpected keyword argument 'since'"):
+        await select_runs(AsyncMock(), A, listing, since=T)
+
+    end = T + timedelta(days=1)
+    daily = ReportPage(1, "metrics", DailyWindow(T, end))
+    query, params = daily.request(**grants)
+    assert "$exactUsers" not in query and "$since" in query and "$end" in query
+    assert params == {"since": T, "prev": T - timedelta.resolution, "end": end, "limit": 1}
+    with pytest.raises(TypeError, match="unexpected keyword argument 'mixed'"):
+        daily.request(**grants, mixed=True)
+    with pytest.raises(TypeError, match="unexpected keyword argument 'end'"):
+        ReportPage(1, "metrics", end=end)
+    for incomplete in (DailyWindow(None, end), DailyWindow(T, None)):
+        with pytest.raises(ValueError, match="timezone-aware datetime"):
+            ReportPage(1, "metrics", incomplete).request(**grants)
+
+
 async def test_incompatible_criteria_page_shapes_are_rejected():
-    from neo4j_agent_memory.namespaces._run_read import CriteriaPage, RunPage, select_runs
+    from neo4j_agent_memory.namespaces._run_read import CriteriaPage, ReportPage, select_runs
 
     memory = AsyncMock()
     memory._forget.excluded_users.return_value = set()
     with pytest.raises(ValueError, match="flat run projection"):
-        await select_runs(memory, A, RunPage(1, report="criteria"))
+        await select_runs(memory, A, ReportPage(1, "criteria"))
     with pytest.raises(TypeError, match="unexpected keyword argument 'end'"):
-        await select_runs(memory, A, CriteriaPage(1), since=T, end=T + timedelta(days=1))
+        await select_runs(memory, A, CriteriaPage(1, since=T), end=T + timedelta(days=1))
     with pytest.raises(TypeError, match="unexpected keyword argument 'end'"):
         CriteriaPage(1, end=T + timedelta(days=1))
     memory._read.assert_not_awaited()

@@ -299,6 +299,24 @@ def test_the_allowlist_names_only_statements_and_shapes_that_exist():
     assert not unknown, f"allow-list entries for no scoped statement or shape: {unknown}"
 
 
+@pytest.mark.parametrize("seek,missing", [
+    ("mixed", "CALL () { "), ("daily", " } WITH c"), ("since", " UNION ALL "),
+])
+def test_run_plans_require_the_first_page_union(monkeypatch, seek, missing):
+    from neo4j_agent_memory.namespaces import _run_read
+    from support.run_queries import run_targets
+
+    original = _run_read.run_page_query
+
+    def damaged_query(**options):
+        query = original(**options)
+        return query.replace(missing, "") if options["seek"] == seek else query
+
+    monkeypatch.setattr(_run_read, "run_page_query", damaged_query)
+    with pytest.raises(AssertionError, match="missing required union"):
+        list(run_targets())
+
+
 def test_the_scan_rule_catches_what_it_is_for():
     relate_scan = {"root": {"operator": "ProduceResults", "details": "", "children": [
         {"operator": "NodeByLabelScan", "details": "(c:Conversation), WHERE filter", "children": []}]}}
