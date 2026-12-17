@@ -173,12 +173,12 @@ async def test_failed_pull_is_atomic(tmp_path, transfer, status):
 @pytest.mark.parametrize("cancellations", [1, 2])
 @pytest.mark.parametrize("existing", [False, True], ids=["absent", "existing"])
 async def test_cancelled_pull_cleans_up_a_file_still_opening(tmp_path, monkeypatch, cancellations, existing):
-    from neo4j_agent_memory import nams
+    from neo4j_agent_memory import http_remote
 
     target = tmp_path / "slice"
     if existing:
         target.write_bytes(b"previous")
-    create = nams.NamedTemporaryFile
+    create = http_remote.NamedTemporaryFile
     loop = asyncio.get_running_loop()
     opening, release = asyncio.Event(), threading.Event()
     file = None
@@ -207,9 +207,9 @@ async def test_cancelled_pull_cleans_up_a_file_still_opening(tmp_path, monkeypat
             return httpx.Response(200, json=META.to_dict())
         return httpx.Response(200, content=_slice())
 
-    monkeypatch.setattr(nams, "NamedTemporaryFile", slow_open)
+    monkeypatch.setattr(http_remote, "NamedTemporaryFile", slow_open)
     replace = Mock(wraps=os.replace)
-    monkeypatch.setattr(nams.os, "replace", replace)
+    monkeypatch.setattr(http_remote.os, "replace", replace)
     async with _client(respond) as remote:
         task = asyncio.create_task(remote.pull(PullRequest(), target))
         try:
