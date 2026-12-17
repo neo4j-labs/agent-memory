@@ -64,6 +64,13 @@ A small budget alone must never quarantine a local write.
 
 include::partial$known-limits/slice-export-cost.adoc[]
 
+== What appears in local context
+
+A pull controls what the agent can read offline. Context settings control what it sees in a prompt.
+By default, `context()` returns matching message excerpts and can also include published skills when agents are enabled.
+To include pulled preferences, matching team or workspace facts and named entities, enable `context.instructions`, `context.statements` and `context.entities` on the cache.
+See xref:how-to/pull-and-push.adoc#local-context[the same slice with and without these sections].
+
 == What happens at the next refresh
 
 A complete refresh replaces the pulled graph, discards locally derived results and resets processing cursors.

@@ -280,12 +280,19 @@ class Outbox:
             raise ConfigError("outbox requires local.enabled and outbox.enabled")
         self._m = memory
 
-    async def rejected(self) -> list[JournalEntry]:
-        """Rejected and blocked operations, including the rejection reason."""
+    async def _inspect(self, states: Sequence[str]) -> list[JournalEntry]:
         from neo4j_agent_memory._expiry import check
 
         await check(self._m)
-        return await entries(self._m, ["rejected", "blocked"])
+        return await entries(self._m, states)
+
+    async def pending(self) -> list[JournalEntry]:
+        """Pending operations in sequence order, including their local arguments."""
+        return await self._inspect(["pending"])
+
+    async def rejected(self) -> list[JournalEntry]:
+        """Rejected and blocked operations, including the rejection reason."""
+        return await self._inspect(["rejected", "blocked"])
 
     async def retry(self, ids: Sequence[str]) -> None:
         """Queue selected failures for the next push at their original positions."""

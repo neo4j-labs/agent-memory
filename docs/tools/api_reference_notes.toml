@@ -3362,6 +3362,12 @@ ScopeError = "The remote has a different origin or agent, or returned invalid ac
 ["Outbox.push".ignore]
 EmbeddingLengthError = "Delivery checks the parameters of journal updates. These writes carry no embeddings."
 
+["Outbox.pending"]
+text = "List queued operations without sending them or changing their state."
+returns = "Pending entries in sequence order, including their local arguments, which can contain personal data. An empty list means no operations are pending."
+["Outbox.pending".raises]
+LocalStoreError = "The cache has expired, has an unfinished refresh or contains conflicting slice records."
+
 ["Outbox.rejected"]
 text = "Read operations still in the rejected or blocked state."
 returns = "Entries in sequence order, including their arguments and failure reason."
