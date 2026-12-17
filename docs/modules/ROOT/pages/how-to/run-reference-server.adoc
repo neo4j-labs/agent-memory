@@ -57,11 +57,7 @@ Set `NEO4J_USERNAME` (default `neo4j`) and `NEO4J_PASSWORD` in the server enviro
 Choose a database with `--database` (default `neo4j`).
 For an existing store, match its embedding settings with `--embedding-model` and `--embedding-dimensions`.
 
-To host an application-owned `Memory`, enable `agents.enabled`, await `memory.setup()`, then give
-xref:reference/sync.adoc#api-create-app[`neo4j_agent_memory.reference_server.create_app(memory, token_file)`] to an ASGI server.
-Use the same event loop for the store and server and await `memory.close()` when serving ends.
-Run `await memory.flush()` yourself on the workspace with the desired processing configuration and models.
-See xref:how-to/flush.adoc[] for scheduling and retries.
+To host an application-owned `Memory`, see <<curation,Run curation beside the sync server>>.
 
 Set `slices.max_items` and `slices.max_bytes` on the server's `Memory` to limit the workspace selection for each pull.
 A client can ask for less. The server uses the smaller limit for each value and uses both configured limits when the client omits the budget.
@@ -114,6 +110,75 @@ A missing or unknown token returns HTTP 401. A refused push leaves unacknowledge
 A slice request for an unbound user returns HTTP 403.
 With a valid token, an individual journal operation that lost a required permission is rejected.
 Its local changes are quarantined for review. A fresh slice omits spaces the token can no longer read.
+
+[#curation]
+== Run curation beside the sync server
+
+The server command enables agents and sets the embedding values.
+It leaves curation off and never calls `flush()`.
+The sync routes provide no review operations.
+To review facts in the workspace, choose where to run a `Memory` with both `agents.enabled` and `curation.enabled`.
+
+Install HTTPX alongside the `server` extra to run these examples. They use it for one in-process request.
+Save this shared example as `notice.py` beside the script for your database.
+It gives xref:reference/sync.adoc#api-create-app[`create_app`] a temporary token file, then checks that the server and curator see the same workspace.
+It writes a sample fact directly through the server's `Memory` and simulates a reviewer rejecting the unverified hours.
+The trusted curator uses `Scope.workspace()` independently of the agent's token.
+For real decisions, xref:how-to/curate-organizational-memory.adoc#blocked[inspect the proposal and its evidence] before calling `review.decide()`.
+
+[source,python]
+----
+include::example$server-curation/notice.py[]
+----
+
+=== Share one `Memory` on Relate
+
+A writable open holds the Relate file exclusively.
+A second writer gets `storage locked`, even in the same process.
+Stop any command using that file before opening it in your application.
+Have the application set up one `Memory`, pass it to `create_app` and run the ASGI server on the same event loop.
+Schedule `flush()` there and use the same object for `review.pending()` and `review.decide()`.
+Close it when serving ends.
+
+Save this as `embedded.py` and run it with Python and the `relate` extra.
+It demonstrates the refusal on a temporary file and uses the original connection for both roles.
+
+[source,python]
+----
+include::example$server-curation/embedded.py[]
+----
+
+[source,text]
+----
+include::example$server-curation/embedded.out[]
+----
+
+=== Open a second `Memory` on Neo4j
+
+Keep the sync server running. Have an administrator open a second `Memory` on the same Neo4j database.
+Match `embedding.model` and `embedding.dimensions` to the server's `--embedding-model` and `--embedding-dimensions`.
+Run `flush()`, `review.pending()` and `review.decide()` in the administrator's process.
+
+For this example only, point the xref:how-to/connect-neo4j.adoc[connection variables] at an empty, disposable database.
+Save the script as `worker.py` and run it once.
+It runs both roles in one process with separate drivers, using the command's default embedding values.
+It leaves the fact and decision in Neo4j. Each context manager closes its own connection.
+
+[source,python]
+----
+include::example$server-curation-neo4j/worker.py[]
+----
+
+[source,text]
+----
+include::example$server-curation-neo4j/worker.out[]
+----
+
+Multiple workers can xref:how-to/flush.adoc[share flush work].
+A lease covers one message stage for one conversation or one analysis step for one user or space.
+If another worker holds a claim you need, `result.held` lists the skipped work and the call defers curation.
+Give the other worker time to finish and repeat while `result.deferred` is true.
+The leases do not serialize curation or review across processes. Coordinate those operations in your application.
 
 == Related
 
