@@ -263,6 +263,9 @@ Text retained in a shared memory can still contain information supplied by a use
 * An exact lookup of a forgotten memory raises `NotFoundError`. Other memories can contain the same text.
 * The sample's Cypher count finds no nodes with Alice's `userId`. A count by `userId` alone cannot check shared spaces, retained text or deletion records.
 
+Run the https://github.com/neo4j-labs/agent-memory/blob/{repository-branch}/examples/04-erasure-and-audit.ipynb[erasure and audit notebook] to check a deletion in the live graph, refresh a local copy and recover an older backup.
+It deletes example data on embedded Relate or a fresh, empty, disposable Neo4j database with GDS.
+
 == Know what it costs
 
 The work depends on the memories and provenance links affected by the request.

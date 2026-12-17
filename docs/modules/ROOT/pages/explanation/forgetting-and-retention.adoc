@@ -75,6 +75,9 @@ A shared fact, entity description, reflection or skill distilled from several ru
 
 include::partial$known-limits/older-entity-contributions.adoc[]
 
+The https://github.com/neo4j-labs/agent-memory/blob/{repository-branch}/examples/04-erasure-and-audit.ipynb[erasure and audit notebook] follows one customer's data across four levels and shows why another customer can still read a fact.
+It deletes example data on embedded Relate or a fresh, empty, disposable Neo4j database with GDS.
+
 === Deleting one message
 
 `delete_message` removes the message, and with it whatever a processing step drew from that message and no other: statements, summaries listing only it, and what was in turn drawn only from those.
