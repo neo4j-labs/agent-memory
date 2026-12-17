@@ -44,7 +44,9 @@ def run_targets():
                     params["limit"] = 50
                 elif mode == "get":
                     params["conversationId"] = "u7-c1"
-                if after:
+                if fields == "criteria":
+                    params["cursor"] = {"time": now, "id": "u7-c1"} if after else {}
+                elif after:
                     params.update(afterTime=now, afterId="u7-c1")
                 if bound:
                     params.update(since=now, prev=now - timedelta.resolution)

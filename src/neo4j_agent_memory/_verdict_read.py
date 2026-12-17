@@ -35,8 +35,11 @@ def verdict_query(field: str) -> str:
              "summary": "{value:v.value, score:v.score, source:v.source}",
              "criteria": "{revision:v.criteriaRevisionId, criteria:v.criteria}"}[field]
     count = ", count(v) AS n" if field in ("stats", "summary") else ""
+    # Seek the selected conversations first. A single pattern can expand
+    # from every verdict for each id in the page.
     return scoped(
-        "UNWIND $ids AS id MATCH (c:Conversation {id:id})-[:HAS_VERDICT]->(v:Verdict) "
+        "UNWIND $ids AS id MATCH (c:Conversation {id:id}) WITH DISTINCT c "
+        "MATCH (c)-[:HAS_VERDICT]->(v:Verdict) "
         "WITH c, v ORDER BY v.source, v.createdAt DESC, v.id DESC "
         "RETURN c.id AS id, head(collect(CASE WHEN v.source = 'human' OR v.value <> 'cannot_tell' "
         f"THEN {{value:{value}}} END)).value AS effective" + count, exact=True

@@ -385,6 +385,40 @@ async def report_memory(store, config):
     return m
 
 
+async def test_unmet_criteria_pages_preserve_effective_verdicts(report_memory, monkeypatch):
+    from neo4j_agent_memory import UnmetCriterion, queries as Q
+    from neo4j_agent_memory.namespaces import aggregates
+
+    m = report_memory
+    monkeypatch.setattr(aggregates, "_PAGE_SIZE", 3)
+    await m.agents.create(W, "a", name="One", criteria=["check"])
+    revision = (await m.agents.criteria(W, "a")).id
+    # All verdict timestamps tie. Higher ids win within the same source,
+    # except that a judge's cannot_tell never overrides a conclusive result.
+    await m.store.write(
+        "UNWIND $rows AS row MATCH (c:Conversation {id:row.run}) "
+        "CREATE (c)-[:HAS_VERDICT]->(v:Verdict) SET v += row.props",
+        {"rows": [dict(run=run, props=dict(id=str(i), createdAt=T, source=source, value=value,
+                                           criteriaRevisionId=revision if source == "judge" else None,
+                                           criteria=json.dumps([dict(criterion="check", met=met)] * 2)))
+                  for i, (run, source, value, met) in enumerate([
+                      ("recent1", "judge", "success", True), ("recent1", "judge", "failure", False),
+                      ("recent1", "judge", "cannot_tell", True), ("recent2", "human", "cannot_tell", True),
+                      ("recent2", "judge", "failure", False), ("recent4", "judge", "failure", False),
+                      ("older1", "judge", "failure", False),
+                  ])]})
+    result, rows = await m.store.measure(m.runs.unmet_criteria(A))
+    assert result == [UnmetCriterion("check", 3, ("older1", "recent1", "recent4"))]
+    assert m.store.pages == [3, 3]
+    # Two pages and the end cursor, two revision lookups and four verdicts.
+    assert rows == 3 + 2 + 4
+    wide = session(m, grants_agent_wide("a"))
+    assert await wide.runs.unmet_criteria(since=T) == await m.runs.unmet_criteria(A, since=T) == [
+        UnmetCriterion("check", 2, ("recent1", "recent4"))]
+    await m.store.write(Q.FORGET_JOB_START, {"jobId": "forget:u"})
+    assert await wide.runs.unmet_criteria() == await m.runs.unmet_criteria(A) == []
+
+
 async def test_run_selection_seeks_only_the_requested_agent(report_memory):
     from neo4j_agent_memory._scope_filter import run_query
     from support.scale_metrics import profile
