@@ -1,2 +1,2 @@
-run = ["tokens.sh", "start.sh"]
+run = ["directory.sh", "tokens.sh", "start.sh", "run-desk.sh", "revoke.sh", "run-check.sh"]
 background = ["start.sh"]

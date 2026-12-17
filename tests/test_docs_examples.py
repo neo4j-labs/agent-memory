@@ -403,7 +403,8 @@ def run_group(group: Group, model: str | None, cwd: Path, neo4j: dict[str, str] 
             env["PYTHONPATH"] = str(cwd)
             if step in group.background:
                 token = (group.folder / "tokens.in").read_text(encoding="utf-8").strip()
-                stack.enter_context(reference_server(shell_source(group.folder / step), cwd, env, token))
+                port = stack.enter_context(reference_server(shell_source(group.folder / step), cwd, env, token))
+                env["DESK_PORT"] = str(port)
                 continue
             output, cwd = run(group, step, cwd, env)
             script = group.script(step)

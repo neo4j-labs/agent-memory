@@ -54,7 +54,8 @@ def test_agentcore_has_its_own_migration_guidance():
 
 def _environment_reads(package: Path) -> set[str]:
     names = set()
-    for path in package.rglob("*.py"):
+    files = [package] if package.is_file() else package.rglob("*.py")
+    for path in files:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):
             if isinstance(node, ast.Call) and ast.unparse(node.func) in {
@@ -78,14 +79,29 @@ def package_names() -> set[str]:
     return _environment_reads(PACKAGE)
 
 
-def _check_table(names: set[str], page: str) -> None:
+def _environment_table(page: str) -> str:
     start = "// tag::environment-variables[]"
     end = "// end::environment-variables[]"
     assert page.count(start) == page.count(end) == 1
     tagged = page.split(start)[1].split(end)[0]
     _, table, _ = tagged.split("|===")
+    return table
+
+
+def _check_table(names: set[str], page: str) -> None:
+    table = _environment_table(page)
     documented = set(re.findall(r"`([A-Z_][A-Z0-9_]*)`", table))
     assert documented == names
+
+
+def test_http_remote_has_no_environment_defaults():
+    # A new read of a hosted client's key would leave the package-wide set unchanged.
+    assert not _environment_reads(PACKAGE / "http_remote.py")
+    table = _environment_table(GUIDE.read_text(encoding="utf-8"))
+    [client] = [row for row in table.strip().split("\n\n") if "`HttpRemote`" in row]
+    label, settings = client.split("\n|")
+    assert "`sync`" in label
+    assert settings.startswith("None.") and "`endpoint`" in settings and "`api_key`" in settings
 
 
 def test_migration_table_matches_package(package_names):

@@ -135,5 +135,5 @@ include::partial$known-limits/personal-data-on-disk.adoc[]
 
 End-to-end tests run against the reference server on Neo4j and Relate. Hosted sync testing depends on the service implementing these endpoints.
 
-For a complete working example, see xref:how-to/pull-and-push.adoc[].
+For working examples, see xref:how-to/pull-and-push.adoc[an in-process sync] and xref:how-to/sync-over-http.adoc[a loopback server that rechecks a grant after revocation].
 The notebook https://github.com/neo4j-labs/agent-memory/blob/v1.0-graphrag-gds/examples/03-organisational-memory.ipynb[organisational memory] shows three agents' local stores checked out from one central store, the scope of each slice, a push refused by the server, and an erasure reaching every local store.

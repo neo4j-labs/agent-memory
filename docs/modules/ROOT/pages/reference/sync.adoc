@@ -9,6 +9,8 @@ See xref:how-to/pull-and-push.adoc[] for a working example and xref:explanation/
 
 include::partial$generated/api-sync.adoc[tag=MemoryRemote]
 
+include::partial$generated/api-sync.adoc[tag=HttpRemote]
+
 include::partial$generated/api-sync.adoc[tag=RemoteInfo]
 
 include::partial$generated/api-sync.adoc[tag=PullRequest]

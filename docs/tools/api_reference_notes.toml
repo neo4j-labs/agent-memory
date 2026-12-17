@@ -3447,6 +3447,45 @@ returns = "One acknowledgement per operation in request order."
 ["MemoryRemote.push".params]
 entries = "Journal entries in increasing sequence order."
 
+[HttpRemote]
+text = "An asynchronous `MemoryRemote` for the reference server. Install the `sync` extra before importing this class. Use `async with` to close the connection pool on exit. See xref:how-to/sync-over-http.adoc[] for a complete example."
+
+["HttpRemote.__init__"]
+text = "Configure one agent's connection. The client requires explicit credentials, disables HTTPX environment discovery and refuses redirects."
+["HttpRemote.__init__".params]
+endpoint = "HTTP or HTTPS base URL without credentials, query or fragment. The client appends `/v1` if absent. Use HTTPS beyond loopback."
+api_key = "Original nonempty printable ASCII token without spaces. The client adds the `Bearer` prefix."
+transport = "Optional HTTPX asynchronous transport, for example an in-process ASGI transport in a test."
+["HttpRemote.__init__".raises]
+ConfigError = "The endpoint or bearer token fails validation."
+
+["HttpRemote.identify"]
+text = "Request current agent and workspace metadata and check the major API revision."
+returns = "The workspace origin, versions, embedding settings, authenticated agent and authorized users."
+["HttpRemote.identify".raises]
+RemoteError = "The request fails, the metadata is invalid or the server reports an unsupported major revision."
+
+["HttpRemote.pull"]
+text = "Stream a complete slice to a temporary file beside the destination. Replace the destination after checking the file. Use xref:reference/namespaces.adoc#api-slices-pull[`memory.slices.pull`] to refresh a cache."
+returns = "The downloaded slice's metadata."
+["HttpRemote.pull".params]
+request = "Users, pins, vector selection and budget for the authenticated agent."
+target = "Destination file in an existing private directory."
+["HttpRemote.pull".raises]
+RemoteError = "Identification or download fails, or the slice is invalid or incomplete. A user outside the agent's grants gives HTTP 403."
+
+["HttpRemote.push"]
+text = "Send one ordered batch. Use xref:reference/namespaces.adoc#api-outbox-push[`memory.outbox.push`] to manage batches and record acknowledgements in the cache."
+returns = "One acknowledgement per entry in request order. Check each for rejection or blocking."
+["HttpRemote.push".params]
+entries = "Journal entries in strictly increasing sequence order."
+["HttpRemote.push".raises]
+ValueError = "The sequence numbers repeat or decrease, or the operation data cannot be encoded as valid JSON."
+RemoteError = "Identification or delivery fails, the batch exceeds a request limit, or the acknowledgements are invalid or out of order."
+
+["HttpRemote.close"]
+text = "Close the client's HTTP connection pool. The asynchronous context manager calls this automatically."
+
 [RemoteInfo]
 text = "The remote metadata for this authenticated connection."
 [RemoteInfo.fields]

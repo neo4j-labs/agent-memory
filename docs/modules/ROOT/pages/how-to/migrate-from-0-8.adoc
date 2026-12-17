@@ -305,7 +305,10 @@ If you keep your store settings in the environment, read them in your applicatio
 |The xref:how-to/run-reference-server.adoc[reference sync server] command
 |With a Neo4j store, `NEO4J_USERNAME` defaults to `neo4j` and `NEO4J_PASSWORD` is required. With Relate, the command reads neither.
 
-|The xref:how-to/connect-hosted-service.adoc[hosted REST client] (`MemoryClient`) and HTTP sync client (`NamsRemote`) in the `nams` extra
+|The xref:how-to/sync-over-http.adoc[HTTP sync client] (`HttpRemote`) in the `sync` extra
+|None. Pass `endpoint` and `api_key` explicitly.
+
+|The xref:how-to/connect-hosted-service.adoc[hosted REST client] (`MemoryClient`) and `NamsRemote` in the `nams` extra
 |If you omit `endpoint`, the client reads `MEMORY_ENDPOINT`. If you omit `api_key`, it reads `MEMORY_API_KEY` or `NAMS_API_KEY`. Conflicting nonempty keys raise `ConfigError`.
 |===
 // end::environment-variables[]
