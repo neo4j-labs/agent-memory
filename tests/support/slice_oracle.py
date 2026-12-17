@@ -63,10 +63,13 @@ async def sample(memory):
         {"origin": memory.origin, "now": NOW})
     await memory.store.write("MATCH (r:Reflection {id:'unbound'}) SET r.sourceObsIds=['obs','expired','unmarked']", {})
     links = []
-    for label in ("Message", "Statement", "Entity", "Reflection", "Skill", "SkillVersion", "Alias"):
+    order = ("Message", "Statement", "Entity", "Reflection", "Skill", "SkillVersion", "Alias")
+    for label in order:
         for row in await memory.store.read(Q.snapshot_relationships_read(label),
                                            {"keys": [k for kind, k in nodes if kind == label]}):
             links.append(dict(t="rel", sourceLabel=label, targetLabel=Q.primary_label(row.pop("targetLabels")), **row))
+    links.sort(key=lambda r: (order.index(r["sourceLabel"]), r["source"], r["target"], r["targetLabel"],
+                              r["type"], r["props"].get("id", "")))
     return nodes, links, (await transfer_schema(memory.store)).properties()
 
 
