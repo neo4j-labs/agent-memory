@@ -289,13 +289,27 @@ class Outbox:
 
     async def retry(self, ids: Sequence[str]) -> None:
         """Queue selected failures for the next push at their original positions."""
-        await self._change(ids, discard=False)
+        await self._change(
+            ids,
+            "MATCH (j:JournalEntry) WHERE j.id IN $ids SET j.state='pending' "
+            "REMOVE j.error, j.ackedAt, j.ackResult",
+        )
 
     async def discard(self, ids: Sequence[str]) -> None:
         """Drop selected failures and their quarantined local nodes without a tombstone."""
-        await self._change(ids, discard=True)
+        await self._change(
+            ids,
+            _CANCEL_PROVISIONAL,
+            "MATCH (n:Statement)-[:EARLIER_REVISION]->(r:MemoryRevision) "
+            "WHERE n.syncState='local' AND n.journalId IN $ids DETACH DELETE r",
+            "MATCH (n:Entity)<-[:ALIAS_OF]-(a:Alias) "
+            "WHERE n.syncState='local' AND n.journalId IN $ids DETACH DELETE a",
+            "MATCH (n) WHERE n.syncState='local' AND n.journalId IN $ids DETACH DELETE n",
+            _HIDE_EDGES,
+            "MATCH (j:JournalEntry) WHERE j.id IN $ids DETACH DELETE j",
+        )
 
-    async def _change(self, ids: Sequence[str], *, discard: bool) -> None:
+    async def _change(self, ids: Sequence[str], *statements: str) -> None:
         from neo4j_agent_memory._expiry import check
 
         if isinstance(ids, (str, bytes)) or any(not isinstance(i, str) for i in ids):
@@ -306,28 +320,14 @@ class Outbox:
             # Delivery recovery by previously known id remains available
             # after expiry. Never return personal journal arguments here.
             await check(memory, maintenance=True)
+            params = {"ids": list(ids)}
             rows = await memory._read(
                 "UNWIND $ids AS id MATCH (j:JournalEntry {id:id}) WHERE j.state IN ['rejected','blocked'] "
                 "RETURN j.id AS id",
-                {"ids": list(ids)})
-            if not set(ids) <= {row["id"] for row in rows}:
+                params)
+            if not set(params["ids"]) <= {row["id"] for row in rows}:
                 raise ConflictError("only rejected and blocked entries may be retried or discarded")
-            params = {"ids": list(ids)}
-            if discard:
-                ops = [
-                    (_CANCEL_PROVISIONAL, params),
-                    ("MATCH (n:Statement)-[:EARLIER_REVISION]->(r:MemoryRevision) "
-                     "WHERE n.syncState='local' AND n.journalId IN $ids DETACH DELETE r", params),
-                    ("MATCH (n:Entity)<-[:ALIAS_OF]-(a:Alias) "
-                     "WHERE n.syncState='local' AND n.journalId IN $ids DETACH DELETE a", params),
-                    ("MATCH (n) WHERE n.syncState='local' AND n.journalId IN $ids DETACH DELETE n", params),
-                    (_HIDE_EDGES, params),
-                    ("MATCH (j:JournalEntry) WHERE j.id IN $ids DETACH DELETE j", params),
-                ]
-            else:
-                ops = [("MATCH (j:JournalEntry) WHERE j.id IN $ids SET j.state='pending' "
-                        "REMOVE j.error, j.ackedAt, j.ackResult", params)]
-            await memory._write_metadata(ops)
+            await memory._write_metadata([(statement, params) for statement in statements])
 
     async def push(self, remote: MemoryRemote) -> PushReport:
         """Push pending entries to the source of the local slice."""

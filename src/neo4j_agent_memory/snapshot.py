@@ -347,6 +347,27 @@ def _check_labels(source: Path) -> None:
             raise SnapshotError(f"{source} holds labels a snapshot cannot hold: {unknown or 'none'}; nothing was restored")
 
 
+def _prepare_relationship(record: dict[str, Any], ledger: _Ledger) -> dict[str, Any] | None:
+    """Apply redirects, erasures and legacy repairs before grouping a snapshot edge."""
+    source, target = record["source"], record["target"]
+    labels = record["sourceLabel"], record["targetLabel"]
+    kind = record["type"]
+    if kind == "ABOUT" and labels == ("Statement", "Entity"):
+        target = ledger.fact_targets.pop((source, target), target)
+    if (labels[0], source) in ledger.skip or (labels[1], target) in ledger.skip:
+        return None
+    props = _decode(record["props"])
+    if labels[0] != "EntityContribution":
+        ledger.clean_sources(props)
+    if labels == ("Entity", "Entity"):
+        if not ledger.restore_relationship(props):
+            return None
+        if kind == "SAME_AS":
+            # Earlier version 2 snapshots predate the stored review key.
+            props["itemId"] = keys.review_item_id(source, target)
+    return {"source": source, "target": target, "type": kind, "props": props}
+
+
 async def _load(store: GraphStore, source: Path, ledger: _Ledger) -> tuple[int, int]:
     # Nodes first, then relationships, which need both ends to exist.
     pending: dict[Any, list[dict[str, Any]]] = defaultdict(list)
@@ -369,25 +390,11 @@ async def _load(store: GraphStore, source: Path, ledger: _Ledger) -> tuple[int, 
     async for record in _stream_records(source):
         if record.get("t") != "rel":
             continue
-        if record["type"] == "ABOUT" and (record["sourceLabel"], record["targetLabel"]) == ("Statement", "Entity"):
-            pair = record["source"], record["target"]
-            record["target"] = ledger.fact_targets.pop(pair, record["target"])
-        if ((record["sourceLabel"], record["source"]) in ledger.skip
-                or (record["targetLabel"], record["target"]) in ledger.skip):
+        edge = _prepare_relationship(record, ledger)
+        if edge is None:
             ledger.links += 1
             continue
-        group = (record["sourceLabel"], record["targetLabel"])
-        props = _decode(record["props"])
-        if group[0] != "EntityContribution":
-            ledger.clean_sources(props)
-        if group == ("Entity", "Entity") and not ledger.restore_relationship(props):
-            ledger.links += 1
-            continue
-        if group == ("Entity", "Entity") and record["type"] == "SAME_AS":
-            # Earlier version 2 snapshots predate the stored review key.
-            props["itemId"] = keys.review_item_id(record["source"], record["target"])
-        pending[group].append({"source": record["source"], "target": record["target"], "type": record["type"],
-                               "props": props})
+        pending[record["sourceLabel"], record["targetLabel"]].append(edge)
         relationships += 1
         if relationships % BATCH == 0:
             await _flush(store, pending, Q.snapshot_relationships_write)

@@ -10,7 +10,7 @@ import stat
 import pytest
 
 from conftest import DIM, open_neo4j, wipe_neo4j
-from neo4j_agent_memory import EmbeddingConfig, Memory, MemoryConfig, Scope
+from neo4j_agent_memory import EmbeddingConfig, Memory, MemoryConfig, Scope, keys
 from neo4j_agent_memory.errors import SnapshotError
 from neo4j_agent_memory.snapshot import restore_graph, restore_relate, snapshot_graph, snapshot_relate
 from neo4j_agent_memory.stores import RelateStore
@@ -444,6 +444,27 @@ async def test_recovery_adds_membership_to_an_older_version_two_snapshot(store, 
     assert await recovery_store.read(
         "MATCH (p:Proposal)-[:SUPPORTED_BY]->(s:Statement) RETURN s.id AS id ORDER BY id", {}
     ) == [{"id": i} for i in sorted(row["id"] for row in proposal.support)]
+
+
+async def test_recovery_adds_review_ids_to_an_older_version_two_snapshot(store, config, tmp_path, recovery_store):
+    await Memory(store, config=config).setup()
+    pairs = [
+        dict(source="b", target="c", status="pending"),
+        dict(source="d", target="e", status="rejected"),
+        dict(source="g", target="h", status="rejected"),
+        dict(source="z", target="a", status="rejected"),
+    ]
+    await store.write(
+        "UNWIND $pairs AS pair "
+        "CREATE (:Entity {id:pair.source})-[:SAME_AS {status:pair.status}]->(:Entity {id:pair.target})",
+        {"pairs": pairs})
+    before = tmp_path / "pairs.jsonl"
+    await snapshot_graph(store, before)
+    await restore_graph(recovery_store, before)
+    assert await recovery_store.read(
+        "MATCH (a:Entity)-[r:SAME_AS]->(b:Entity) RETURN a.id AS source, b.id AS target, "
+        "r.status AS status, r.itemId AS id ORDER BY source", {}
+    ) == [{**pair, "id": keys.derived_id("same_as", pair["source"], pair["target"])} for pair in pairs]
 
 
 @pytest.mark.parametrize("lost", ["candidate", "supporter"])
