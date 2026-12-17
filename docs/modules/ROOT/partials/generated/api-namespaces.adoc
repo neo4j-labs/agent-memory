@@ -3370,7 +3370,7 @@ A coroutine: call it with `await`.
 |Another reviewer decided the item, a revision conflict needs resolution, or the evidence, comparison or redacted text changed.
 
 |xref:reference/errors.adoc#api-storeerror[`StoreError`]
-|The store returned an invalid result while checking the proposal.
+|The store returned an invalid result while checking the proposal or workspace pair.
 
 |`TypeError`
 |An argument has the wrong type.
@@ -3403,7 +3403,7 @@ async def memory.review.decide_many(
 ) -> int
 ----
 
-Applies a decision in descending order of confidence, skipping pairs invalidated by a previous merge.
+Reviews pending pairs by descending confidence and ascending item id. Rejections commit in batches of up to 1,000. Confirmations commit individually and skip invalidated pairs. A failed transaction rolls back its own changes. Earlier commits stand and later pairs remain unprocessed. Retry to decide the remaining qualifying pairs.
 
 A coroutine: call it with `await`.
 
@@ -3457,6 +3457,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
 |The store has no schema record.
+
+|xref:reference/errors.adoc#api-storeerror[`StoreError`]
+|The store returned an invalid result while checking the selected pairs.
 
 |`TypeError`
 |An argument has the wrong type.

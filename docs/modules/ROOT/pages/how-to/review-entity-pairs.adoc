@@ -105,9 +105,21 @@ Both lists break ties by ascending item id.
 A decision looks up just the named pair before and after the change.
 Counts return all four totals in one row.
 
-To apply one decision across the queue, use `decide_many()` with a minimum similarity.
-Each pair is decided in its own write, highest confidence first.
-A pair invalidated by an earlier merge is skipped.
+== Decide several workspace pairs
+
+Use `decide_many()` with a minimum similarity to apply one decision to all qualifying pending pairs.
+The threshold is inclusive. The call reads up to 1,000 pairs at a time, highest confidence first, breaking ties by ascending item id.
+It returns the number of decisions it committed.
+
+* With `"reject"`, each batch of up to 1,000 pairs commits in one transaction.
+If a pair no longer qualifies, the call selects the batch again.
+* With `"confirm"`, each merge commits separately in order.
+The call rechecks each pair and skips any that a previous merge or another reviewer invalidated.
+
+If a rejection transaction fails, the entire failing batch rolls back and later batches remain unprocessed.
+Earlier batches and completed merges stay committed.
+After a failure or interruption, check `history()` and `pending()` before retrying.
+Repeat the call with the same threshold and decision to process the pairs that still qualify, including any new matches.
 
 include::partial$known-limits/review-queue-cost.adoc[]
 

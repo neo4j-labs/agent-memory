@@ -8,6 +8,8 @@ It can reach the end of the open proposals before filling the list.
 
 Avoid polling the queue for each request.
 Use `review.decide_many` only when the same decision applies to every pending pair at or above the chosen threshold.
-It loads all eligible pairs and processes each separately.
+The database may sort the remaining queue again for each page of up to 1,000 pairs.
+Rejections commit one batch at a time. Confirmations still require a transaction per merge.
+A failure can leave earlier batches or merges committed. Inspect the history before retrying.
 See xref:how-to/many-users.adoc#measured-costs[measured costs for pending items, counts and a single decision].
 ====

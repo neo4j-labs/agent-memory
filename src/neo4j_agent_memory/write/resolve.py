@@ -44,6 +44,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._quote import collapse, quote_block, quote_line
 from neo4j_agent_memory._relationships import copied_properties, merge_copies, relationship_batch, support_ops
+from neo4j_agent_memory._write_batch import CommitCondition, WriteOutcome
 from neo4j_agent_memory.context import excerpt, query_terms
 from neo4j_agent_memory.errors import ConflictError
 from neo4j_agent_memory.keys import alias_id, derived_id, key_parts, normalise_name, mint, relationship_id, review_item_id
@@ -593,6 +594,7 @@ class ResolveStage:
 
     async def _merge(self, run: Any, scope: Scope, e: Mapping[str, Any], best: Scored, *, reviewed_by: str | None,
                      review: dict[str, Any] | None = None, identity: dict[str, Any] | None = None,
+                     workspace_review: dict[str, Any] | None = None,
                      method: str | None = None, evidence: list[dict[str, Any]] | None = None) -> bool:
         """A merge, in one write; False when its candidate is gone or a whole-user forget won.
         The survivor is chosen by `survivor` (ADR 0082). Every relationship of the merged-away
@@ -613,11 +615,16 @@ class ResolveStage:
         now = memory._now()
         ops, alias_count = await merge_ops(memory, scope, source, target, identity, now,
                                            workspace_merge=memory.config.agents.enabled)
+        condition = None
         if review is not None:
             # A human decision keeps the exact evidence and confidence of the pending pair.
             props = {**review, "status": "confirmed", "mergedAt": now, "reviewedAt": now}
-            ops.append((Q.SAME_AS_UPDATE, {**params, "fromId": source["id"], "toId": target["id"],
-                                            "sameAs": props, "now": now}))
+            if workspace_review is not None:
+                condition = CommitCondition((Q.REVIEW_PENDING_GUARD, workspace_review), WriteOutcome.PRECONDITION_FAILED)
+                ops.append((Q.REVIEW_DECISION, {**workspace_review, "sameAs": props, "now": now}))
+            else:
+                ops.append((Q.SAME_AS_UPDATE, {**params, "fromId": source["id"], "toId": target["id"],
+                                                "sameAs": props, "now": now}))
         else:
             ops += self._same_as(run, scope, source["id"], target["id"], "confirmed", best, method=method, evidence=evidence,
                                  reviewed_by=reviewed_by, merged=True)
@@ -630,7 +637,7 @@ class ResolveStage:
                                                        "now": now}))
         counts = Q.MENTION_COUNTS_WRITE_SHARED if scope.shared else Q.MENTION_COUNTS_WRITE_USER
         ops.append((counts, {**params, "entityIds": [target["id"]]}))
-        if not await run.write_in_scope(scope, ops):
+        if not await run.write_in_scope(scope, ops, condition=condition):
             return False
         run.count("merges")
         run.count("aliases", alias_count)

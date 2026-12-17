@@ -2959,7 +2959,7 @@ decision = "Use `confirm` for pairs, `promote` for proposals or `reject` for eit
 reason = "Optional explanation for the decision."
 by = "Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`."
 ["ReviewMemory.decide".raises]
-StoreError = "The store returned an invalid result while checking the proposal."
+StoreError = "The store returned an invalid result while checking the proposal or workspace pair."
 StaleError = "Another reviewer decided the item, a revision conflict needs resolution, or the evidence, comparison or redacted text changed."
 HookError = "`curation.redact` raised an exception or returned a non-string during promotion."
 ConflictError = "A supporting memory id is ambiguous."
@@ -2979,7 +2979,7 @@ VisibilityError = "The scope is shared or the caller lacks the required permissi
 QuotaError = "A personal rejection checks write admission but writes no chargeable statements or contributions."
 
 ["ReviewMemory.decide_many"]
-text = "Applies a decision in descending order of confidence, skipping pairs invalidated by a previous merge."
+text = "Reviews pending pairs by descending confidence and ascending item id. Rejections commit in batches of up to 1,000. Confirmations commit individually and skip invalidated pairs. A failed transaction rolls back its own changes. Earlier commits stand and later pairs remain unprocessed. Retry to decide the remaining qualifying pairs."
 scope = "Use a workspace scope or a session with read and share permission on `org:`."
 returns = "The number of decisions applied."
 ["ReviewMemory.decide_many".params]
@@ -2988,6 +2988,7 @@ min_similarity = "Inclusive confidence threshold from zero to one."
 decision = "Either `confirm` or `reject`."
 by = "Optional actor id from a program. Supply a nonblank string. A session uses its own principal and rejects `by`."
 ["ReviewMemory.decide_many".raises]
+StoreError = "The store returned an invalid result while checking the selected pairs."
 ConfigError = "Agents are disabled."
 LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 EmbeddingLengthError = "An embedding produced during the merge has the wrong length."
