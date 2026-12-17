@@ -126,16 +126,24 @@ async def select_runs(memory: Memory, scope: Scope, selection: str | RunPage, *,
             # Reports consume the whole selection. Only public pages need a
             # lookahead row to distinguish an exact last page from a continuation.
             values["limit"] = limit if aggregate else limit + 1
-            if after is not None:
+            if fields == "criteria":
+                values["cursor"] = {"time": after.time, "id": after.id} if after else {}
+            elif after is not None:
                 values.update(afterTime=after.time, afterId=after.id)
     query = run_query(mode=mode, exact=len(users) == 1, wildcard=wildcard,
                       agent=agent_id, mixed=bool(exact_users), after=after is not None,
                       fields=fields, since=since is not None, daily=end is not None)
-    # Like properties(c), omit absent values so trace fallbacks still apply.
-    rows = [{k: v for k, v in row.items() if v is not None} for row in await memory._read(query, values)]
+    rows = await memory._read(query, values)
+    cursor_time = None
+    if listing and fields == "criteria":
+        [page] = rows
+        rows, cursor_time = page["runs"], page["startedAt"]
+    else:
+        # Like properties(c), omit absent values so trace fallbacks still apply.
+        rows = [{k: v for k, v in row.items() if v is not None} for row in rows]
     if isinstance(selection, RunPage) and len(rows) == values["limit"]:
         rows = rows[:selection.limit]
-        return RunSelection(rows, RunCursor(started_at(rows[-1]), rows[-1]["id"]))
+        return RunSelection(rows, RunCursor(cursor_time or started_at(rows[-1]), rows[-1]["id"]))
     return RunSelection(rows)
 
 

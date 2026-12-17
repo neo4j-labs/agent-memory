@@ -35,7 +35,12 @@ class RunPageMeter(MeteredStore):
             if len(self.pages) == 2 and self.first_id is not None:
                 gc.collect()  # Bolt driver results may still be in reference cycles.
                 assert self.first_id() is None
-            rows = await super().read(cypher, params)
+            result = await super().read(cypher, params)
+            rows = result
+            if result and "runs" in result[0]:
+                [page] = result
+                rows = page["runs"]
+                assert all(row.keys() == {"id", "agentId"} for row in rows)
             assert len(rows) <= params["limit"]
             if rows:
                 if not self.pages and self.check_release:
@@ -43,7 +48,7 @@ class RunPageMeter(MeteredStore):
                     self.first_id = ref(rows[0]["id"])
                 self.pending = [r["id"] for r in rows]
                 self.pages.append(len(rows))
-            return rows
+            return result
         rows = await super().read(cypher, params)
         if self.pending is not None and params.get("ids") == self.pending:
             self.pending = None
