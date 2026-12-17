@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from conftest import DIM, axis
@@ -75,6 +77,41 @@ async def test_a_repeated_request_is_answered_from_the_cache(cache):
     assert sorted(embedder.calls) == ["budget", "travel"]
     row = calls.ledger.total()
     assert (row.requests, row.cache_hits) == (2, 2)
+
+
+async def test_custom_cache_round_trips_nested_json():
+    entries = MemoryCache()
+    calls = ModelCaller(SimpleNamespace(get=entries.get, set=entries.set))
+
+    values = [None, True, 0, 0.5, {"text": "café"}]
+
+    async def run():
+        return {"values": list(values)}
+
+    result = await calls.call("chat", "m", {}, run, stage="s")
+    result["values"].clear()
+    hit = await calls.call("chat", "m", {}, boom, stage="s")
+    assert hit == {"values": values}
+    row = calls.ledger.total()
+    assert (row.requests, row.cache_hits, row.failed_requests) == (1, 1, 0)
+
+
+@pytest.mark.parametrize("operation", ["get", "set"])
+async def test_custom_cache_errors_preserve_the_request_count(operation):
+    failure = OSError(operation)
+
+    def fail(*args):
+        raise failure
+
+    entries = MemoryCache()
+    custom = SimpleNamespace(get=entries.get, set=entries.set)
+    setattr(custom, operation, fail)
+    calls = ModelCaller(custom)
+    with pytest.raises(OSError) as caught:
+        await calls.call("chat", "m", {}, answer, stage="s")
+    assert caught.value is failure
+    row = calls.ledger.total()
+    assert (row.requests, row.cache_hits, row.failed_requests) == (int(operation == "set"), 0, 0)
 
 
 async def test_a_different_model_does_not_share_cache_entries():
@@ -263,7 +300,6 @@ async def test_a_library_call_cancelled_while_it_waits_for_its_turn_is_no_failed
     import asyncio
 
     from neo4j_agent_memory.write.llm import metered_call
-    from types import SimpleNamespace
 
     calls = ModelCaller()
     memory = SimpleNamespace(calls=calls)

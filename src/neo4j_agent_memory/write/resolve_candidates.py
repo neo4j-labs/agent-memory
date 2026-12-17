@@ -10,7 +10,7 @@ from __future__ import annotations
 import unicodedata
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
-from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping, Sequence, cast
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping, Sequence
 
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._render import is_user
@@ -283,6 +283,11 @@ class CandidateScorer:
 
     # --- `resolve.properties`: the facts about each entity --------------------------------
 
+    def _require_classes(self) -> Classes:
+        if self.classes is None:
+            raise RuntimeError("property scoring requires resolve.properties")
+        return self.classes
+
     @staticmethod
     async def facts(memory: Any, scope: Scope, ids: Sequence[str]) -> list[dict[str, Any]]:
         query = Q.PROPERTY_FACTS_OF_ENTITIES_SHARED if scope.shared else Q.PROPERTY_FACTS_OF_ENTITIES_USER
@@ -290,9 +295,9 @@ class CandidateScorer:
 
     async def _property_candidates(self, memory: Any, scope: Scope, base: Mapping[str, Any], kind: str,
                                    facts: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+        classes = self._require_classes()
         from neo4j_agent_memory.write.properties import DESCRIPTIVE
 
-        classes = cast("Classes", self.classes)  # only called with resolve.properties
         pairs = sorted({(row["predicate"], " ".join(row["object"].split()).lower()) for row in facts
                         if isinstance(row.get("predicate"), str) and isinstance(row.get("object"), str)
                         and classes.of(kind, row["predicate"]) != DESCRIPTIVE})
@@ -306,11 +311,11 @@ class CandidateScorer:
                               own: Sequence[Mapping[str, Any]], scored: list[Scored],
                               blocked: Callable[[str, str], None]) -> list[Scored]:
         """Blocked pairs left out; a unique agreement scores 1; the rest adjusted."""
-        from neo4j_agent_memory.write.properties import compare, facts_by_entity, identifier
-
+        classes = self._require_classes()
         if not scored:
             return scored
-        classes = cast("Classes", self.classes)  # only called with resolve.properties
+        from neo4j_agent_memory.write.properties import compare, facts_by_entity, identifier
+
         config = self.config
         rows = [*own, *await self.facts(memory, scope, sorted(s.id for s in scored))]
         facts = facts_by_entity(rows)

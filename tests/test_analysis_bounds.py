@@ -56,6 +56,62 @@ async def projections(store) -> list[str]:
     return [row["graphName"] for row in await store.read("CALL gds.graph.list() YIELD graphName RETURN graphName", {})]
 
 
+@pytest.mark.parametrize("outcome", ["success", "error", "cancel"])
+async def test_analysis_discovery_joins_reads(store, monkeypatch, outcome):
+    from neo4j_agent_memory import StoreError
+    from neo4j_agent_memory.write import analyse, salience
+    from neo4j_agent_memory.write.stage_run import StageRun
+
+    memory = Memory(store, config=CONFIG.with_values({"agents.enabled": True, "salience.enabled": True}))
+    run = StageRun(memory, salience.SalienceStep(memory), asyncio.Semaphore(1))
+    rows = {
+        Q.COMMUNITY_USER_SIZES: [dict(userId="org:", live=1, mentions=1, about=0, relations=0)],
+        Q.ANALYSIS_AGENT_SIZES: [{"space": "agent:a", "size": 3}],
+        Q.ANALYSIS_RECORDS: [dict(userId="org:", runConfig="current", runSize=2)],
+    }
+    started, finished, visited = set(), set(), []
+    ready = asyncio.Event()
+    failure = StoreError("record read failed")
+
+    async def read(query, params):
+        started.add(query)
+        if started == rows.keys():
+            ready.set()
+        try:
+            await ready.wait()
+            if outcome == "success":
+                return rows[query]
+            if outcome == "error" and query == Q.ANALYSIS_RECORDS:
+                raise failure
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0)
+            finished.add(query)
+
+    async def prepare(user, size):
+        visited.append((user, size))
+        return analyse.PreparedAnalysis({})
+
+    monkeypatch.setattr(memory, "_read", read)
+    async with asyncio.timeout(5):
+        task = asyncio.create_task(analyse.each_user(run, "salience", "current", 0.1, prepare))
+        try:
+            await ready.wait()
+        finally:
+            if outcome == "cancel" or not ready.is_set():
+                task.cancel()
+        if outcome == "success":
+            await task
+            assert run.written == {"users_current": 1, "users_run": 1}
+        else:
+            with pytest.raises(StoreError if outcome == "error" else asyncio.CancelledError) as caught:
+                await task
+            if outcome == "error":
+                assert caught.value is failure
+    assert finished == rows.keys()
+    assert visited == ([("agent:a", 3)] if outcome == "success" else [])
+
+
 async def test_client_bound_when_the_server_does_not_stop():
     start = time.monotonic()
     with pytest.raises(GdsTimeout, match="timed out after 0.2 s"):

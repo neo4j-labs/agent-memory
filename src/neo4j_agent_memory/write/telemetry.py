@@ -1,6 +1,5 @@
 """Only names, counts and timings leave the flush reports through logging."""
 
-from dataclasses import replace
 import logging
 
 from neo4j_agent_memory.models import FlushResult, StageReport
@@ -25,11 +24,10 @@ def stage_finished(report: StageReport) -> None:
               "elapsed_seconds=%(elapsed_seconds)s", fields, extra=fields)
 
 
-def finish_flush(result: FlushResult, elapsed_seconds: float) -> FlushResult:
+def flush_finished(result: FlushResult) -> None:
     fields = {
         "passes": result.passes, "deferred": result.deferred, "held": len(result.held),
-        "elapsed_seconds": elapsed_seconds,
+        "elapsed_seconds": result.elapsed_seconds,
     }
     _LOG.info("Finished flush passes=%(passes)d deferred=%(deferred)s held=%(held)d "
               "elapsed_seconds=%(elapsed_seconds)s", fields, extra=fields)
-    return replace(result, elapsed_seconds=elapsed_seconds)
