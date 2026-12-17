@@ -1,0 +1,6 @@
+Slice support ['alice']
+Spaces ['agent:support', 'org:', 'team:care', 'user:alice']
+Lifetime 7 days
+Central messages ['user:alice', 'user:bob']
+Local messages ['user:alice']
+Alice asked Can you replace my broken lid?
