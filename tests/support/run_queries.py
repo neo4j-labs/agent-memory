@@ -85,9 +85,6 @@ def _grant_plans(name, projection, requests, *, since=None, mixed=False):
                        agent=grant.get("agentId"))
         if "exactUsers" in grant:
             options["mixed"] = True
-        if since is not None and not grant.get("agentId"):
-            # Keep the sample prev even on grants that do not seek by agent.
-            params["prev"] = since - timedelta.resolution
         requires_union = "exactUsers" in grant or (since is not None and bool(grant.get("agentId")))
         for after, request in requests:
             query, paging = request(**options)
