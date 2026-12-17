@@ -70,8 +70,9 @@
 * API
 ** xref:reference/memory.adoc[Memory]
 ** xref:reference/namespaces.adoc[Namespaces]
-** xref:reference/scope.adoc[Scope]
+** xref:reference/scope.adoc[Scope, sessions and grants]
 ** xref:reference/results.adoc[Result types]
+** xref:reference/sync.adoc[Sync protocol and records]
 ** xref:reference/errors.adoc[Errors]
 ** xref:reference/stores.adoc[Stores and schema]
 ** xref:reference/tools.adoc[Memory tools]

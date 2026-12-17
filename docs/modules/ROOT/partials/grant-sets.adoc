@@ -1,45 +1,17 @@
 [#grant-sets]
 == Grant sets
 
-The functions in `neo4j_agent_memory.spaces` return tuples of `Grant` values.
+The grant builders in `neo4j_agent_memory.spaces` return tuples of `Grant` values.
 Pass a tuple as `SessionContext.grants`.
 The default empty tuple gives no access.
 The application supplies these grants after authenticating the principal.
 
-Pass the user id to `grants_user`, the user and agent ids to `grants_user_agent`, or the agent id to `grants_agent_wide`.
-These three functions also accept an optional `team` id.
-This adds read access to the team. Set `SessionContext.team_id` separately to choose a write destination.
-Pass the team id to `grants_team_writer`.
-The other functions take no arguments.
-
-[cols="2,3",options="header"]
-|===
-|Function |Grants
-
-|`grants_user`
-|Write and forget in that user's space. Read the workspace and the optional team.
-
-|`grants_user_agent`
-|The user grants above, plus write in the agent's space. This set excludes the agent record, success criteria and ontology revisions.
-
-|`grants_agent_wide`
-|Read the agent, its criteria and assigned ontology revision, the workspace and the optional team. Read numbers across this agent's runs on `user:*`.
-
-|`grants_workspace`
-|Read runs on `user:*`. Read `agent:*`, `team:*` and `org:`. Share on all four. Forget on `agent:*` and `team:*`.
-
-|`grants_workspace_admin`
-|The workspace grants, plus write and forget on `org:`. Allows a workspace wipe.
-
-|`grants_org_read`
-|Read `org:`.
-
-|`grant_admin`
-|Write `org:`. By itself, this grant cannot wipe the workspace.
-
-|`grants_team_writer`
-|Write the named team. A write requires an end user and that team on the session. To also create a personal conversation, add this tuple to the user's grants.
-|===
+Start with `grants_user` for a person or `grants_user_agent` for an agent serving that person.
+Use `grants_agent_wide` for the agent's view across users, `grants_workspace` for a workbench member and `grants_workspace_admin` for an administrator.
+Combine tuples to add permissions, such as `grants_org_read` for a workspace read or `grant_admin` for a workspace write.
+A write includes read. Forget and share are independent.
+An optional `team` argument adds read access to that team.
+Set `SessionContext.team_id` separately to choose a write destination and use `grants_team_writer` for write access.
 
 `check(session, permission, space)` returns `None` if the session has that permission on the given space and raises `VisibilityError` otherwise.
 A read may still be restricted to part of that space.
@@ -49,3 +21,5 @@ An empty tuple of bindings permits only unbound agent items. A single `"*"` perm
 A session uses its memory's configuration.
 For a program scope, pass `enabled=False` to describe the single partition available when agents are off, the default configuration.
 See xref:explanation/scope-and-isolation.adoc#session-permissions[Session permissions].
+
+The xref:reference/scope.adoc#api-grants-user[generated grant lists] use `alice` for the user, `travel` for the agent and `guides` for the team, including when the team is optional.

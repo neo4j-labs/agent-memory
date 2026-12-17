@@ -44,6 +44,7 @@ An item that also rests on another message stays, and loses its link to this one
 Deleting a statement also erases its revisions.
 When a statement keeps another source, the library still drops its history because an earlier revision may contain the erased message.
 
+[#forget-memory]
 == Forget a memory or revision
 
 Pass the `identifier` returned by a write or xref:explanation/changing-facts.adoc#lookup[lookup].
@@ -75,6 +76,34 @@ Repeating a deletion for the same identifier or revision leaves the original del
 A session needs permission to read the memory and `forget` on its space.
 A member of the workbench can remove individual agent memories.
 An agent's own session can delete the user's conversation with the user's permission, but cannot remove another user's memory or erase shared agent memories directly.
+
+[#session-access]
+== Check who can forget a workspace entity
+
+When acting for a user, authenticate them and call `forget_memory()` through a xref:reference/scope.adoc#session-permissions[session] to enforce grants.
+With agents enabled, the entity below belongs to the workspace.
+Alice's session has `read` on `org:` through `grants_user("alice")`, so it can look up the entity.
+Trying to forget it raises `VisibilityError`. The session has `forget` only on `user:alice`.
+
+Code passing `Scope("alice")` to `Memory` acts as the trusted application, without a grant check.
+For this operation the lookup determines what that scope can delete.
+The same scope could not wipe the workspace, which requires `Scope.workspace()`.
+
+[source,python]
+----
+include::example$forget-and-delete/session_permissions.py[]
+----
+
+[source,text]
+----
+include::example$forget-and-delete/session_permissions.out[]
+----
+
+The same rule applies to a visible agent or team fact.
+For example, `Scope("alice", agent_id="travel")` can forget an unbound fact in `agent:travel`.
+A session with `grants_user_agent("alice", "travel")` can read and write there but lacks `forget`.
+
+include::partial$known-limits/session-access.adoc[]
 
 [#team-memory]
 == Forget a team memory

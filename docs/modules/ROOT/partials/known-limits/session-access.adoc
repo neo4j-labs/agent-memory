@@ -1,0 +1,7 @@
+[NOTE]
+.Known limit
+====
+A session checks grants on calls made through it.
+It does not sandbox Python code. Code holding the session can reach the full `Memory` it wraps and call methods directly.
+Keep both objects inside trusted application code. Expose only the operations you authorize to untrusted callers.
+====

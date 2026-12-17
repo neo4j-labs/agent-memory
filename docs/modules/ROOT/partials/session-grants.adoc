@@ -1,3 +1,4 @@
+// tag::boundary[]
 [#session-permissions]
 == Session permissions
 
@@ -5,7 +6,20 @@ A session acts with the grants its application supplies.
 The library checks the origin against the store at binding time.
 It checks permissions on every call, even when agents are off.
 With agents off, the default, a call uses just its user's partition, or shared memory when there is no user.
-A program passing a scope directly is trusted.
+Code that holds `Memory` and passes a `Scope` directly acts as the application. It can choose any scope and carries no session grants.
+Each operation still applies its scope rules. For example, `wipe()` requires `Scope.workspace()`, while `forget_memory()` can delete any memory the scope can look up on the workspace store.
+
+With agents enabled, both `Scope("alice")` and `Scope("")` can forget a workspace entity.
+A scope naming Alice and an agent can forget an unbound fact in that agent's space.
+A scope naming Alice and a team can forget a fact in that team.
+A session with `grants_user("alice")` can read the workspace entity, but `forget_memory()` raises `VisibilityError` because it lacks `forget` on `org:`.
+See xref:how-to/forget-and-delete.adoc#session-access[the two calls on the same entity].
+
+*Advice.* When serving an end user, authenticate the caller and use a session with the grants you intend to enforce.
+Building a program scope from the user's id alone does not enforce those grants.
+
+include::partial$known-limits/session-access.adoc[]
+// end::boundary[]
 
 A space is the unit of access in sections 3.4 and 5.1 of the link:https://github.com/The-AI-Disclosures-Project/Open-Memory-Protocol/blob/2c4791f06c1e93a1016ca0e038c874875357fe43/RUNTIME.md[Open Memory Protocol draft].
 Each grant gives one principal one permission in an exact space or all spaces of one kind.

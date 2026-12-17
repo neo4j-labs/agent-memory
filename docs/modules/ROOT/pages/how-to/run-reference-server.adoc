@@ -58,7 +58,7 @@ Choose a database with `--database` (default `neo4j`).
 For an existing store, match its embedding settings with `--embedding-model` and `--embedding-dimensions`.
 
 To host an application-owned `Memory`, enable `agents.enabled`, await `memory.setup()`, then give
-`neo4j_agent_memory.reference_server.create_app(memory, token_file)` to an ASGI server.
+xref:reference/sync.adoc#api-create-app[`neo4j_agent_memory.reference_server.create_app(memory, token_file)`] to an ASGI server.
 Use the same event loop for the store and server and await `memory.close()` when serving ends.
 Run `await memory.flush()` yourself on the workspace with the desired processing configuration and models.
 See xref:how-to/flush.adoc[] for scheduling and retries.
