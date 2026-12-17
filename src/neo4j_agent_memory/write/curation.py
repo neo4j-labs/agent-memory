@@ -13,7 +13,7 @@ from collections import Counter, defaultdict
 from contextlib import AsyncExitStack, nullcontext
 from datetime import datetime, timezone
 from heapq import heappop, heappush
-from typing import TYPE_CHECKING, Callable, Sequence
+from typing import TYPE_CHECKING, Callable, Collection, Sequence
 
 from neo4j_agent_memory import keys, queries as Q
 from neo4j_agent_memory._scope_filter import scoped, seek_ids
@@ -248,8 +248,9 @@ def _inputs(items: Sequence[dict], verdicts: dict[str, str | None]) -> dict:
 
 
 async def _evidence(memory: Memory, items: dict[str, dict], *, excluding_runs: Sequence[str] = (),
-                    excluding_message: str | None = None, hidden: set[str] | None = None) -> dict:
-    """The evidence counts never include a transcript, user ids or verdict rationale."""
+                    excluding_message: str | None = None, hidden: set[str] | None = None,
+                    known_runs: Collection[str] = ()) -> dict:
+    """Collect all eligible sources and return only verdicts missing from this pass."""
     peers = bool(excluding_runs or excluding_message)
     rows = await memory._read(Q.ERASE_SUPPORT_MESSAGES[peers], {"ids": list(items)})
     affected = set()
@@ -264,7 +265,9 @@ async def _evidence(memory: Memory, items: dict[str, dict], *, excluding_runs: S
             # promote this item. Do not retrieve the user's verdicts.
             items[row["id"]]["_hidden"] = True
             continue
-        runs.add(row["run"])
+        # A prior lookup counts even when the run had no effective verdict.
+        if row["run"] not in known_runs:
+            runs.add(row["run"])
     for item_id in affected:
         if not items[item_id].get("sources"):
             del items[item_id]
@@ -813,7 +816,7 @@ async def execute(memory: Memory, scope: Scope | None, budget: FlushBudget | Non
         nonlocal review_day
         if statements:
             pending.update(await _pending(memory, "Statement", statements))
-            verdicts.update(await _evidence(memory, statements, hidden=hidden))
+            verdicts.update(await _evidence(memory, statements, hidden=hidden, known_runs=verdicts))
             owners.update(await _owner_index(memory, "Statement", statements))
         groups = defaultdict(list)
         ordered = sorted(statements.values(), key=lambda row: (row["agentId"], row["id"]))
