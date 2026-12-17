@@ -3257,11 +3257,16 @@ returns = "A `PushReport` with the counts and failures of this call."
 ["Outbox.push".params]
 remote = "The source of the cache, authenticated for its agent."
 ["Outbox.push".raises]
+ReadOnlyError = "The local `Memory` or its store is read-only. The check runs even when the journal is empty."
+SchemaError = "The local store lacks a valid schema record."
+UpgradeRequiredError = "The local store needs a schema migration or a compatible library version."
 RemoteError = "One journal entry exceeds the transfer byte limit, or the transport refuses delivery."
 ValueError = "A journal entry has invalid fields or a time without a time zone."
 TypeError = "A journalled run update has a non-text value in a text field."
 LocalStoreError = "The local store contains conflicting slice records."
 ScopeError = "The remote has a different origin or agent, or returned invalid acknowledgements."
+["Outbox.push".ignore]
+EmbeddingLengthError = "Delivery checks the parameters of journal updates. These writes carry no embeddings."
 
 ["Outbox.rejected"]
 text = "Read operations still in the rejected or blocked state."
@@ -3275,9 +3280,14 @@ returns = "Nothing."
 ["Outbox.retry".params]
 ids = "Rejected or blocked journal entry ids."
 ["Outbox.retry".raises]
+ReadOnlyError = "The local `Memory` or its store is read-only."
+SchemaError = "The local store lacks a valid schema record."
+UpgradeRequiredError = "The local store needs a schema migration or a compatible library version."
 ConflictError = "An id does not name a rejected or blocked entry."
 LocalStoreError = "The local store contains conflicting slice records."
 TypeError = "The ids are not a sequence of strings."
+["Outbox.retry".ignore]
+EmbeddingLengthError = "The write check receives only journal entry ids and local state, with no embeddings."
 
 ["Outbox.discard"]
 text = "Delete failed operations and their quarantined local nodes without a tombstone. The server is unchanged."
@@ -3285,9 +3295,14 @@ returns = "Nothing."
 ["Outbox.discard".params]
 ids = "Rejected or blocked journal entry ids."
 ["Outbox.discard".raises]
+ReadOnlyError = "The local `Memory` or its store is read-only."
+SchemaError = "The local store lacks a valid schema record."
+UpgradeRequiredError = "The local store needs a schema migration or a compatible library version."
 ConflictError = "An id does not name a rejected or blocked entry."
 LocalStoreError = "The local store contains conflicting slice records."
 TypeError = "The ids are not a sequence of strings."
+["Outbox.discard".ignore]
+EmbeddingLengthError = "The write check receives only journal entry ids and local state, with no embeddings."
 
 [JournalEntry]
 text = "One local write. Its arguments may include personal data."
@@ -3402,6 +3417,7 @@ budget = "Requested workspace limits. The reference server caps each at its conf
 personal_vectors = "Request embeddings for personal content as well."
 
 ["Slices.pull".raises]
+ReadOnlyError = "The local `Memory` or its store is read-only. With `outbox.enabled`, the check runs before contacting the remote. Otherwise it runs before applying the slice."
 RemoteError = "One journal entry exceeds the transfer byte limit, or the transport refuses the push or pull."
 SchemaError = "Set up the receiving store before applying a slice."
 UpgradeRequiredError = "The receiving store uses an incompatible schema version or draft."
@@ -3410,6 +3426,8 @@ ValueError = "The request contains an invalid field."
 ScopeError = "The remote does not match the local cache or sent invalid acknowledgements."
 LocalStoreError = "The local record or the incoming slice failed validation."
 ConfigError = "The receiving store is not configured for local use."
+["Slices.pull".ignore]
+EmbeddingLengthError = "The preceding push checks journal updates without embeddings. Invalid vectors in the incoming slice raise `LocalStoreError`."
 
 [CurationMemory]
 text = "Manage shared memories with `curation.enabled`. The application owns review permissions."

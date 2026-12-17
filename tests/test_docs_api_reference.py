@@ -202,6 +202,28 @@ def test_the_calls_said_to_require_a_conversation_refuse_a_scope_without_one(tmp
     assert asyncio.run(run()) == []
 
 
+async def test_outbox_writes_report_and_raise_read_only_error(tmp_path):
+    pytest.importorskip("relate")
+    from neo4j_agent_memory import Memory, MemoryConfig, ReadOnlyError
+    from neo4j_agent_memory.stores import RelateStore
+
+    config = MemoryConfig().with_values({"agents.enabled": True, "local.enabled": True, "outbox.enabled": True})
+    async with Memory(await RelateStore.open(tmp_path / "m.rl"), config=config, read_only=True) as memory:
+        remote = object()  # The write check precedes any contact with the remote.
+        for method, arg in ((memory.outbox.push, remote), (memory.outbox.retry, ["id"]),
+                            (memory.outbox.discard, ["id"]), (memory.slices.pull, remote)):
+            with pytest.raises(ReadOnlyError):
+                await method(arg)
+
+    raises = GEN.Raises(GEN.SRC, namespaces=GEN._namespaces())
+    for method in ("_change", "push"):
+        assert "ReadOnlyError" in raises.raises(f"neo4j_agent_memory.outbox.Outbox.{method}")
+    tags = _tagged(GEN.render()["api-namespaces.adoc"])
+    for key in ("Outbox.push", "Outbox.retry", "Outbox.discard", "Slices.pull"):
+        assert "ReadOnlyError" in tags[key]
+    assert "ReadOnlyError" not in tags["Outbox.rejected"]
+
+
 def test_the_calls_said_to_refuse_the_shared_scope_do(tmp_path):
     pytest.importorskip("relate")
     from neo4j_agent_memory import Memory, Scope
@@ -398,18 +420,45 @@ def test_raises_distinguishes_memory_back_references_from_unrelated_fields(tmp_p
         "from typing import TYPE_CHECKING\n"
         "if TYPE_CHECKING:\n"
         "    from .memory import Memory\n"
-        "class Worker:\n"
-        "    def __init__(self, memory: 'Memory'): self._m = memory\n"
+        "class Mixin:\n"
+        "    _m: Memory\n"
+        "    def mixed(self):\n"
+        "        alias = self._m\n"
+        "        alias.check()\n"
+        "class Worker(Mixin):\n"
+        "    def __init__(self, memory: 'Memory'):\n"
+        "        self._m = memory\n"
+        "        self.external = memory\n"
+        "    def check(self): self._m.check()\n"
+        "    def aliased(self):\n"
+        "        first = self._m\n"
+        "        second = first\n"
+        "        second.check()\n"
+        "    async def context(self):\n"
+        "        async with self._m as active: active.check()\n"
+        "    def shadowed(self, other):\n"
+        "        memory = self._m\n"
+        "        memory = other\n"
+        "        memory.check()\n"
+        "    async def supplied(self):\n"
+        "        self.external.check()\n"
+        "        async with self.external as active: active.check()\n"
+        "class Unrelated:\n"
+        "    _m: Memory\n"
         "    def check(self): self._m.check()\n"
         "class Other:\n"
         "    def __init__(self, other): self._m = other\n"
         "    def check(self): self._m.custom.check()\n",
         encoding="utf-8")
-    worker = type("Worker", (), {"__module__": "neo4j_agent_memory.stage"})
+    mixin = type("Mixin", (), {"__module__": "neo4j_agent_memory.stage"})
+    worker = type("Worker", (mixin,), {"__module__": "neo4j_agent_memory.stage"})
     raises = GEN.Raises(tmp_path, namespaces={"custom": worker})
     assert raises.raises("neo4j_agent_memory.memory.Memory.call") == ["MemoryError"]
     assert raises.raises("neo4j_agent_memory.memory.Memory.shadow") == []
-    assert raises.raises("neo4j_agent_memory.stage.Other.check") == []
+    for method in ("Worker.aliased", "Worker.context", "Mixin.mixed"):
+        assert raises.raises(f"neo4j_agent_memory.stage.{method}") == ["MemoryError"], method
+    for method in ("Worker.shadowed", "Worker.supplied", "Unrelated.check", "Other.check"):
+        assert raises.raises(f"neo4j_agent_memory.stage.{method}") == [], method
 
 
 def test_raises_follows_a_method_on_a_locally_constructed_object(tmp_path):
@@ -513,6 +562,12 @@ def test_raises_follows_the_class_yielded_by_a_package_context_manager(tmp_path)
         "    yield Worker()\n"
         "async def execute():\n"
         "    async with prepare() as worker:\n"
+        "        worker.run()\n"
+        "async def shadowed(prepare):\n"
+        "    worker = Worker()\n"
+        "    async with prepare() as worker:\n"
         "        worker.run()\n",
         encoding="utf-8")
-    assert GEN.Raises(tmp_path).raises("neo4j_agent_memory.stage.execute") == ["WorkerError"]
+    raises = GEN.Raises(tmp_path)
+    assert raises.raises("neo4j_agent_memory.stage.execute") == ["WorkerError"]
+    assert raises.raises("neo4j_agent_memory.stage.shadowed") == []
