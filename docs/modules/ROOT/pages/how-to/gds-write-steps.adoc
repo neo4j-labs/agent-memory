@@ -1,0 +1,153 @@
+= Use Graph Data Science in the write stages
+:description: Use Neo4j Graph Data Science to find possible duplicates, compare changing facts and group successful traces into skills.
+
+include::partial$unreleased.adoc[]
+
+Use Graph Data Science (GDS) to find entity pairs and changed facts during `flush()`, or group related traces during `learn()`.
+All five settings are optional.
+The example follows three names for a Lisbon station, a change to Alice's train budget and three successful timetable lookups.
+
+== Run the example
+
+Start with an empty, disposable Neo4j 2026.x database.
+Set `NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD` and, if needed, `NEO4J_DATABASE`.
+xref:how-to/connect-neo4j.adoc#needs-gds[Check that the database has the GDS plugin].
+Embedded Relate cannot run these algorithms.
+
+Choose the embedder before the first `setup()`, which sizes the indexes.
+The example also needs a language model with structured output for extraction, distillation, reconciliation and learning.
+Save one tab as `models.py`.
+The Ollama tab uses `OpenAILLM` with Ollama's OpenAI-compatible endpoint because `OllamaLLM` in neo4j-graphrag 1.24 lacks structured output support.
+
+[.tabbed-example]
+====
+[.include-with-OpenAI]
+======
+[source,python]
+----
+include::example$gds-write-steps/models_openai.py[]
+----
+======
+[.include-with-Ollama]
+======
+[source,python]
+----
+include::example$gds-write-steps/models_ollama.py[]
+----
+======
+====
+
+include::partial$not-run/real-models.adoc[]
+
+Save this as `write_steps.py` beside `models.py` and run it once with Python.
+It uses the default personal memory setting with agents off.
+It leaves the data in Neo4j.
+
+[source,python]
+----
+include::example$gds-write-steps/write_steps.py[]
+----
+
+The scripted model recognises the three station names as locations and treats the monthly train budget as a single value that Alice can change.
+The following output shows the counts from `result.stage(name).written`, the evidence behind a pending review and the source of the budget comparison.
+
+[source,text]
+----
+include::example$gds-write-steps/write_steps.out[]
+----
+
+== Compare entity neighbourhoods
+
+Enable `resolve.enabled` and `extract.enabled` to resolve names in new messages.
+With `resolve.structure` on, `entity_structure` runs FastRP after the message stages.
+It writes a `neighbourhoodEmbedding` vector to each live entity it analyses, excluding the user's own entity.
+The report counts three `vectors` here.
+The projection omits `SAME_AS` links so a pending match cannot make two names look closer.
+
+Use `resolve.structure_dimension` and `resolve.structure_seed` to set the vector length and random seed.
+With an embedder, `resolve.structure_property_ratio` controls the share drawn from text embeddings.
+Without one, FastRP uses graph structure alone.
+
+The `resolve_structure` step compares the vectors.
+A cosine above `resolve.structure_floor` raises the pair's score. A cosine below it lowers the score.
+The example limits the adjustment to 0.05 with `resolve.structure_weight`.
+A name score below `resolve.review` stays below it.
+Leave `resolve.structure_merge` unset to keep the usual same-words check.
+Setting it allows strong neighbourhood similarity to satisfy that check for an otherwise eligible pair that reaches `resolve.auto_merge`.
+
+== Find missing pairs in a group
+
+Turn on `resolve.clusters` to find weakly connected components, groups connected by merge links or pending and confirmed `SAME_AS` links in either direction.
+The initial `resolve` stage opened two reviews involving the abbreviated station name.
+One component connects all three names, so `resolve_structure` can examine all three pairs.
+It opens one more review for Lisbon Oriente Station and Lisbon Oriente Stop.
+The `cluster` entry in that pair's evidence shows where the candidate came from.
+
+The resolver decides each pair separately.
+It groups live members by type and skips groups above `resolve.cluster_max_size` (six by default).
+Check `components`, `components_too_large` and the report's `notes`.
+Use `resolve.structure_pairs` to cap the total pairs checked per user per flush across all three sources.
+
+== Find entities that share contexts
+
+Enable `resolve.node_similarity` to compare the sets of messages mentioning each entity, statements about it and entities linked to it by typed relationships.
+GDS computes Jaccard similarity, the size of the intersection divided by the size of the union.
+The first two messages mention both Station and Stop.
+The `node_similarity` report counts one pair offered to `resolve_structure`.
+That pair also came from the component, so the resolver examines it once and records both sources.
+
+Raise `resolve.node_similarity_degree_cutoff` to require more contexts or `resolve.node_similarity_cutoff` to require greater overlap.
+Limit neighbours with `resolve.node_similarity_top_k`.
+`resolve.node_similarity_weight` sets how much this signal adds to an eligible pair's score.
+A high similarity alone cannot merge a pair.
+
+== Find changed facts with k-nearest neighbours
+
+Enable `distill.enabled` and `reconcile.enabled` for new messages.
+Set `reconcile.candidates` to `"knn"` to compare a user's embedded statements with GDS k-nearest neighbours (kNN).
+The default `"vector"` queries the vector index for each new statement.
+Use `reconcile.pool` to set the neighbour count, `reconcile.similarity_floor` to filter by similarity on the `(1 + cosine) / 2` scale and `reconcile.max_candidates` to limit comparisons per new statement.
+
+By default the slot lookup gets first choice of facts with the same subject and predicate.
+The example sets `reconcile.slot_candidates` to zero so the stored `SUPERSEDED_BY` link shows `knn` in its `lane` property.
+Read the link to identify the source of a pair.
+The `reconcile` report counts outcomes across sources.
+The model decides that 150 euros replaces 100 euros.
+A model that finds the statements compatible leaves no such link.
+
+== Learn a skill from similar tasks
+
+Enable `learn.enabled`, set `learn.grouping` to `"gds"` and call `learn()` separately.
+This replaces the default `"signature"` grouping.
+Use an embedder when recording the traces so their tasks have vectors.
+Each family needs at least one successful trace.
+With `learn.min_traces` set to three and just three completed traces, one family and one skill in the `learn` report show that all three lookups were grouped together.
+
+* Set `learn.gds_top_k` and `learn.gds_similarity_cutoff` to control kNN over task embeddings.
+* Use `learn.task_similarity` and `learn.tool_overlap` to filter pairs, then `learn.gds_task_weight` and `learn.gds_tool_weight` to weight the surviving links.
+* Set `learn.gds_gamma` for the resolution of Leiden clustering and `learn.gds_seed` for the random seed. `learn.max_group_traces` caps the size of each family.
+
+== Check why a step skipped a small change
+
+`users_run` counts users the step processed.
+`users_current` counts users whose previous analysis the step reused.
+With the same analysis settings, `entity_structure` runs again when the absolute change in graph size reaches the larger of one and `resolve.structure_rerun_fraction` times the last recorded size.
+The default fraction is 0.1.
+The size includes messages, statements, live entities and selected links, so a change that leaves the count unchanged can go unnoticed.
+
+The example sets the fraction to 0.25.
+Adding Porto leaves Alice below that threshold, so she counts under `users_current` and Porto has no neighbourhood vector yet.
+Set the fraction to zero to rerun on any size change.
+`node_similarity` and `resolve_structure` always use that zero fraction, so both count Alice under `users_run`.
+`resolve_structure` also runs when `node_similarity` hands it candidates.
+These fractions apply to the analysis steps, independently of reconciliation and learning.
+
+include::partial$known-limits/blocking-embedders.adoc[]
+
+== Related
+
+* xref:how-to/flush.adoc[]
+* xref:how-to/graph-legs.adoc[]
+* xref:reference/configuration.adoc#config-resolve[Resolution settings]
+* xref:reference/configuration.adoc#config-reconcile[Reconciliation settings]
+* xref:reference/configuration.adoc#config-learn[Learning settings]
