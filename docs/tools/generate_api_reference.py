@@ -14,7 +14,8 @@ What the public API is (the line this script draws, in `inventory()`):
   of `neo4j_agent_memory.namespaces` (`short_term`, `long_term`, `reasoning`, `retention`),
   and that class's methods without a leading underscore;
 - `Scope`, the three value types that bind a session, the grant builders (`spaces.grants_*`
-  and `spaces.grant_admin`) and the methods bound on `MemorySession` by the session module;
+  and `spaces.grant_admin`), `spaces.check`, `spaces.readable` and the methods bound on
+  `MemorySession` by the session module;
 - the result types: the classes `neo4j_agent_memory` exports from `neo4j_agent_memory.models`,
   and `SchemaStatus`; their fields, properties and methods, except `from_row`, which builds a
   result from a stored row for the library's own queries;
@@ -276,7 +277,7 @@ def inventory() -> dict[str, list[Entry]]:
     pages["scope"].append(Entry("MemorySession", "class", "scope", anchor("MemorySession"),
                                 nam_session.MemorySession, title="MemorySession"))
     for name, obj in vars(nam_spaces).items():
-        if name.startswith("grants_") or name == "grant_admin":
+        if name.startswith("grants_") or name in {"grant_admin", "check", "readable"}:
             pages["scope"].append(Entry(f"spaces.{name}", "function", "scope", anchor(name), obj,
                                         title=f"{name}()", access=nam_spaces.__name__))
 
@@ -684,7 +685,7 @@ class Renderer:
             out += [f"*Returns* {code(ret)}. " + self.text(entry.key, note, "returns"), ""]
         elif note.get("returns"):
             out += ["*Returns* nothing. " + note["returns"].strip(), ""]
-        if entry.access == nam_spaces.__name__:
+        if entry.key.startswith("spaces.grant"):
             # Execute the grant builders with the example ids used on the scope page.
             ids = {"user": "alice", "agent": "travel", "team": "guides"}
             grants = func(**{name: ids[name] for name in sig.parameters})

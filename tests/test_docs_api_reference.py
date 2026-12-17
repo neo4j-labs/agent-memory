@@ -186,15 +186,42 @@ def test_adding_a_delegated_call_requires_a_note(monkeypatch):
         GEN.render()
 
 
-def test_scope_documents_all_grant_builders():
+def test_scope_documents_exactly_the_public_space_helpers():
     from neo4j_agent_memory import spaces
 
+    builders = {
+        "spaces.grants_org_read", "spaces.grants_user", "spaces.grants_user_agent", "spaces.grants_agent_wide",
+        "spaces.grants_workspace", "spaces.grant_admin", "spaces.grants_workspace_admin", "spaces.grants_team_writer",
+    }
+    assert builders == {f"spaces.{name}" for name in vars(spaces) if name.startswith("grants_") or name == "grant_admin"}
+    names = builders | {"spaces.check", "spaces.readable"}
     tags = _tagged(GEN.render()["api-scope.adoc"])
-    names = {f"spaces.{name}" for name in vars(spaces) if name.startswith("grants_") or name == "grant_admin"}
     assert {key for key in tags if key.startswith("spaces.")} == names
     for key in names:
         assert f"def {key.split('.')[-1]}(" in tags[key]
-        assert "*Grants.*" in tags[key]
+        assert ("*Grants.*" in tags[key]) == (key in builders)
+
+
+async def test_check_can_allow_a_restricted_read_without_granting_run_text(tmp_path):
+    pytest.importorskip("relate")
+    from unittest.mock import patch
+
+    from neo4j_agent_memory import Memory, Principal, SessionContext, VisibilityError, spaces
+    from neo4j_agent_memory.stores import RelateStore
+
+    async with Memory(await RelateStore.open(tmp_path / "m.rl")) as memory:
+        await memory.setup()
+        session = memory.session(SessionContext(
+            "chat", "alice", "travel", memory.origin, Principal("travel", "agent"), spaces.grants_agent_wide("travel"),
+        ))
+        with patch.object(memory.store, "read") as read:
+            assert spaces.check(session, "read", "user:alice") is None
+            assert spaces.readable(session) == (spaces.ReadableSpace("user:alice", "numbers"),)
+            read.assert_not_called()
+        with pytest.raises(VisibilityError):
+            spaces.check(session, "write", "user:alice")
+        with pytest.raises(VisibilityError):
+            await session.short_term.get_conversation()
 
 
 def _requiring(fact: str) -> set[str]:

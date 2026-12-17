@@ -648,3 +648,108 @@ Write a team statement for a user. Name the user and team on the session. Add th
 |===
 
 // end::spaces.grants_team_writer[]
+
+// tag::spaces.check[]
+[#api-check]
+== `check()`
+
+[source,python]
+----
+def check(
+    session: MemorySession | SessionContext | _SessionScope,
+    permission: str,
+    space: str,
+) -> None
+----
+
+From `neo4j_agent_memory.spaces`.
+
+Return `None` if the session has the requested permission on the space. A write includes read. A read can still be limited to runs or to run numbers alone. Use xref:reference/scope.adoc#api-readable[`readable()`] to see these restrictions.
+
+.Parameters of `check()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+session+`
+|`+MemorySession \| SessionContext \| _SessionScope+`
+|required
+|Pass a `MemorySession` or its `SessionContext`. The library uses `_SessionScope` internally.
+
+|`+permission+`
+|`+str+`
+|required
+|One of `read`, `write`, `forget` or `share`.
+
+|`+space+`
+|`+str+`
+|required
+|A space key such as `user:alice` or `org:`, or a pattern such as `user:*`. A pattern requires a matching wildcard grant.
+
+|===
+
+.Errors `check()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|`TypeError`
+|The permission or space is not a string.
+
+|`ValueError`
+|The permission or space is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The grants do not cover this permission on this space.
+
+|===
+
+// end::spaces.check[]
+
+// tag::spaces.readable[]
+[#api-readable]
+== `readable()`
+
+[source,python]
+----
+def readable(
+    caller: MemorySession | Scope,
+    *,
+    enabled: bool = True,
+) -> tuple[ReadableSpace, ...]
+----
+
+From `neo4j_agent_memory.spaces`.
+
+Describe read access without querying the store. Each memory operation through a session still enforces its own permissions. For example, a numbers-only read cannot retrieve conversation text.
+
+.Parameters of `readable()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+caller+`
+|`+MemorySession \| Scope+`
+|required
+|A `MemorySession` or a trusted program `Scope`.
+
+|`+enabled+` (keyword only)
+|`+bool+`
+|`+True+`
+|For a program scope, pass `False` when agents are off to describe just the user or shared partition. A session always uses its memory's `agents.enabled` setting.
+
+|===
+
+*Returns* `+tuple[ReadableSpace, ...]+`. Each value gives a key or pattern in `space` and a read limit in `part` (`None` for full access, `runs` or `numbers`). For agent spaces, `bound_to` lists the users whose bound items are readable. An empty tuple permits only unbound items and `('*',)` permits every binding.
+
+.Errors `readable()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|With `enabled=False`, the program scope names an agent or team or requests a wide read.
+
+|===
+
+// end::spaces.readable[]

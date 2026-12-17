@@ -74,6 +74,8 @@ include::partial$generated/api-scope.adoc[tags=spaces.grants_workspace;spaces.gr
 
 include::partial$generated/api-scope.adoc[tags=spaces.grants_org_read;spaces.grant_admin;spaces.grants_team_writer]
 
+include::partial$generated/api-scope.adoc[tags=spaces.check;spaces.readable]
+
 == What each call does with `conversation_id`
 
 The following list describes the default configuration with agents off.
