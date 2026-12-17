@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, AsyncIterator, Iterable, Mapping, NamedTuple
+from typing import TYPE_CHECKING, Any, AsyncIterator, Iterable, Mapping, NamedTuple, Sequence
 
 from neo4j_agent_memory import keys, queries as Q
 from neo4j_agent_memory._scope_filter import scoped
@@ -236,6 +236,66 @@ def retire_proposal(context: dict, *, removal: bool = False) -> dict:
                 erasedByKind=context["by_kind"])
 
 
+def _removal_checks(items: Sequence[dict], members: Sequence[dict]) -> list[Op]:
+    """Check the authorized versions and the complete membership, including newly attached members."""
+    checks = []
+    for label in dict.fromkeys(i["label"] for i in items):
+        rows = [{key: i[key] for key in ("id", "identifier", "rev", "space")} for i in items if i["label"] == label]
+        selection = (f"UNWIND $rows AS row MATCH (n:{label} {{id:row.id}}) "
+                     "WHERE n.identifier=row.identifier AND n.space=row.space AND n.rev=row.rev AND n.curated=true "
+                     "WITH count(n) AS found ")
+        checks.append((selection, {"rows": rows, "expected": len(rows)}))
+    owners = [i["id"] for i in items if i["label"] == "Statement"]
+    if owners:
+        selection = (
+            "UNWIND $owners AS id MATCH (m:Statement)-[:PROMOTED_FROM]->(n:Statement {id:id}) "
+            "WITH count(m) AS total, count(CASE WHEN m.mergedInto=id AND "
+            "{owner:id, identifier:m.identifier, id:m.id, rev:m.rev, space:m.space} IN $members THEN m END) AS known "
+            "WITH CASE WHEN total=known THEN total ELSE -1 END AS found "
+        )
+        checks.append((selection, {"owners": owners, "members": members, "expected": len(members)}))
+    return checks
+
+
+@asynccontextmanager
+async def removal(memory: Memory, items: Sequence[dict], context: dict) -> AsyncIterator[list[Op]]:
+    """Prepare the removal and report a stale selection only if its transaction fails."""
+    owners = [i["id"] for i in items if i["label"] == "Statement"]
+    members = await memory._read(
+        "UNWIND $owners AS id MATCH (m:Statement)-[:PROMOTED_FROM]->(:Statement {id:id}) "
+        "RETURN id AS owner, m.identifier AS identifier, m.id AS id, m.rev AS rev, m.space AS space",
+        {"owners": owners})
+    targets = [*items, *(dict(m, label="Statement") for m in members)]
+    ids = [i["id"] for i in targets]
+    previous = await memory._read(
+        "UNWIND $owners AS id MATCH (s:Statement)-[r:SUPERSEDED_BY]->(:Statement {id:id}) "
+        "WHERE r.closed=true RETURN DISTINCT s.id AS id", {"owners": owners})
+    ops: list[Op] = [(
+        "MATCH (p:Proposal) WHERE p.itemId IN $ids OR p.targetId IN $owners "
+        "SET p += $changes" + Q._PRUNE_SUPPORT,
+        dict(ids=ids, owners=owners, changes=retire_proposal(context, removal=True)),
+    )]
+    for item in targets:
+        ops.extend(remove_ops(item["label"], item["identifier"]))
+    if previous:
+        ops.append((Q.RECONCILE_VALID_UNTIL, {"userId": None, "statementIds": [r["id"] for r in previous]}))
+    ops.append(record_op(targets, **context))
+    # Serialize with promotion and erasure across Memory instances. As with
+    # proposal admission, a failed guard aborts the entire batch, including
+    # tombstones and changes to earlier claims.
+    checks = _removal_checks(items, members)
+    abort = ("FOREACH (_ IN CASE WHEN found=$expected THEN [] ELSE [1] END | "
+             "CREATE (:PipelineMeta {id:'store', workspaceId:''}))")
+    guards = [(Q._FORGET_LOCK + query + abort, params) for query, params in checks]
+    try:
+        yield [*guards, *ops]
+    except Exception:
+        for query, params in checks:
+            if await memory._read(query + "RETURN found=$expected AS ok", params) == [{"ok": False}]:
+                raise StaleError("curated item or membership changed before removal") from None
+        raise
+
+
 class _DeletionPlan(NamedTuple):
     ops: list[Op]
     head_guard: Op | None = None
@@ -307,8 +367,6 @@ async def _deletion_plan(memory: Memory, scope: Scope, label: str, props: dict, 
     if rev is None:
         if published:
             # Retire the entire promoted group even after curation is switched off.
-            from neo4j_agent_memory.namespaces.curation import removal
-
             async with removal(memory, [dict(props, label=label)], context) as ops:
                 yield _DeletionPlan(ops)
             return

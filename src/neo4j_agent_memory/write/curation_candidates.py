@@ -13,7 +13,7 @@ from neo4j_agent_memory.errors import HookError, StaleError
 from neo4j_agent_memory.write.analyse import fingerprint
 from neo4j_agent_memory.write.curation_cursor import Cursor, policy
 from neo4j_agent_memory.write.curation_eligibility import (
-    admitted, excluded_users, owner_index, reviewed_summary, support,
+    admitted, owner_index, reviewed_summary, support,
 )
 from neo4j_agent_memory.write.curation_queries import CURATED, LABELS, LIVE, PRIVATE, STATEMENT
 from neo4j_agent_memory.write.distill import speaker_reference
@@ -284,7 +284,7 @@ async def summaries_for(memory: Memory, scope: Scope | None, cursor: Cursor, pen
             contributors = reads.create_task(owner_index(memory, label, ids))
         pending.update(proposals.result())
         owners = contributors.result()
-        excluded = await excluded_users(memory)
+        excluded = await memory._forget.excluded_users()
         for row in rows:
             users = owners.get((row["id"], row["rev"]))
             if users is None or excluded.intersection(users) or any(memory._forget.interrupted(u) for u in users):
