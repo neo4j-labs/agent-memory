@@ -6,13 +6,13 @@ from __future__ import annotations
 import pytest
 
 from conftest import DIM, axis
-from neo4j_agent_memory import Memory, SchemaError, Scope, UpgradeRequiredError, migrate, setup
+from neo4j_agent_memory import Memory, ReadOnlyError, SchemaError, Scope, UpgradeRequiredError, keys, migrate, setup
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.keys import alias_id
 from neo4j_agent_memory.schema import v1, v2
 from neo4j_agent_memory.snapshot import restore_graph, snapshot_graph
 from neo4j_agent_memory.stores import RelateStore
-from support.recording import dump
+from support.recording import RecordingStore, dump
 from support.schema_stores import (
     ADDED,
     KEY_CONSTRAINTS,
@@ -540,3 +540,68 @@ async def test_space_backfill_uses_the_owner_of_runs_and_skill_children(store, c
             shared = label in ("Entity", "Alias") and row["userId"] is None
             assert row["space"] == ("org:" if shared else "user:u1"), (label, row)
     assert {"space", "teamId", "boundUserId", "agentId"} <= set(v2.ADDED_PROPERTIES["Statement"])
+
+
+async def test_resume_review_item_ids_in_version_two(store, config, monkeypatch):
+    memory = Memory(store, config=config.with_values({"agents.enabled": True}))
+    await memory.setup()
+    for index in v2.REVIEW_INDEXES:
+        await store.write(index.drop_statement(), {})
+    pairs = [("z", "a"), ("b", "c"), ("d", "e"), ("g", "h")]
+    ids = [keys.derived_id("same_as", a, b) for a, b in pairs]
+    await store.write(
+        "UNWIND $rows AS row "
+        "CREATE (a:Entity {id:row.a, key:row.a, identifier:row.a, name:row.a, type:'place', space:row.space}) "
+        "CREATE (b:Entity {id:row.b, key:row.b, identifier:row.b, name:row.b, type:'place', space:row.space}) "
+        "CREATE (a)-[:SAME_AS {status:row.status, createdAt:$now}]->(b) "
+        "SET a.userId=row.user, b.userId=row.user",
+        {"now": memory._now(), "rows": [
+            dict(a=a, b=b, status="rejected" if i == 2 else "pending",
+                 space="user:u" if i == 3 else "org:", user="u" if i == 3 else None)
+            for i, (a, b) in enumerate(pairs)]})
+    reopened = RecordingStore(store)
+    with pytest.raises(UpgradeRequiredError, match="SAME_AS"):
+        await setup(reopened, config)
+    with pytest.raises(UpgradeRequiredError, match="SAME_AS"):
+        await Memory(reopened, config=memory.config).review.pending(Scope.workspace())
+    reopened.read_only = True
+    with pytest.raises(ReadOnlyError):
+        await migrate(reopened, config)
+    monkeypatch.setattr(v2, "BACKFILL_BATCH", 1)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        await migrate(_InterruptAt(store, "SET r.itemId"), config)
+    with pytest.raises(UpgradeRequiredError, match="SAME_AS"):
+        await setup(store, config, read_only=True)
+    filled = "MATCH ()-[r:SAME_AS]->() WHERE r.itemId IS NOT NULL RETURN r.itemId AS id ORDER BY id"
+    assert await store.read(filled, {}) == [{"id": ids[1]}]
+    status = await migrate(store, config)
+    assert (status.version, status.action) == (2, "migrated")
+    assert await store.read(filled, {}) == [{"id": i} for i in sorted(ids)]
+    assert (await migrate(store, config)).action == "current"
+    assert (await setup(store, config)).action == "verified"
+    w = Scope.workspace()
+    assert [p.id for p in await memory.review.pending(w)] == sorted(ids[:2])
+    assert [p.id for p in await memory.review.history(w)] == ids[2:3]
+    assert (await memory.review.decide(w, ids[0], "reject")).id == ids[0]
+    personal = Memory(store, config=config)
+    assert (await personal.review.decide(Scope("u"), ids[3], "reject")).id == ids[3]
+
+
+async def test_review_item_ids_from_version_one(store, config):
+    await make_version_1_store(store)
+    await store.write(
+        "CREATE (:Entity {id:'z', name:'Zulu', type:'place'})-[:SAME_AS {status:'confirmed'}]->"
+        "(:Entity {id:'a', name:'Alpha', type:'place'})", {})
+    await migrate(store, config)
+    assert await store.read("MATCH (:Entity {id:'z'})-[r:SAME_AS]->() RETURN r.itemId AS id", {}) == [
+        {"id": keys.derived_id("same_as", "z", "a")}]
+
+
+async def test_refuse_mismatched_review_item_before_backfill(store, config):
+    await setup(store, config)
+    await store.write(v2.REVIEW_INDEXES[0].drop_statement(), {})
+    await store.write("CREATE (:Entity {id:'a'})-[:SAME_AS]->(b:Entity {id:'b'})"
+                      "-[:SAME_AS {itemId:'bad'}]->(:Entity {id:'c'})", {})
+    with pytest.raises(SchemaError, match="SAME_AS.itemId"):
+        await migrate(store, config)
+    assert await store.read("MATCH ()-[r:SAME_AS]->() RETURN count(r.itemId) AS n", {}) == [{"n": 1}]

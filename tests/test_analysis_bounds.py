@@ -56,6 +56,38 @@ async def projections(store) -> list[str]:
     return [row["graphName"] for row in await store.read("CALL gds.graph.list() YIELD graphName RETURN graphName", {})]
 
 
+@pytest.mark.parametrize("outcome", ["success", "error", "cancel"])
+async def test_analysis_discovery_joins_reads(store, monkeypatch, outcome):
+    from neo4j_agent_memory.write import analyse, salience
+    from neo4j_agent_memory.write.stage_run import StageRun
+    from support.read_barrier import ReadBarrier
+
+    memory = Memory(store, config=CONFIG.with_values({"agents.enabled": True, "salience.enabled": True}))
+    run = StageRun(memory, salience.SalienceStep(memory), asyncio.Semaphore(1))
+    rows = {
+        Q.COMMUNITY_USER_SIZES: [dict(userId="org:", live=1, mentions=1, about=0, relations=0)],
+        Q.ANALYSIS_AGENT_SIZES: [{"space": "agent:a", "size": 3}],
+        Q.ANALYSIS_RECORDS: [dict(userId="org:", runConfig="current", runSize=2)],
+    }
+    barrier = ReadBarrier(len(rows), outcome)
+    visited = []
+
+    async def read(query, params):
+        await barrier.wait(query, fail=query == Q.ANALYSIS_RECORDS)
+        return rows[query]
+
+    async def prepare(user, size):
+        visited.append((user, size))
+        return analyse.PreparedAnalysis({})
+
+    monkeypatch.setattr(memory, "_read", read)
+    await barrier.check(analyse.each_user(run, "salience", "current", 0.1, prepare))
+    assert barrier.finished == rows.keys()
+    if outcome == "success":
+        assert run.written == {"users_current": 1, "users_run": 1}
+    assert visited == ([("agent:a", 3)] if outcome == "success" else [])
+
+
 async def test_client_bound_when_the_server_does_not_stop():
     start = time.monotonic()
     with pytest.raises(GdsTimeout, match="timed out after 0.2 s"):

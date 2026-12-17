@@ -309,7 +309,8 @@ async def test_a_custom_store_uses_the_explicit_transaction_strategy(store):
     await Memory(recording, config=config).forget(Scope(user))
     writes = [call for call in recording.calls if call[0] != "read"]
     assert writes[0][0] == "write_batch"
-    [start] = writes[0][1]
+    [guard, start] = writes[0][1]
+    assert guard == [abort_on_refusal(Q.FORGET_PUBLICATION_GUARD, ("publishing",)), {"jobId": "forget:u-custom"}]
     assert start[0] == Q.FORGET_JOB_START_REQUEST
     assert start[1]["jobId"] == "forget:u-custom" and start[1]["jobGeneration"] == 1
     assert start[1]["reason"] == "user_request" and start[1]["at"] is not None
@@ -441,11 +442,12 @@ async def test_conversation_forget_checks_admission_before_committing_one_batch(
 
     *reads, batch = recording.calls
     assert all(call[0] == "read" for call in reads)
-    admission = (Q.FORGET_WRITE_ADMISSION, Q.FORGET_CONVERSATION_FOUND, Q.META_READ)
+    admission = (Q.FORGET_WRITE_ADMISSION, Q.ERASE_PROGRESS, Q.FORGET_CONVERSATION_FOUND, Q.META_READ)
     assert [call[1] for call in reads if call[1] in admission] == list(admission)
     assert batch[0] == "write_batch"
     assert [query for query, _ in batch[1]] == [
         abort_on_refusal(Q.FORGET_WRITE_GUARD, WRITE_GUARD_REASONS),
+        abort_on_refusal(Q.ERASE_PROGRESS_GUARD, WRITE_GUARD_REASONS),
         Q.ERASE_RELATION_SOURCES["run"], Q.ERASE_SETS, Q.ERASE_VERDICTS,
         *Q.forget_statements(scope)]
 

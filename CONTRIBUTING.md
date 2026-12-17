@@ -52,7 +52,9 @@ The hostile suite in `tests/test_hostile_*.py` and `tests/test_w1_isolation.py` 
 
 ### Neo4j tests
 
-Store-level tests are parameterized over embedded Relate and Neo4j. To run the Neo4j half, use a disposable **Neo4j 2026.x database with Graph Data Science** and set:
+Without `NAM_TEST_NEO4J_URI`, pytest runs the Relate cases and skips the Neo4j cases before creating a driver. Set `NAM_TEST_REQUIRE_NEO4J=1` to fail on a missing URI or an unreachable server. Authentication errors always fail.
+
+To run both halves, set these variables for a disposable **Neo4j 2026.x database with Graph Data Science**.
 
 ```bash
 export NAM_TEST_NEO4J_URI=bolt://127.0.0.1:7687
@@ -61,7 +63,7 @@ export NAM_TEST_NEO4J_PASSWORD=<throwaway-password>
 export NAM_TEST_NEO4J_DATABASE=neo4j
 ```
 
-**The tests wipe data, constraints and indexes before every test.** Never point them at a database containing data you need, and never run two suites against one database concurrently. Use `.github/scripts/run_suite.sh <suite> neo4j` for the full CI behavior; it sets `NAM_TEST_REQUIRE_NEO4J=1`, so an unreachable server fails rather than skips.
+**The tests wipe data, constraints and indexes before every test.** Never point them at a database containing data you need, and never run two suites against one database concurrently. The CI runner `.github/scripts/run_suite.sh <suite> neo4j` requires the URI and password and sets `NAM_TEST_REQUIRE_NEO4J=1`.
 
 Tests use scripted models and closed local model endpoints. Do not add a test that requires a paid model, a real provider key or a hosted workspace.
 
@@ -154,14 +156,22 @@ Python 1.0 has no release or publish workflow on this branch. Do not add one as 
 
 | Trigger | Python and documentation behavior |
 |---|---|
-| Pull request targeting `main` or `v1.0-graphrag-gds` | `ci.yml`: library, compliance-kit and adapter suites on Relate, plus the documentation build |
-| Same pull request with `ci:neo4j` | `ci-neo4j.yml` also runs all suites against Neo4j 2026.10.2 with GDS |
-| Push to `main` or `v1.0-graphrag-gds` | Both workflows |
-| Nightly or manual `nightly.yml` | Both workflows, with optional Python 3.11 and 3.14 Relate coverage |
+| Pull request opened, updated or reopened against `main` or `v1.0-graphrag-gds` | `ci.yml` runs the Relate library suite on Python 3.11 and 3.14 independently of the two 3.13 library shards. The kit, adapters, notebooks and documentation build use 3.13. |
+| Same pull request with `ci:neo4j` | `ci-neo4j.yml` also runs all suites with Python 3.13 and Neo4j 2026.10.2 with GDS. Adding a label while `ci:neo4j` is present triggers a run. |
+| Push to `main` or `v1.0-graphrag-gds` | Both workflows on Python 3.13 |
+| Scheduled `nightly.yml` at 03:23 UTC, once registered | Both workflows and the Python 3.11 and 3.14 Relate library jobs when `main` has a commit in the last 24 hours. Only the activity check runs otherwise. |
+| Manual `nightly.yml` dispatch, once registered | Both workflows regardless of activity. Enable `pythons` to add 3.11 and 3.14. |
 
 Add the Neo4j label with `gh pr edit <number> --add-label ci:neo4j`. It remains effective on later pushes until removed. Pull requests targeting other branches do not run these two workflows.
 
 CI is advisory, but an unexpected skip or missing backend half is a failure. Run the relevant Make targets locally and report the result in your pull request, especially for a cross-cutting change that does not exercise every suite.
+
+Only the Python 3.13 library shards set `NAM_COVERAGE=1`. After checking each collected test has one JUnit result, Actions combines the shards per workflow and publishes `coverage.xml` as `coverage-relate` or `coverage-neo4j`. See each job summary for line and branch percentages. Coverage excludes subprocesses and has no threshold or external upload. Use `NAM_COVERAGE=1 UV_PYTHON=3.13 .github/scripts/run_suite.sh library relate` to measure locally.
+
+Maintainers handle the rollout after merge.
+
+1. Confirm the check names on a pull request into `v1.0-graphrag-gds`. Make the two Relate library shards, both Python compatibility jobs, the compliance kit, both adapters and `docs / site` required in branch settings. Decide whether to require the aggregate and notebook jobs too. Keep Neo4j optional while it depends on a label.
+2. Record a scheduling plan on [#521](https://github.com/neo4j-labs/agent-memory/issues/521). GitHub needs `nightly.yml` on the default branch for scheduling and manual dispatch. Keep its version job and `pythons` input until the plan addresses both together. Once registered, dispatch it and link the run on the issue.
 
 ## Pull requests
 

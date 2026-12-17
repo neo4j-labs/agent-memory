@@ -26,6 +26,8 @@ xref:reference/errors.adoc[] lists the library's errors.
 *Off by default.* With the default configuration, no call but the embedder's (when you pass one) reaches a model: `flush()` has no stage to run and returns at once, `learn()` returns an empty result, and `context()` builds one section of message excerpts.
 Each further feature is switched on by a value in xref:reference/configuration.adoc[the configuration]; each entry below says what it needs.
 
+include::partial$generated/api-memory.adoc[tag=__version__]
+
 == Create a memory
 
 The constructor takes the store; everything else is optional.
@@ -100,6 +102,8 @@ include::partial$generated/api-memory.adoc[tag=Memory.flush]
 
 include::partial$known-limits/flush-whole-store.adoc[]
 
+include::partial$known-limits/curation-pass-cost.adoc[]
+
 include::partial$generated/api-memory.adoc[tag=Memory.lookup]
 
 See xref:explanation/changing-facts.adoc#lookup[Reading a revision] for how conflicts and permission checks affect this call.
@@ -152,6 +156,8 @@ See the xref:reference/graph-schema.adoc#labels[library labels] before using the
 An `Entity:Customer` node contributes only to the `Entity` label count and is eligible for a xref:how-to/forget-and-delete.adoc#wipe[workspace wipe].
 
 include::partial$generated/api-memory.adoc[tag=Memory.wipe]
+
+include::partial$known-limits/counts-and-wipe-cost.adoc[]
 
 include::partial$generated/api-memory.adoc[tag=Memory.forget_memory]
 

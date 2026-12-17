@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import asyncio
 from collections import Counter
+from collections.abc import AsyncIterator
+from contextlib import ExitStack
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from functools import partial
@@ -26,10 +28,12 @@ try:
     from starlette.requests import Request
     from starlette.responses import JSONResponse, Response, StreamingResponse
     from starlette.routing import Route
+    from starlette.types import Receive, Scope, Send
 except ImportError as exc:
     raise ImportError("Install neo4j-agent-memory[server] to run the reference server") from exc
 
-from neo4j_agent_memory._slice_export import remote_budget
+from neo4j_agent_memory._file_io import enter_file, file_call
+from neo4j_agent_memory._slice_export import _NonWorkspaceLimit, remote_budget
 from neo4j_agent_memory._slice_format import string as valid_identity
 from neo4j_agent_memory.config import AgentsConfig, EmbeddingConfig, MemoryConfig
 from neo4j_agent_memory.errors import ConfigError, SchemaError, ScopeError, VisibilityError
@@ -114,26 +118,38 @@ def _error(status: int, message: str) -> JSONResponse:
                         headers={"WWW-Authenticate": "Bearer"} if status == 401 else None)
 
 
+class _SliceResponse(StreamingResponse):
+    """Own the export even when a send stops before or between body iterations."""
+
+    def __init__(self, path: Path, files: ExitStack) -> None:
+        self._files = files
+
+        async def chunks() -> AsyncIterator[bytes]:
+            file = await enter_file(files, path.open, "rb")
+            while chunk := await file_call(file.read, 64 * 1024):
+                yield chunk
+
+        super().__init__(chunks(), media_type="application/x-ndjson")
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await file_call(self._files.close)
+
+
 async def _pull(session: Any, selection: PullRequest, budget: SliceBudget, audit: dict[str, Any]) -> Response:
-    directory = TemporaryDirectory()
-    path = Path(directory.name) / "slice.jsonl"
+    files = ExitStack()
     try:
+        directory = await enter_file(files, TemporaryDirectory)
+        path = Path(directory) / "slice.jsonl"
         info = await session.slices.export(users=selection.users, personal_vectors=selection.personal_vectors,
                                            pinned=selection.pinned, budget=budget, path=path)
         audit.update(nodes=info.nodes, relationships=info.relationships, withdrawn=len(info.withdrawn))
+        return _SliceResponse(path, files)
     except BaseException:
-        directory.cleanup()
+        await file_call(files.close)
         raise
-
-    async def chunks():
-        try:
-            with path.open("rb") as file:
-                while chunk := file.read(64 * 1024):
-                    yield chunk
-        finally:
-            directory.cleanup()
-
-    return StreamingResponse(chunks(), media_type="application/x-ndjson")
 
 
 async def _push(memory: Memory, token: _Token, data: Any, audit: dict[str, Any]) -> Response:
@@ -192,6 +208,8 @@ async def _select_slice(memory: Memory, origin: str, token: _Token, data: Any, a
     audit.update(users=selection.users, budget=asdict(budget))
     try:
         return await _pull(memory.session(token.session(origin)), selection, budget, audit)
+    except _NonWorkspaceLimit as error:
+        return _error(413, str(error))
     except ValueError:
         return _error(400, "Invalid slice request")
 

@@ -5,9 +5,9 @@
 :schema-label-count: 37
 :schema-written-label-count: 37
 :schema-relationship-type-count: 55
-:schema-index-count: 92
+:schema-index-count: 94
 :schema-constraint-count: 54
-:schema-statement-count: 146
+:schema-statement-count: 148
 :schema-embedding-dimensions: 1536
 :schema-default-labels: `Conversation`, `Message`, `Entity`, `PipelineMeta`, `ReasoningTrace`, `AgentStep`, `ToolCall`, `Tool`, `Statement`, `Fact`, `Preference`, `Decision`, `MemoryRevision`, `Tombstone` and `Withdrawal`
 // end::count[]
@@ -841,6 +841,11 @@ Written: The store and schema records by `setup()`; cursors by `flush()` while a
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`publishers`
+|LIST<STRING>
+|on a publishing:forget:<user id> record during slice publication or pending recovery
+|Active slice ids that prevent whole-user erasure from starting until each publisher releases its own id.
 
 |`applying`
 |STRING
@@ -4744,7 +4749,7 @@ Written: A refused guarded write attempts duplicate keys. The transaction rolls 
 |Once per run at set creation.
 
 |`PROPOSES`
-|`Proposal` → any node
+|`Proposal` → `Observation`, `Reflection`, `Statement`
 |The memory considered for publication.
 |From the proposal to its candidate.
 
@@ -4814,6 +4819,11 @@ Entity resolution's decision on two entities: confirmed the same, rejected, or p
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`itemId`
+|STRING
+|always
+|The review item id derived from the source and target entity ids in link order.
 
 |`reviewReason`
 |STRING
@@ -5522,6 +5532,10 @@ A run selected when the set was created.
 |`Proposal`
 |`previousBinding`
 
+|`idx_proposal_status_created`
+|`Proposal`
+|`status`, `createdAt`
+
 |`idx_distillationrun_stage`
 |`DistillationRun`
 |`stage`
@@ -5609,6 +5623,10 @@ A run selected when the set was created.
 |`idx_skill_fulltext`
 |`Skill`
 |`name`, `description`
+
+|`idx_sameas_itemid_ft`
+|`SAME_AS` relationships
+|`itemId`
 
 |`idx_reasoningtrace_task_fulltext`
 |`ReasoningTrace`

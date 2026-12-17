@@ -143,6 +143,16 @@ def test_fuzzy_scores_are_difflibs():
         Judgement.model_validate_json('{"same": "yes", "confidence": 1.5}')
 
 
+async def test_property_operations_require_classes():
+    from neo4j_agent_memory.write.resolve_candidates import CandidateScorer
+
+    scorer = CandidateScorer(ON.resolve, None)
+    with pytest.raises(RuntimeError, match="resolve.properties"):
+        await scorer._property_candidates(None, Scope("u1"), {}, "person", [])
+    with pytest.raises(RuntimeError, match="resolve.properties"):
+        await scorer.with_properties(None, Scope("u1"), "person", "a", [], [], lambda *_: None)
+
+
 async def test_empty_semantic_mapping_keeps_resolution_decisions(store):
     """A semantic lookup that ran but found no hits must not disable name or property merges."""
     cfg = ON.with_values({"extract.schema": "general", "extract.properties": True, "resolve.properties": True})
@@ -548,7 +558,9 @@ async def test_judge_decides_the_review_band(store, tmp_path):
             found = await entities(memory)
             if outcome == "merged":
                 assert props["status"] == "confirmed" and props["method"] == "llm" and props["reviewedBy"] == "judge"
-                assert found["Lisboa"]["mergedInto"] == found["Lisbon"]["id"]
+                live = found["Lisbon"]
+                assert found["Lisboa"]["mergedInto"] == live["id"]
+                assert (live["stage"], live["prompt"], live["model"]) == ("resolve", JUDGE.resolve.prompt, llm.model_name)
             elif outcome == "rejected":
                 assert props["status"] == "rejected" and props["reviewedBy"] == "judge" and props["reviewedAt"] == CLOCK
             else:

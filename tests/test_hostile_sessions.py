@@ -60,24 +60,31 @@ async def test_foreign_run_matches_absent(store, config):
     runs = await m.run_sets.create(W, name="tokOtherSet", agent_id="B", conversation_ids=["vb"])
     assert (await m.run_sets.get(W, runs.id)).name == "tokOtherSet"
 
-    async def answers(target, run, agent, run_set):
-        args = (Scope("U", run, agent_id="A"),) if target is m else ()
-        kw = {} if args else {"conversation_id": run}
+    async def answers(target):
+        args = (Scope("U", "vb", agent_id="A"),) if target is m else ()
+        kw = {} if args else {"conversation_id": "vb"}
         return await identifier_answers(store, (
             ("get", target.runs.get(*args, **kw)),
             ("list", target.verdicts.list(*args, **kw)),
             ("state", target.verdicts.state(*args, **kw)),
             ("record", target.verdicts.record(*args, value="success", **kw)),
             ("judge", target.verdicts.request_judge(*args, **kw)),
-            ("run_set", target.run_sets.get(*args, run_set)),
-            ("agent", target.agents.get(*args, agent)),
+            ("run_set", target.run_sets.get(*args, runs.id)),
+            ("agent", target.agents.get(*args, "B")),
         ))
 
     user = m.session(bind(m, UA, GRANTS))
     wide = m.session(bind(m, Scope.agent("A"), grants_agent_wide("A")))
-    for target in (m, user, wide):
-        hidden = await answers(target, "vb", "B", runs.id)
-        assert hidden == await answers(target, "no-such-run", "absent", "no-such-set")
+    targets = (m, user, wide)
+    # Use the same ids in both calls. A denied grant names the agent the caller supplied.
+    hidden = [await answers(target) for target in targets]
+    await m.wipe(W, keep_workbench=False)
+    assert hidden == [await answers(target) for target in targets]
+    assert hidden[0]["agent"] == (
+        VisibilityError, "read permission required on agent records", {"permission": None, "space": None})
+    for session in hidden[1:]:
+        assert session["agent"] == (
+            VisibilityError, "read permission required on agent space", {"permission": "read", "space": "agent:B"})
 
 
 async def check_removed(store, item, space, call):

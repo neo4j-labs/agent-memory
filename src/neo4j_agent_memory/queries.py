@@ -33,6 +33,7 @@ from neo4j_agent_memory.stores.base import abort_on_refusal
 from neo4j_agent_memory._scope_filter import RUN_SPACE as _RUN_SPACE, _rewrite, in_conversation, in_user, scoped
 from neo4j_agent_memory.schema import v1, v2
 from neo4j_agent_memory.schema.erasure_records import ERASURE_PREFIX as _ERASURE_PREFIX
+from neo4j_agent_memory.schema.erasure_records import PUBLICATION_PREFIX as _PUBLICATION_PREFIX
 from neo4j_agent_memory.schema.sync_records import SYNC_RECORDS
 from neo4j_agent_memory.schema.shared import grounding_id, through_id
 from neo4j_agent_memory.scope import Scope
@@ -908,29 +909,6 @@ def for_user(scope: Scope, *, user: str, shared: str) -> str:
     return shared if scope.shared else user
 
 
-# --- In-process analytics: one user's edges ------------------------------------------
-#
-# The subgraph the PageRank fallback ranks: Statements, Entities and Messages
-# with the userId, and the relationships between them. One query per source
-# label so each starts from a label and userId index. Run for one user only.
-
-
-def _user_edges(label: str) -> str:
-    return (
-        f"MATCH (s:{label} {{userId: $userId}})-[r]->(t) "
-        "WHERE (t:Statement OR t:Entity OR t:Message) AND t.userId = $userId "
-        # The graph analyses' own outputs are not edges of the memory (as in the spreading projection).
-        "AND NOT type(r) IN ['STRUCT_SIMILAR', 'SUGGESTED_RELATION'] "
-        "RETURN s.id AS source, labels(s) AS sourceLabels, t.id AS target, labels(t) AS targetLabels"
-    )
-
-
-USER_EDGES_FROM_STATEMENT = _user_edges("Statement")
-USER_EDGES_FROM_ENTITY = _user_edges("Entity")
-USER_EDGES_FROM_MESSAGE = _user_edges("Message")
-USER_EDGE_QUERIES = (USER_EDGES_FROM_STATEMENT, USER_EDGES_FROM_ENTITY, USER_EDGES_FROM_MESSAGE)
-
-
 # --- Snapshot and restore (plain Cypher; used for Neo4j, portable) -------------------
 #
 # Nodes are exported label by label in keyset pages, each node under the first
@@ -1024,8 +1002,8 @@ class Gds:
 
     # One user's Statement, Entity and Message nodes and the relationships among them,
     # undirected. An isolated node projects with a null target and a null relationship type.
-    # The graph analyses' own outputs are not edges of the memory, as in USER_EDGE_QUERIES (the
-    # in-process fallback) and the spreading projection: a suggested relation is never a fact.
+    # As in the spreading projection, omit the graph analyses' own outputs.
+    # A suggested relation is never a fact.
     PROJECT_TOPOLOGY = (
         "CYPHER 25 "
         "CALL () { MATCH (s:Statement|Entity|Message {userId: $userId}) RETURN s } "
@@ -1209,12 +1187,14 @@ FLUSH_GUARD_RESULT = _FLUSH_GUARD_LOCKS + (
     + _FLUSH_GUARD_CLEANUP + " RETURN outcome"
 )
 FLUSH_GUARD = abort_on_refusal(FLUSH_GUARD_RESULT, WRITE_GUARD_REASONS)
-FLUSH_RELEASE = (
-    "UNWIND $ids AS id MATCH (p:PipelineMeta {id: id, workspaceId: ''}) "
-    "SET p.id = p.id WITH p WHERE p.leaseHolder = $leaseHolder "
+_RELEASE_CLAIM = (
     "REMOVE p.leaseHolder, p.leaseUntil WITH p "
     "WHERE p.updatedAt IS NULL AND p.lockedAt IS NULL AND p.throughIndex IS NULL AND p.runConfig IS NULL "
     "DELETE p"
+)
+FLUSH_RELEASE = (
+    "UNWIND $ids AS id MATCH (p:PipelineMeta {id: id, workspaceId: ''}) "
+    "SET p.id = p.id WITH p WHERE p.leaseHolder = $leaseHolder " + _RELEASE_CLAIM
 )
 FLUSH_USER_LEASES = scoped(" UNION ALL ".join(
     f"MATCH (p:PipelineMeta) WHERE p.workspaceId = '' AND p.id STARTS WITH '{prefix}' AND {_in_user('p')} "
@@ -1512,17 +1492,80 @@ NAME_EMBEDDINGS_WRITE = scoped(
 )
 
 # A reviewer can see a pair only when both endpoints belong to the selected partition.
+_pair_match = "MATCH (a:Entity)-[r:SAME_AS]->(b:Entity) WHERE "
+_workspace_pair = "a.space = $space AND b.space = $space "
+_personal_pair = (
+    "a.userId = $userId AND b.userId = $userId AND a.space = 'user:' + $userId AND b.space = a.space "
+)
+_live_pair = "a.mergedInto IS NULL AND b.mergedInto IS NULL"
 _pair_fields = (
-    "AND (r.status <> 'pending' OR (a.mergedInto IS NULL AND b.mergedInto IS NULL)) "
     "RETURN a.id AS aid, a.name AS aname, a.type AS atype, b.id AS bid, b.name AS bname, b.type AS btype, "
-    "properties(r) AS pair"
+    "properties(r) AS pair "
 )
-REVIEW_WORKSPACE_PAIRS = (
-    "MATCH (a:Entity)-[r:SAME_AS]->(b:Entity) WHERE a.space = 'org:' AND b.space = 'org:' " + _pair_fields
+_eligible = f"AND r.status = 'pending' AND {_live_pair} AND coalesce(r.confidence, 0.0) >= $minSimilarity "
+_pending = _eligible + _pair_fields + "ORDER BY r.createdAt DESC, r.itemId LIMIT $limit"
+REVIEW_WORKSPACE_PAIRS = scoped(_pair_match + _workspace_pair + _pending, exact=True)
+REVIEW_USER_PAIRS = scoped(_pair_match + _personal_pair + _pending, exact=True)
+REVIEW_BULK = scoped(
+    _pair_match + _workspace_pair + _eligible +
+    "WITH a, b, r, coalesce(r.confidence, 0.0) AS confidence "
+    "WHERE $afterConfidence IS NULL OR confidence < $afterConfidence OR "
+    "(confidence = $afterConfidence AND r.itemId > $afterId) "
+    "RETURN a.id AS aid, b.id AS bid, r.itemId AS itemId, confidence, r.method AS method "
+    "ORDER BY confidence DESC, itemId LIMIT $limit", exact=True
 )
-REVIEW_USER_PAIRS = scoped(
-    "MATCH (a:Entity)-[r:SAME_AS]->(b:Entity) WHERE a.userId = $userId AND b.userId = $userId "
-    "AND a.space = 'user:' + $userId AND b.space = a.space " + _pair_fields, exact=True
+_review_pairs = (
+    "UNWIND $reviewPairs AS row MATCH (a:Entity {id:row.aid})-[r:SAME_AS]->(b:Entity {id:row.bid}) "
+    "WHERE " + _workspace_pair + "AND r.itemId = row.itemId "
+)
+# Lock both endpoints and the directed link before checking the pending state. A
+# changed pair refuses the whole transaction, including any planned merge edits.
+REVIEW_PENDING_GUARD = scoped(
+    _review_pairs + "SET a.mergedInto=a.mergedInto, b.mergedInto=b.mergedInto, r.status=r.status "
+    "WITH a, b, r WHERE " + _workspace_pair + _eligible +
+    "WITH CASE WHEN count(r) = size($reviewPairs) THEN 'committed' ELSE 'changed' END AS outcome RETURN outcome",
+    exact=True
+)
+REVIEW_DECISION = scoped(
+    _review_pairs + "SET r += $sameAs, r.createdAt = coalesce(r.createdAt, $now)", exact=True
+)
+REVIEW_HISTORY = scoped(
+    _pair_match + _workspace_pair + "AND r.status IN ['confirmed', 'rejected'] " + _pair_fields +
+    "ORDER BY coalesce(r.reviewedAt, r.createdAt) DESC, r.itemId LIMIT $limit", exact=True
+)
+REVIEW_COUNTS = scoped(
+    _pair_match + _workspace_pair +
+    f"AND (r.status <> 'pending' OR ({_live_pair})) "
+    "WITH r.status AS status, r.reviewedByKind IS NULL AND coalesce(r.reviewedBy,'') IN ['resolver','judge'] AS auto "
+    "RETURN count(CASE WHEN status = 'pending' THEN 1 END) AS pending, "
+    "count(CASE WHEN status = 'confirmed' AND NOT auto THEN 1 END) AS confirmed, "
+    "count(CASE WHEN status = 'rejected' AND NOT auto THEN 1 END) AS rejected, "
+    "count(CASE WHEN status = 'confirmed' AND auto THEN 1 END) AS auto_merged", exact=True
+)
+# The two engines seek a quoted UUID via the fulltext index. Bind only the relationship
+# in SEARCH. Parenthesize both label checks so the scope filter recognizes the endpoints.
+_pair_lookup = (
+    "CYPHER 25 MATCH ()-[r:SAME_AS]->() SEARCH r IN (FULLTEXT INDEX idx_sameas_itemid_ft FOR $text LIMIT 1) "
+    "SCORE AS score WITH startNode(r) AS a, endNode(r) AS b, r "
+    "WHERE (a:Entity) AND (b:Entity) AND r.itemId = $id "
+    f"AND (r.status <> 'pending' OR ({_live_pair})) AND "
+)
+REVIEW_WORKSPACE_ITEM = scoped(_pair_lookup + _workspace_pair + _pair_fields, exact=True)
+REVIEW_USER_ITEM = scoped(_pair_lookup + _personal_pair + _pair_fields, exact=True)
+REVIEW_PROMOTIONS = scoped(
+    "MATCH (p:Proposal {status:'proposed'})-[:PROPOSES]->(n) "
+    "WHERE p.createdAt IS NOT NULL AND n.space = 'agent:' + p.agentId AND n.mergedInto IS NULL "
+    "RETURN properties(p) AS proposal ORDER BY p.createdAt DESC, p.id SKIP $skip LIMIT $limit", exact=True
+)
+
+# Migration inspects all partitions, including merged and rejected pairs.
+REVIEW_MIGRATION = (
+    "MATCH (a:Entity)-[r:SAME_AS]->(b:Entity) "
+    "RETURN a.id AS aid, b.id AS bid, r.itemId AS itemId ORDER BY aid, bid SKIP $skip LIMIT $limit"
+)
+REVIEW_BACKFILL = scoped(
+    "UNWIND $pairs AS row MATCH (a:Entity {id:row.aid})-[r:SAME_AS]->(b:Entity {id:row.bid}) "
+    "WHERE r.itemId IS NULL SET r.itemId = row.itemId", exact=True
 )
 
 # Decisions already recorded between an entity and its candidates, either direction.
@@ -1535,7 +1578,8 @@ SAME_AS_BETWEEN = scoped(
 # A decision on a pair: the SAME_AS edge between them updated in its own direction, or,
 # when there is none, created from $fromId to $toId. Run in this order in one batch.
 # $sameAs holds NAMS's properties (status, confidence, method, evidence, mergedAt,
-# reviewedAt, reviewedBy); a null value removes the property.
+# reviewedAt, reviewedBy). A null value removes the property. Only CREATE receives
+# itemId because an existing link may point in the opposite direction.
 SAME_AS_UPDATE = scoped(
     f"MATCH (a:Entity {{id: $fromId}})-[r:SAME_AS]-(b:Entity {{id: $toId}}) WHERE {_in_user('a')} AND {_in_user('b')} "
     "SET r += $sameAs, r.createdAt = coalesce(r.createdAt, $now)"
@@ -2110,12 +2154,17 @@ REFLECTION_SET_OBSERVATIONS = _stage(
 REFLECTION_INPUT_VERSION = (
     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version, c.sliceId AS slice"
 )
-REFLECTION_INPUT_GUARD = (
+_LOCK_SUMMARY_INPUTS = (
     "OPTIONAL MATCH (c:Conversation {id:$conversationId}) "
     "FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) "
-    "WITH CASE WHEN c IS NOT NULL AND coalesce(c.summaryInputs,0)=$inputVersion "
-    "AND (c.sliceId=$sliceId OR (c.sliceId IS NULL AND $sliceId IS NULL)) "
-    "THEN 'committed' ELSE 'changed' END AS outcome RETURN outcome"
+)
+_SAME_SUMMARY_INPUTS = (
+    "c IS NOT NULL AND coalesce(c.summaryInputs,0)=$inputVersion "
+    "AND (c.sliceId=$sliceId OR (c.sliceId IS NULL AND $sliceId IS NULL))"
+)
+REFLECTION_INPUT_GUARD = (
+    _LOCK_SUMMARY_INPUTS + "WITH CASE WHEN " + _SAME_SUMMARY_INPUTS +
+    " THEN 'committed' ELSE 'changed' END AS outcome RETURN outcome"
 )
 OBSERVATION_SOURCE_GUARD = (
     "OPTIONAL MATCH (c:Conversation {id:$conversationId}) "
@@ -3342,6 +3391,32 @@ RETIRED_AGENTS = (
 )
 
 
+# Flush commits a window with its cursor. Compare progress under the same user
+# lock, before deleting any dependencies. A claim alone is not progress.
+_ERASE_PROGRESS = (
+    "UNWIND $cursorIds AS id MATCH (p:PipelineMeta {id:id, workspaceId:''}) "
+    f"WHERE {_in_user('p')} AND p.conversationId=$conversationId "
+    "AND (p.throughIndex IS NOT NULL OR p.unitState IS NOT NULL) "
+    "WITH p ORDER BY p.id "
+    "WITH {id:p.id, position:coalesce(p.throughIndex,-1), last:coalesce(p.throughId,''), "
+    "total:coalesce(p.throughCount,0), state:coalesce(p.unitState,'')} AS checkpoint "
+)
+ERASE_PROGRESS = scoped(_ERASE_PROGRESS + "RETURN checkpoint")
+_CHECK_PROGRESS = _ERASE_PROGRESS + "WITH collect(checkpoint) AS progress "
+ERASE_PROGRESS_GUARD = scoped(
+    _CHECK_PROGRESS + "WITH CASE WHEN progress=$stageProgress THEN 'committed' ELSE 'changed' END AS outcome RETURN outcome"
+)
+DELETE_MESSAGE_GUARD = scoped(
+    _CHECK_PROGRESS + _LOCK_SUMMARY_INPUTS +
+    "WITH CASE WHEN progress=$stageProgress AND (" + _SAME_SUMMARY_INPUTS + ") "
+    "THEN 'committed' ELSE 'changed' END AS outcome RETURN outcome"
+)
+ERASE_STATEMENT_HEAD_GUARD = scoped(
+    "MATCH (s:Statement {identifier:$identifier}) SET s.rev=s.rev WITH s WHERE s.rev=$rev AND s.space=$space "
+    "WITH CASE WHEN count(s)=1 THEN 'committed' ELSE 'changed' END AS outcome RETURN outcome", exact=True,
+)
+
+
 # A whole-user forget is hidden by one small PipelineMeta job before its statements run. The
 # existing (id, workspaceId) uniqueness constraint serves both the lookup and the job write.
 FORGET_ADMISSION = (
@@ -3358,6 +3433,10 @@ _FORGET_LOCK = (
     "OPTIONAL MATCH (origin:PipelineMeta {id:'store', workspaceId:''}) "
     "FOREACH (_ IN CASE WHEN origin IS NULL THEN [] ELSE [1] END | SET origin.id=origin.id) "
     "WITH origin "
+)
+FORGET_PUBLICATION_GUARD = _FORGET_LOCK + (
+    f"OPTIONAL MATCH (p:PipelineMeta {{id:'{_PUBLICATION_PREFIX}'+$jobId, workspaceId:''}}) "
+    "WITH CASE WHEN p IS NULL THEN 'committed' ELSE 'publishing' END AS outcome RETURN outcome"
 )
 FORGET_JOB_START = _FORGET_LOCK + (
     "MERGE (j:PipelineMeta {id: $jobId, workspaceId: ''}) "
@@ -3487,6 +3566,8 @@ RECALL_SKILL_FULLTEXT_PAGED = scoped(_fulltext_paged(
 # write stages' lookups. Every statement that queries a fulltext index is here
 # (tests/test_query_conformance.py checks it, and that each statement names its index).
 FULLTEXT_INDEX_OF: dict[str, str] = {
+    REVIEW_WORKSPACE_ITEM: "idx_sameas_itemid_ft",
+    REVIEW_USER_ITEM: "idx_sameas_itemid_ft",
     MESSAGE_FULLTEXT_PAGED: "idx_message_fulltext",
     STATEMENT_FULLTEXT_PAGED: "idx_statement_fulltext",
     CURRENT_STATEMENT_FULLTEXT_PAGED: "idx_statement_fulltext",
@@ -4106,11 +4187,15 @@ DELETE_MESSAGE_RETENTION_REPAIR = (
 # 10. Every stage cursor of the conversation at or past the message counted it: one fewer, so its
 # throughCount again equals MESSAGES_THROUGH_COUNT and a message arriving behind it is noticed.
 # A message with no index is counted by no cursor ($messageIndex null matches none).
+# Revoke outstanding claims even before the first checkpoint. Their model
+# inputs can include the deleted message as a target or as context.
 DELETE_MESSAGE_CURSORS = scoped(
     f"MATCH (p:PipelineMeta) WHERE {_CURSOR} AND p.stage IS NOT NULL AND p.conversationId = $conversationId "
-    f"AND {_in_user('p')} AND p.throughIndex IS NOT NULL AND coalesce(p.throughCount, 0) > 0 "
+    f"AND {_in_user('p')} "
+    "FOREACH (_ IN CASE WHEN p.throughIndex IS NOT NULL AND coalesce(p.throughCount, 0) > 0 "
     "AND (p.throughIndex > $messageIndex OR (p.throughIndex = $messageIndex AND p.throughId >= $messageId)) "
-    "SET p.throughCount = p.throughCount - 1"
+    "THEN [1] ELSE [] END | SET p.throughCount = p.throughCount - 1) "
+    "WITH p WHERE p.leaseHolder IS NOT NULL " + _RELEASE_CLAIM
 )
 
 
@@ -4129,15 +4214,6 @@ def delete_message_statements(scope: Scope) -> tuple[str, ...]:
             DELETE_MESSAGE_RETENTION_REPAIR, DELETE_MESSAGE_CURSORS, DELETE_SCOPE_ANALYSIS_RECORDS)
 
 
-# Daily charges share the transaction with the data and its cursor. The SET
-# takes a write lock. On overflow force a duplicate key and thus a rollback,
-# including when another Memory consumed the final slot after our preflight.
-# Appended after curation's per-kind privacy and revision guards.
-_PROPOSAL_WRITE_TAIL = (
-    "MERGE (p:Proposal {id:$id}) WITH p, item WHERE p.status IS NULL OR p.status='proposed' "
-    "SET p += $fields MERGE (p)-[:PROPOSES]->(item) "
-    "WITH p OPTIONAL MATCH (p)-[r:TARGETS]->() DELETE r"
-)
 # A prefix predicate scans the label on Relate. The half-open range
 # selects exactly the team: prefix on both space indexes.
 CURATION_BY_AGENT = {
@@ -4160,8 +4236,11 @@ PROPOSAL_TARGET = (
 )
 
 QUOTA_COUNT = "MATCH (q:PipelineMeta {id:$id, workspaceId:''}) RETURN coalesce(q.used, 0) AS used"
-QUOTA_CHARGE = (
+# The SET locks the counter until the batch commits or its overflow guard rolls it back.
+_QUOTA_INCREMENT = (
     "MERGE (q:PipelineMeta {id:$id, workspaceId:''}) SET q.used = coalesce(q.used, 0) + $amount "
+)
+QUOTA_CHARGE = _QUOTA_INCREMENT + (
     "FOREACH (_ IN CASE WHEN q.used > $limit THEN [1] ELSE [] END | "
     "CREATE (:PipelineMeta {id:$id, workspaceId:''}))"
 )
@@ -4203,10 +4282,11 @@ _contributed = _rewrite(_contributed, "row.description IS NULL AND live.embeddin
                         "row.embedding IS NULL AND live.embedding IS NOT NULL")
 ENTITIES_CONTRIBUTED = _stage(_contributed + " SET live.ontologyRevision = row.ontologyRevision", bound=True, write=True)
 ENTITY_CONTRIBUTIONS = (
-    "MATCH (n:Entity {key:$key}) WHERE n.space = 'org:' "
-    "OPTIONAL MATCH (target:Entity {id:n.mergedInto}) WITH coalesce(target, n) AS e "
+    "UNWIND $keys AS requested MATCH (n:Entity {key:requested}) WHERE n.space = 'org:' "
+    "OPTIONAL MATCH (target:Entity {id:n.mergedInto}) WITH requested, coalesce(target, n) AS e "
     "OPTIONAL MATCH (c:EntityContribution)-[:CONTRIBUTES_TO]->(e) "
-    "RETURN e.key AS key, e.id AS id, e.name AS name, e.description AS description, collect(properties(c)) AS contributions"
+    "RETURN requested, e.key AS key, e.id AS id, e.name AS name, e.description AS description, "
+    "collect(properties(c)) AS contributions"
 )
 CONTRIBUTIONS_WRITE = _stage(
     "UNWIND $contributions AS row MATCH (e:Entity {key:row.key}) WHERE <<derived_entity>>e.space = 'org:' "
@@ -4284,10 +4364,10 @@ ERASE_OTHER_RELATIONS = scoped(
     "AND ($run IS NULL OR m.conversationId=$run) } RETURN r.id AS id LIMIT 1", exact=True
 )
 CONTRIBUTION_CHOICE = _stage(
-    "MATCH (e:Entity {key:$key}) WHERE <<derived_entity>>e.space = 'org:' "
-    + identity.update("e", "Entity", changed=identity.differs("e.description", "$description"))
-    + "SET e.description = $description, e.embedding = $embedding, e.aliases = coalesce($aliases, e.aliases), "
-    "e.updatedAt = $now", write=True
+    "UNWIND $rows AS row MATCH (e:Entity {key:row.key}) WHERE <<derived_entity>>e.space = 'org:' "
+    + identity.update("e", "Entity", changed=identity.differs("e.description", "row.description"), row=True, at="row.now")
+    + "SET e.description = row.description, e.embedding = row.embedding, e.aliases = coalesce(row.aliases, e.aliases), "
+    "e.updatedAt = row.now", write=True
 )
 UNSUPPORTED_ENTITY_DELETE = (
     "MATCH (e:Entity {key:$key}) WHERE e.space = 'org:' "
@@ -4542,11 +4622,6 @@ VERDICT_HISTORY = scoped(
     "UNWIND $ids AS cid MATCH (c:Conversation {id: cid})-[:HAS_VERDICT]->(v:Verdict) "
     "RETURN c.id AS id, properties(v) AS verdict ORDER BY v.createdAt DESC, v.id DESC", exact=True
 )
-SUCCESSFUL_RUNS = scoped(
-    "UNWIND $ids AS id MATCH (c:Conversation {id: id})-[:HAS_VERDICT]->(v:Verdict) "
-    "WHERE v.source = 'human' OR v.value <> 'cannot_tell' "
-    "RETURN c.id AS id, v.value AS value ORDER BY v.source, v.createdAt DESC, v.id DESC", exact=True
-)
 
 
 def erase_owned(label: str, *, history: bool = True) -> list[str]:
@@ -4743,8 +4818,8 @@ class WorkbenchSkills:
         "UNWIND $traceIds AS id MATCH (sv:SkillVersion {id:$versionId}), (rt:ReasoningTrace {id:id}) "
         "MERGE (sv)-[:DISTILLED_FROM]->(rt)"
     )
-    SKILL = (
-        "MATCH (sk:Skill {id:$id})-[:HAS_VERSION]->(sv:SkillVersion) "
+    SKILLS = (
+        "UNWIND $ids AS id MATCH (sk:Skill {id:id})-[:HAS_VERSION]->(sv:SkillVersion) "
         "WHERE sk.agentId IS NOT NULL AND sk.latestVersionId = sv.id "
         "OPTIONAL MATCH (sv)-[:HAS_STEP]->(s:SkillStep) WITH sk, sv, s ORDER BY s.position "
         "WITH sk, sv, collect(properties(s)) AS steps "

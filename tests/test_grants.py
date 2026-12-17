@@ -164,8 +164,31 @@ def test_operation_permissions(permission, space, allowed, refused):
     for grants in allowed:
         check(context("store", grants), permission, space)
     for grants in refused:
-        with pytest.raises(VisibilityError, match=rf"{permission}.*{space.partition(':')[0]}"):
+        with pytest.raises(VisibilityError, match=rf"{permission}.*{space.partition(':')[0]}") as error:
             check(context("store", grants), permission, space)
+        assert (error.value.permission, error.value.space) == (permission, space)
+
+
+async def test_grant_details_distinguish_public_and_derived_targets(memory):
+    session = memory.session(context(memory.origin, ()))
+    with pytest.raises(VisibilityError, match="^read permission required on agent space$") as error:
+        await session.agents.get("desk:west")
+    assert (error.value.permission, error.value.space) == ("read", "agent:desk:west")
+    with pytest.raises(VisibilityError) as error:
+        await session.search("question")
+    assert error.value.permission is error.value.space is None
+
+    item = await memory.long_term.add_fact(Scope("v", team_id="west:desk"), "x", "is", "y", level="team")
+    wildcard = Grant("team:*", "read")
+    for target, grants, expected in (
+        (None, (wildcard,), "team"),
+        ("west:desk", (wildcard,), "team:west:desk"),
+        (None, (wildcard, Grant("team:west:desk", "share")), "team:west:desk"),
+    ):
+        session = memory.session(context(memory.origin, grants, team=target))
+        with pytest.raises(VisibilityError, match="^forget permission required on team space$") as error:
+            await session.forget_memory(item.identifier, reason="error")
+        assert vars(error.value) == {"permission": "forget", "space": expected}
 
 
 def _reject_access(memory, monkeypatch):

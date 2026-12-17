@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Sequence
 
 from neo4j_agent_memory._local_policy import local_read, local_unsupported
+from neo4j_agent_memory._scope_filter import skill_ids
 from neo4j_agent_memory import keys
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.checks import check_count
@@ -12,8 +13,9 @@ from neo4j_agent_memory.errors import NotFoundError, VisibilityError
 from neo4j_agent_memory.models import DistillJob, SkillInfo
 from neo4j_agent_memory.namespaces._args import _text_arg
 from neo4j_agent_memory.namespaces._ids import required_id
+from neo4j_agent_memory._batching import batches
 from neo4j_agent_memory.scope import Scope, _SessionScope
-from neo4j_agent_memory.spaces import ReadableSpace, _access, check, readable
+from neo4j_agent_memory.spaces import ReadableSpace, _access, _check_record, check, readable
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -93,11 +95,20 @@ class SkillsMemory:
         row = await _load_job(self._m, scope, job_id)
         return DistillJob(row["id"], row["stage"], row.get("skillId"), row.get("error"))
 
+    async def _rows(self, spaces: tuple[ReadableSpace, ...], ids: list[str]) -> list[dict]:
+        result = []
+        for group in batches(ids):
+            details = await self._m._read(Q.WorkbenchSkills.SKILLS, {"ids": group})
+            by_id = {r["skill"]["id"]: r for r in details}
+            for skill_id in group:
+                row = by_id.get(skill_id)
+                if not row or row["version"].get("emptied") or not _access(spaces, row["skill"]["space"]):
+                    raise NotFoundError("no such skill")
+                result.append(row)
+        return result
+
     async def _row(self, spaces: tuple[ReadableSpace, ...], skill_id: str) -> dict:
-        rows = await self._m._read(Q.WorkbenchSkills.SKILL, {"id": required_id(skill_id, "skill_id")})
-        if not rows or rows[0]["version"].get("emptied") or not _access(spaces, rows[0]["skill"]["space"]):
-            raise NotFoundError("no such skill")
-        return rows[0]
+        return (await self._rows(spaces, [required_id(skill_id, "skill_id")]))[0]
 
     def _info(self, spaces: tuple[ReadableSpace, ...], row: dict, *, review: bool = True) -> SkillInfo:
         skill, version, steps = row["skill"], row["version"], row["steps"]
@@ -125,11 +136,10 @@ class SkillsMemory:
         check_count(limit, "limit")
         spaces = await self._m._reader(scope).store.spaces()
         f = filters(spaces, await self._m._forget.excluded_users(), None)
-        query = ("MATCH (s:Skill) WHERE s.agentId IS NOT NULL AND coalesce(s.retiredReason, '') <> 'forgotten' AND "
-                 + f.visible("s", "Skill") +
-                 " RETURN s.id AS id, s.createdAt AS at ORDER BY at DESC, id LIMIT $limit")
+        query = skill_ids(f)
         rows = await self._m._read(query, {**f.params, "limit": limit})
-        return [self._info(spaces, await self._row(spaces, row["id"])) for row in rows]
+        details = await self._rows(spaces, [required_id(row["id"], "skill_id") for row in rows])
+        return [self._info(spaces, row) for row in details]
 
     @local_read
     async def get(self, scope: Scope, skill_id: str) -> SkillInfo:
@@ -221,7 +231,7 @@ class SkillsMemory:
             skill = row["skill"]
             space = "org:" if audience == "workspace" else "agent:" + skill["agentId"]
             if isinstance(scope, _SessionScope):
-                check(scope, "share", space if audience else skill["space"])
+                _check_record(scope, "share", space if audience else skill["space"])
             identity = keys.mint("publish", scope=scope, by=by)
             if audience is None and skill.get("status") != "published":
                 return self._info(spaces, row)

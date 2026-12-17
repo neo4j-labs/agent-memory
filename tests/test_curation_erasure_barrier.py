@@ -5,8 +5,11 @@ from datetime import timedelta, timezone
 import pytest
 
 from neo4j_agent_memory import Memory, Scope, VisibilityError, engine, queries as Q
+from neo4j_agent_memory.forgetting import job_versions
 from neo4j_agent_memory.write import curation
-from support.curation_scenarios import W, evidence, reviewer, scripted
+from neo4j_agent_memory.write.curation_eligibility import admitted, commit
+from neo4j_agent_memory.write.curation_queries import CHECK_JOBS, REVIEW_CHARGE
+from support.curation_scenarios import W, evidence, intervene_after, reviewer, scripted
 from support.recording import dump, unchanged
 from test_curation_exit import reader
 from test_curation_moves import setup
@@ -73,7 +76,7 @@ async def test_pending_served_member_hides_comparison_and_review(store, config):
 async def _offset_erasure(memory):
     # Older records stored the UTC offset directly. Newer forget jobs read
     # their request back first, which can already give it a named UTC zone.
-    [job] = await curation._jobs(memory, {"alice"})
+    [job] = await job_versions(memory, {"alice"})
     await memory.store.write("MATCH (j:PipelineMeta {id:$id}) SET j.erasedAt=$at",
                              {"id": job["id"], "at": job["erasedAt"].astimezone(timezone.utc)})
 
@@ -89,7 +92,7 @@ async def test_team_batch_rechecks_served_users_at_commit(store, config, monkeyp
     before = []
 
     async def race(ops):
-        if ops[0][0] == curation._CHECK_JOBS:
+        if ops[0][0] == CHECK_JOBS:
             jobs = ops[0][1]["jobs"]
             assert [job["id"] for job in jobs] == ["forget:alice", "forget:bob"]
             at = jobs[0]["erasedAt"]
@@ -127,7 +130,7 @@ async def test_served_target_erasure_blocks_proposal_and_review_charge(store, co
     charged = []
 
     async def race(ops):
-        if any(Q.QUOTA_CHARGE in query for query, _ in ops):
+        if any(query == REVIEW_CHARGE for query, _ in ops):
             charged.extend(job["id"] for job in ops[0][1]["jobs"])
             await store.write(Q.FORGET_JOB_START, {"jobId": "forget:alice"})
         await original(ops)
@@ -169,7 +172,7 @@ async def test_curation_after_forget_proposes_and_promotes_new_fact(store, confi
 
 async def test_job_comparison_matches_read_back_instant(store, config):
     memory, _ = await _new_run_after_forget(store, config, offset=True)
-    jobs = await curation._jobs(memory, {"alice"})
+    jobs = await job_versions(memory, {"alice"})
     assert jobs and jobs[0]["erasedAt"] is not None
     assert await store.read(
         "UNWIND $jobs AS row MATCH (j:PipelineMeta {id:row.id, workspaceId:''}) "
@@ -183,7 +186,7 @@ async def test_curation_after_forget_rechecks_job_at_commit(store, config, monke
     observed = []
 
     async def race(ops):
-        if ops[0][0] == curation._CHECK_JOBS:
+        if ops[0][0] == CHECK_JOBS:
             [job] = ops[0][1]["jobs"]
             observed.append(job["id"])
             if event == "forget":
@@ -231,21 +234,18 @@ async def _candidates(store, config):
 
 
 async def test_pending_erasure_excludes_whole_group_before_reconciliation(store, config, monkeypatch):
-    memory = await _candidates(store, config)
+    from support.verdict_projection import VerdictMeter
+
+    meter = VerdictMeter(store)
+    memory = await _candidates(meter, config)
     await store.write(Q.FORGET_JOB_START, {"jobId": "forget:lee"})
 
     async def unexpected(*args):
         pytest.fail("a pending user's evidence reached reconciliation")
 
-    history = curation.history
-
-    async def permitted(memory, ids):
-        assert "run-b" not in ids
-        return await history(memory, ids)
-
-    monkeypatch.setattr(curation, "history", permitted)
     monkeypatch.setattr(curation, "_targets", unexpected)
-    result = await engine.run_stage(memory, "curation", W)
+    with meter.projection(["run-a"], returned=[]):
+        result = await engine.run_stage(memory, "curation", W)
     assert result.dropped == {"the user is being forgotten": 1}
     assert not await store.read("MATCH (p:Proposal) RETURN p.id", {})
 
@@ -325,19 +325,62 @@ async def test_pending_user_text_never_reaches_summary_redaction(store, config):
     assert not await store.read("MATCH (p:Proposal) RETURN p.id", {})
 
 
+@pytest.mark.parametrize("event", ["pending", "revised", "removed"])
+async def test_summary_rechecks_grounded_support_after_quota_read(store, config, monkeypatch, event):
+    from neo4j_agent_memory import forgetting
+
+    seen = []
+
+    def redact(text):
+        seen.append(text)
+        return "safe"
+
+    memory = await setup(store, config, **{"curation.redact": redact})
+    peer = await setup(store, config, **{"forget.batch_nodes": 1})
+    await evidence(memory, "sam", "a")
+    # Both summaries depend on Sam only through grounding, one and two hops away.
+    await store.write(
+        "MATCH (m:Message {id:'m-run-a'}) "
+        "CREATE (o:Observation {id:'o', rev:'v1', agentId:'a', space:'agent:a', content:'private observation'})"
+        "-[:GROUNDED_IN]->(m), "
+        "(:Reflection {id:'r', rev:'v1', agentId:'a', space:'agent:a', content:'private reflection'})"
+        "-[:GROUNDED_IN]->(o), "
+        "(:Observation {id:'control', rev:'v1', agentId:'b', space:'agent:b', userId:'lee', content:'eligible'})", {})
+
+    async def change():
+        assert not seen
+        if event == "pending":
+            context = await forgetting.deletion_context(peer, Scope("sam"), "user_request", None)
+            await peer._forget.start_erasure("sam", context)
+            assert await store.read(Q.FORGET_JOB, {"jobId": "forget:sam"}) == [{"nextStatement": 0}]
+            assert not memory._forget.interrupted("sam")
+        else:
+            update = "SET n.rev='v2', n.content='edited'" if event == "revised" else "DETACH DELETE n"
+            await peer.store.write("MATCH (n) WHERE n.id IN ['o','r'] " + update, {})
+
+    intervene_after(monkeypatch, curation, "_today", change)
+    report = (await memory.flush()).stage("curation")
+    assert report.written == {"proposals": 1}
+    assert await store.read("MATCH (p:Proposal) RETURN p.itemId AS item", {}) == [{"item": "control"}]
+    assert await store.read(
+        "MATCH (q:PipelineMeta) WHERE q.used IS NOT NULL RETURN q.id ENDS WITH ':b' AS control, q.used AS used",
+        {}) == [{"control": True, "used": 1}]
+    assert seen == ["eligible"]
+
+
 @pytest.mark.parametrize("finish", [False, True])
 async def test_forget_between_discovery_and_commit_blocks_entire_batch(store, config, monkeypatch, finish):
     memory = await _candidates(store, config)
     original = curation._write
     observed = []
 
-    async def interrupted(memory, proposal, items):
+    async def interrupted(memory, proposal, items, **kwargs):
         observed.append(proposal["id"])
         if finish:
             await memory.forget(Scope("lee"))
         else:
             await store.write(Q.FORGET_JOB_START, {"jobId": "forget:lee"})
-        return await original(memory, proposal, items)
+        return await original(memory, proposal, items, **kwargs)
 
     monkeypatch.setattr(curation, "_write", interrupted)
     report = await engine.run_stage(memory, "curation", W)
@@ -351,7 +394,7 @@ async def test_peer_change_at_transaction_boundary_rolls_back_approval_and_quota
     peer = Memory(store, config=memory.config)
     await peer.setup()
     proposal = (await store.read("MATCH (p:Proposal) RETURN properties(p) AS p", {}))[0]["p"]
-    assert await curation.admitted(memory, proposal)
+    assert await admitted(memory, proposal)
     original = memory._write_metadata
 
     async def race(ops):
@@ -364,7 +407,7 @@ async def test_peer_change_at_transaction_boundary_rolls_back_approval_and_quota
         await original(ops)
 
     monkeypatch.setattr(memory, "_write_metadata", race)
-    assert not await curation.commit(memory, proposal, [
+    assert not await commit(memory, proposal, [
         ("MATCH (p:Proposal {id:$id}) SET p.status='promoted'", {"id": row.id}),
         (Q.QUOTA_CHARGE, {"id": "curation:test", "amount": 1, "limit": 10}),
     ])

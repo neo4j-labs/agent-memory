@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from conftest import DIM, NEO4J_AUTH, NEO4J_DATABASE, NEO4J_URI
+from conftest import DIM
 from neo4j_agent_memory import (
     Conversation,
     Entity,
@@ -29,7 +29,6 @@ from neo4j_agent_memory import (
     ToolCall,
     Trace,
 )
-from neo4j_agent_memory.stores import Neo4jStore
 from neo4j_agent_memory.sync import SyncMemory
 from sync_support import BACKENDS, CONFIG, fresh_store, sync_memory
 
@@ -49,6 +48,11 @@ def sync(kind, tmp_path):
         yield memory
     finally:
         memory.close()
+
+
+def test_fresh_store_rejects_unknown_backend(tmp_path):
+    with pytest.raises(ValueError, match="unsupported test backend: 'ne04j'"):
+        fresh_store("ne04j", tmp_path)
 
 
 def test_every_top_level_verb(sync):
@@ -438,14 +442,7 @@ def test_neo4j_driver_stays_on_one_loop(tmp_path):
 
 def test_asyncio_run_per_call_is_what_the_facade_avoids(tmp_path):
     """The failure the facade exists for: a Neo4jStore driven by asyncio.run per call."""
-    from conftest import neo4j_unreachable
-
-    if neo4j_unreachable():
-        pytest.skip("Neo4j is unreachable")
-    from sync_support import wipe_neo4j_sync
-
-    wipe_neo4j_sync()
-    memory = Memory(Neo4jStore.connect(NEO4J_URI, NEO4J_AUTH, NEO4J_DATABASE), config=CONFIG)
+    memory = Memory(fresh_store("neo4j", tmp_path), config=CONFIG)
     asyncio.run(memory.setup())
     failed = None
     try:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections import defaultdict
 from dataclasses import dataclass
@@ -298,7 +299,7 @@ async def _retire_relationships(memory: Memory, support: list[dict], erased: dic
 async def _retire_contributions(memory: Memory, local: list[dict], erased: dict, journal: RefreshJournal, held):
     """Repair local projections before saving links or marking their support for eviction."""
     from neo4j_agent_memory._relationships import has_other_relationship
-    from neo4j_agent_memory.write.contributions import _choice
+    from neo4j_agent_memory.write.contributions import _choices
     from neo4j_agent_memory.write.remove_contributions import read_entities
 
     if not erased:
@@ -328,7 +329,7 @@ async def _retire_contributions(memory: Memory, local: list[dict], erased: dict,
             entry = max(keep, key=lambda c: c["updatedAt"], default={}).get("journalId")
             owners[key]["journalId"] = entry
             ops.append(("MATCH (e:Entity {id:$id}) SET e.journalId=$entry", {"id": key, "entry": entry}))
-        ops.extend(await _choice(memory, row["key"], row, keep))
+        ops.extend(await _choices(memory, [(row["key"], row, keep)]))
     return ops, unsupported, changes
 
 
@@ -650,7 +651,7 @@ async def refresh(memory: Memory, path: Path, request: PullRequest | None = None
     store = memory.store
     require(isinstance(store, RelateStore), "a local store requires embedded Relate")
     await require_schema_record(store)
-    h, rows, digest = read_verified(path)
+    h, rows, digest = await asyncio.to_thread(read_verified, path)
     now = memory._now()
     try:
         meta = await store.read(Q.META_READ, {"id": v1.META_ID, "workspaceId": ""})
@@ -662,7 +663,7 @@ async def refresh(memory: Memory, path: Path, request: PullRequest | None = None
         if interrupted and not retry:
             require(h["issuedAt"] > interrupted["issuedAt"] and h["sliceId"] != interrupted["sliceId"],
                     "expected the same or a newer slice after an unfinished refresh")
-        nodes, links, ledger = _validate(h, rows, set(memory.config.long_term.allowed_relations))
+        nodes, links, ledger = await asyncio.to_thread(_validate, h, rows, set(memory.config.long_term.allowed_relations))
         if request is not None:
             _requested(request, h)
             expected_pins = request.pinned
@@ -709,5 +710,5 @@ async def refresh(memory: Memory, path: Path, request: PullRequest | None = None
         await store.write_batch(tx)
     await batch.delete(store, REFRESH_LINKS)
     await store.write_batch(finish)
-    path.unlink()
+    await asyncio.to_thread(path.unlink)
     return info(h, rows)

@@ -20,8 +20,11 @@ tck = ["neo4j-agent-memory-tck"]
 
 [dependency-groups]
 dev = [
+    "mypy==2.5.0",
     "pytest>=8",
     "pytest-asyncio>=1.0",
+    "pytest-cov==7.1.0",
+    "ruff==0.17.7",
 ]
 # The notebooks in examples/ (examples/README.md): the kernel and the runner, the OpenAI provider
 # classes for a run with a key, and the graph view of the Neo4j notebook. Installed only on
@@ -45,6 +48,11 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/neo4j_agent_memory"]
 
+# Shards and the reporting job can have different checkout paths.
+[tool.coverage.run]
+source = ["src/neo4j_agent_memory"]
+relative_files = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # Match the script imports used by the library CI runner.
@@ -55,3 +63,233 @@ markers = [
     "slow: large datasets and longer running regression checks",
     "w0_exit: the W0 exit test across recordings, crowding, replay safety and query plans",
 ]
+
+[tool.mypy]
+files = ["src/neo4j_agent_memory"]
+# Keep the defaults on new modules. Remove these exceptions as the named modules are typed.
+overrides = [
+    # Erasure builds unannotated batches that mix scoped statements and nested operations.
+    { module = "neo4j_agent_memory._erase_levels", disable_error_code = ["arg-type", "list-item", "return-value", "var-annotated"] },
+    # The hosted response list starts empty and has no item annotation.
+    { module = "neo4j_agent_memory._hosted", disable_error_code = ["var-annotated"] },
+    # A dependency lookup uses an optional identifier as a key.
+    { module = "neo4j_agent_memory._journal_dependencies", disable_error_code = ["index"] },
+    # MessageBatch has read-only attributes where Target expects mutable ones.
+    { module = "neo4j_agent_memory._local_policy", disable_error_code = ["arg-type"] },
+    # Stage parameters mix lists and maps inferred from the first entry.
+    { module = "neo4j_agent_memory._local_stages", disable_error_code = ["dict-item"] },
+    # Lookup results combine optional fields, variable tuple lengths and store-specific visibility.
+    { module = "neo4j_agent_memory._lookup", disable_error_code = ["arg-type", "assignment", "attr-defined", "var-annotated"] },
+    # Both relationship buckets start as empty lists without element types.
+    { module = "neo4j_agent_memory._relationships", disable_error_code = ["var-annotated"] },
+    # Replay accumulates untyped batches with optional context and mapped payloads.
+    { module = "neo4j_agent_memory._replay", disable_error_code = ["arg-type", "var-annotated"] },
+    # Slice decoding unpacks and indexes partially typed records and deferred links.
+    { module = "neo4j_agent_memory._slice_apply", disable_error_code = ["arg-type", "call-overload", "index", "misc", "var-annotated"] },
+    # Batch encoding accepts mappings and accumulates untyped pages.
+    { module = "neo4j_agent_memory._slice_batches", disable_error_code = ["arg-type", "var-annotated"] },
+    # Export accumulators start empty and a projected iterable can be absent.
+    { module = "neo4j_agent_memory._slice_export", disable_error_code = ["misc", "var-annotated"] },
+    # Guard assembly widens parameter types and returns invariant lists of dictionaries.
+    { module = "neo4j_agent_memory._write_batch", disable_error_code = ["assignment", "return-value"] },
+    # Attribution collects untyped results and reads spaces outside the store protocol.
+    { module = "neo4j_agent_memory.attribution", disable_error_code = ["attr-defined", "var-annotated"] },
+    # Assembly reuses line variables for text and ContextLine and accepts an optional limit.
+    { module = "neo4j_agent_memory.context", disable_error_code = ["arg-type", "assignment", "attr-defined"] },
+    # Callback parameters for sync and async embedding lack inferred types.
+    { module = "neo4j_agent_memory.embedding", disable_error_code = ["misc"] },
+    # The same local execute name calls stages with different signatures.
+    { module = "neo4j_agent_memory.engine", disable_error_code = ["arg-type", "assignment"] },
+    # Erasure accumulators use optional ids and variable-length record tuples.
+    { module = "neo4j_agent_memory.forgetting", disable_error_code = ["arg-type", "assignment", "var-annotated"] },
+    # ResolveStage does not match the narrower WindowStage signature.
+    { module = "neo4j_agent_memory.graphrag", disable_error_code = ["arg-type", "list-item"] },
+    # Journal maps mix literal and string labels, optional values and untyped batches.
+    { module = "neo4j_agent_memory.journal", disable_error_code = ["arg-type", "index", "return-value", "var-annotated"] },
+    # The task registry uses current_task(), whose type allows None.
+    { module = "neo4j_agent_memory.model_calls", disable_error_code = ["arg-type", "index"] },
+    # Decision construction passes optional row values into required fields.
+    { module = "neo4j_agent_memory.models", disable_error_code = ["arg-type"] },
+    # A lookup reuses a row variable for a possibly absent result.
+    { module = "neo4j_agent_memory.namespaces._ids", disable_error_code = ["assignment"] },
+    # A pattern capture reuses a name with a different cursor type.
+    { module = "neo4j_agent_memory.namespaces._run_read", disable_error_code = ["misc"] },
+    # Marker fields can be absent and aggregate maps use store-specific spaces.
+    { module = "neo4j_agent_memory.namespaces.aggregates", disable_error_code = ["arg-type", "attr-defined", "var-annotated"] },
+    # Curation parameters mix lists, strings and missing values with store-specific visibility.
+    { module = "neo4j_agent_memory.namespaces.curation", disable_error_code = ["assignment", "attr-defined", "dict-item", "var-annotated"] },
+    # Relationship rows and local write targets have narrower types than the protocols.
+    { module = "neo4j_agent_memory.namespaces.long_term", disable_error_code = ["arg-type"] },
+    # The list method shadows the list type and the revision map starts empty.
+    { module = "neo4j_agent_memory.namespaces.ontologies", disable_error_code = ["valid-type", "var-annotated"] },
+    # Trace parameters mix ids and lists and use read-only write targets.
+    { module = "neo4j_agent_memory.namespaces.reasoning", disable_error_code = ["arg-type", "assignment", "dict-item"] },
+    # Review accumulators start empty and ResolveStage differs from WindowStage.
+    { module = "neo4j_agent_memory.namespaces.review", disable_error_code = ["arg-type", "var-annotated"] },
+    # Dynamic filters and store spaces combine with a list method shadowing the type.
+    { module = "neo4j_agent_memory.namespaces.run_sets", disable_error_code = ["arg-type", "attr-defined", "valid-type"] },
+    # Run batches use untyped maps, optional timestamps and read-only write targets.
+    { module = "neo4j_agent_memory.namespaces.runs", disable_error_code = ["arg-type", "type-var", "var-annotated"] },
+    # Mixed message maps and empty results obscure item and callback types on local writes.
+    { module = "neo4j_agent_memory.namespaces.short_term", disable_error_code = ["arg-type", "assignment", "index", "misc", "return-value", "var-annotated"] },
+    # The list method shadows the type and skill reads use optional ids and store spaces.
+    { module = "neo4j_agent_memory.namespaces.skills", disable_error_code = ["assignment", "attr-defined", "valid-type"] },
+    # Verdict aggregation mixes timestamps and numeric fields and uses store spaces.
+    { module = "neo4j_agent_memory.namespaces.verdicts", disable_error_code = ["assignment", "attr-defined", "operator"] },
+    # HostedAPI differs from the declared MemoryAPI protocol.
+    { module = "neo4j_agent_memory.nams", disable_error_code = ["return-value"] },
+    # Empty journal batches and the anext sentinel lack explicit element types.
+    { module = "neo4j_agent_memory.outbox", disable_error_code = ["arg-type", "var-annotated"] },
+    # Lists of statement subclasses are invariant against list[str].
+    { module = "neo4j_agent_memory.queries", disable_error_code = ["return-value"] },
+    # The selected store can be either of two concrete implementations.
+    { module = "neo4j_agent_memory.reference_server", disable_error_code = ["assignment"] },
+    # Schema verification accesses fields on a possibly absent record.
+    { module = "neo4j_agent_memory.schema.manager", disable_error_code = ["union-attr"] },
+    # Index definitions reuse tuple variables across different arities.
+    { module = "neo4j_agent_memory.schema.v2", disable_error_code = ["assignment"] },
+    # Limits may be absent and search legs use variable-length tuples.
+    { module = "neo4j_agent_memory.search", disable_error_code = ["assignment"] },
+    # Session dispatch reads __func__ from a bound callable.
+    { module = "neo4j_agent_memory.session", disable_error_code = ["attr-defined"] },
+    # Restore builds untyped maps with optional rows and heterogeneous survivor choices.
+    { module = "neo4j_agent_memory.snapshot", disable_error_code = ["arg-type", "assignment", "var-annotated"] },
+    # Grant expansion passes an optional agent id to the agent helper.
+    { module = "neo4j_agent_memory.spaces", disable_error_code = ["arg-type"] },
+    # A dynamically retrieved store hook is inferred as object.
+    { module = "neo4j_agent_memory.stores.base", disable_error_code = ["operator"] },
+    # The driver accepts literal notification levels where the store passes a string.
+    { module = "neo4j_agent_memory.stores.neo4j_store", disable_error_code = ["arg-type"] },
+    # Python stubs omit the private threading shutdown hook.
+    { module = "neo4j_agent_memory.stores.relate_store", disable_error_code = ["attr-defined"] },
+    # Summary serialization passes an optional vector to list.
+    { module = "neo4j_agent_memory.summaries", disable_error_code = ["arg-type"] },
+    # Dynamic wrapper generation uses optional callables and variable-length tuples.
+    { module = "neo4j_agent_memory.sync", disable_error_code = ["arg-type", "assignment"] },
+    # The pinned compliance kit ships neither stubs nor a py.typed marker.
+    { module = "neo4j_agent_memory.tck_adapter", disable_error_code = ["import-untyped"] },
+    # Scripted replies mix regex matches, indices and callbacks without inferred types.
+    { module = "neo4j_agent_memory.testing", disable_error_code = ["assignment", "index", "misc"] },
+    # SpaceGraph replaces a Memory variable for workspace analysis.
+    { module = "neo4j_agent_memory.write.analyse", disable_error_code = ["assignment"] },
+    # Sorting edge endpoints loses the fixed two-item tuple type.
+    { module = "neo4j_agent_memory.write.betweenness", disable_error_code = ["arg-type"] },
+    # Community runs use SpaceGraph operations, optional timestamps and a distinct stage signature.
+    { module = "neo4j_agent_memory.write.communities", disable_error_code = ["arg-type", "assignment", "attr-defined", "union-attr"] },
+    # Survivor choices pass mutable dictionaries through an invariant list of mappings.
+    { module = "neo4j_agent_memory.write.contributions", disable_error_code = ["arg-type"] },
+    # Curation accumulates optional rows and passes multiple stage types to StageRun.
+    { module = "neo4j_agent_memory.write.curation", disable_error_code = ["arg-type", "assignment", "var-annotated"] },
+    # Cursor keys and positions can be missing.
+    { module = "neo4j_agent_memory.write.cursors", disable_error_code = ["arg-type"] },
+    # An inferred object value is rounded as a number.
+    { module = "neo4j_agent_memory.write.entity_structure", disable_error_code = ["call-overload"] },
+    # Extraction uses optional identifiers and dynamically typed properties and pruning results.
+    { module = "neo4j_agent_memory.write.graphrag_extract", disable_error_code = ["arg-type", "attr-defined", "index"] },
+    # Learned steps share variables with strings and do not fit the WindowStage protocol.
+    { module = "neo4j_agent_memory.write.learn", disable_error_code = ["arg-type", "assignment", "attr-defined", "list-item"] },
+    # Lease operations mix Mapping and dict parameters.
+    { module = "neo4j_agent_memory.write.leases", disable_error_code = ["arg-type"] },
+    # Cache paths use optional callers and replies and reuse a caught exception name.
+    { module = "neo4j_agent_memory.write.llm", disable_error_code = ["arg-type", "misc", "union-attr"] },
+    # The resume tuple can contain an absent position.
+    { module = "neo4j_agent_memory.write.outcome", disable_error_code = ["arg-type"] },
+    # Optional timestamps are guarded dynamically.
+    { module = "neo4j_agent_memory.write.path_embeddings", disable_error_code = ["union-attr"] },
+    # Gathered decisions mix strings, decisions, exceptions and dictionaries.
+    { module = "neo4j_agent_memory.write.reconcile", disable_error_code = ["arg-type", "dict-item"] },
+    # Candidate keys and defaults mix Item, strings, mappings and lists.
+    { module = "neo4j_agent_memory.write.reconcile_candidates", disable_error_code = ["assignment", "call-overload", "misc"] },
+    # Erasure batches pass invariant lists of dictionary parameters.
+    { module = "neo4j_agent_memory.write.remove_contributions", disable_error_code = ["arg-type"] },
+    # The resolution threshold can be absent.
+    { module = "neo4j_agent_memory.write.resolve", disable_error_code = ["operator"] },
+    # ResolveStage differs from the WindowStage protocol.
+    { module = "neo4j_agent_memory.write.resolve_structure", disable_error_code = ["arg-type"] },
+    # Stage-specific hooks, optional cursors and gathered results exceed the common stage types.
+    { module = "neo4j_agent_memory.write.runner", disable_error_code = ["arg-type", "assignment", "attr-defined", "return-value", "type-var", "union-attr"] },
+    # Skill batches combine optional user ids, store spaces and a distinct stage type.
+    { module = "neo4j_agent_memory.write.skills", disable_error_code = ["arg-type", "attr-defined", "index", "list-item", "var-annotated"] },
+    # Model input lists can contain optional strings.
+    { module = "neo4j_agent_memory.write.stage_run", disable_error_code = ["misc"] },
+    # Vector and edge accumulators start as untyped lists.
+    { module = "neo4j_agent_memory.write.structural", disable_error_code = ["var-annotated"] },
+    # Summary batches mix parameters and optional positions and close a generic async iterator.
+    { module = "neo4j_agent_memory.write.summarize", disable_error_code = ["arg-type", "assignment", "dict-item", "operator", "type-var", "var-annotated"] },
+]
+
+[tool.ruff]
+target-version = "py311"
+include = ["src/**/*.py", "tests/**/*.py"]
+
+[tool.ruff.lint]
+# Start with Pyflakes and basic pycodestyle checks. Leave import sorting and modernization to separate changes.
+select = ["E4", "E7", "E9", "F"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/neo4j_agent_memory/_slice_apply.py" = ["E741"]  # l iterates over labels.
+"src/neo4j_agent_memory/_slice_export.py" = ["F402"]  # The group keys loop shadows the keys module.
+"src/neo4j_agent_memory/_write_batch.py" = ["F402"]  # The effect field loop shadows dataclasses.field.
+"src/neo4j_agent_memory/context.py" = ["E741", "F401"]  # Earlier/later pairs use l and two search helpers remain imported.
+"src/neo4j_agent_memory/outbox.py" = ["F401"]  # Unused imports Any, Mapping pending cleanup.
+"src/neo4j_agent_memory/schema/v1.py" = ["F401"]  # The v1 module still imports the shared scoped vector template.
+"src/neo4j_agent_memory/summaries.py" = ["F401"]  # Unused import Mapping pending cleanup.
+"src/neo4j_agent_memory/write/learn.py" = ["E702"]  # The existing scoring loops combine statements on one line.
+"src/neo4j_agent_memory/write/reconcile.py" = ["E741", "F401"]  # Earlier/later pairs use l and retain imports from the candidate split.
+"src/neo4j_agent_memory/write/resolve.py" = ["F401"]  # Helper imports remain after the candidate split.
+"src/neo4j_agent_memory/write/runner.py" = ["F401"]  # Awaitable and CursorWrite are left from the runner split.
+"src/neo4j_agent_memory/write/structural.py" = ["E741"]  # l is the label of a vector.
+"tests/docs_models/__init__.py" = ["F401"]  # The docs helpers re-export the scripted embedding functions.
+"tests/test_async_files.py" = ["F401", "F811"]  # pytest injects imported fixture cache.
+"tests/test_conftest_target.py" = ["F401", "F811"]  # pytest injects imported fixture missing_target.
+"tests/test_context_sections.py" = ["F401"]  # Unused import Sequence pending cleanup.
+"tests/test_context_traces.py" = ["E741"]  # l is a line or leg in a comprehension.
+"tests/test_conversation_keys.py" = ["E731", "F401", "F841"]  # The judge tests retain rule imports, a rejected result and a predicate lambda.
+"tests/test_docs_schema_reference.py" = ["E741"]  # l iterates over labels.
+"tests/test_examples.py" = ["F401", "F811"]  # pytest injects imported fixture missing_target.
+"tests/test_forget_complete.py" = ["F841"]  # The setup retains the ids returned by the seed call.
+"tests/test_fulltext_scores.py" = ["F401"]  # Unused import pytest pending cleanup.
+"tests/test_graph_legs.py" = ["E741"]  # l is a line or leg in a comprehension.
+"tests/test_hostile_erasure.py" = ["F401", "F811"]  # pytest injects imported fixture recovery_store.
+"tests/test_hostile_sync.py" = ["F401", "F811"]  # pytest injects imported fixtures cache, sync.
+"tests/test_journal_revisions.py" = ["F401", "F811"]  # pytest injects imported fixture pair.
+"tests/test_key_scope_off_unchanged.py" = ["E741"]  # l is a line or leg in a comprehension.
+"tests/test_learn_gds.py" = ["F401"]  # Unused import DIM pending cleanup.
+"tests/test_local_expiry.py" = ["E731", "F401", "F811"]  # pytest injects the imported offline fixture and the test uses a clock lambda.
+"tests/test_local_runs.py" = ["F401", "F811"]  # pytest injects imported fixture pair.
+"tests/test_memory_regressions.py" = ["F401"]  # Unused import queries pending cleanup.
+"tests/test_outbox_memory.py" = ["F401", "F811"]  # pytest injects imported fixture pair.
+"tests/test_outbox_push.py" = ["F401", "F811"]  # pytest injects imported fixture pair.
+"tests/test_outbox_recovery.py" = ["F401", "F811"]  # pytest injects imported fixture pair.
+"tests/test_outcome_off_unchanged.py" = ["E741"]  # l is a line or leg in a comprehension.
+"tests/test_path_embeddings.py" = ["F401"]  # Unused import queries pending cleanup.
+"tests/test_quarantine.py" = ["F401", "F811"]  # pytest injects imported fixture pair.
+"tests/test_reasoning_decisions.py" = ["F841"]  # The setup constructs a memory without further use.
+"tests/test_recall_procedures.py" = ["F841"]  # The setup constructs a memory without further use.
+"tests/test_recall_traces.py" = ["E741"]  # l is a line or leg in a comprehension.
+"tests/test_reference_server.py" = ["F401", "F811"]  # pytest injects imported fixture cache.
+"tests/test_restore_erased_history.py" = ["F401", "F811"]  # pytest injects imported fixtures pair, recovery_store.
+"tests/test_restore_merged_entities.py" = ["F401", "F811"]  # pytest injects imported fixture recovery_store.
+"tests/test_salience_paths.py" = ["E731", "F401"]  # The salience tests retain setup imports and an id selector lambda.
+"tests/test_schema_manager.py" = ["F402"]  # The record loop shadows a schema helper.
+"tests/test_schema_v2.py" = ["F401", "F811"]  # pytest injects imported fixture record.
+"tests/test_slice_refresh.py" = ["F401", "F811"]  # pytest injects imported fixtures cache, pair.
+"tests/test_slice_schema.py" = ["F401", "F811"]  # pytest injects imported fixture cache.
+"tests/test_slices_apply.py" = ["F401", "F811"]  # pytest injects imported fixture cache.
+"tests/test_slices_hostile.py" = ["F401", "F402", "F811"]  # pytest injects the imported cache fixture and a loop shadows payload.
+"tests/test_snapshot.py" = ["E741"]  # l is a line or leg in a comprehension.
+"tests/test_sync_exit.py" = ["F401", "F811"]  # pytest injects imported fixtures distilling_sync, sync.
+"tests/test_sync_memory.py" = ["E741"]  # l is a line or leg in a comprehension.
+"tests/test_sync_protocol.py" = ["F401", "F811"]  # pytest injects imported fixture sync.
+"tests/test_sync_publication.py" = ["F401", "F811"]  # pytest injects imported fixture sync.
+"tests/test_sync_snapshot.py" = ["F401", "F811"]  # pytest injects imported fixture pair.
+"tests/test_traces_unchanged.py" = ["E741"]  # l is a line or leg in a comprehension.
+"tests/test_w1_isolation.py" = ["F402"]  # The item loop shadows a test helper.
+"tests/test_workspace.py" = ["F401", "F811"]  # pytest injects imported fixture pair.
+"tests/test_write_extract.py" = ["F401"]  # Unused import Neo4jStore pending cleanup.
+"tests/test_write_ontology.py" = ["F401"]  # Unused import Path pending cleanup.
+"tests/test_write_outcome.py" = ["E741"]  # l is a line or leg in a comprehension.
+"tests/test_write_read_integration.py" = ["F401"]  # Unused import axis pending cleanup.
+"tests/test_write_reconcile.py" = ["E741"]  # l is a line or leg in a comprehension.
+"tests/test_write_resolve.py" = ["F401"]  # Unused import items_reply pending cleanup.
+"tests/test_write_salvage.py" = ["F401"]  # Unused import timedelta pending cleanup.

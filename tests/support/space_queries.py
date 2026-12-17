@@ -4,15 +4,16 @@ from pathlib import Path
 import re
 from typing import Any, Iterator
 
-from neo4j_agent_memory import _lookup, queries as Q
+from neo4j_agent_memory import _lookup, _slice_queries, _workspace, forgetting, queries as Q
 from neo4j_agent_memory._levels import filters, variant
 from neo4j_agent_memory._scope_filter import PENDING_SKILL_JOBS, PERSONAL_ENTITY, SUMMARY_VECTORS, distinct_spaces, vector_label
-from neo4j_agent_memory.namespaces.curation import _item_query
+from neo4j_agent_memory.write.curation_publication import _item_query
 from neo4j_agent_memory.scope import Scope
-from neo4j_agent_memory.write import curation
 from neo4j_agent_memory.spaces import readable
 from support.query_catalog import sample_params, statements
 from support.run_queries import run_targets
+from support.slice_queries import slice_targets
+from support.curation_queries import curation_targets
 
 
 def space_reads() -> dict[str, str]:
@@ -33,13 +34,26 @@ def space_reads() -> dict[str, str]:
 def space_targets() -> Iterator[tuple[str, str, str, dict[str, Any]]]:
     """Every distinct text. Wildcards use two sample keys and all scope values are parameters."""
     yield from run_targets()
+    yield from slice_targets()
+    yield from curation_targets()
+    yield "REVIEW_MIGRATION", "as written", Q.REVIEW_MIGRATION, {"skip": 0, "limit": 100}
+    for i, label in enumerate(_workspace._INVENTORY):
+        yield "WORKSPACE_LABEL_COUNT", label, _workspace._LABEL_COUNT[label], {}
+        yield "WORKSPACE_LABEL_LINKS", label, _workspace._LABEL_LINKS[label], {
+            "earlier": list(_workspace._INVENTORY[:i]), "owned": list(_workspace._INVENTORY),
+        }
+    wipe_params = {"keep": list(_workspace._RETAIN), "size": 2}
+    for label, match in _workspace._WIPE_MATCH.items():
+        yield "WORKSPACE_WIPE", label, match + "DETACH DELETE n RETURN count(*) AS total", wipe_params
+        yield "WORKSPACE_WIPE_READ", label, match + "RETURN count(n) AS total", wipe_params
+        yield "WORKSPACE_WIPE_DELETE", label, match + "DETACH DELETE n", wipe_params
     for agent in (None, "a"):
         yield "PENDING_SKILL_JOBS", "agent" if agent else "workspace", PENDING_SKILL_JOBS, {"agentId": agent}
     yield "CLAIM_SKILL_JOB", "as written", Q.WorkbenchSkills.CLAIM, {"id": "job1", "agentId": "a"}
     yield "CHECK_SKILL_TRACES", "as written", Q.WorkbenchSkills.CHECK_TRACES, {
         "sources": [{"id": "u1-c1-t0", "conversationId": "u1-c1", "userId": "u1"}], "agentId": "a", "workspace": False,
     }
-    yield "GUARD_ERASURE_JOBS", "as written", curation._GUARD_JOBS, {
+    yield "GUARD_ERASURE_JOBS", "as written", forgetting.GUARD_JOBS, {
         "jobs": [{"id": "forget:u1", "generation": 0, "erasedAt": None}],
     }
     for name in ("EXISTING", "RECORD", "OUTCOME", "READ", "LINKS"):
@@ -50,8 +64,8 @@ def space_targets() -> Iterator[tuple[str, str, str, dict[str, Any]]]:
         text = getattr(Q, name)
         yield name, "as written", text, sample_params(name, text)
     yield "PERSONAL_ENTITY", "levels", PERSONAL_ENTITY, {"userId": "u1", "space": "user:u1"}
-    for label in ("Message", "ReasoningTrace", "Statement", "Entity", "Skill", "Observation", "Reflection"):
-        yield f"DISTINCT_SPACES[{label}]", "levels", distinct_spaces(label), {"prefix": "user:"}
+    for label in _slice_queries.TEAM_LABELS:
+        yield f"DISTINCT_SPACES[{label}]", "levels", distinct_spaces(label), {"prefix": "team:"}
     for name in ("HELD", "SKILL_VERSION", "CONTRIBUTION"):
         text = getattr(_lookup, name)
         yield f"LOOKUP_{name}", "as written", text, sample_params(name, text)

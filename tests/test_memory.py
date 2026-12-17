@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from conftest import DIM, axis
+from conftest import DIM
 from neo4j_agent_memory import (
     EmbeddingLengthError,
     Memory,
@@ -544,7 +544,7 @@ async def test_the_threshold_also_removes_a_rejected_hit_from_the_fulltext_leg(m
     assert set(loose.hits[0].legs) == {"vector", "fulltext"}
     strict = await memory.search("budget", ALICE, kinds=["message"], threshold=0.9)
     assert strict.hits == ()
-    vector = next(l for l in strict.legs if l.leg == "vector")
+    vector = next(leg for leg in strict.legs if leg.leg == "vector")
     assert (vector.hits, vector.thresholded) == (0, 1)
 
 
@@ -573,6 +573,16 @@ def test_reconcile_and_summarize_configs_are_exported():
 
     assert {"ReconcileConfig", "SummarizeConfig"} <= set(package.__all__)
     assert type(MemoryConfig().reconcile) is ReconcileConfig and type(MemoryConfig().summarize) is SummarizeConfig
+
+
+def test_package_exports_are_unique_and_resolve():
+    import neo4j_agent_memory as package
+
+    exports = set(package.__all__)
+    assert len(exports) == len(package.__all__)
+    for name in exports:
+        assert getattr(package, name) is not None, name
+    assert exports.isdisjoint({"MemoryClient", "engine", "sync", "tracing", "graphrag", "__version__"})
 
 
 def test_every_error_class_is_exported_from_the_package():

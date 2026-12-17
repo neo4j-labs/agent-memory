@@ -6,6 +6,7 @@
 
 What the public API is (the line this script draws, in `inventory()`):
 
+- the installed package version, `neo4j_agent_memory.__version__`;
 - `Memory`: its constructor, the attributes its constructor sets without a leading underscore,
   and its methods without a leading underscore;
 - the public functions of `neo4j_agent_memory.engine`, on the Memory page;
@@ -47,6 +48,7 @@ import ast
 import dataclasses
 import functools
 import importlib
+import importlib.util
 import inspect
 import re
 import sys
@@ -73,169 +75,14 @@ OUT_DIR = HERE.parent / "modules" / "ROOT" / "partials" / "generated"
 SRC = Path(nam.__file__).resolve().parent
 PAGES = ("memory", "namespaces", "scope", "results", "errors", "stores", "tools")
 
-# Exceptions that a `raise` names but that are not errors a caller handles: a broken invariant.
-NOT_CALLER_ERRORS = frozenset({"AssertionError", "NotImplementedError"})
-
-
-def _is_error_name(name: str) -> bool:
-    """Whether a name is an exception class's, by the package's naming."""
-    return name.endswith(("Error", "Exception"))
-
-
-def _caller_error(name: str) -> bool:
-    """Whether an exception class raised by name is one a caller can receive."""
-    return _is_error_name(name) and name not in NOT_CALLER_ERRORS
-
-
-# --- Raises: the exceptions a callable's source raises, through the package's call graph ------
-
-
-class Raises:
-    """An index of every function and method in the package, with the `raise` statements in
-    each and the calls each makes that resolve to another function of the package.
-
-    A call resolves when it names (or is passed, to call later) a function of the same module, an imported name, an attribute
-    of an imported module, a method of the same class (`self.m()`), a method of `Memory` from a
-    namespace (`self._m.m()`), or a namespace method (`....short_term.m()`). Calls through an
-    object the package does not define (the store, the embedder, the LLM) do not resolve: what
-    those raise passes through unchanged, which the pages say once rather than per call."""
-
-    def __init__(self, root: Path) -> None:
-        self.functions: dict[str, tuple[str, ast.AST, str | None]] = {}
-        self.imports: dict[str, dict[str, str]] = {}
-        for path in sorted(root.rglob("*.py")):
-            module = ".".join(("neo4j_agent_memory", *path.relative_to(root).with_suffix("").parts)).removesuffix(".__init__")
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-            table: dict[str, str] = {}
-            for node in ast.walk(tree):
-                if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("neo4j_agent_memory"):
-                    for alias in node.names:
-                        table[alias.asname or alias.name] = f"{node.module}.{alias.name}"
-                elif isinstance(node, ast.Import):
-                    for alias in node.names:
-                        if alias.name.startswith("neo4j_agent_memory"):
-                            table[alias.asname or alias.name] = alias.name
-            self.imports[module] = table
-            for node in tree.body:
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    self.functions[f"{module}.{node.name}"] = (module, node, None)
-                elif isinstance(node, ast.ClassDef):
-                    for item in node.body:
-                        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                            self.functions[f"{module}.{node.name}.{item.name}"] = (module, item, node.name)
-
-    def _resolve(self, module: str, cls: str | None, call: ast.Call) -> str | None:
-        func = call.func
-        if isinstance(func, ast.Name):
-            if f"{module}.{func.id}" in self.functions:
-                return f"{module}.{func.id}"
-            target = self.imports[module].get(func.id)
-            return target if target in self.functions else None
-        if not isinstance(func, ast.Attribute):
-            return None
-        value = func.value
-        if isinstance(value, ast.Name) and value.id == "self" and cls:
-            return f"{module}.{cls}.{func.attr}"
-        if (isinstance(value, ast.Attribute) and isinstance(value.value, ast.Name)
-                and value.value.id == "self" and value.attr == "_m"):
-            return f"neo4j_agent_memory.memory.Memory.{func.attr}"
-        if isinstance(value, ast.Attribute) and value.attr in _namespaces():
-            namespace_cls = _namespaces()[value.attr]
-            return f"{namespace_cls.__module__}.{namespace_cls.__name__}.{func.attr}"
-        if isinstance(value, ast.Name):
-            target = self.imports[module].get(value.id)
-            if target and f"{target}.{func.attr}" in self.functions:
-                return f"{target}.{func.attr}"
-        return None
-
-    @staticmethod
-    def _bound(node: ast.AST) -> dict[str, set[str]]:
-        """For each variable of the function that holds a caught or constructed exception, the
-        exception classes it can hold: `except (A, B) as e`, `e = A(...)`, and `e = other`
-        where `other` is one of those, so that `raise e` counts as raising them."""
-        def names(expr: ast.AST | None) -> set[str]:
-            items = expr.elts if isinstance(expr, ast.Tuple) else [expr] if expr is not None else []
-            out = set()
-            for item in items:
-                target = item.func if isinstance(item, ast.Call) else item
-                name = target.id if isinstance(target, ast.Name) else target.attr if isinstance(target, ast.Attribute) else ""
-                if _is_error_name(name):
-                    out.add(name)
-            return out
-        bound: dict[str, set[str]] = {}
-        for item in ast.walk(node):
-            if isinstance(item, ast.ExceptHandler) and item.name:
-                bound.setdefault(item.name, set()).update(names(item.type))
-        for _ in range(3):  # follow `e = other` a few steps
-            for item in ast.walk(node):
-                if isinstance(item, (ast.Assign, ast.AnnAssign)) and item.value is not None:
-                    targets = item.targets if isinstance(item, ast.Assign) else [item.target]
-                    found = names(item.value) if isinstance(item.value, ast.Call) else (
-                        bound.get(item.value.id, set()) if isinstance(item.value, ast.Name) else set())
-                    for target in targets:
-                        if isinstance(target, ast.Name) and found:
-                            bound.setdefault(target.id, set()).update(found)
-        return bound
-
-    @classmethod
-    def _direct(cls, node: ast.AST) -> list[str]:
-        found = []
-        bound = None
-        for item in ast.walk(node):
-            if isinstance(item, ast.Raise) and item.exc is not None:
-                exc = item.exc.func if isinstance(item.exc, ast.Call) else item.exc
-                name = exc.id if isinstance(exc, ast.Name) else exc.attr if isinstance(exc, ast.Attribute) else ""
-                if _caller_error(name):
-                    found.append(name)
-                elif isinstance(exc, ast.Name):  # `raise error`: what the variable can hold
-                    bound = cls._bound(node) if bound is None else bound
-                    found += [n for n in sorted(bound.get(exc.id, ())) if n not in NOT_CALLER_ERRORS]
-        return found
-
-    def reached(self, qualname: str, *, forwards_scope: bool = False) -> list[str]:
-        """Every function of the package `qualname` reaches, itself first, in call order."""
-        seen: dict[str, None] = {}
-        stack = [qualname]
-        while stack:
-            current = stack.pop(0)
-            if current in seen or current not in self.functions:
-                continue
-            seen[current] = None
-            module, node, cls = self.functions[current]
-            for item in ast.walk(node):
-                if isinstance(item, ast.Call):
-                    if forwards_scope:
-                        # A helper processing a conversation it selects internally
-                        # imposes no conversation requirement on its caller.
-                        args = [*item.args, *(keyword.value for keyword in item.keywords)]
-                        if not any(isinstance(arg, ast.Name) and arg.id == "scope" for arg in args):
-                            continue
-                    # The call itself, and a function of the package passed to it to be called
-                    # later, as in `asyncio.to_thread(_copy, ...)`.
-                    candidates = [item, *(ast.Call(func=arg, args=[], keywords=[]) for arg in item.args
-                                          if isinstance(arg, (ast.Name, ast.Attribute)))]
-                    for candidate in candidates:
-                        target = self._resolve(module, cls, candidate)
-                        if target and target not in seen:
-                            stack.append(target)
-        return list(seen)
-
-    def raises(self, qualname: str) -> list[str]:
-        """The exception classes the source raises in `qualname` or what it reaches, sorted."""
-        found: set[str] = set()
-        for name in self.reached(qualname):
-            found.update(self._direct(self.functions[name][1]))
-        return sorted(found)
-
-    def refuses_conversation(self, qualname: str) -> bool:
-        """The callable raises when its scope has a conversation_id."""
-        node = self.functions[qualname][1]
-        for item in ast.walk(node):
-            if (isinstance(item, ast.If) and isinstance(item.test, ast.Compare)
-                    and ast.unparse(item.test) == "scope.conversation_id is not None"
-                    and any(isinstance(statement, ast.Raise) for statement in item.body)):
-                return True
-        return False
+if __package__:
+    from .api_exceptions import Raises
+else:
+    # Tests also load this script by path, without docs/tools on sys.path.
+    _spec = importlib.util.spec_from_file_location("api_exceptions", HERE / "api_exceptions.py")
+    _analysis = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_analysis)
+    Raises = _analysis.Raises
 
 
 # --- The inventory ------------------------------------------------------------------------
@@ -343,6 +190,9 @@ def _namespaces() -> dict[str, type]:
 
 def inventory() -> dict[str, list[Entry]]:
     pages: dict[str, list[Entry]] = {page: [] for page in PAGES}
+
+    pages["memory"].append(Entry("__version__", "constant", "memory", anchor("version"), nam.__version__,
+                                 title="__version__", access="neo4j_agent_memory"))
 
     # memory: the Memory class, its constructor, attributes and verbs.
     memory = Entry("Memory", "class", "memory", anchor("memory"), nam.Memory, title="Memory")
@@ -613,7 +463,7 @@ class Renderer:
     # one page
 
     def page(self, page: str, entries: list[Entry]) -> str:
-        out = [f"// Generated by docs/tools/generate_api_reference.py from src/neo4j_agent_memory/",
+        out = ["// Generated by docs/tools/generate_api_reference.py from src/neo4j_agent_memory/",
                "// and docs/tools/api_reference_notes.toml. Do not edit: change those and run the script.", ""]
         if page == "errors":
             out += ["// tag::hierarchy[]", *self.hierarchy(entries), "// end::hierarchy[]", ""]
@@ -827,7 +677,7 @@ class Renderer:
             shown = repr(value)
         else:
             shown = f"a read-only mapping of {len(value)} tool names to their specifications"
-        return [f"[#{entry.anchor}]", f"== `{entry.title}`", "", f"From `{entry.access}`. Value: {code(shown)}.", "",
+        return [f"[#{entry.anchor}]", f"== {code(entry.title)}", "", f"From `{entry.access}`. Value: {code(shown)}.", "",
                 self.text(entry.key, note), ""]
 
     def tool(self, entry: Entry) -> list[str]:
@@ -952,7 +802,7 @@ def render() -> dict[str, str]:
     """Every partial's path name and text. Raises SystemExit listing every problem."""
     notes = tomllib.loads(NOTES.read_text(encoding="utf-8"))
     pages = inventory()
-    renderer = Renderer(notes, Raises(SRC))
+    renderer = Renderer(notes, Raises(SRC, namespaces=_namespaces()))
     # The errors page last: each error lists the calls that raise it, found while rendering the others.
     order = [page for page in pages if page != "errors"] + ["errors"]
     out = {f"api-{page}.adoc": renderer.page(page, pages[page]) for page in order}

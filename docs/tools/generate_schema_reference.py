@@ -8,9 +8,10 @@ What it reads, and from where:
 - The labels and relationship types of the current schema version, its indexes and its
   constraints: `neo4j_agent_memory.schema.v1`, the module whose statements `setup()` runs
   (`fresh_store_statements`, sized with the default `embedding.dimensions`).
-- What the library writes: every Cypher statement in `neo4j_agent_memory.queries`, read for
-  the labels it creates or adds, the properties it sets on each label and relationship type,
-  and the relationship types it creates with the labels at each end. A property the queries
+- What the library writes: Cypher from `neo4j_agent_memory.queries` and the revision and
+  proposal write builders. The generator reads the labels each query creates or adds, the
+  properties it sets on each label and relationship type, and the relationship types it
+  creates with the labels at each end. A property the queries
   set from a map of the caller's code (`SET n += $props`) is not visible there; the property
   lists that `schema.v1` declares cover part of that, and the notes file the rest.
 - Descriptions, the type of each property, when it is present, and which labels and
@@ -132,7 +133,9 @@ def schema_objects() -> tuple[list[dict], list[dict]]:
 
 
 def query_strings() -> dict[str, str]:
-    """Every Cypher statement of the queries module, by the name it is reached under."""
+    """Write statements from the queries module and runtime builders, keyed by name."""
+    from neo4j_agent_memory.write.curation_queries import LABELS, proposal_write
+
     found: dict[str, str] = {}
 
     def visit(name: str, value: object, depth: int = 0) -> None:
@@ -154,6 +157,9 @@ def query_strings() -> dict[str, str]:
             visit(name, value)
     for kind in revisions._CONTENT:
         visit(f"branch_{kind}", revisions._write_revision(kind, replace=False, retiring=False))
+    for label in dict.fromkeys(LABELS.values()):
+        for replace in (False, True):
+            visit(f"proposal_write({label!r}, replace={replace})", proposal_write(label, replace))
     for scope in (Scope("u"), Scope("u", conversation_id="c"), Scope(""), Scope("", conversation_id="c")):
         visit("forget_statements", Q.forget_statements(scope))
         visit("delete_message_statements", Q.delete_message_statements(scope))
@@ -237,7 +243,7 @@ def scan(text: str) -> tuple[list[tuple[str, frozenset[str] | str, str]], list[t
 
 
 def written() -> dict:
-    """What the queries module writes, gathered over all its statements."""
+    """What the library writes, gathered over the discovered statements."""
     node_props: dict[frozenset[str], set[str]] = defaultdict(set)
     rel_props: dict[str, set[str]] = defaultdict(set)
     labels: set[str] = set()

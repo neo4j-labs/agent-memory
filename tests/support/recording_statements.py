@@ -82,7 +82,7 @@ from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Any, Callable, Mapping
 
-from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory import keys, queries as Q
 
 RECORDINGS = frozenset({"default", "reasoning", "key_scope", "learn_judged", "outcome_off", "outcome_v1", "traces",
                         "write_stages"})
@@ -309,6 +309,11 @@ def _mint_rows(field: str, stage: str):
     return rewrite
 
 
+def _review_key(params, variant=""):
+    item = keys.derived_id("same_as", params["fromId"], params["toId"])
+    return {**params, "sameAs": {**params["sameAs"], "itemId": item}}
+
+
 def _resolve(params, variant=""):
     return {**params, **_MINTED, "stamp": _stamp("resolve", variant, judged=params["targetId"] == _JUDGED)}
 
@@ -506,7 +511,7 @@ RECORDING_STATEMENTS: tuple[Replacement, ...] = (
                 "(a.userId = $userId OR ($userId IS NULL AND a.userId IS NULL)) AND "
                 "(b.userId = $userId OR ($userId IS NULL AND b.userId IS NULL)) AND NOT EXISTS { MATCH "
                 "(a)-[:SAME_AS]-(b) } CREATE (a)-[r:SAME_AS]->(b) SET r += $sameAs, r.createdAt = $now",
-                (Q.SAME_AS_CREATE,), frozenset({"key_scope", "write_stages"})),
+                (Q.SAME_AS_CREATE,), frozenset({"key_scope", "write_stages"}), rewrite=_review_key),
     *(Replacement("0351",
                   f"UNWIND $links AS row MATCH (a:{source} {{id: row.sourceId}}), (x:{target} {{id: row.targetId}}) "
                   "MERGE (a)-[r:GROUNDED_IN]->(x) SET r += row.props",
@@ -1014,6 +1019,21 @@ class Changed:
         assert self.recordings <= RECORDINGS and self.before != self.after, self
 
 
+def _review_change(
+    recording: str, source: str, target: str, created: str, method: str, confidence: float,
+    evidence: str, reviewed_by: str | None = None,
+) -> Changed:
+    """ADR 0475 adds only the directed review id to an exact recorded SAME_AS edge."""
+    at = {"$datetime": created}
+    props = {"createdAt": at, "method": method, "confidence": confidence, "evidence": evidence,
+             "status": "pending"}
+    if reviewed_by:
+        props.update(status="confirmed", reviewedBy=reviewed_by, reviewedAt=at, mergedAt=at)
+    before = {"a": ["Entity"], "aid": source, "b": ["Entity"], "bid": target, "type": "SAME_AS", "props": props}
+    after = {**before, "props": {**props, "itemId": keys.review_item_id(source, target)}}
+    return Changed("0475", frozenset({recording}), before, after)
+
+
 def _schema_record(model: str, **version: int) -> Mapping[str, Any]:
     """The schema record as a store dump holds it."""
     return {"labels": ["PipelineMeta"], "props": {"embeddingDimensions": 8, "embeddingModel": model, "id": "schema",
@@ -1290,12 +1310,43 @@ _BEFORE_COMMUNITY_REVISION = (
 )
 RECORDING_STATEMENTS = (
     *_legacy_rules(RECORDING_STATEMENTS),
+    Replacement("0475", Q.SAME_AS_CREATE, (Q.SAME_AS_CREATE,), frozenset({"key_scope"}), rewrite=_review_key),
     Replacement("0468", _BEFORE_COMMUNITY_REVISION, (Q.CLEAR_SCOPE_COMMUNITY_SUMMARIES,), _REMEMBERED,
                 added={"rows": []}),
     Replacement("0447", _BEFORE_LABELS_ALIAS, (Q.STATEMENT_VECTOR_SEARCH_USER,), frozenset({"default"})),
 )
 RECORDING_BEFORE = _legacy_rules(RECORDING_BEFORE)
 RECORDING_AFTER = _legacy_rules(RECORDING_AFTER)
-RECORDING_CHANGED = _legacy_rules(RECORDING_CHANGED)
+RECORDING_CHANGED = (
+    *_legacy_rules(RECORDING_CHANGED),
+    _review_change("key_scope", "90bdc41f-d827-5ef2-85ff-04db5ddb82ce", "0f1e6ab6-da24-51c4-9b2e-1d21e24abbe5",
+                   "2026-04-06T09:00:07+00:00", "property", 1.0,
+                   '[{"method": "fuzzy", "score": 0.761905}, '
+                   '{"agree": true, "class": "unique", "method": "property", "property": "email", "weight": 1.0}]', reviewed_by="resolver"),
+    _review_change("key_scope", "4cfa7885-59d1-57dc-80c6-1430962e2055", "6975c38c-75cd-5768-9180-4ad622bb8c21",
+                   "2026-04-06T09:00:10+00:00", "semantic", 0.843333,
+                   '[{"method": "fuzzy", "score": 0.833333}, {"method": "semantic", "score": 0.85}]'),
+    _review_change("key_scope", "955ae8da-cd3f-5117-beff-a6472eaa2cef", "43a1683e-d960-5a1f-95ae-1763039242f6",
+                   "2026-04-06T09:00:07+00:00", "semantic", 0.9997,
+                   '[{"method": "fuzzy", "score": 1.0}, {"method": "semantic", "score": 0.9995}]', reviewed_by="resolver"),
+    _review_change("key_scope", "9a2215ad-cd6d-583f-ba79-3c52823cc2a5", "da8f100c-01e6-581a-ad89-00e6f50014e0",
+                   "2026-04-06T09:00:08+00:00", "semantic", 0.966367,
+                   '[{"method": "fuzzy", "score": 0.916667}, {"method": "semantic", "score": 0.9995}]'),
+    _review_change("key_scope", "6975c38c-75cd-5768-9180-4ad622bb8c21", "4cfa7885-59d1-57dc-80c6-1430962e2055",
+                   "2026-04-06T09:00:11+00:00", "llm", 0.843333,
+                   '[{"method": "fuzzy", "score": 0.833333}, {"method": "semantic", "score": 0.85}, '
+                   '{"answer": "yes", "confidence": 0.9, "method": "llm"}]', reviewed_by="judge"),
+    _review_change("key_scope", "9a2215ad-cd6d-583f-ba79-3c52823cc2a5", "da8f100c-01e6-581a-ad89-00e6f50014e0",
+                   "2026-04-06T09:00:08+00:00", "semantic", 0.966367,
+                   '[{"method": "fuzzy", "score": 0.916667}, {"method": "semantic", "score": 0.9995}, '
+                   '{"answer": "no", "confidence": 0.6, "method": "llm"}]'),
+    _review_change("write_stages", "2b9ffe0b-cab3-597f-941f-ccb2dad906e4", "3e06298a-5f70-5764-b192-7cf0d44b8588",
+                   "2030-01-01T00:00:00+00:00", "semantic", 0.975947,
+                   '[{"method": "fuzzy", "score": 0.947368}, {"method": "semantic", "score": 0.995}, '
+                   '{"answer": "no", "confidence": 0.6, "method": "llm"}]'),
+    _review_change("write_stages", "955ae8da-cd3f-5117-beff-a6472eaa2cef", "43a1683e-d960-5a1f-95ae-1763039242f6",
+                   "2030-01-01T00:00:00+00:00", "semantic", 0.9997,
+                   '[{"method": "fuzzy", "score": 1.0}, {"method": "semantic", "score": 0.9995}]', reviewed_by="resolver"),
+)
 RECORDING_ADDED = tuple(rule for rule in RECORDING_ADDED if rule.recording in LEGACY_RECORDING_FILES)
 RECORDING_STORE = tuple(rule for rule in RECORDING_STORE if rule.recording in LEGACY_RECORDING_FILES)

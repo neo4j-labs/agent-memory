@@ -50,7 +50,9 @@ NAM_TEST_NEO4J_URI=bolt://127.0.0.1:1 uv run pytest -q tests/test_memory.py
 NAM_TEST_NEO4J_URI=bolt://127.0.0.1:1 uv run pytest -q tests/test_readme_examples.py
 ```
 
-For Neo4j runs, set `NAM_TEST_NEO4J_URI`, `NAM_TEST_NEO4J_USER`, `NAM_TEST_NEO4J_PASSWORD` and optionally `NAM_TEST_NEO4J_DATABASE`. **Tests wipe the selected database before every test.** Use only a disposable Neo4j 2026.x database with GDS, and never run two suites against it concurrently. `run_suite.sh <suite> neo4j` also requires `NAM_TEST_REQUIRE_NEO4J=1` behavior and fails rather than silently skipping Neo4j.
+Without `NAM_TEST_NEO4J_URI`, pytest skips the Neo4j cases before creating a driver. With `NAM_TEST_REQUIRE_NEO4J=1`, a missing URI or unreachable server fails the test.
+
+For Neo4j runs, set `NAM_TEST_NEO4J_URI`, `NAM_TEST_NEO4J_USER`, `NAM_TEST_NEO4J_PASSWORD` and optionally `NAM_TEST_NEO4J_DATABASE`. **Tests wipe the selected database before every test.** Use only a disposable Neo4j 2026.x database with GDS, and never run two suites against it concurrently. `run_suite.sh <suite> neo4j` requires the URI and password and sets `NAM_TEST_REQUIRE_NEO4J=1`.
 
 ## Engineering invariants
 

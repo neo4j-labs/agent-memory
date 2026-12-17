@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Iterable, Mapping, NamedTuple
+from typing import TYPE_CHECKING, Any, Iterable, Mapping, NamedTuple, Sequence
 
 from neo4j_agent_memory import keys, queries as Q
-from neo4j_agent_memory.errors import NotFoundError, VisibilityError
+from neo4j_agent_memory._scope_filter import scoped
+from neo4j_agent_memory._write_batch import CommitCondition, WRITE_GUARD_REASONS, WriteOutcome
+from neo4j_agent_memory.errors import ConflictError, NotFoundError, StaleError, VisibilityError
+from neo4j_agent_memory.stores.base import GuardRefused, write_guarded
 from neo4j_agent_memory.scope import Scope, _SessionScope, _validate_space
 from neo4j_agent_memory.schema.erasure_records import erasure_id
-from neo4j_agent_memory.spaces import check
+from neo4j_agent_memory.spaces import _check_record
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -68,6 +72,30 @@ async def erasure_evidence(memory: Memory, user_ids: Iterable[str]) -> list[dict
 
 async def erasures(memory: Memory, user_ids: Iterable[str]) -> dict[str, datetime]:
     return {r["user"]: r["at"] for r in await erasure_evidence(memory, user_ids)}
+
+
+# Curation, skill drafts and named slices must detect even a second erasure
+# with the same cutoff. A missing job is a real version (None, 0).
+JOB_READ = scoped(
+    "UNWIND $ids AS key OPTIONAL MATCH (j:PipelineMeta {id:key, workspaceId:''}) "
+    "RETURN key AS id, j.erasedAt AS erasedAt, j.nextStatement AS pending, "
+    "coalesce(j.eraseGeneration,0) AS generation ORDER BY id", exact=True,
+)
+JOB_VERSIONS = Q._FORGET_LOCK + (
+    "UNWIND $jobs AS row OPTIONAL MATCH (j:PipelineMeta {id:row.id, workspaceId:''}) "
+    "WITH count(CASE WHEN j.nextStatement IS NOT NULL OR coalesce(j.eraseGeneration,0)<>row.generation "
+    f"OR NOT coalesce({Q._erasure_unchanged('row.erasedAt')},false) THEN 1 END) AS changed "
+)
+GUARD_JOBS = JOB_VERSIONS + "WITH CASE WHEN changed=0 THEN 'committed' ELSE 'erased' END AS outcome RETURN outcome"
+
+
+async def job_versions(memory: Memory, users: set[str]) -> list[dict] | None:
+    ids = [erasure_id(u) for u in sorted(users)]
+    rows = await memory._read(JOB_READ, {"ids": ids})
+    if (len(rows) != len(ids) or {r["id"] for r in rows} != set(ids) or any(r["pending"] is not None for r in rows)
+            or any(memory._forget.interrupted(u) for u in users)):
+        return None
+    return rows
 
 
 async def tombstones(memory: Memory, *, spaces: Iterable[str], since: datetime | None = None):
@@ -145,7 +173,7 @@ def archived_skill(props: Mapping[str, Any]) -> dict[str, Any]:
     return {**{key: props[key] for key in fields if key in props}, "status": "archived", "retiredReason": "forgotten"}
 
 
-async def _revision_ops(memory: Memory, label: str, props: dict, rev: str) -> list[Op]:
+async def _revision_ops(memory: Memory, label: str, props: dict, rev: str, *, head: bool) -> list[Op]:
     identifier = props["identifier"]
     params = {"identifier": identifier, "rev": rev}
     rows = await memory._read(
@@ -157,7 +185,7 @@ async def _revision_ops(memory: Memory, label: str, props: dict, rev: str) -> li
         # serves the latest version, whose original revision stays intact.
         current_version = (label == "Skill" and "SkillVersion" in row["labels"]
                            and item["id"] == props.get("latestVersionId"))
-        if item.get("rev") != rev and not (current_version and rev == props["rev"]):
+        if item.get("rev") != rev and not (current_version and head):
             continue
         if "SkillVersion" in row["labels"]:
             ops = [
@@ -170,7 +198,7 @@ async def _revision_ops(memory: Memory, label: str, props: dict, rev: str) -> li
             return ops
         return [("MATCH (r:MemoryRevision {identifier:$identifier, rev:$rev}) SET r = $props",
                  {**params, "props": emptied(item)})]
-    if props["rev"] == rev:
+    if head:
         kind = next((k for k in props["labels"] if k in ("Decision", "Fact", "Preference", "Rule")), label)
         # Keep only the routing state needed to protect earlier revisions,
         # erase them with their source and preserve the binding on a later edit.
@@ -193,7 +221,7 @@ async def _revision_ops(memory: Memory, label: str, props: dict, rev: str) -> li
                 *remove_ops(label, identifier, history=False)]
     if any(rev in (p.get("parentRevs") or ()) for p in [props, *(r["props"] for r in rows)]):
         return []
-    raise ValueError("rev is not held or a parent of a held revision")
+    raise ConflictError("rev is not held or a parent of a held revision")
 
 
 def retire_proposal(context: dict, *, removal: bool = False) -> dict:
@@ -208,16 +236,96 @@ def retire_proposal(context: dict, *, removal: bool = False) -> dict:
                 erasedByKind=context["by_kind"])
 
 
-async def _forget_published_head(memory: Memory, label: str, props: dict, context: dict, ops: list[Op]) -> None:
-    """Erase just this revision. Retain older revisions and independent members."""
-    from neo4j_agent_memory.namespaces.curation import _ABORT
+@dataclass(frozen=True)
+class _IdentifierCut:
+    ops: list[Op]
+    guards: Sequence[Op] = ()
 
+    # Preserve the shared write-guard slots, but retry only a changed statement head.
+    reasons = WRITE_GUARD_REASONS
+    expected_refusal = "changed"
+
+
+@dataclass(frozen=True)
+class RemovalPlan:
+    ops: list[Op]
+    guards: Sequence[Op]
+    stale_message: str
+
+    expected_refusal = "stale"
+    reasons = (expected_refusal,)
+
+
+async def commit_deletion(memory: Memory, plan: _IdentifierCut | RemovalPlan) -> bool:
+    """Commit the deletion and its bookkeeping. False requests a fresh identifier lookup."""
+    if not plan.guards:
+        await memory._write_metadata(plan.ops)
+        return True
+    batch = await memory._prepare_batch(plan.ops, "metadata")
+    try:
+        await write_guarded(memory.store, plan.guards, batch, reasons=plan.reasons)
+    except GuardRefused as refusal:
+        if refusal.reason != plan.expected_refusal:
+            raise
+        if isinstance(plan, RemovalPlan):
+            raise StaleError(plan.stale_message) from None
+        return False
+    return True
+
+
+def _removal_checks(items: Sequence[dict], members: Sequence[dict] | None = None) -> list[Op]:
+    """Check authorized versions and, for whole groups, their complete membership."""
+    checks = []
+    for label in dict.fromkeys(i["label"] for i in items):
+        rows = [{key: i[key] for key in ("id", "identifier", "rev", "space")} for i in items if i["label"] == label]
+        selection = (f"UNWIND $rows AS row MATCH (n:{label} {{id:row.id}}) "
+                     "WHERE n.identifier=row.identifier AND n.space=row.space AND n.rev=row.rev AND n.curated=true "
+                     "WITH count(n) AS found ")
+        checks.append((selection, {"rows": rows, "expected": len(rows)}))
+    owners = [i["id"] for i in items if i["label"] == "Statement"]
+    if owners and members is not None:
+        selection = (
+            "UNWIND $owners AS id MATCH (m:Statement)-[:PROMOTED_FROM]->(n:Statement {id:id}) "
+            "WITH count(m) AS total, count(CASE WHEN m.mergedInto=id AND "
+            "{owner:id, identifier:m.identifier, id:m.id, rev:m.rev, space:m.space} IN $members THEN m END) AS known "
+            "WITH CASE WHEN total=known THEN total ELSE -1 END AS found "
+        )
+        checks.append((selection, {"owners": owners, "members": members, "expected": len(members)}))
+    # Serialize with curation and erasure across Memory instances.
+    outcome = "WITH CASE WHEN found=$expected THEN 'committed' ELSE 'stale' END AS outcome RETURN outcome"
+    return [(scoped(Q._FORGET_LOCK + query + outcome, exact=True), params) for query, params in checks]
+
+
+async def removal(memory: Memory, items: Sequence[dict], context: dict) -> RemovalPlan:
+    """Prepare a whole-group removal, including its tombstones and membership checks."""
+    owners = [i["id"] for i in items if i["label"] == "Statement"]
+    members = await memory._read(
+        "UNWIND $owners AS id MATCH (m:Statement)-[:PROMOTED_FROM]->(:Statement {id:id}) "
+        "RETURN id AS owner, m.identifier AS identifier, m.id AS id, m.rev AS rev, m.space AS space",
+        {"owners": owners})
+    targets = [*items, *(dict(m, label="Statement") for m in members)]
+    ids = [i["id"] for i in targets]
+    previous = await memory._read(
+        "UNWIND $owners AS id MATCH (s:Statement)-[r:SUPERSEDED_BY]->(:Statement {id:id}) "
+        "WHERE r.closed=true RETURN DISTINCT s.id AS id", {"owners": owners})
+    ops: list[Op] = [(
+        "MATCH (p:Proposal) WHERE p.itemId IN $ids OR p.targetId IN $owners "
+        "SET p += $changes" + Q._PRUNE_SUPPORT,
+        dict(ids=ids, owners=owners, changes=retire_proposal(context, removal=True)),
+    )]
+    for item in targets:
+        ops.extend(remove_ops(item["label"], item["identifier"]))
+    if previous:
+        ops.append((Q.RECONCILE_VALID_UNTIL, {"userId": None, "statementIds": [r["id"] for r in previous]}))
+    ops.append(record_op(targets, **context))
+    return RemovalPlan(ops, _removal_checks(items, members), "curated item or membership changed before removal")
+
+
+async def _published_head(memory: Memory, label: str, props: dict, context: dict, ops: list[Op]) -> RemovalPlan:
+    """Erase just this revision. Retain older revisions and independent members."""
     params = {k: props[k] for k in ("identifier", "rev", "space")}
     owner = f"MATCH (n:{label} {{identifier:$identifier, rev:$rev, space:$space, curated:true}}) "
-    # A peer may have moved or edited the authorized head since lookup.
-    # Serialize with curation and reject the entire batch if the head changed.
     before = [
-        (Q._FORGET_LOCK + owner + _ABORT, params),
         (owner + "MATCH (p:Proposal)-[:PROPOSES|TARGETS]->(n) "
          "SET p += $changes" + Q._PRUNE_SUPPORT, {**params, "changes": retire_proposal(context)}),
     ]
@@ -230,12 +338,53 @@ async def _forget_published_head(memory: Memory, label: str, props: dict, contex
                                      "RETURN DISTINCT s.id AS id", params)
         if earlier:
             ops.append((Q.RECONCILE_VALID_UNTIL, {"userId": None, "statementIds": [r["id"] for r in earlier]}))
-    try:
-        await memory._write_metadata([*before, *ops])
-    except Exception:
-        if not await memory._read(owner + "RETURN n.id AS id", params):
-            raise ValueError("curated revision changed before forget") from None
-        raise
+    return RemovalPlan([*before, *ops], _removal_checks([dict(props, label=label)]),
+                       "curated revision changed before forget")
+
+
+async def _deletion_plan(memory: Memory, scope: Scope, label: str, props: dict, rev: str | None,
+                         context: dict) -> _IdentifierCut | RemovalPlan:
+    """Plan one authorized lookup and the checks needed at commit."""
+    if label == "Entity" and props["space"] == "org:":
+        from neo4j_agent_memory.write.remove_contributions import forget_entity
+
+        entity_ops = await forget_entity(memory, props, rev, context)
+        if entity_ops is not None:
+            return _IdentifierCut(entity_ops)
+        # The requested revision belongs to the entity, not a contribution.
+
+    def tombstone() -> Op:
+        return record_op([{**props, "revision": rev}], **context)
+
+    reviewable = label in ("Statement", "Observation", "Reflection")
+    published = reviewable and props.get("curated")
+    guards: list[Op] = []
+    if rev is None:
+        if published:
+            # Retire the entire promoted group even after curation is switched off.
+            return await removal(memory, [dict(props, label=label)], context)
+        ops = remove_ops(label, props["identifier"])
+    else:
+        head = rev == props["rev"]
+        ops = await _revision_ops(memory, label, props, rev, head=head)
+        if not head:
+            # A historical cut leaves the owner and its reviews alone.
+            return _IdentifierCut([*ops, tombstone()])
+        if label == "Statement" and not published:
+            params = {k: props[k] for k in ("identifier", "rev", "space")}
+            guards.append((Q.ERASE_STATEMENT_HEAD_GUARD, params))
+
+    if reviewable and props.get("space", "").startswith("agent:"):
+        # A review row can hold a redacted summary or name an unmerged
+        # supporter. Forget those copies in this batch.
+        from neo4j_agent_memory._erase_levels import _proposals
+
+        gone = {props["id"]}
+        ops.extend(await _proposals(memory, gone, gone, {}, [], None, scope.user_id, context))
+    ops.append(tombstone())
+    if published:
+        return await _published_head(memory, label, props, context, ops)
+    return _IdentifierCut(ops, guards)
 
 
 async def _retired_here(memory: Memory, scope: Scope, identifier: str) -> bool:
@@ -256,7 +405,7 @@ async def _retired_here(memory: Memory, scope: Scope, identifier: str) -> bool:
         return False
     if isinstance(scope, _SessionScope):
         try:
-            check(scope, "forget", rows[0]["space"])
+            _check_record(scope, "forget", rows[0]["space"])
         except VisibilityError:
             return False
     return True
@@ -278,46 +427,24 @@ async def forget_memory(memory: Memory, scope: Scope, identifier: str, *, reason
         raise NotFoundError(f"no memory {identifier!r}") from None
     context = await deletion_context(memory, scope, reason, by)
     async with memory._flush_lock(), memory._serial("revision:" + identifier):
-        try:
-            label, props = await find_memory(memory, scope, identifier)
-        except NotFoundError:
-            if await _retired_here(memory, scope, identifier):
+        while True:
+            try:
+                label, props = await find_memory(memory, scope, identifier)
+            except NotFoundError:
+                if await _retired_here(memory, scope, identifier):
+                    return
+                raise
+            if isinstance(scope, _SessionScope):
+                _check_record(scope, "forget", props["space"])
+            if rev is not None and (not isinstance(rev, str) or not rev):
+                raise ValueError("rev must be a non-empty string")
+            if await forgotten(memory, [(identifier, rev)]):
                 return
-            raise
-        if isinstance(scope, _SessionScope):
-            check(scope, "forget", props["space"])
-        if rev is not None and (not isinstance(rev, str) or not rev):
-            raise ValueError("rev must be a non-empty string")
-        if await forgotten(memory, [(identifier, rev)]):
-            return
-        if rev is None and props.get("curated") and label in ("Statement", "Observation", "Reflection"):
-            # Retire the entire promoted group even after curation is switched off.
-            from neo4j_agent_memory.namespaces.curation import removal
-
-            async with removal(memory, [dict(props, label=label)], context) as ops:
-                await memory._write_metadata(ops)
-            return
-        if label == "Entity" and props["space"] == "org:":
-            from neo4j_agent_memory.write.remove_contributions import forget_entity
-
-            entity_ops = await forget_entity(memory, props, rev, context)
-            if entity_ops is not None:
-                await memory._write_metadata(entity_ops)
+            plan = await _deletion_plan(memory, scope, label, props, rev, context)
+            if await commit_deletion(memory, plan):
                 return
-        ops = remove_ops(label, identifier) if rev is None else await _revision_ops(memory, label, props, rev)
-        if (label in ("Statement", "Observation", "Reflection")
-                and props.get("space", "").startswith("agent:") and rev in (None, props["rev"])):
-            # A review row can hold a redacted summary or name an unmerged
-            # supporter. Forget those copies in this batch.
-            from neo4j_agent_memory._erase_levels import _proposals
-
-            gone = {props["id"]}
-            ops.extend(await _proposals(memory, gone, gone, {}, [], None, scope.user_id, context))
-        ops.append(record_op([{**props, "revision": rev}], **context))
-        if props.get("curated") and label in ("Statement", "Observation", "Reflection") and rev == props["rev"]:
-            await _forget_published_head(memory, label, props, context, ops)
-            return
-        await memory._write_metadata(ops)
+            # An edit can turn the selected head into a historical revision.
+            # Recheck visibility and plan the exact cut against its new owner.
 
 
 async def deletion_context(memory: Memory, scope: Scope, reason: str, by: str | None) -> dict[str, Any]:
@@ -367,6 +494,22 @@ async def record_targets(memory: Memory, targets: Iterable[tuple[str, Mapping[st
     whole = {r["identifier"] for r in records if not r.get("revision")}
     records = [r for r in records if not r.get("revision") or r["identifier"] not in whole]
     return [record_op(records, **context)] if records else []
+
+
+async def flush_progress(memory: Memory, scope: Scope, conversation: str, *,
+                         message: dict | None = None) -> CommitCondition:
+    """Capture progress before selecting owners, even when this caller has every stage off."""
+    from neo4j_agent_memory.config import WRITE_STAGES
+
+    params = {"conversationId": conversation, "userId": scope.user_id or None,
+              "cursorIds": [keys.cursor_id(stage, conversation) for stage in WRITE_STAGES]}
+    rows = await memory._read(Q.ERASE_PROGRESS, params)
+    guard = Q.ERASE_PROGRESS_GUARD
+    if message is not None and message["inputVersion"] is not None:
+        guard = Q.DELETE_MESSAGE_GUARD
+        params = {**params, "inputVersion": message["inputVersion"], "sliceId": message["slice"]}
+    op = guard, {**params, "stageProgress": [row["checkpoint"] for row in rows]}
+    return CommitCondition(op, WriteOutcome.PRECONDITION_FAILED)
 
 
 async def transaction_records(memory: Memory, ops: list, context: dict) -> list[Op]:

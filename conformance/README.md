@@ -20,11 +20,13 @@ The store is a fresh file in pytest's temporary directory. The summary line repo
 
 ## Neo4j 2026.x
 
+**The kit wipes the database, including its schema, at the start of the run** to create a store with 1536 dimensions. Set `NAM_TEST_NEO4J_URI` and `NAM_TEST_NEO4J_PASSWORD` only for a disposable database. `NAM_TEST_NEO4J_USER` and `NAM_TEST_NEO4J_DATABASE` both default to `neo4j`.
+
 ```bash
 uv run --extra relate --extra tck python -m pytest -c conformance/pytest.ini --nam-backend=neo4j
 ```
 
-The server is read from `NAM_TEST_NEO4J_URI`, `NAM_TEST_NEO4J_USER`, `NAM_TEST_NEO4J_PASSWORD` and `NAM_TEST_NEO4J_DATABASE`, with defaults for a local test container (`bolt://127.0.0.1:17687`, user `neo4j`, database `neo4j`). The password comes from `NAM_TEST_NEO4J_PASSWORD`; its default, `not-a-real-password`, is a placeholder that no database accepts. **The database is wiped, schema included, at the start of the run**, because the kit needs a store sized for 1536 dimensions. Point it only at a database dedicated to tests. For the CI invocation, run `.github/scripts/run_suite.sh tck neo4j` from the repository root.
+Without `NAM_TEST_NEO4J_URI`, the Neo4j run skips before creating a driver. With `NAM_TEST_REQUIRE_NEO4J=1` it fails with the same reason, `NAM_TEST_NEO4J_URI is not set`. The CI runner `.github/scripts/run_suite.sh tck neo4j` requires the URI and password and sets `NAM_TEST_REQUIRE_NEO4J=1`.
 
 ## Options
 

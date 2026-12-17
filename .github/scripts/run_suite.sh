@@ -14,9 +14,8 @@
 #           tests of the Neo4j half only). Every test of the Relate half must pass.
 #   neo4j   Neo4j with GDS as well (run for library, tck, langchain, pydantic-ai and
 #           examples). NAM_TEST_NEO4J_URI and NAM_TEST_NEO4J_PASSWORD must name a
-#           database that may be WIPED (there is no default: the root suite's default,
-#           bolt://127.0.0.1:17687, is the project's own test container), and
-#           NAM_TEST_REQUIRE_NEO4J=1 is set so an unreachable server fails. No skip is
+#           disposable database that may be WIPED. There is no default URI.
+#           NAM_TEST_REQUIRE_NEO4J=1 makes an unreachable server fail. No skip is
 #           accepted (except the library's one test of Python 3.12 behaviour, below 3.12,
 #           and the documentation examples that need an adapter, below), and every test
 #           of both halves must pass. Never run two suites against one database at the
@@ -33,12 +32,11 @@
 # nam_ci_backends.py, a pytest plugin, records which half each test belongs to.
 # Library jobs can set NAM_CI_SHARD_INDEX and NAM_CI_SHARD_COUNT (both one-based).
 # Each shard keeps the same JUnit checks and writes its reports under library-MODE-shard-INDEX.
+# NAM_COVERAGE=1 measures the library on 3.13. Shards save data for the combined XML report.
 #
 # Every model endpoint points at a closed local port and no key is real.
-# Python is whatever UV_PYTHON names (CI sets 3.13). Dependencies come from each
+# Python is whatever UV_PYTHON names. Dependencies come from each
 # project's uv.lock with `uv sync --locked`, which fails when a lock is stale.
-# Backticks in the skip reasons below are literal text, not command substitution.
-# shellcheck disable=SC2016
 set -euo pipefail
 
 suite=${1:?usage: run_suite.sh SUITE MODE}
@@ -63,8 +61,7 @@ case $mode in
 esac
 
 # The skip reasons a Relate run accepts, matched in full (re.DOTALL).
-library_unreachable='Neo4j at bolt://127\.0\.0\.1:1 is unreachable \(ServiceUnavailable: Couldn'"'"'t connect to 127\.0\.0\.1:1 \(resolved to .*\(reason \[Errno [0-9]+\] Connection refused\)\); start it with `docker start nam-neo4j`'
-adapter_unreachable='Neo4j at bolt://127\.0\.0\.1:1 is unreachable \(ServiceUnavailable\)'
+neo4j_unreachable='Neo4j at bolt://127\.0\.0\.1:1 is unreachable \(ServiceUnavailable: Couldn'"'"'t connect to 127\.0\.0\.1:1 \(resolved to .*\(reason \[Errno [0-9]+\] Connection refused\)\)\. Check NAM_TEST_NEO4J_URI'
 # The documentation's test of the groups with `requires`, and the skip reason of a group needing
 # each adapter (tests/test_docs_examples.py, requires_reason), matched in full.
 docs_test='test_example_group_with_requires_runs_and_prints_what_the_pages_show'
@@ -92,7 +89,7 @@ case $suite in
       check+=(--neo4j-test "tests\.$test")
     done
     if [[ $mode == relate ]]; then
-      check+=(--half relate --allow neo4j-tests "$library_unreachable" --allow neo4j-tests 'Neo4j is unreachable')
+      check+=(--half relate --allow neo4j-tests "$neo4j_unreachable")
     else
       check+=(--half relate --half neo4j)
     fi
@@ -104,7 +101,7 @@ case $suite in
     # stub keys from each kernel's environment, so no notebook takes its OpenAI branch.
     dir=. sync=(--group examples --extra relate --extra nams --extra server) args=(-p no:cacheprovider tests/test_examples.py)
     if [[ $mode == relate ]]; then
-      check+=(--half relate --allow neo4j-tests "$library_unreachable")
+      check+=(--half relate --allow neo4j-tests "$neo4j_unreachable")
     else
       check+=(--half relate --half neo4j)
     fi
@@ -116,7 +113,7 @@ case $suite in
   langchain|pydantic-ai)
     dir=integrations/$suite args=(-p no:cacheprovider tests)
     if [[ $mode == relate ]]; then
-      check+=(--half relate --allow neo4j-tests "$adapter_unreachable")
+      check+=(--half relate --allow neo4j-tests "$neo4j_unreachable")
     else
       check+=(--half relate --half neo4j)
     fi
@@ -155,6 +152,16 @@ cd "$root/$dir"
 echo "== $suite ($mode) in $dir, Python ${UV_PYTHON:-default}, NAM_TEST_NEO4J_URI=$NAM_TEST_NEO4J_URI"
 uv sync --locked ${sync[@]+"${sync[@]}"}
 python=$(uv run --no-sync python -c 'import platform; print(platform.python_version())')
+if [[ $suite == library && $python == 3.13.* && ${NAM_COVERAGE:-} == 1 ]]; then
+  args+=(--cov --cov-branch)
+  if [[ -n ${NAM_CI_SHARD_INDEX:-} ]]; then
+    # Use a visible filename so the JUnit artifact also includes the raw data.
+    export COVERAGE_FILE="$out/coverage.data"
+    args+=(--cov-report=)
+  else
+    args+=(--cov-report=xml:coverage.xml)
+  fi
+fi
 if [[ $suite == library ]] && uv run --no-sync python -c 'import sys; sys.exit(sys.version_info >= (3, 12))'; then
   # Below Python 3.12 only: the one test that checks isinstance behaviour Python 3.12 brought.
   check+=(--allow 'tests\.test_memory_protocols::test_runtime_checks_see_only_real_attributes'

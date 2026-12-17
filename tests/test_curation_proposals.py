@@ -5,11 +5,11 @@ import json
 import pytest
 
 from neo4j_agent_memory import (
-    ConfigError, Grant, Memory, Principal, Scope, ScopeError, SessionContext, VisibilityError, engine,
+    ConfigError, Grant, Memory, Principal, Scope, ScopeError, SessionContext, StaleError, VisibilityError, engine,
 )
 from neo4j_agent_memory.spaces import grants_workspace
-from support.recording import dump
-from support.curation_scenarios import W, differing, evidence, scripted
+from support.curation_scenarios import W, differing, evidence, intervene_after, promotion_evidence, quota_memory, scripted
+from support.recording import dump, unchanged
 
 ORG = (Grant("org:", "share"), Grant("org:", "read"))
 SOURCE = (Grant("agent:a", "read"), Grant("user:sam", "read", "runs"))
@@ -93,8 +93,11 @@ async def test_support_change_invalidates_prior_review_id(store, config):
     await store.write("MATCH (s:Statement {id:$id}) SET s.rev='updated', s.text='different'",
                       {"id": row.support[1]["id"]})
     assert not await memory.review.pending(W, kind="promotion")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError) as error:
         await memory.review.decide(W, row.id, "promote")
+    assert isinstance(error.value, StaleError)
+    with pytest.raises(StaleError):
+        await reviewer(memory, grants_workspace()).decide(row.id, "promote")
     await memory.flush()
     [updated] = await memory.review.pending(W, kind="promotion")
     assert updated.id != row.id and updated.support[1]["text"] == "different"
@@ -199,11 +202,14 @@ async def test_unresolved_conflict_stays_in_review(store, config, index):
     memory, proposed = await pair(store, config)
     [item] = await store.read("MATCH (s:Statement {id:$id}) RETURN s.identifier AS identifier",
                               {"id": proposed.support[index]["id"]})
-    assert await revise(memory, "Fact", item["identifier"], {
+    peer = Memory(store, config=memory.config)
+    await peer.setup()
+    assert await revise(peer, "Fact", item["identifier"], {
         "rev": "second", "parentRevs": [], "text": "A distinct claim",
     }) == "branched"
-    with pytest.raises(ValueError, match="conflicting revisions"):
+    with pytest.raises(ValueError, match="conflicting revisions") as error:
         await memory.review.decide(W, proposed.id, "promote")
+    assert isinstance(error.value, StaleError)
     [retained] = await memory.review.pending(W, kind="promotion")
     assert retained.id == proposed.id and retained.status == "proposed" and "conflicting" in retained.reason
     assert not await store.read("MATCH (s:Statement {space:'org:'}) RETURN s.id", {})
@@ -222,29 +228,55 @@ async def test_listing_requires_workspace_read_even_with_source_access(store, co
     assert (await view.decide(proposed.id, "reject")).status == "rejected"
 
 
-@pytest.mark.parametrize("change", ["erasing", "competing", "rescored"])
+@pytest.mark.parametrize("change", ["erasing", "promote", "reject", "rescored"])
 async def test_rejection_checks_the_current_decision_and_support(store, config, monkeypatch, change):
     from neo4j_agent_memory import queries as Q
     from neo4j_agent_memory.namespaces import review
 
     memory, proposed = await pair(store, config)
-    original = review._promotion_rows
+    peer = Memory(store, config=memory.config)
+    await peer.setup()
 
-    async def race(*args):
-        rows = await original(*args)
-        monkeypatch.setattr(review, "_promotion_rows", original)
+    async def race():
         if change == "erasing":
             await store.write(Q.FORGET_JOB_START, {"jobId": "forget:lee"})
+        elif change in ("promote", "reject"):
+            # Promotion changes the revision at commit. Rejection leaves the
+            # revision intact but the decision read back belongs to the peer.
+            await peer.review.decide(W, proposed.id, change, by="another reviewer")
         else:
-            update = ("p.status='rejected', p.decidedBy='another reviewer'" if change == "competing"
-                      else "p.inputs='{}'")
-            await store.write("MATCH (p:Proposal {id:$id}) SET " + update, {"id": proposed.id})
-        return rows
+            await store.write("MATCH (p:Proposal {id:$id}) SET p.inputs='{}'", {"id": proposed.id})
 
-    monkeypatch.setattr(review, "_promotion_rows", race)
-    with pytest.raises(ValueError, match="no longer pending"):
+    intervene_after(monkeypatch, review, "_promotion_rows", race)
+    with pytest.raises(ValueError, match="no longer pending") as error:
         await memory.review.decide(W, proposed.id, "reject", by="late reviewer")
+    assert isinstance(error.value, StaleError)
     assert not await store.read("MATCH (p:Proposal {decidedBy:'late reviewer'}) RETURN p.id", {})
+
+
+@pytest.mark.parametrize("decision", ["promote", "reject"])
+async def test_decision_preserves_unrelated_store_failure(store, config, monkeypatch, decision):
+    memory, proposed = await pair(store, config)
+    write = store.write_batch
+
+    async def collide(ops):
+        await write([*ops, ("CREATE (:PipelineMeta {id:'store', workspaceId:''})", {})])
+
+    before = await dump(store)
+    monkeypatch.setattr(store, "write_batch", collide)
+    with pytest.raises(Exception, match=r"(?i)pipeline_meta_key|uniqueness|already exists") as error:
+        await memory.review.decide(W, proposed.id, decision)
+    assert not isinstance(error.value, StaleError)
+    assert await dump(store) == before
+
+
+async def test_reviewer_without_source_grant_gets_only_the_space_kind(store, config):
+    from support.curation_scenarios import reviewer as unbound
+
+    memory, proposed = await pair(store, config)
+    with pytest.raises(VisibilityError) as error:
+        await unbound(memory, ORG).review.decide(proposed.id, "promote")
+    assert vars(error.value) == {"permission": "read", "space": "agent"}
 
 
 async def test_unreadable_wording_is_hidden_and_blocks_any_approval(store, config):
@@ -349,9 +381,12 @@ async def test_explicit_alias_resolution_uses_only_live_entities_and_rechecks_ap
     await memory.flush()
     [row] = await memory.review.pending(W, kind="promotion")
     assert row.wordings_differ and row.inputs["blocked"] == ["sources", "wording", "users", "trusted"]
-    await memory.long_term.add_entity(a, "Kitchen Mixer", "organization")
-    with pytest.raises(ValueError, match="refresh"):
+    peer = Memory(store, config=memory.config)
+    await peer.setup()
+    await peer.long_term.add_entity(a, "Kitchen Mixer", "organization")
+    with pytest.raises(ValueError, match="refresh") as error:
         await memory.review.decide(W, row.id, "promote", wording=row.item_id)
+    assert isinstance(error.value, StaleError)
     await memory.flush()
     rows = await memory.review.pending(W, kind="promotion")
     assert len(rows) == 2 and all(len(p.support) == 1 for p in rows)
@@ -422,27 +457,164 @@ async def test_review_cap_charges_each_agent_once_and_never_a_refresh(store, con
         {"id": f"curation-review:2026-12-10:{agent}", "used": 1} for agent in "ab"]
 
 
-async def test_review_cap_rolls_back_every_charge_when_one_agent_loses_the_last_slot(store, config, monkeypatch):
-    from neo4j_agent_memory import queries as Q
+async def _last_slot(store, config, review):
+    from neo4j_agent_memory.write.curation_queries import quota_id
     from support.sync_cases import NOW
 
-    memory = await scripted(store, config, clock=lambda: NOW, extra={"curation.max_review_per_agent_per_day": 1})
-    await memory.long_term.add_entity(Scope("sam", agent_id="a"), "Acme", "company")
-    for agent in "ab":
-        scope = Scope("user-" + agent, agent_id=agent)
-        await memory.long_term.add_fact(scope, "Acme", "is", "open", level="agent")
+    memory = await quota_memory(store, config, clock=lambda: NOW)
+    if review:
+        await memory.long_term.add_entity(Scope("sam", agent_id="a"), "Acme", "company")
+        for agent in "ab":
+            scope = Scope("user-" + agent, agent_id=agent)
+            await memory.long_term.add_fact(scope, "Acme", "is", "open", level="agent")
+    else:
+        await promotion_evidence(memory)
+    return memory, {"id": quota_id(NOW, "b", review=review), "limit": 1, "amount": 1}
+
+
+def _intercept_charge(monkeypatch, memory, peer, race):
     original = memory._write_metadata
-    other = "curation-review:2026-12-10:b"
+    failures = []
 
-    async def race(ops):
-        if any(Q.QUOTA_CHARGE in query for query, _ in ops):
-            monkeypatch.setattr(memory, "_write_metadata", original)
-            await store.write(Q.QUOTA_CHARGE, {"id": other, "limit": 1, "amount": 1})
-        await original(ops)
+    async def intercept(ops):
+        if not any(params.get("id") == peer["id"] for _, params in ops):
+            return await original(ops)
+        monkeypatch.setattr(memory, "_write_metadata", original)
+        failure = await race(ops)
+        failures.append(failure)
+        raise failure
 
-    monkeypatch.setattr(memory, "_write_metadata", race)
+    monkeypatch.setattr(memory, "_write_metadata", intercept)
+    return failures
+
+
+async def _rolled_back_write(memory, ops):
+    async with unchanged(memory.store):
+        with pytest.raises(Exception) as failure:
+            await memory._write_metadata(ops)
+    return failure.value
+
+
+async def _assert_peer_charge(memory, peer, blocks, bands):
+    pending = await memory.review.pending(W, kind="promotion")
+    assert [row.inputs["blocked"] for row in pending] == blocks
+    assert await memory.store.read("MATCH (p:Proposal) RETURN p.band AS band", {}) == bands
+    assert await memory.store.read("MATCH (q:PipelineMeta) WHERE q.id STARTS WITH 'curation' "
+                                   "RETURN q.id AS id, q.used AS used", {}) == [{"id": peer["id"], "used": 1}]
+
+
+@pytest.mark.parametrize("review,dropped,written,blocks,bands", [
+    pytest.param(True, {"review_cap": 1}, {}, [], [], id="admission"),
+    pytest.param(False, {}, {"proposals": 1}, [["daily_cap"]], [{"band": "review"}], id="promotion"),
+])
+async def test_curation_last_slot_race(store, config, monkeypatch, review, dropped, written, blocks, bands):
+    from neo4j_agent_memory import queries as Q
+
+    memory, peer = await _last_slot(store, config, review)
+
+    async def exhaust(ops):
+        await store.write(Q.QUOTA_CHARGE, peer)
+        return await _rolled_back_write(memory, ops)
+
+    failures = _intercept_charge(monkeypatch, memory, peer, exhaust)
     report = (await memory.flush()).stage("curation")
-    assert report.dropped == {"review_cap": 1} and not report.written
-    assert not await memory.review.pending(W, kind="promotion")
-    assert await store.read("MATCH (q:PipelineMeta) WHERE q.id STARTS WITH 'curation-review:' "
-                            "RETURN q.id AS id, q.used AS used", {}) == [{"id": other, "used": 1}]
+    assert len(failures) == 1
+    assert report.dropped == dropped and report.written == written
+    await _assert_peer_charge(memory, peer, blocks, bands)
+
+
+@pytest.mark.parametrize("review,blocks,bands", [
+    pytest.param(True, [], [], id="admission"),
+    pytest.param(False, [[]], [{"band": "promote"}], id="promotion"),
+])
+async def test_curation_last_slot_preserves_unrelated_write_failure(store, config, monkeypatch, review, blocks, bands):
+    from neo4j_agent_memory import queries as Q
+
+    memory, peer = await _last_slot(store, config, review)
+
+    async def collide(ops):
+        # Fail after both charges, then spend the slot before the error reaches admission.
+        failure = await _rolled_back_write(memory, [*ops, ("CREATE (:PipelineMeta {id:'store', workspaceId:''})", {})])
+        await store.write(Q.QUOTA_CHARGE, peer)
+        return failure
+
+    failures = _intercept_charge(monkeypatch, memory, peer, collide)
+    with pytest.raises(Exception, match=r"(?i)pipeline_meta_key|uniqueness|already exists") as caught:
+        await memory.flush()
+    assert len(failures) == 1 and caught.value is failures[0]
+    await _assert_peer_charge(memory, peer, blocks, bands)
+
+
+async def test_narrow_pass_retains_other_groups_and_retries_interrupted_work(store, config, monkeypatch):
+    from neo4j_agent_memory.write import curation
+
+    memory = await scripted(store, config)
+    for agent in "ab":
+        await memory.long_term.add_fact(Scope("u", agent_id=agent), agent, "likes", "travel", level="agent")
+    assert (await engine.run_stage(memory, "curation", Scope.agent("a"))).written == {"proposals": 1}
+    assert not (await engine.run_stage(memory, "curation", Scope.agent("a"))).written
+    [first] = await memory.review.pending(W, kind="promotion")
+    assert first.support[0]["agent_id"] == "a"
+    assert await reviewer(memory, grants_workspace()).pending(kind="promotion") == [first]
+    with pytest.raises(VisibilityError):
+        await reviewer(memory, SOURCE).pending(kind="promotion")
+
+    async def interrupted(*args, **kwargs):
+        raise RuntimeError("interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(curation, "_write", interrupted)
+        with pytest.raises(RuntimeError, match="interrupted"):
+            await memory.flush()
+    assert (await memory.flush()).stage("curation").written == {"proposals": 1}
+    assert not (await engine.run_stage(memory, "curation", W)).written
+    assert len(await memory.review.pending(W, kind="promotion")) == 2
+
+
+async def test_only_changed_group_fetches_evidence_and_proposals(store, config):
+    from neo4j_agent_memory import queries as Q
+    from neo4j_agent_memory.write.curation_candidates import _PENDING
+    from support.recording import RecordingStore
+
+    recording = RecordingStore(store)
+    memory = await scripted(recording, config)
+    scope = Scope("u", agent_id="a")
+    first, second = [await memory.long_term.add_fact(scope, name, "is", "open", level="agent")
+                     for name in ("Harbor", "Pier")]
+    await memory.flush()
+    await store.write("MATCH (s:Statement {id:$id}) SET s.rev='edited', s.text='changed'", {"id": first.id})
+    recording.calls.clear()
+    await memory.flush()
+    for query in (_PENDING["Statement"], Q.ERASE_SUPPORT_MESSAGES[False]):
+        assert [call[2]["ids"] for call in recording.calls if call[:2] == ["read", query]] == [[first.id]]
+    assert not (await engine.run_stage(memory, "curation", W)).written
+    assert {p.item_id for p in await memory.review.pending(W, kind="promotion")} == {first.id, second.id}
+
+
+async def test_group_changes_on_merge_move_and_comparison_removal(store, config):
+    memory, first = await pair(store, config, **{"curation.review_at": .2})
+    await memory.review.decide(W, first.id, "promote")
+    await evidence(memory, "third", "c")
+    await memory.flush()
+    [match] = await memory.review.pending(W, kind="promotion")
+    assert match.target_id == first.item_id
+    await memory.curation.demote(W, [first.item_id], "withdraw")
+    await memory.flush()
+    [joined] = await memory.review.pending(W, kind="promotion")
+    assert not joined.target_id and len(joined.support) == 3
+    await memory.forget(Scope("lee"))
+    await memory.flush()
+    [recounted] = await memory.review.pending(W, kind="promotion")
+    assert {s["agent_id"] for s in recounted.support} == {"a", "c"}
+    assert not (await engine.run_stage(memory, "curation", W)).written
+    assert await memory.review.pending(W, kind="promotion") == [recounted]
+
+
+async def test_repeat_review_cap_count_follows_selected_agent_and_user(store, config):
+    memory = await scripted(store, config, extra={"curation.max_review_per_agent_per_day": 0})
+    for agent in "abc":
+        await memory.long_term.add_fact(Scope("user" + agent, agent_id=agent), agent, "is", "open", level="agent")
+    assert (await memory.flush()).stage("curation").dropped == {"review_cap": 3}
+    for scope in (Scope.agent("a"), Scope("userb")):
+        assert (await engine.run_stage(memory, "curation", scope)).dropped == {"review_cap": 1}
+    assert not (await engine.run_stage(memory, "curation", Scope.agent("other"))).dropped

@@ -1,12 +1,16 @@
 """Test the HTTP wire without connecting to the hosted service."""
 
+import asyncio
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
+import threading
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -166,6 +170,72 @@ async def test_failed_pull_is_atomic(tmp_path, transfer, status):
     assert list(tmp_path.iterdir()) == [target] and target.read_text() == "old"
 
 
+@pytest.mark.parametrize("cancellations", [1, 2])
+@pytest.mark.parametrize("existing", [False, True], ids=["absent", "existing"])
+async def test_cancelled_pull_cleans_up_a_file_still_opening(tmp_path, monkeypatch, cancellations, existing):
+    from neo4j_agent_memory import nams
+
+    target = tmp_path / "slice"
+    if existing:
+        target.write_bytes(b"previous")
+    create = nams.NamedTemporaryFile
+    loop = asyncio.get_running_loop()
+    opening, release = asyncio.Event(), threading.Event()
+    file = None
+    events = []
+
+    def slow_open(*args, **kwargs):
+        nonlocal file
+        file = create(*args, **kwargs)
+        close = file.close
+
+        def record_close():
+            close()
+            assert Path(file.name).exists()
+            events.append("closed")
+
+        file.close = record_close
+        file.write = Mock(wraps=file.write)
+        loop.call_soon_threadsafe(opening.set)
+        if not release.wait(timeout=5):
+            raise TimeoutError("the event loop could not cancel the pull")
+        events.append("opened")
+        return file
+
+    def respond(req):
+        if req.url.path == "/v1/meta":
+            return httpx.Response(200, json=META.to_dict())
+        return httpx.Response(200, content=_slice())
+
+    monkeypatch.setattr(nams, "NamedTemporaryFile", slow_open)
+    replace = Mock(wraps=os.replace)
+    monkeypatch.setattr(nams.os, "replace", replace)
+    async with _client(respond) as remote:
+        task = asyncio.create_task(remote.pull(PullRequest(), target))
+        try:
+            await asyncio.wait_for(opening.wait(), timeout=5)
+            temporary = Path(file.name)
+            assert temporary.parent == tmp_path and temporary.stat().st_mode & 0o777 == 0o600
+            for _ in range(cancellations):
+                assert task.cancel()
+                # Deliver each cancellation before the next one or the opener's release.
+                tick = loop.create_future()
+                loop.call_soon(tick.set_result, None)
+                await tick
+                assert not task.done()
+        finally:
+            release.set()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        assert events == ["opened", "closed"]
+        assert file.closed and not temporary.exists()
+        file.write.assert_not_called()
+        replace.assert_not_called()
+        assert list(tmp_path.iterdir()) == ([target] if existing else [])
+        if existing:
+            assert target.read_bytes() == b"previous"
+
+
 @pytest.mark.parametrize("reply", [[], {}, [{"entry_id": "other", "result": "applied"}], [{"entry_id": "one"}]])
 async def test_push_checks_order_and_response(reply):
     def respond(req):
@@ -181,6 +251,7 @@ async def test_push_checks_order_and_response(reply):
 def test_lazy_import_error_without_httpx():
     script = """
 import sys
+import threading
 import neo4j_agent_memory
 assert 'httpx' not in sys.modules and 'neo4j_agent_memory.nams' not in sys.modules
 sys.modules['httpx'] = None
@@ -197,6 +268,7 @@ else:
 def test_lazy_client_import_with_extra():
     script = """
 import sys
+import threading
 import neo4j_agent_memory
 assert 'httpx' not in sys.modules and 'neo4j_agent_memory.nams' not in sys.modules
 from neo4j_agent_memory import MemoryClient

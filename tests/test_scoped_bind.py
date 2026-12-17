@@ -24,6 +24,7 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._scope_filter import (
     CONVERSATION_FRAGMENT,
     ConversationHalf,
+    ExactStatement,
     ScopedStatement,
     UserHalf,
     halves,
@@ -271,8 +272,12 @@ async def test_in_this_suite_a_statement_derived_from_a_scoped_one_fails_at_the_
 def test_each_keyword_statement_is_scoped_and_its_variants_are_no_lookup_key():
     """`search._term_limits` finds a keyword statement's index by its text in
     `queries.FULLTEXT_INDEX_OF`; the stores bind that text afterwards, so no variant is a key."""
-    assert len(Q.FULLTEXT_INDEX_OF) == 13
-    for text in Q.FULLTEXT_INDEX_OF:
+    # The two review lookups use exact authorized keys, independent of keyword search.
+    exact = {text for text in Q.FULLTEXT_INDEX_OF if isinstance(text, ExactStatement)}
+    assert exact == {Q.REVIEW_USER_ITEM, Q.REVIEW_WORKSPACE_ITEM}
+    keywords = Q.FULLTEXT_INDEX_OF.keys() - exact
+    assert len(keywords) == 13
+    for text in keywords:
         assert isinstance(text, ScopedStatement)
         for params in (USER, USER_IN, SHARED, SHARED_IN):
             bound = text_to_run(text, params)

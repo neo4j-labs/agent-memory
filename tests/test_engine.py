@@ -10,7 +10,34 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.write import communities
 from neo4j_agent_memory.write.llm import ModelCallError, OutputError, WindowAbandoned
 from support.recording import RecordingStore, assert_scoped_discovery
-from write_fakes import ScriptedLLM
+from write_fakes import ScriptedLLM, distill_reply
+
+
+async def test_direct_stage_and_analysis_durations(store, monkeypatch):
+    from neo4j_agent_memory.write import salience
+
+    now = 1.0
+    degree_scores = salience.degree_scores
+
+    def answer(text):
+        nonlocal now
+        now += 2.5
+        return distill_reply(text)
+
+    async def scores(memory, user):
+        nonlocal now
+        now += 4.5
+        return await degree_scores(memory, user)
+
+    monkeypatch.setattr(salience, "degree_scores", scores)
+    config = MemoryConfig().with_values({"distill.enabled": True, "salience.enabled": True})
+    memory = Memory(store, config=config, llm=ScriptedLLM(answer))
+    memory._timer = lambda: now
+    await memory.setup()
+    scope = Scope("u1", "c1")
+    message, = await memory.remember(scope, [{"role": "user", "content": "I live in Lisbon."}])
+    assert (await engine.run_stage(memory, "distill", scope, [message.id])).elapsed_seconds == 2.5
+    assert (await engine.run_analysis(memory, "salience", Scope("u1"))).elapsed_seconds == 4.5
 
 
 class NoStore:

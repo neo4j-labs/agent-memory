@@ -54,7 +54,6 @@ if TYPE_CHECKING:
 
 COMMUNITIES = "communities"
 SUMMARIES = "community_summaries"
-ERROR_CHARS = 200  # of one user's error in the report
 SUMMARY_ERROR_CHARS = 500  # of the last error kept on a community
 RETRY_BACKOFF_SECONDS = 0.5
 DESCRIPTION_CHARS = 300
@@ -238,7 +237,7 @@ async def _communities(run: StageRun, after: analyse.AfterPass) -> None:
                 continue
             await _run_user(run, user, size, existing, after, fingerprint)
         except Exception as error:  # noqa: BLE001 - one user's failure leaves it as it was; the others go on
-            run.failed.append(f"user {user}: {type(error).__name__}: {error}"[:ERROR_CHARS])
+            run.fail_user(user, error)
 
 
 async def _run_user(run: StageRun, user: str, size: int, existing: Sequence[Mapping[str, Any]],
@@ -254,6 +253,7 @@ async def _run_user(run: StageRun, user: str, size: int, existing: Sequence[Mapp
     about = await memory._read(Q.COMMUNITY_ABOUT_LINKS, params)
     relations = await memory._read(Q.COMMUNITY_RELATIONS, params)
     nodes, edges = build_graph(entities, mentions, about, relations, config)
+    analyse.check_entities(COMMUNITIES, nodes, entities)
     if existing or edges:
         if await run.claim_user(user) is None:
             return
@@ -266,8 +266,6 @@ async def _run_user(run: StageRun, user: str, size: int, existing: Sequence[Mapp
             if existing and analyse.is_current(existing[0], fingerprint, size, config.rerun_fraction):
                 run.count("users_current")
                 return
-    own = {row["id"] for row in entities}
-    assert set(nodes) <= own, "an edge reached an entity of another user"
     digest = run_hash(fingerprint, nodes, edges)
     now = memory._now()
     # The per-user write lock (`analyse.lock_op`) opens each batch, so two
@@ -655,7 +653,7 @@ async def _write_failure(run: StageRun, target: _Target, outcome: CallFailure) -
     message = str(outcome)
     verdict = await run.evidence.assess(outcome)  # the failure policy (ADR 0235), this flush's evidence only
     line = verdict.line(f"user {target.candidate.user}, community {target.candidate.id}: {message}", SUMMARY_ERROR_CHARS)
-    run.failed.append(line)
+    run.fail(line, type(outcome).__name__)
     if not verdict.counted:
         return  # recorded nowhere: the summary is asked for again at the next flush
     _, skip = give_up(verdict, target.candidate.failures, memory.config.flush.max_failures)

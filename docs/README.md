@@ -83,6 +83,17 @@ The Jupyter notebooks in the repository's root `examples/` folder are not part o
    A page that uses a name the package does not export, from a module whose status is not decided yet (today `neo4j_agent_memory.sync`, `neo4j_agent_memory.tracing` and `neo4j_agent_memory.graphrag`), includes `partial$module-path.adoc` where it does, which says that the name is reached by its module path and may change before 1.0. `neo4j_agent_memory.snapshot`, `neo4j_agent_memory.model_calls` and `neo4j_agent_memory.engine` are public modules, and every error class is exported (ADR 0224): pages using them do not include it.
 7. **Public pages carry no internal history**: no ADR numbers, queue rows, phases, branch names, benchmark run ids or decision letters. Define a term where it first appears. Plain, direct English for a developer who has never seen this repository.
 
+### Update the measured costs
+
+Use both successful full reports from the same scale workflow run. In `modules/ROOT/partials/generated/scale-run.json`, put each complete JSON report under its engine name (`relate` or `neo4j`). From the repository root, render the saved data and commit both files together.
+
+```bash
+out=docs/modules/ROOT/partials/generated
+uv run --locked --extra relate python scripts/scale_run.py --render "$out/scale-run.json" --output "$out/scale-run.adoc"
+```
+
+`tests/test_docs_scale_run.py` checks the table against the saved reports without timing the workload again.
+
 ## Page types (Diátaxis)
 
 Each page is one type. Do not mix them; link instead.

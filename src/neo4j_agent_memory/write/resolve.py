@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 from functools import partial
 from typing import TYPE_CHECKING, Any, Callable, Literal, Mapping, Sequence
@@ -44,8 +45,10 @@ from pydantic import BaseModel, ConfigDict, model_validator
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._quote import collapse, quote_block, quote_line
 from neo4j_agent_memory._relationships import copied_properties, merge_copies, relationship_batch, support_ops
+from neo4j_agent_memory._write_batch import CommitCondition
 from neo4j_agent_memory.context import excerpt, query_terms
-from neo4j_agent_memory.keys import alias_id, derived_id, key_parts, normalise_name, mint, relationship_id
+from neo4j_agent_memory.errors import ConflictError
+from neo4j_agent_memory.keys import alias_id, derived_id, key_parts, normalise_name, mint, relationship_id, review_item_id
 from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory._render import is_user
@@ -274,6 +277,22 @@ def _work_order(rows: Sequence[Mapping[str, Any]], message_ids: Sequence[str]) -
 
 # The number of agreeing identifying facts that can take a candidate beyond the name rule.
 MERGE_IDENTIFYING = 2
+
+
+def _pair_writes(params: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    # An update matches either direction. Only a new edge takes this direction's id.
+    props = {**params["sameAs"], "itemId": review_item_id(params["fromId"], params["toId"])}
+    return [(Q.SAME_AS_UPDATE, params), (Q.SAME_AS_CREATE, {**params, "sameAs": props})]
+
+
+@dataclass(frozen=True)
+class Confirmation:
+    """The caller's decision and the provenance of the merge it authorizes."""
+
+    identity: dict[str, Any]
+    now: datetime
+    operations: Callable[[], list[tuple[str, dict[str, Any]]]]
+    condition: CommitCondition | None = None
 
 
 class ResolveStage:
@@ -511,7 +530,7 @@ class ResolveStage:
         config = self.config
         held = best.combined >= config.auto_merge  # scored for a merge; merged only if can_merge
         if held and self._can_merge(e, norm, best, semantic_ran):
-            if await self._merge(run, scope, e, best, reviewed_by="resolver"):
+            if await self._merge(run, scope, e, best, confirmation="resolver"):
                 return Acted(Action.MERGE)
             return Acted(Action.OPEN)
         if best.combined >= config.review or best.held:  # a held pair goes to the judge whatever its score
@@ -582,10 +601,10 @@ class ResolveStage:
             "reviewedBy": reviewed_by,
         }
         params = {**scope.params(), "fromId": from_id, "toId": to_id, "sameAs": props, "now": now}
-        return [(Q.SAME_AS_UPDATE, params), (Q.SAME_AS_CREATE, params)]
+        return _pair_writes(params)
 
-    async def _merge(self, run: Any, scope: Scope, e: Mapping[str, Any], best: Scored, *, reviewed_by: str | None,
-                     review: dict[str, Any] | None = None, identity: dict[str, Any] | None = None,
+    async def _merge(self, run: Any, scope: Scope, e: Mapping[str, Any], best: Scored, *,
+                     confirmation: Confirmation | Literal["resolver", "judge"],
                      method: str | None = None, evidence: list[dict[str, Any]] | None = None) -> bool:
         """A merge, in one write; False when its candidate is gone or a whole-user forget won.
         The survivor is chosen by `survivor` (ADR 0082). Every relationship of the merged-away
@@ -600,20 +619,17 @@ class ResolveStage:
         origins = {row["id"]: row["origin"] for row in await memory._read(
             Q.RESOLVE_ORIGINS, {**params, "entityIds": sorted({first["id"], second["id"]})})}
         target, source = survivor(first, second, origins)
-        if identity is None:
+        if isinstance(confirmation, str):
             identity = (mint("resolve", self.same_name if best.held else self.prompt, run.model)
-                        if reviewed_by == "judge" else mint("resolve"))
-        now = memory._now()
+                        if confirmation == "judge" else mint("resolve"))
+            # Automatic decisions timestamp SAME_AS after the relationship reads.
+            operations = partial(self._same_as, run, scope, source["id"], target["id"], "confirmed", best,
+                                 method=method, evidence=evidence, reviewed_by=confirmation, merged=True)
+            confirmation = Confirmation(identity, memory._now(), operations)
+        identity, now = confirmation.identity, confirmation.now
         ops, alias_count = await merge_ops(memory, scope, source, target, identity, now,
                                            workspace_merge=memory.config.agents.enabled)
-        if review is not None:
-            # A human decision keeps the exact evidence and confidence of the pending pair.
-            props = {**review, "status": "confirmed", "mergedAt": now, "reviewedAt": now}
-            ops.append((Q.SAME_AS_UPDATE, {**params, "fromId": source["id"], "toId": target["id"],
-                                            "sameAs": props, "now": now}))
-        else:
-            ops += self._same_as(run, scope, source["id"], target["id"], "confirmed", best, method=method, evidence=evidence,
-                                 reviewed_by=reviewed_by, merged=True)
+        ops.extend(confirmation.operations())
         if not target["description"] and source["description"]:
             embedding = None
             if memory.embedder is not None:
@@ -623,7 +639,7 @@ class ResolveStage:
                                                        "now": now}))
         counts = Q.MENTION_COUNTS_WRITE_SHARED if scope.shared else Q.MENTION_COUNTS_WRITE_USER
         ops.append((counts, {**params, "entityIds": [target["id"]]}))
-        if not await run.write_in_scope(scope, ops):
+        if not await run.write_in_scope(scope, ops, condition=confirmation.condition):
             return False
         run.count("merges")
         run.count("aliases", alias_count)
@@ -656,7 +672,7 @@ class ResolveStage:
         sure = verdict.confidence >= config.judge_threshold
         outcome: JudgeOutcome | None
         if verdict.same == "yes" and sure:
-            written = await self._merge(run, scope, e, best, reviewed_by="judge", method="llm", evidence=evidence)
+            written = await self._merge(run, scope, e, best, confirmation="judge", method="llm", evidence=evidence)
             outcome = JudgeOutcome.MERGED if written else None
         elif verdict.same == "no" and sure:
             written = await self._decide(run, scope, e["id"], best.id, "rejected", best, method="llm", evidence=evidence,
@@ -766,11 +782,11 @@ async def unmerge(memory: Memory, scope: Scope, source_id: str, *, review: dict[
         params = scope.params()
         rows = await memory._read(Q.RESOLVE_ENTITY, {**params, "entityId": source_id})
         if not rows or not rows[0]["mergedInto"]:
-            raise ValueError(f"entity {source_id} is not a merged entity in this scope")
+            raise ConflictError(f"entity {source_id} is not a merged entity in this scope")
         source = rows[0]
         found = await memory._read(Q.RESOLVE_ENTITY, {**params, "entityId": source["mergedInto"]})
         if not found or found[0]["mergedInto"]:
-            raise ValueError(f"entity {source_id} was merged into {source['mergedInto']}, which is not a live entity")
+            raise ConflictError(f"entity {source_id} was merged into {source['mergedInto']}, which is not a live entity")
         target = found[0]
         now = memory._now()
         identity = identity or mint("review", scope=scope)
@@ -801,7 +817,7 @@ async def unmerge(memory: Memory, scope: Scope, source_id: str, *, review: dict[
         ops.append((Q.ENTITY_UNMERGE, {**params, "sourceId": source_id, "targetId": target["id"], "now": now}))
         rejected = {"status": "rejected", "reviewedAt": now, **(review or {"reviewedBy": "undo"})}
         same_as = {**params, "fromId": source_id, "toId": target["id"], "sameAs": rejected, "now": now}
-        ops += [(Q.SAME_AS_UPDATE, same_as), (Q.SAME_AS_CREATE, same_as)]
+        ops += _pair_writes(same_as)
         counts = Q.MENTION_COUNTS_WRITE_SHARED if scope.shared else Q.MENTION_COUNTS_WRITE_USER
         ops.append((counts, {**params, "entityIds": sorted([source_id, target["id"]])}))
         await commit(ops)

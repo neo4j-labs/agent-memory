@@ -13,12 +13,11 @@ from neo4j_agent_memory._local_policy import (
 )
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.checks import check_count
-from neo4j_agent_memory.config import WRITE_STAGES
 from neo4j_agent_memory.models import Message, Page, Run, RunSummary, Step, TranscriptItem
-from neo4j_agent_memory.namespaces._run_read import RunCursor, RunPage, select_runs, started_at, user_reads
+from neo4j_agent_memory.namespaces._run_read import RunCursor, RunPage, run_id, select_runs, summaries
 from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.namespaces.aggregates import RunAggregates
-from neo4j_agent_memory.errors import NotFoundError, ScopeError, VisibilityError
+from neo4j_agent_memory.errors import ConflictError, NotFoundError, ScopeError, VisibilityError
 from neo4j_agent_memory.namespaces._args import _aware, _conversation, _text_arg
 from neo4j_agent_memory.namespaces._conversations import ensure_conversation
 from neo4j_agent_memory.scope import Scope, _SessionScope
@@ -52,17 +51,6 @@ async def influence_ops(memory: Memory, conversation_id: str, keyed: Sequence[An
     return [(Q.Workbench.INFLUENCE, {"links": links, "source": "extract", "now": memory._now()})] if links else []
 
 
-async def successful_runs(memory: Memory, run_ids: Sequence[str]) -> set[str]:
-    """Only the newest human or, failing that, conclusive judge verdict counts."""
-    if not run_ids:
-        return set()
-    rows = await memory._read(Q.SUCCESSFUL_RUNS, {"ids": list(run_ids)})
-    effective = {}
-    for row in rows:
-        effective.setdefault(row["id"], row["value"])
-    return {key for key, value in effective.items() if value == "success"}
-
-
 async def validate_influenced(memory: Memory, scope: Scope, ids: Sequence[str]) -> list[str]:
     """The same entity visibility as the public reader, before the first write."""
     if isinstance(ids, str):
@@ -94,101 +82,6 @@ async def validate_messages(memory: Memory, scope: Scope, messages: Sequence[Any
         missing = ids.difference(row["id"] for row in rows)
         if missing:
             raise NotFoundError(f"steps not in the conversation: {sorted(missing)}")
-
-
-def run_id(scope: Scope, conversation_id: str | None) -> str:
-    if isinstance(scope, _SessionScope):
-        return _conversation(scope) if conversation_id is None else required_id(conversation_id, "conversation_id")
-    if scope._wide == "workspace":
-        if not conversation_id:
-            raise ValueError("a workspace read needs conversation_id")
-        return required_id(conversation_id, "conversation_id")
-    if not scope.user_id:
-        raise VisibilityError("read permission required on user run content")
-    if conversation_id is not None:
-        raise ValueError("a user scope already selects the conversation_id")
-    return _conversation(scope)
-
-
-
-
-def _states(config: Any, cursors: Sequence[dict], last: int | None) -> dict[str, str]:
-    by_stage = {p["stage"]: p for p in cursors}
-    result = {}
-    for stage in WRITE_STAGES:
-        if not getattr(config, stage).enabled:
-            continue
-        row = by_stage.get(stage, {})
-        if row.get("failures") and row.get("lastError"):
-            state = "error"
-        elif row.get("skipped"):
-            state = "partial"
-        elif row.get("throughIndex") is None or (last is not None and row["throughIndex"] < last):
-            state = "pending"
-        else:
-            state = "done"
-        result[stage] = state
-    return result
-
-
-async def _summaries(memory: Memory, scope: Scope, runs: list[dict]) -> list[RunSummary]:
-    if not runs:
-        return []
-    users = user_reads(scope, numbers=True)
-    params = {"ids": [run["id"] for run in runs]}
-    # A rejected append stays attached for retry. Its parent may still be
-    # readable, so check each child's current space before counting or quoting it.
-    counts = await memory._read(
-        "UNWIND $ids AS id MATCH (c:Conversation {id: id}) OPTIONAL MATCH (c)-[:HAS_MESSAGE]->(m:Message) "
-        "WHERE m.space = c.space WITH c, m ORDER BY m.index, m.id "
-        "WITH c, count(m) AS messages, max(m.index) AS last, sum(coalesce(m.tokenCount, 0)) AS tokens, "
-        "head(collect(CASE WHEN m.role = 'user' THEN m.content END)) AS firstMessage "
-        "RETURN c.id AS id, messages, last, tokens, firstMessage, "
-        "COUNT { (c)-[:HAS_TRACE]->(rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep) "
-        "WHERE rt.space = c.space AND s.space = c.space } AS steps, "
-        "COUNT { (c)-[:HAS_TRACE]->(rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep)-[:USED_TOOL]->(tc:ToolCall) "
-        "WHERE rt.space = c.space AND s.space = c.space AND coalesce(tc.space, s.space) = c.space } AS tools",
-        params,
-    )
-    stats = {row["id"]: row for row in counts}
-    fallback = {}
-    for row in await memory._read(
-        "UNWIND $ids AS id MATCH (c:Conversation {id: id})-[:HAS_TRACE]->(t:ReasoningTrace) "
-        "WHERE t.space = c.space AND t.completedAt IS NOT NULL "
-        "RETURN c.id AS id, t.task AS task, t.outcome AS outcome, t.success AS success "
-        "ORDER BY t.completedAt DESC, t.id DESC", params,
-    ):
-        fallback.setdefault(row["id"], row)
-    cursors = defaultdict(list)
-    if any(getattr(memory.config, stage).enabled for stage in WRITE_STAGES):
-        for row in await memory._read(
-            "MATCH (p:PipelineMeta) WHERE p.conversationId IN $ids AND p.stage IS NOT NULL "
-            "RETURN p.conversationId AS id, properties(p) AS cursor", params,
-        ):
-            cursors[row["id"]].append(row["cursor"])
-    from neo4j_agent_memory.namespaces.verdicts import choose, history
-
-    batch = await history(memory, params["ids"])
-    result = []
-    for c in runs:
-        identifier = c["id"]
-        count = stats[identifier]
-        verdict = choose(batch[identifier])
-        text = users.get(c["userId"], users.get("*")) != "numbers"
-        trace = fallback.get(identifier, {})
-        result.append(RunSummary(
-            id=identifier, user_id=c["userId"], agent_id=c.get("agentId") or "",
-            started_at=started_at(c), completed_at=c.get("completedAt"),
-            duration_ms=c.get("durationMs"), token_count=count["tokens"], message_count=count["messages"],
-            step_count=count["steps"], tool_call_count=count["tools"],
-            success=c.get("success", trace.get("success")), extraction_state=_states(memory.config, cursors[identifier], count["last"]),
-            kind=c.get("kind") if text else None, subject=c.get("subject") if text else None,
-            task=c.get("task", trace.get("task")) if text else None, outcome=c.get("outcome", trace.get("outcome")) if text else None,
-            first_user_message=count["firstMessage"] if text else None,
-            effective_verdict=verdict.value if verdict else None, verdict_score=verdict.score if verdict else None,
-            verdict_count=len(batch[identifier]),
-        ))
-    return result
 
 
 async def _transcript(memory: Memory, conversation_id: str) -> tuple[TranscriptItem, ...]:
@@ -291,9 +184,9 @@ class RunsMemory(RunAggregates):
                 if stored.get("firstAt"):
                     start = min(start, stored["firstAt"])
             if started and stored.get("firstAt") and started > stored["firstAt"]:
-                raise ValueError("started_at is after the first message")
+                raise ConflictError("started_at is after the first message")
             if end and (end < start or (stored.get("lastAt") and end < stored["lastAt"])):
-                raise ValueError("completed_at is before the start or last message")
+                raise ConflictError("completed_at is before the start or last message")
             props = run_edit({}, start, end, previous=fields)
             props.update(updatedAt=now, tokenCount=stored.get("tokens", 0))
             if finish:
@@ -322,7 +215,7 @@ class RunsMemory(RunAggregates):
             if isinstance(scope, _SessionScope):
                 raise NotFoundError("run not found")
             return None
-        [summary] = await _summaries(self._m, scope, rows)
+        [summary] = await summaries(self._m, scope, rows)
         return Run(**asdict(summary), transcript=await _transcript(self._m, cid))
 
     @local_read
@@ -332,7 +225,7 @@ class RunsMemory(RunAggregates):
         check_count(limit, "limit", maximum=1000)
         page = RunPage(limit, RunCursor.decode(after) if after is not None else None)
         selected = await select_runs(self._m, scope, page, agent_id=agent_id)
-        items = await _summaries(self._m, scope, selected.rows)
+        items = await summaries(self._m, scope, selected.rows)
         cursor = selected.next_cursor.encode() if selected.next_cursor is not None else None
         return Page(tuple(items), cursor)
 

@@ -3,7 +3,7 @@
 
 // tag::tools.MEMORY_TOOLS[]
 [#api-constant-memory-tools]
-== `MEMORY_TOOLS`
+== `+MEMORY_TOOLS+`
 
 From `neo4j_agent_memory.tools`. Value: `+('memory_remember', 'memory_search', 'memory_context', 'memory_recall_traces')+`.
 
@@ -13,7 +13,7 @@ The names of the default set of tools, which read and write the bound user's mem
 
 // tag::tools.REASONING_TOOLS[]
 [#api-constant-reasoning-tools]
-== `REASONING_TOOLS`
+== `+REASONING_TOOLS+`
 
 From `neo4j_agent_memory.tools`. Value: `+('memory_start_trace', 'memory_add_step', 'memory_record_tool_call', 'memory_complete_trace')+`.
 
@@ -23,7 +23,7 @@ The names of the tools that record a trace of what the agent did. Opt in by nami
 
 // tag::tools.TOOL_SPECS[]
 [#api-constant-tool-specs]
-== `TOOL_SPECS`
+== `+TOOL_SPECS+`
 
 From `neo4j_agent_memory.tools`. Value: `+a read-only mapping of 8 tool names to their specifications+`.
 
@@ -33,7 +33,7 @@ Every tool's specification, framework-neutral: its `name`, its `description` for
 
 // tag::tools.TOOL_TEXT_CHARS[]
 [#api-constant-tool-text-chars]
-== `TOOL_TEXT_CHARS`
+== `+TOOL_TEXT_CHARS+`
 
 From `neo4j_agent_memory.tools`. Value: `+1000+`.
 

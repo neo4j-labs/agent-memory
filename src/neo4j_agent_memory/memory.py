@@ -11,11 +11,13 @@ call reads back what it wrote and raises instead of returning quietly.
 from __future__ import annotations
 
 import asyncio
+import time
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from types import MappingProxyType
 from functools import partial
 from datetime import datetime, timezone
-from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, Sequence, TYPE_CHECKING, TypeVar
+from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, Sequence, TYPE_CHECKING, TypeVar, cast
 
 from neo4j_agent_memory import context as _context
 from neo4j_agent_memory import queries as Q
@@ -25,13 +27,15 @@ from neo4j_agent_memory._local_policy import (
     check_conversation, local_messages, local_maintenance, local_read, local_unsupported, local_write,
 )
 from neo4j_agent_memory._write_batch import Commit as _Commit
-from neo4j_agent_memory._write_batch import CommitCondition, Op, Purpose, WriteEffects, WriteOutcome, augment as _augment_batch
+from neo4j_agent_memory._write_batch import (
+    CommitCondition, Op, Purpose, WriteEffects, WriteOutcome, augment as _augment_batch, commit_guarded,
+)
 from neo4j_agent_memory.checks import check_count, check_embeddings
 from neo4j_agent_memory.config import MemoryConfig, any_flush_work
 from neo4j_agent_memory.embedding import check_embedder, embed_texts
-from neo4j_agent_memory.errors import ConfigError, ReadOnlyError, ScopeError
+from neo4j_agent_memory.errors import ConfigError, ProcessingError, ReadOnlyError, ScopeError
 from neo4j_agent_memory.model_calls import ModelCaller
-from neo4j_agent_memory.models import Counts, Context, FlushResult, Message, SearchResult
+from neo4j_agent_memory.models import Counts, Context, FlushResult, LookupResult, Message, SearchResult
 from neo4j_agent_memory.schema import SchemaStatus
 from neo4j_agent_memory.schema import manager as _schema
 from neo4j_agent_memory.scope import Scope, SessionContext, _SessionScope
@@ -104,6 +108,7 @@ class Memory:
         self.calls = calls
         self.llm = llm
         self._clock = clock or (lambda: datetime.now(timezone.utc))
+        self._timer = time.monotonic  # elapsed processing time, independent of stored timestamps
         # Serializes flush(), learn() and transactional forget(). One lock per event loop
         # (`_flush_lock`): an asyncio.Lock is bound to the loop that first waits on it, and a
         # Memory may be used from more than one asyncio.run.
@@ -114,6 +119,8 @@ class Memory:
         # duplicate a node on Neo4j. The statements sent are unchanged; writers in other
         # Memory objects or processes are not covered (DESIGN.md section 6.5).
         self._keyed: tuple[asyncio.AbstractEventLoop, dict[str, list[Any]]] | None = None
+        self._pagerank_gds: tuple[bool, str | None] | None = None
+        self._warned_schema = False
         # Retention (ADR 0113): the retrievals context()
         # recorded since the last flush, per user, made only while retention.record_retrievals and
         # retention.enabled are on; the retention step of the next flush writes them.
@@ -282,6 +289,7 @@ class Memory:
         off (the default) it returns an empty FlushResult at once without touching
         the store. Raises ProcessingError, after doing what it can, when a window or skill job failed
         or some messages in the selected scope cannot be processed (`neo4j_agent_memory.write`)."""
+        started = self._timer()
         self._writable()
         if scope is not None and not isinstance(scope, Scope):
             raise TypeError(f"scope must be a Scope or None, got {type(scope).__name__}")
@@ -292,12 +300,20 @@ class Memory:
                 await self._refuse_forgetting(scope)
         if not any_flush_work(self.config):
             return FlushResult((), 0, 0)
-        from neo4j_agent_memory.write import runner  # nothing of the write path is imported otherwise
+        from neo4j_agent_memory.write import runner, telemetry  # lazy when every stage is off
 
-        async with self._flush_lock():
-            if scope is None:
-                return await runner.flush(self)
-            return await runner.flush(self, scope=scope)
+        def complete(result: FlushResult) -> FlushResult:
+            timed = replace(result, elapsed_seconds=self._timer() - started)
+            telemetry.flush_finished(timed)
+            return timed
+
+        try:
+            async with self._flush_lock():
+                result = await runner.flush(self) if scope is None else await runner.flush(self, scope=scope)
+        except ProcessingError as error:
+            error.result = complete(error.result)
+            raise
+        return complete(result)
 
     @local_read
     async def search(
@@ -447,7 +463,7 @@ class Memory:
             if scope._wide == "agent":
                 context = await forgetting.deletion_context(self, scope, reason, by)
                 async with self._flush_lock():
-                    await erase_agent(self, scope.agent_id, context)
+                    await erase_agent(self, cast(str, scope.agent_id), context)
                 return
             if not scope.user_id:
                 raise VisibilityError("use wipe to empty the workspace")
@@ -460,7 +476,10 @@ class Memory:
         else:
             async with self._flush_lock():
                 async with self._scoped_write(scope) as commit:
-                    await commit(await self._forget_transaction_ops(scope, context))
+                    while True:
+                        condition = await forgetting.flush_progress(self, scope, scope.conversation_id)
+                        if await commit(await self._forget_transaction_ops(scope, context), condition=condition):
+                            break
                     self._clear_retrievals(scope.user_id)
 
     def _clear_retrievals(self, user: str) -> None:
@@ -495,8 +514,10 @@ class Memory:
         params["conversationFound"] = found
         from neo4j_agent_memory import forgetting
         from neo4j_agent_memory._erase_levels import across_levels
-        ops = [(statement, {**params, "rows": []} if statement == Q.CLEAR_SCOPE_COMMUNITY_SUMMARIES else params)
-               for statement in Q.forget_statements(scope)]
+        ops: list[Op] = [
+            (statement, {**params, "rows": []} if statement == Q.CLEAR_SCOPE_COMMUNITY_SUMMARIES else params)
+            for statement in Q.forget_statements(scope)
+        ]
         if context is None:
             context = await forgetting.deletion_context(self, scope, "user_request", None)
         # An explicit entity contribution can name a conversation without
@@ -523,7 +544,7 @@ class Memory:
         self._check_write_admitted(not await self._forget.hidden(scope.user_id, supplied))
 
     @staticmethod
-    def _check_write_admitted(admitted: bool) -> None:
+    def _check_write_admitted(admitted: bool | WriteOutcome) -> None:
         if not admitted:
             raise ScopeError("this user is being forgotten; write again after forget() returns")
 
@@ -615,6 +636,11 @@ class Memory:
         ops = await self._prepare_batch(ops, "metadata")
         await self.store.write_batch(ops)
 
+    async def _write_guarded_metadata(self, ops: Sequence[Op], condition: CommitCondition) -> WriteOutcome:
+        """Commit internal metadata and its bookkeeping under one condition."""
+        batch = await self._prepare_batch(ops, "metadata")
+        return await commit_guarded(self.store, batch, condition)
+
     @asynccontextmanager
     async def _scoped_write(self, scope: Scope, supplied: datetime | None = None) -> AsyncIterator[_Commit]:
         """Admit a direct operation before preparation and bind its commit to that admission."""
@@ -673,7 +699,7 @@ class Memory:
             return [None] * len(texts)
         wanted = [i for i, text in enumerate(texts) if text]
         vectors = await embed_texts(
-            self.embedder, [texts[i] for i in wanted], self.config.embedding.dimensions,
+            self.embedder, [cast(str, texts[i]) for i in wanted], self.config.embedding.dimensions,
             calls=self.calls, model=self.config.embedding.model, stage="ingest",
             max_bytes=self.config.embedding.max_input_bytes, timeout=self.config.embedding.timeout_seconds,
         )

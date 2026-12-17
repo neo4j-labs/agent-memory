@@ -4,21 +4,24 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Sequence
+from typing import TYPE_CHECKING, Any, Literal, Sequence
 
 from neo4j_agent_memory._local_policy import local_read, local_unsupported
-from neo4j_agent_memory import keys
+from neo4j_agent_memory import _batching, keys
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._quote import quote_block, quote_line
+from neo4j_agent_memory._write_batch import CommitCondition, WriteOutcome
 from neo4j_agent_memory.checks import check_count
-from neo4j_agent_memory.errors import ConfigError, NotFoundError, ScopeError, VisibilityError
+from neo4j_agent_memory.errors import ConfigError, NotFoundError, ScopeError, StaleError, VisibilityError
 from neo4j_agent_memory.models import ReleaseResult, ReviewItem
 from neo4j_agent_memory.namespaces._args import _by_arg, _text_arg
 from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.namespaces.agents import workspace
+from neo4j_agent_memory.schema.manager import require_schema_record
 from neo4j_agent_memory.scope import Scope, _SessionScope
-from neo4j_agent_memory.spaces import check, readable
+from neo4j_agent_memory.spaces import _check_record, check, readable
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -65,7 +68,7 @@ def _validate(decision: str, threshold: float = 0) -> None:
 def _item(row: dict) -> ReviewItem:
     pair = row["pair"]
     return ReviewItem(
-        keys.derived_id("same_as", row["aid"], row["bid"]), "entity_pair", row["aid"], row["bid"],
+        pair["itemId"], "entity_pair", row["aid"], row["bid"],
         quote_line(row["aname"]), quote_line(row["bname"]), quote_line(row["atype"]), pair.get("confidence") or 0.0,
         pair.get("method"), quote_block(pair["evidence"]) if pair.get("evidence") else None, pair["status"],
         quote_block(pair["reviewReason"]) if pair.get("reviewReason") else None,
@@ -81,7 +84,8 @@ async def _promotion_rows(memory: Memory, scope: Scope, proposals: list[dict]) -
     read a summary's original content or the text of a source message.
     """
     from neo4j_agent_memory._lookup import _visible, visibility
-    from neo4j_agent_memory.write.curation import LABELS, WORDING_FIELDS, wordings_differ
+    from neo4j_agent_memory.write.curation_candidates import WORDING_FIELDS, wordings_differ
+    from neo4j_agent_memory.write.curation_queries import LABELS
 
     allowed = await visibility(memory, scope)
     texts = {}
@@ -100,6 +104,7 @@ async def _promotion_rows(memory: Memory, scope: Scope, proposals: list[dict]) -
     result = []
     for p in proposals:
         inputs = json.loads(p["inputs"])
+        inputs.pop("redaction", None)
         label = LABELS[p["kind"]]
 
         def quoted(i: str, field: str = "text") -> str | None:
@@ -167,12 +172,22 @@ class ReviewMemory:
             elif not any(space.part is None for space in readable(scope)):
                 raise VisibilityError("full user read required to review entity pairs")
 
-    async def _pairs(self, scope: Scope) -> list[ReviewItem]:
+    async def _pairs(self, scope: Scope, workspace_query: str, user_query: str, **params: Any) -> list[ReviewItem]:
+        await require_schema_record(self._m.store)
         if self._m.config.agents.enabled:
-            rows = await self._m._read(Q.REVIEW_WORKSPACE_PAIRS, {})
+            rows = await self._m._read(workspace_query, {"space": "org:", **params})
         else:
-            rows = await self._m._read_scoped(scope, Q.REVIEW_USER_PAIRS, scope.params())
+            rows = await self._m._read_scoped(scope, user_query, {**scope.params(), **params})
         return [_item(row) for row in rows]
+
+    async def _pair(self, scope: Scope, item_id: str) -> ReviewItem:
+        # Only pass a canonical UUID to SEARCH. Unknown ids never become fulltext expressions.
+        if isinstance(item_id, str) and re.fullmatch("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", item_id):
+            matches = await self._pairs(scope, Q.REVIEW_WORKSPACE_ITEM, Q.REVIEW_USER_ITEM,
+                                        id=item_id, text=f'"{item_id}"')
+            if matches:
+                return matches[0]
+        raise NotFoundError("unknown review item")
 
     @local_read
     async def pending(self, scope: Scope, *, kind: str = "entity_pair", min_similarity: float | None = None,
@@ -182,42 +197,44 @@ class ReviewMemory:
         if kind == "promotion":
             if not self._m.config.curation.enabled:
                 raise ConfigError("promotion review requires curation.enabled")
-            from neo4j_agent_memory.write.curation import current
+            from neo4j_agent_memory.write.curation_eligibility import current
 
             if min_similarity is not None:
                 raise ValueError("min_similarity is only available for entity pairs")
-            rows = await self._m._read(
-                "MATCH (p:Proposal {status:'proposed'})-[:PROPOSES]->(n) "
-                "WHERE n.space = 'agent:' + p.agentId AND n.mergedInto IS NULL "
-                "RETURN properties(p) AS proposal ORDER BY p.createdAt DESC, p.id", {})
-            live = await current(self._m, [row["proposal"] for row in rows])
-            return await _promotion_rows(self._m, scope, live[:limit])
+            live = []
+            offset = 0
+            while len(live) < limit:
+                remaining = limit - len(live)
+                rows = await self._m._read(Q.REVIEW_PROMOTIONS, {"skip": offset, "limit": remaining})
+                if not rows:
+                    break
+                live.extend(await current(self._m, [row["proposal"] for row in rows], show_changed=True))
+                if len(rows) < remaining:
+                    break
+                offset += len(rows)
+            return await _promotion_rows(self._m, scope, live) if live else []
         if kind != "entity_pair":
             raise ValueError("kind must be entity_pair or promotion")
         threshold = 0 if min_similarity is None else min_similarity
         _validate("confirm", threshold)
-        pairs = [p for p in await self._pairs(scope) if p.status == "pending" and p.similarity >= threshold]
-        pairs.sort(key=lambda p: p.id)
-        return sorted(pairs, key=lambda p: p.created_at, reverse=True)[:limit]
+        if not limit:
+            return []
+        return await self._pairs(scope, Q.REVIEW_WORKSPACE_PAIRS, Q.REVIEW_USER_PAIRS,
+                                 minSimilarity=threshold, limit=limit)
 
     @local_read
     async def history(self, scope: Scope, *, limit: int = 100) -> list[ReviewItem]:
         self._workspace(scope)
         check_count(limit, "limit", minimum=0)
-        pairs = [p for p in await self._pairs(scope) if p.status in ("confirmed", "rejected")]
-        pairs.sort(key=lambda p: p.id)
-        return sorted(pairs, key=lambda p: p.decided_at or p.created_at, reverse=True)[:limit]
+        if not limit:
+            return []
+        await require_schema_record(self._m.store)
+        return [_item(row) for row in await self._m._read(Q.REVIEW_HISTORY, {"space": "org:", "limit": limit})]
 
     @local_read
     async def counts(self, scope: Scope) -> dict[str, int]:
         self._workspace(scope)
-        totals = dict(pending=0, confirmed=0, rejected=0, auto_merged=0)
-        for p in await self._pairs(scope):
-            if p.status != "pending" and p.decided_by_kind is None and p.decided_by in ("resolver", "judge"):
-                if p.status == "confirmed":
-                    totals["auto_merged"] += 1
-            elif p.status in totals:
-                totals[p.status] += 1
+        [totals] = await self._m._read(Q.REVIEW_COUNTS, {"space": "org:"})
         return totals
 
     async def _proposal(self, item_id: str) -> dict | None:
@@ -226,33 +243,25 @@ class ReviewMemory:
 
     async def _decide_promotion(self, scope: Scope, proposal: dict, decision: str, target: str,
                                 reason: str | None, by: str | None, wording: str | None, text: str | None) -> ReviewItem:
-        from neo4j_agent_memory.write.curation import current
+        from neo4j_agent_memory.write.curation_eligibility import current
 
         if isinstance(scope, _SessionScope):
-            check(scope, "read", "agent:" + proposal["agentId"])
+            _check_record(scope, "read", "agent:" + proposal["agentId"])
         if proposal["status"] != "proposed" or not await current(self._m, [proposal]):
-            raise ValueError("review item is no longer pending")
+            raise StaleError("review item is no longer pending")
         [item] = await _promotion_rows(self._m, scope, [proposal])
         if item.text is None:
             raise VisibilityError("read permission required on the proposed item")
         review = _decision(scope, by, reason)
         if decision == "reject":
-            from neo4j_agent_memory.write.curation import commit
+            from neo4j_agent_memory.write.curation_publication import commit_decision
+            from neo4j_agent_memory.write.curation_queries import DECIDE
 
             props = dict(status="rejected", decidedBy=review["reviewedBy"], decidedByKind=review["reviewedByKind"],
                          reason=review["reviewReason"], decidedAt=self._m._now())
-            # A second reviewer or worker may change a row after the visibility
-            # checks. Never report that other decision as this caller's success.
-            reject = (
-                "MATCH (p:Proposal {id:$id, status:'proposed'}) "
-                "WHERE p.inputs=$inputs AND p.supportRevs=$revs SET p += $props",
-                {"id": proposal["id"], "inputs": proposal["inputs"], "revs": proposal["supportRevs"],
-                 "props": props},
-            )
-            if not await commit(self._m, proposal, [reject]):
-                raise ValueError("review item is no longer pending")
+            await commit_decision(self._m, proposal, [(DECIDE, {"id": proposal["id"], "decision": props})])
         else:
-            from neo4j_agent_memory.namespaces.curation import move
+            from neo4j_agent_memory.write.curation_publication import move
 
             readable = {s["id"] for s in item.support if s["text"] is not None}
             if not readable.issuperset(proposal["supportIds"]):
@@ -271,7 +280,7 @@ class ReviewMemory:
         if updated is None:
             raise NotFoundError("unknown review item")
         if decision == "reject" and any(updated.get(k) != v for k, v in props.items()):
-            raise ValueError("review item is no longer pending")
+            raise StaleError("review item is no longer pending")
         return (await _promotion_rows(self._m, scope, [updated]))[0]
 
     @local_unsupported
@@ -300,55 +309,86 @@ class ReviewMemory:
         if not self._m.config.agents.enabled:
             await self._m._refuse_forgetting(scope)
         async with self._m._flush_lock():
-            item = next((p for p in await self._pairs(scope) if p.id == item_id), None)
-            if item is None:
-                raise NotFoundError("unknown review item")
-            if item.status != "pending" or not await self._apply(scope, item, decision, by, reason):
-                raise ValueError("review item is no longer pending")
-            result = next((p for p in await self._pairs(scope) if p.id == item_id), None)
-            if result is None:
-                raise NotFoundError("unknown review item")
-            return result
-
-    async def _apply(self, scope: Scope, item: ReviewItem, decision: str, by: str | None, reason: str | None) -> bool:
-        review = _decision(scope, by, reason)
-        owner = Scope("") if self._m.config.agents.enabled else scope
-        params = owner.params()
-        if decision == "reject":
-            now = self._m._now()
-            props = {**review, "status": "rejected", "reviewedAt": now}
-            ops = [(Q.SAME_AS_UPDATE, {**params, "now": now, "sameAs": props,
-                                       "fromId": item.source_id, "toId": item.target_id})]
-            if owner.shared:
-                await self._m._write_metadata(ops)
+            item = await self._pair(scope, item_id)
+            if item.status != "pending":
+                raise StaleError("review item is no longer pending")
+            pair = dict(aid=item.source_id, bid=item.target_id, itemId=item.id,
+                        confidence=item.similarity, method=item.method)
+            review = _decision(scope, by, reason)
+            if decision == "reject":
+                applied = await self._reject(scope, [pair], review, 0)
             else:
-                async with self._m._scoped_write(owner) as commit:
-                    await commit(ops)
-            return True
-        from neo4j_agent_memory.write.resolve import ResolveStage, Scored
+                applied = await self._confirm(scope, pair, review, by, 0)
+            if not applied:
+                raise StaleError("review item is no longer pending")
+            return await self._pair(scope, item_id)
+
+    def _pair_write(self, scope: Scope, pairs: list[dict], review: dict, threshold: float,
+                    status: Literal["rejected", "confirmed"], now: datetime
+                    ) -> tuple[tuple[str, dict[str, Any]], CommitCondition | None]:
+        """Keep the pending pair's evidence and confidence, guarding workspace decisions at commit."""
+        props = {**review, "status": status, "reviewedAt": now}
+        if status == "confirmed":
+            props["mergedAt"] = now
+        if not self._m.config.agents.enabled:
+            [pair] = pairs
+            return (Q.SAME_AS_UPDATE, {**scope.params(), "now": now, "sameAs": props,
+                                       "fromId": pair["aid"], "toId": pair["bid"]}), None
+        params = dict(space="org:", reviewPairs=pairs, minSimilarity=threshold)
+        condition = CommitCondition((Q.REVIEW_PENDING_GUARD, params), WriteOutcome.PRECONDITION_FAILED)
+        return (Q.REVIEW_DECISION, {**params, "now": now, "sameAs": props}), condition
+
+    async def _reject(self, scope: Scope, pairs: list[dict], review: dict, threshold: float) -> bool:
+        op, condition = self._pair_write(scope, pairs, review, threshold, "rejected", self._m._now())
+        if condition is None:
+            async with self._m._scoped_write(scope) as commit:
+                return bool(await commit([op]))
+        return bool(await self._m._write_guarded_metadata([op], condition))
+
+    async def _confirm(self, scope: Scope, pair: dict, review: dict, by: str | None, threshold: float) -> bool:
+        from neo4j_agent_memory.write.resolve import Confirmation, ResolveStage, Scored
         from neo4j_agent_memory.write.stage_run import StageRun
 
-        rows = await self._m._read(Q.RESOLVE_ENTITIES_BY_IDS, {**params, "entityIds": [item.source_id, item.target_id]})
+        owner = Scope("") if self._m.config.agents.enabled else scope
+        params = {**owner.params(), "entityIds": [pair["aid"], pair["bid"]]}
+        rows = await self._m._read(Q.RESOLVE_ENTITIES_BY_IDS, params)
         if len(rows) != 2 or any(row["mergedInto"] for row in rows):
             return False
         stage = ResolveStage(self._m)
         stage.calls_model = False
         run = StageRun(self._m, stage, asyncio.Semaphore(1))
-        best = Scored(rows[1], item.similarity, item.method or "review")
-        return await stage._merge(run, owner, rows[0], best, reviewed_by=review["reviewedBy"], review=review,
-                                  identity=keys.mint("review", scope=scope, by=by))
+        best = Scored(rows[1], pair["confidence"], pair["method"] or "review")
+        now = self._m._now()
+        op, condition = self._pair_write(scope, [pair], review, threshold, "confirmed", now)
+        confirmation = Confirmation(keys.mint("review", scope=scope, by=by), now, lambda: [op], condition)
+        return await stage._merge(run, owner, rows[0], best, confirmation=confirmation)
 
     @local_unsupported
     async def decide_many(self, scope: Scope, *, min_similarity: float, decision: str, by: str | None = None) -> int:
         self._workspace(scope)
         _validate(decision, min_similarity)
-        keys.check_by(by)
+        review = _decision(scope, by)
         self._m._writable()
         async with self._m._flush_lock():
-            pairs = [p for p in await self._pairs(scope) if p.status == "pending" and p.similarity >= min_similarity]
+            await require_schema_record(self._m.store)
             count = 0
-            for item in sorted(pairs, key=lambda p: (-p.similarity, p.id)):
-                count += await self._apply(scope, item, decision, by, None)
+            params: dict[str, Any] = dict(space="org:", minSimilarity=min_similarity, limit=_batching.BATCH_SIZE,
+                                          afterConfidence=None, afterId=None)
+            while rows := await self._m._read(Q.REVIEW_BULK, params):
+                for pairs in _batching.batches(rows):
+                    if decision == "reject":
+                        if not await self._reject(scope, pairs, review, min_similarity):
+                            # A peer changed the page. Reselect from the last committed key.
+                            break
+                        count += len(pairs)
+                    else:
+                        for pair in pairs:
+                            count += await self._confirm(scope, pair, review, by, min_similarity)
+                    last = pairs[-1]
+                    params.update(afterConfidence=last["confidence"], afterId=last["itemId"])
+                else:
+                    if len(rows) < _batching.BATCH_SIZE:
+                        break
             return count
 
     @local_unsupported

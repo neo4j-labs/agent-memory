@@ -1,0 +1,306 @@
+{
+  "relate": {
+    "date": "2026-12-16T23:15:39.962357+00:00",
+    "commit": "f9694be14aee3916462e04d94a6180bb2c14d53b",
+    "engine": "relate",
+    "engine_version": "1.2.0",
+    "python": "3.13.14",
+    "runner": "ubuntu24",
+    "size": "full",
+    "sizes": {
+      "users": 200,
+      "erased_users": 5,
+      "agents": 10,
+      "teams": 3,
+      "runs": 5000,
+      "agent_a_runs": 2000,
+      "unassigned_runs": 500,
+      "heaviest_runs": 100,
+      "messages": 50000,
+      "traces": 5000,
+      "steps": 15000,
+      "tool_calls": 10000,
+      "failed_calls": 1000,
+      "empty_answers": 500,
+      "verdicts": 2500,
+      "statements": 12000,
+      "personal_statements": 6000,
+      "agent_statements": 4000,
+      "team_statements": 1000,
+      "curated_statements": 1000,
+      "entities": 5000,
+      "workspace_entities": 3000,
+      "personal_entities": 2000,
+      "pairs": 2000,
+      "pending_pairs": 500,
+      "open_proposals": 500,
+      "rejected_proposals": 500,
+      "vector_width": 1536
+    },
+    "seed_seconds": 288.414178116,
+    "operations": {
+      "runs.stats": {
+        "seconds": 4.637061544000005,
+        "statements": 10,
+        "rows": 7400
+      },
+      "runs.daily": {
+        "seconds": 0.06221791499996243,
+        "statements": 5,
+        "rows": 174
+      },
+      "runs.tool_usage": {
+        "seconds": 0.8907719500000439,
+        "statements": 48,
+        "rows": 2031
+      },
+      "runs.tool_gaps": {
+        "seconds": 1.2755368289999751,
+        "statements": 79,
+        "rows": 6015
+      },
+      "runs.unmet_criteria": {
+        "seconds": 4.0380492389999745,
+        "statements": 6,
+        "rows": 3002
+      },
+      "runs.list": {
+        "seconds": 0.09892404400000032,
+        "statements": 5,
+        "rows": 71
+      },
+      "skills.list": {
+        "seconds": 0.02468386800001099,
+        "statements": 4,
+        "rows": 2
+      },
+      "run_sets.list": {
+        "seconds": 0.018341363999979876,
+        "statements": 3,
+        "rows": 1
+      },
+      "review.pending.entity_pair": {
+        "seconds": 0.025726690999988477,
+        "statements": 1,
+        "rows": 10
+      },
+      "review.pending.promotion": {
+        "seconds": 0.06381679700001541,
+        "statements": 5,
+        "rows": 30
+      },
+      "review.counts": {
+        "seconds": 0.02792421999998851,
+        "statements": 1,
+        "rows": 1
+      },
+      "review.decide": {
+        "seconds": 0.038748542000007546,
+        "statements": 4,
+        "rows": 2
+      },
+      "flush": {
+        "seconds": 1.1721219519999977,
+        "statements": 9,
+        "rows": 1
+      },
+      "curation": {
+        "seconds": 8.913051338999992,
+        "statements": 21,
+        "rows": 18016
+      },
+      "slices.export": {
+        "seconds": 162.193151918,
+        "statements": 144,
+        "rows": 5667,
+        "bytes": 157746560,
+        "peak_bytes": 179299393,
+        "nodes": 5036
+      },
+      "slices.apply": {
+        "seconds": 27.846596535000003,
+        "statements": 78,
+        "rows": 1,
+        "success": true
+      },
+      "delete_message": {
+        "seconds": 0.17603900599999633,
+        "statements": 45,
+        "rows": 7
+      },
+      "forget.conversation": {
+        "seconds": 0.12324885900000027,
+        "statements": 73,
+        "rows": 8
+      },
+      "forget.user": {
+        "seconds": 2.6725551870000572,
+        "statements": 1992,
+        "rows": 214
+      },
+      "counts": {
+        "seconds": 1.670145324000032,
+        "statements": 59,
+        "rows": 207
+      },
+      "wipe": {
+        "seconds": 3.7756243239999776,
+        "statements": 38,
+        "rows": 0
+      }
+    },
+    "overruns": []
+  },
+  "neo4j": {
+    "date": "2026-12-16T23:16:18.728688+00:00",
+    "commit": "f9694be14aee3916462e04d94a6180bb2c14d53b",
+    "engine": "neo4j",
+    "engine_version": "2026.10.2 with GDS 2026.10.2",
+    "python": "3.13.14",
+    "runner": "ubuntu24",
+    "size": "full",
+    "sizes": {
+      "users": 200,
+      "erased_users": 5,
+      "agents": 10,
+      "teams": 3,
+      "runs": 5000,
+      "agent_a_runs": 2000,
+      "unassigned_runs": 500,
+      "heaviest_runs": 100,
+      "messages": 50000,
+      "traces": 5000,
+      "steps": 15000,
+      "tool_calls": 10000,
+      "failed_calls": 1000,
+      "empty_answers": 500,
+      "verdicts": 2500,
+      "statements": 12000,
+      "personal_statements": 6000,
+      "agent_statements": 4000,
+      "team_statements": 1000,
+      "curated_statements": 1000,
+      "entities": 5000,
+      "workspace_entities": 3000,
+      "personal_entities": 2000,
+      "pairs": 2000,
+      "pending_pairs": 500,
+      "open_proposals": 500,
+      "rejected_proposals": 500,
+      "vector_width": 1536
+    },
+    "seed_seconds": 274.13904037500004,
+    "operations": {
+      "runs.stats": {
+        "seconds": 0.530913733000034,
+        "statements": 10,
+        "rows": 7400
+      },
+      "runs.daily": {
+        "seconds": 0.5026515910000171,
+        "statements": 5,
+        "rows": 174
+      },
+      "runs.tool_usage": {
+        "seconds": 1.1555080649999923,
+        "statements": 48,
+        "rows": 2031
+      },
+      "runs.tool_gaps": {
+        "seconds": 1.1554025649999744,
+        "statements": 79,
+        "rows": 6015
+      },
+      "runs.unmet_criteria": {
+        "seconds": 0.2371818159999748,
+        "statements": 6,
+        "rows": 3002
+      },
+      "runs.list": {
+        "seconds": 0.30650229700000864,
+        "statements": 5,
+        "rows": 71
+      },
+      "skills.list": {
+        "seconds": 0.126010099000041,
+        "statements": 4,
+        "rows": 2
+      },
+      "run_sets.list": {
+        "seconds": 0.05021888599998192,
+        "statements": 3,
+        "rows": 1
+      },
+      "review.pending.entity_pair": {
+        "seconds": 0.1127272529999459,
+        "statements": 1,
+        "rows": 10
+      },
+      "review.pending.promotion": {
+        "seconds": 0.3109717340000202,
+        "statements": 5,
+        "rows": 30
+      },
+      "review.counts": {
+        "seconds": 0.01585179800002834,
+        "statements": 1,
+        "rows": 1
+      },
+      "review.decide": {
+        "seconds": 0.2891232489999993,
+        "statements": 4,
+        "rows": 2
+      },
+      "flush": {
+        "seconds": 1.3390342420000252,
+        "statements": 9,
+        "rows": 1
+      },
+      "curation": {
+        "seconds": 3.5250016589999973,
+        "statements": 21,
+        "rows": 18016
+      },
+      "slices.export": {
+        "seconds": 114.44532606099995,
+        "statements": 144,
+        "rows": 5667,
+        "bytes": 157746560,
+        "peak_bytes": 179558793,
+        "nodes": 5036
+      },
+      "slices.apply": {
+        "seconds": 33.04442580599999,
+        "statements": 78,
+        "rows": 1,
+        "success": true
+      },
+      "delete_message": {
+        "seconds": 1.790571127000021,
+        "statements": 45,
+        "rows": 7
+      },
+      "forget.conversation": {
+        "seconds": 2.339392604000011,
+        "statements": 73,
+        "rows": 8
+      },
+      "forget.user": {
+        "seconds": 5.427600901999995,
+        "statements": 1992,
+        "rows": 214
+      },
+      "counts": {
+        "seconds": 0.3556518940000615,
+        "statements": 59,
+        "rows": 207
+      },
+      "wipe": {
+        "seconds": 19.834355121000044,
+        "statements": 38,
+        "rows": 0
+      }
+    },
+    "overruns": []
+  }
+}

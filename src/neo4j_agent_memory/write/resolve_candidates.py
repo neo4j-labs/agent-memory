@@ -283,6 +283,11 @@ class CandidateScorer:
 
     # --- `resolve.properties`: the facts about each entity --------------------------------
 
+    def _require_classes(self) -> Classes:
+        if self.classes is None:
+            raise RuntimeError("property scoring requires resolve.properties")
+        return self.classes
+
     @staticmethod
     async def facts(memory: Any, scope: Scope, ids: Sequence[str]) -> list[dict[str, Any]]:
         query = Q.PROPERTY_FACTS_OF_ENTITIES_SHARED if scope.shared else Q.PROPERTY_FACTS_OF_ENTITIES_USER
@@ -290,12 +295,12 @@ class CandidateScorer:
 
     async def _property_candidates(self, memory: Any, scope: Scope, base: Mapping[str, Any], kind: str,
                                    facts: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+        classes = self._require_classes()
         from neo4j_agent_memory.write.properties import DESCRIPTIVE
 
-        assert self.classes is not None  # read only with `resolve.properties`, which sets it
         pairs = sorted({(row["predicate"], " ".join(row["object"].split()).lower()) for row in facts
                         if isinstance(row.get("predicate"), str) and isinstance(row.get("object"), str)
-                        and self.classes.of(kind, row["predicate"]) != DESCRIPTIVE})
+                        and classes.of(kind, row["predicate"]) != DESCRIPTIVE})
         if not pairs:
             return []
         query = Q.RESOLVE_PROPERTY_CANDIDATES_SHARED if scope.shared else Q.RESOLVE_PROPERTY_CANDIDATES_USER
@@ -306,11 +311,11 @@ class CandidateScorer:
                               own: Sequence[Mapping[str, Any]], scored: list[Scored],
                               blocked: Callable[[str, str], None]) -> list[Scored]:
         """Blocked pairs left out; a unique agreement scores 1; the rest adjusted."""
-        from neo4j_agent_memory.write.properties import compare, facts_by_entity, identifier
-
+        classes = self._require_classes()
         if not scored:
             return scored
-        assert self.classes is not None  # read only with `resolve.properties`, which sets it
+        from neo4j_agent_memory.write.properties import compare, facts_by_entity, identifier
+
         config = self.config
         rows = [*own, *await self.facts(memory, scope, sorted(s.id for s in scored))]
         facts = facts_by_entity(rows)
@@ -320,7 +325,7 @@ class CandidateScorer:
         for s in scored:
             theirs = facts.get(s.id, {})
             if mine and theirs:
-                c = compare(kind, mine, theirs, self.classes, identifying_weight=config.identifying_weight,
+                c = compare(kind, mine, theirs, classes, identifying_weight=config.identifying_weight,
                             descriptive_weight=config.descriptive_weight,
                             exact=(exact.get(entity_id, {}), exact.get(s.id, {})))
                 if c.blocked:

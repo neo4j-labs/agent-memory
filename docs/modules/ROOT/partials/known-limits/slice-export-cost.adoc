@@ -1,0 +1,13 @@
+[NOTE]
+.Known limit
+====
+The server can still examine all workspace candidates to rank a page.
+It loads up to 128 ranked nodes at once and sends at most 1,000 keys per lookup list.
+A `team:*` grant requires checking each label that can carry a team space, including the deletion records.
+
+Allow memory for the workspace budget, a page, pinned items, links, deletion records and all required user, agent, team and metadata nodes.
+With `personal_vectors` off, the server omits personal embeddings from its reads.
+It holds the flush lock and erasure guard during selection and file writing.
+Name only the users needed offline, grant specific teams where possible and schedule large exports between flushes.
+See xref:how-to/many-users.adoc#measured-costs[measured export time, file size, peak Python memory and local apply time].
+====

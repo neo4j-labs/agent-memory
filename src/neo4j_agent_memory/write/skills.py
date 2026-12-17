@@ -7,7 +7,7 @@ from contextlib import AsyncExitStack
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Sequence
 
-from neo4j_agent_memory import keys
+from neo4j_agent_memory import forgetting, keys
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._scope_filter import PENDING_SKILL_JOBS
 from neo4j_agent_memory.errors import ConfigError
@@ -17,9 +17,10 @@ from neo4j_agent_memory.schema.erasure_records import erasure_id
 from neo4j_agent_memory.scope import Scope, _SessionScope
 from neo4j_agent_memory.spaces import _access
 from neo4j_agent_memory.stores.base import GuardRefused, write_guarded
-from neo4j_agent_memory.write import curation, learn
+from neo4j_agent_memory.write import learn
 from neo4j_agent_memory.write.families import Family, LearnTrace
 from neo4j_agent_memory.write.flush_budget import FlushBudget
+from neo4j_agent_memory.write.redaction import redact_text
 from neo4j_agent_memory.write.runner import check_stages
 from neo4j_agent_memory.write.stage_run import StageRun
 
@@ -102,13 +103,7 @@ def _redact_draft(result: learn.Validated, hook) -> None:
     Grounding references, claim identifiers and structured metrics stay intact.
     """
     def apply(value: str) -> str:
-        try:
-            text = hook(value)
-        except Exception:
-            raise ValueError("curation.redact failed on a skill draft") from None
-        if not isinstance(text, str):
-            raise ValueError("curation.redact must return text")
-        return text
+        return redact_text(hook, value, "curation.redact failed on a skill draft")
 
     for obj, fields in [
         (result, ("name", "description", "intent")),
@@ -196,7 +191,7 @@ async def _claim(memory: Memory, job: dict, *, no_model: bool = False) -> bool:
 
 async def _fail_job(run: StageRun, job_id: str, code: str) -> None:
     await run.memory._write_metadata([_progress(job_id, "failed", error=code)])
-    run.failed.append(code)
+    run.fail(code, code)
 
 
 async def execute(memory: Memory, scope: Scope, job_ids: Sequence[str], budget: FlushBudget | None = None) -> StageReport:
@@ -216,9 +211,12 @@ async def execute(memory: Memory, scope: Scope, job_ids: Sequence[str], budget: 
         raise
     config = stage.config
     run = StageRun(memory, stage, asyncio.Semaphore(1), budget=budget)
+    started = None
     for job_id in job_ids:
         if not run.checkpoint():
             break
+        if started is None:
+            started = memory._timer()
         job = await _load_job(memory, scope, job_id)
         if job["stage"] != "selecting" or not await _claim(memory, job):
             continue
@@ -228,7 +226,7 @@ async def execute(memory: Memory, scope: Scope, job_ids: Sequence[str], budget: 
             owners = await _select(memory, job)
             users = set(owners.values())
             # Snapshot generations before reading any trace text or calling the model.
-            jobs = await curation._jobs(memory, users)
+            jobs = await forgetting.job_versions(memory, users)
             selected = list(owners)
             await memory._write_metadata([_progress(job_id, "grounding", conversationIds=selected)])
             family = await _family(memory, owners, job) if jobs is not None else None
@@ -250,7 +248,7 @@ async def execute(memory: Memory, scope: Scope, job_ids: Sequence[str], budget: 
             ops = await _draft(run, job, selected, done)
             sources = [{"id": t.id, "conversationId": t.conversation_id, "userId": owners[t.conversation_id]}
                        for t in family.traces]
-            guards = [(curation._GUARD_JOBS, {"jobs": jobs}), (Q.WorkbenchSkills.CHECK_TRACES, {
+            guards = [(forgetting.GUARD_JOBS, {"jobs": jobs}), (Q.WorkbenchSkills.CHECK_TRACES, {
                 "sources": sources, "agentId": job["agentId"], "workspace": job.get("workspaceSelection", False),
             })]
             batch = await memory._prepare_batch(ops, "metadata")
@@ -267,4 +265,4 @@ async def execute(memory: Memory, scope: Scope, job_ids: Sequence[str], budget: 
         except Exception as error:
             run.written = before
             await _fail_job(run, job_id, type(error).__name__)
-    return run.report()
+    return run.report(started=started)

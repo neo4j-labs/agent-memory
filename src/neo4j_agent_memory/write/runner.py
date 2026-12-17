@@ -173,7 +173,6 @@ def _outcome(memory: Memory) -> Any:
 # Configuration section to stage factory, in run order.
 STAGES: dict[str, Callable[[Memory], Any]] = {"distill": _distill, "extract": _extract, "resolve": _resolve,
                                               "reconcile": _reconcile, "summarize": _summarize, "outcome": _outcome}
-assert tuple(STAGES) == WRITE_STAGES
 
 
 def is_unit_stage(stage: Any) -> bool:
@@ -300,7 +299,8 @@ async def _flush(memory: Memory, budget: FlushBudget, stages: Sequence[WindowSta
     for run in runs:
         begin = getattr(run.stage, "begin", None)
         if callable(begin):
-            await begin(run)
+            with run.timed():
+                await begin(run)
     passes = 0
     first_pass = True
     while runs and passes < settings.max_passes and not budget.deferred:
@@ -310,11 +310,12 @@ async def _flush(memory: Memory, budget: FlushBudget, stages: Sequence[WindowSta
         for run in runs:
             if budget.deferred:
                 break
-            if is_item_stage(run.stage):
-                worked = await run.stage.item_pass(run, failed[run.stage.name]) or worked
-                continue
-            one_pass = _unit_pass if is_unit_stage(run.stage) else _window_pass
-            worked = await one_pass(run, failed[run.stage.name], state) or worked
+            with run.timed():
+                if is_item_stage(run.stage):
+                    worked = await run.stage.item_pass(run, failed[run.stage.name]) or worked
+                    continue
+                one_pass = _unit_pass if is_unit_stage(run.stage) else _window_pass
+                worked = await one_pass(run, failed[run.stage.name], state, budget) or worked
         if not worked:
             break
         passes += 1
@@ -325,10 +326,11 @@ async def _flush(memory: Memory, budget: FlushBudget, stages: Sequence[WindowSta
             break
         finish = getattr(run.stage, "finish", None)
         if callable(finish):
-            try:
-                await finish(run)
-            except (ModelCallError, OutputError) as error:
-                run.failed.append(f"{run.stage.name} finish: {error}"[:ERROR_CHARS])
+            with run.timed():
+                try:
+                    await finish(run)
+                except (ModelCallError, OutputError) as error:
+                    run.fail(f"{run.stage.name} finish: {error}"[:ERROR_CHARS], type(error).__name__)
     await forget_gone(memory, runs)
     await write_evidence(memory._write_metadata, [run.evidence for run in runs])
     reports = tuple(run.report() for run in runs)
@@ -454,7 +456,6 @@ async def _attempt(run: StageRun, window: Window, seq: int, failed_at: dict[str,
         return failed_at.get(key, seq) < seq
 
     attempts = run.memory.config.flush.attempts
-    error: BaseException | None = None
     with run.user_work(user, abandoned=abandoned), run.evidence.window() as fresh:
         for attempt in range(1, attempts + 1):
             if run.memory._forget.interrupted(user):
@@ -468,12 +469,11 @@ async def _attempt(run: StageRun, window: Window, seq: int, failed_at: dict[str,
             except WindowAbandoned:
                 return _ABANDON
             except (ModelCallError, OutputError) as failure:
-                error = failure
-                if attempt < attempts:
-                    await asyncio.sleep(RETRY_BACKOFF_SECONDS * 2 ** (attempt - 1))
-    assert error is not None
-    failed_at[key] = min(failed_at.get(key, seq), seq)
-    return _Failed(error)
+                if attempt == attempts:
+                    failed_at[key] = min(failed_at.get(key, seq), seq)
+                    return _Failed(failure)
+                await asyncio.sleep(RETRY_BACKOFF_SECONDS * 2 ** (attempt - 1))
+    raise ValueError("flush.attempts must be positive")
 
 
 async def _record_failure(run: StageRun, window: Window | Unit, state: _Cursor, error: BaseException,
@@ -495,7 +495,7 @@ async def _record_failure(run: StageRun, window: Window | Unit, state: _Cursor, 
         return state
     pass_state.cursor_written(stage.name, cursor)
     line = verdict.line(f"conversation {conversation.id}, messages {window.describe()}: {message}")
-    run.failed.append(line)
+    run.fail(line, type(error).__name__)
     if skip:
         run.skipped.append(line)
         blocked.add(conversation.id)
@@ -515,11 +515,10 @@ def _caught_up(row: Mapping[str, Any], cursor: Mapping[str, Any] | None,
             and (end is None or (cursor["throughIndex"], cursor["throughId"]) >= end))
 
 
-async def _window_pass(run: StageRun, failed_call: set[str], state: _PassState) -> bool:
+async def _window_pass(run: StageRun, failed_call: set[str], state: _PassState, budget: FlushBudget) -> bool:
     """One pass of a window stage over the pass's conversations. True when it did any work."""
     stage = run.stage
-    assert run.budget is not None
-    leases = run.budget.leases
+    leases = budget.leases
     conversations = await state.conversations()
     cursors = await state.cursors(stage.name)
     _note_unmatched(run, conversations, cursors)
@@ -600,7 +599,7 @@ async def _rounds(run: StageRun, windows: AsyncIterator[Window], states: dict[st
             except QuotaError as error:
                 # Keep the cursor and model-failure counter unchanged for a retry tomorrow.
                 failed_call.add(key)
-                run.failed.append(f"{key}: QuotaError: {error}")
+                run.fail(f"{key}: QuotaError: {error}", type(error).__name__)
                 continue
             worked = True
             pass_state.cursor_written(stage.name, cursor)
@@ -641,7 +640,7 @@ async def _unit_end(memory: Memory, row: Mapping[str, Any], conversation: Conver
     return min(ends)
 
 
-async def _unit_pass(run: StageRun, failed_call: set[str], pass_state: _PassState) -> bool:
+async def _unit_pass(run: StageRun, failed_call: set[str], pass_state: _PassState, budget: FlushBudget) -> bool:
     """One pass of a unit stage: users in id order (shared last), each user's
     conversations in id order, one unit each, up to the upstream stages' cursors.
 
@@ -649,8 +648,7 @@ async def _unit_pass(run: StageRun, failed_call: set[str], pass_state: _PassStat
     `(index, id)` within the range (the cursor moves there), True (work was done and the
     cursor stays) or False (nothing to do: no cursor write, and not counted as work)."""
     memory, stage = run.memory, run.stage
-    assert run.budget is not None
-    leases = run.budget.leases
+    leases = budget.leases
     conversations = await pass_state.conversations()
     own = await pass_state.cursors(stage.name)
     _note_unmatched(run, conversations, own)
@@ -769,6 +767,7 @@ async def run_stage(memory: Memory, stage: str | WindowStage, scope: Scope, mess
     context and unlisted messages between them in-range context, in the conversation's
     own order. Writes what flush() would, with the same ids; reads and writes no cursor
     and never changes `extractionStatus`. A failure raises; the caller retries."""
+    started = memory._timer()
     scope._check_write(memory.config)
     async with memory._forget.flush():
         chosen = _stage(memory, stage)
@@ -809,9 +808,9 @@ async def run_stage(memory: Memory, stage: str | WindowStage, scope: Scope, mess
                         written = bool(await run.write_for_user(scope.user_id, ops, n=len(wanted)))
         except UserForgotten:
             run.drop("the user is being forgotten", len(wanted))
-            return run.report()
+            return run.report(started=started)
         if fresh.any and written:  # evidence that the model (or the embedder) works, recorded as flush() records it
             run.evidence.written(fresh, memory._now())
             await write_evidence(memory._write_metadata, [run.evidence])
         run.windows = int(written)
-        return run.report()
+        return run.report(started=started)

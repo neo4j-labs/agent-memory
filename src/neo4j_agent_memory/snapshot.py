@@ -26,12 +26,15 @@ import json
 import os
 import shutil
 from collections import defaultdict
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import islice
 from pathlib import Path
-from typing import IO, Any, Iterator
+from typing import IO, Any, AsyncIterator, Generator
 
-from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory import keys, queries as Q
+from neo4j_agent_memory._file_io import enter_file, file_call
 from neo4j_agent_memory.errors import ReadOnlyError, SnapshotError
 from neo4j_agent_memory.schema import manager, v1
 from neo4j_agent_memory.schema.erasure_records import ERASURE_PREFIX
@@ -158,6 +161,31 @@ def _durable_metadata(props: dict) -> dict | None:
     return props
 
 
+def _emit(out: IO[str], record: dict[str, Any]) -> None:
+    out.write(json.dumps(record, separators=(",", ":")) + "\n")
+
+
+def _emit_nodes(out: IO[str], label: str, rows: list[dict[str, Any]]) -> None:
+    for row in rows:
+        if row["key"] is None:
+            raise SnapshotError(f"a {label} node lacks its {Q.snapshot_key(label)}; a snapshot identifies nodes by it")
+        _emit(out, {"t": "node", "labels": sorted(row["labels"]), "key": row["key"], "props": _encode(row["props"])})
+
+
+def _emit_links(out: IO[str], label: str, rows: list[dict[str, Any]]) -> None:
+    for row in rows:
+        if row["target"] is None:
+            raise SnapshotError(f"a relationship from {label} {row['source']!r} ends at a node with no id")
+        _emit(out, {"t": "rel", "source": row["source"], "sourceLabel": label, "target": row["target"],
+                    "targetLabel": Q.primary_label(row["targetLabels"]), "type": row["type"], "props": _encode(row["props"])})
+
+
+def _emit_cursors(out: IO[str], rows: list[dict[str, Any]]) -> None:
+    for row in rows:
+        if props := _durable_metadata(row["props"]):
+            _emit(out, {"cursor": _encode(props)})
+
+
 async def snapshot_graph(store: GraphStore, path: str | os.PathLike[str]) -> SnapshotInfo:
     """Write every node and relationship to `path`. The store should not be written meanwhile."""
     meta = await _meta(store)
@@ -173,45 +201,37 @@ async def snapshot_graph(store: GraphStore, path: str | os.PathLike[str]) -> Sna
         raise SnapshotError(f"the store holds nodes with labels a snapshot cannot hold: {[row['labels'] for row in unknown]}")
 
     target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
+    await file_call(target.parent.mkdir, parents=True, exist_ok=True)
     temporary = target.with_name(target.name + ".partial")
     nodes = relationships = 0
+    files = ExitStack()
     try:
-        with _private(temporary, "w") as out:
-
-            def emit(record: dict[str, Any]) -> None:
-                out.write(json.dumps(record, separators=(",", ":")) + "\n")
-
-            emit({"format": FORMAT, "version": 1, "origin": origin, **({"levelEntityKeys": True} if level_keys else {}),
-                  "meta": {k: meta[k] for k in manager.current.META_PROPERTIES},
-                  "nodes": expected_nodes, "relationships": expected_relationships})
+        try:
+            out = await enter_file(files, _private, temporary, "w")
+            await file_call(_emit, out, {
+                "format": FORMAT, "version": 1, "origin": origin, **({"levelEntityKeys": True} if level_keys else {}),
+                "meta": {k: meta[k] for k in manager.current.META_PROPERTIES},
+                "nodes": expected_nodes, "relationships": expected_relationships,
+            })
             for label in Q.SNAPSHOT_LABELS:
                 after = None
                 while True:
                     page = await store.read(Q.snapshot_nodes_read(label), {"after": after, "limit": PAGE})
                     if not page:
                         break
-                    for row in page:
-                        if row["key"] is None:
-                            raise SnapshotError(f"a {label} node lacks its {Q.snapshot_key(label)}; a snapshot identifies nodes by it")
-                        emit({"t": "node", "labels": sorted(row["labels"]), "key": row["key"], "props": _encode(row["props"])})
+                    await file_call(_emit_nodes, out, label, page)
                     nodes += len(page)
                     after = page[-1]["key"]
                     keys = [row["key"] for row in page]
-                    for row in await store.read(Q.snapshot_relationships_read(label), {"keys": keys}):
-                        if row["target"] is None:
-                            raise SnapshotError(f"a relationship from {label} {row['source']!r} ends at a node with no id")
-                        emit({"t": "rel", "source": row["source"], "sourceLabel": label, "target": row["target"],
-                              "targetLabel": Q.primary_label(row["targetLabels"]), "type": row["type"], "props": _encode(row["props"])})
-                        relationships += 1
+                    links = await store.read(Q.snapshot_relationships_read(label), {"keys": keys})
+                    await file_call(_emit_links, out, label, links)
+                    relationships += len(links)
             # Durable PipelineMeta records live outside SNAPSHOT_LABELS.
             after, workspace = None, ""
             while True:
                 page = await store.read(Q.SNAPSHOT_CURSORS_READ,
                                         {"after": after, "afterWorkspace": workspace, "limit": BATCH})
-                for row in page:
-                    if props := _durable_metadata(row["props"]):
-                        emit({"cursor": _encode(props)})
+                await file_call(_emit_cursors, out, page)
                 if len(page) < BATCH:
                     break
                 after, workspace = page[-1]["id"], page[-1]["props"].get("workspaceId") or ""
@@ -220,17 +240,30 @@ async def snapshot_graph(store: GraphStore, path: str | os.PathLike[str]) -> Sna
                     f"exported {nodes} nodes and {relationships} relationships but the store holds "
                     f"{expected_nodes} and {expected_relationships}; the store changed during the export"
                 )
-        os.replace(temporary, target)
+        finally:
+            await file_call(files.close)
+        await file_call(os.replace, temporary, target)
     except BaseException:
-        temporary.unlink(missing_ok=True)
+        await file_call(temporary.unlink, missing_ok=True)
         raise
     return SnapshotInfo(nodes, relationships, meta["schemaVersion"], meta["embeddingModel"], meta["embeddingDimensions"])
 
 
-def _records(path: Path) -> Iterator[dict[str, Any]]:
+def _records(path: Path) -> Generator[dict[str, Any], None, None]:
     with path.open() as source:
         for line in source:
             yield json.loads(line)
+
+
+async def _stream_records(path: Path) -> AsyncIterator[dict[str, Any]]:
+    """Read and decode one bounded batch at a time between async store writes."""
+    records = _records(path)
+    try:
+        while batch := await file_call(list, islice(records, BATCH)):
+            for record in batch:
+                yield record
+    finally:
+        await asyncio.to_thread(records.close)
 
 
 async def _flush(store: GraphStore, groups: dict[Any, list[dict[str, Any]]], write: Any) -> None:
@@ -246,7 +279,7 @@ async def restore_graph(store: GraphStore, path: str | os.PathLike[str], *,
     if is_read_only(store):
         raise ReadOnlyError("restore_graph() writes, and the target store is open read-only; nothing was restored")
     source = Path(path)
-    header = next(_records(source), None)
+    header = await asyncio.to_thread(lambda: next(_records(source), None))
     if not header or header.get("format") != FORMAT or header.get("version") != 1:
         raise SnapshotError(f"{source} is not a version 1 snapshot")
     recorded = header["meta"]
@@ -267,16 +300,16 @@ async def restore_graph(store: GraphStore, path: str | os.PathLike[str], *,
     origin = header.get("origin")
     if origin is not None and (not isinstance(origin, str) or not origin.strip()):
         raise SnapshotError("invalid snapshot origin")
-    _check_labels(source)
+    await asyncio.to_thread(_check_labels, source)
     ledger = _Ledger(origin)
     await ledger.merge(store, target=True)
     if forgotten is not None:
         if isinstance(forgotten, (str, os.PathLike)):
-            ledger.read_file(Path(forgotten))
+            await asyncio.to_thread(ledger.read_file, Path(forgotten))
         else:
             await ledger.merge(forgotten)
-    ledger.read_file(source)
-    ledger.plan(source)
+    await asyncio.to_thread(ledger.read_file, source)
+    await asyncio.to_thread(ledger.plan, source)
     try:
         await ledger.write(store)
         found = await _load(store, source, ledger)
@@ -314,11 +347,32 @@ def _check_labels(source: Path) -> None:
             raise SnapshotError(f"{source} holds labels a snapshot cannot hold: {unknown or 'none'}; nothing was restored")
 
 
+def _prepare_relationship(record: dict[str, Any], ledger: _Ledger) -> dict[str, Any] | None:
+    """Apply redirects, erasures and legacy repairs before grouping a snapshot edge."""
+    source, target = record["source"], record["target"]
+    labels = record["sourceLabel"], record["targetLabel"]
+    kind = record["type"]
+    if kind == "ABOUT" and labels == ("Statement", "Entity"):
+        target = ledger.fact_targets.pop((source, target), target)
+    if (labels[0], source) in ledger.skip or (labels[1], target) in ledger.skip:
+        return None
+    props = _decode(record["props"])
+    if labels[0] != "EntityContribution":
+        ledger.clean_sources(props)
+    if labels == ("Entity", "Entity"):
+        if not ledger.restore_relationship(props):
+            return None
+        if kind == "SAME_AS":
+            # Earlier version 2 snapshots predate the stored review key.
+            props["itemId"] = keys.review_item_id(source, target)
+    return {"source": source, "target": target, "type": kind, "props": props}
+
+
 async def _load(store: GraphStore, source: Path, ledger: _Ledger) -> tuple[int, int]:
     # Nodes first, then relationships, which need both ends to exist.
     pending: dict[Any, list[dict[str, Any]]] = defaultdict(list)
     count = 0
-    for record in _records(source):
+    async for record in _stream_records(source):
         if record.get("t") != "node":
             continue
         primary = Q.primary_label(record["labels"])
@@ -333,25 +387,14 @@ async def _load(store: GraphStore, source: Path, ledger: _Ledger) -> tuple[int, 
     await _flush(store, pending, Q.snapshot_nodes_write)
 
     relationships = 0
-    for record in _records(source):
+    async for record in _stream_records(source):
         if record.get("t") != "rel":
             continue
-        if record["type"] == "ABOUT" and (record["sourceLabel"], record["targetLabel"]) == ("Statement", "Entity"):
-            pair = record["source"], record["target"]
-            record["target"] = ledger.fact_targets.pop(pair, record["target"])
-        if ((record["sourceLabel"], record["source"]) in ledger.skip
-                or (record["targetLabel"], record["target"]) in ledger.skip):
+        edge = _prepare_relationship(record, ledger)
+        if edge is None:
             ledger.links += 1
             continue
-        group = (record["sourceLabel"], record["targetLabel"])
-        props = _decode(record["props"])
-        if group[0] != "EntityContribution":
-            ledger.clean_sources(props)
-        if group == ("Entity", "Entity") and not ledger.restore_relationship(props):
-            ledger.links += 1
-            continue
-        pending[group].append({"source": record["source"], "target": record["target"], "type": record["type"],
-                               "props": props})
+        pending[record["sourceLabel"], record["targetLabel"]].append(edge)
         relationships += 1
         if relationships % BATCH == 0:
             await _flush(store, pending, Q.snapshot_relationships_write)
@@ -359,7 +402,7 @@ async def _load(store: GraphStore, source: Path, ledger: _Ledger) -> tuple[int, 
 
     await ledger.reselect(store)
     cursors = []
-    for record in _records(source):
+    async for record in _stream_records(source):
         cursor = record.get("cursor")
         if cursor is None or cursor["id"].startswith(ERASURE_PREFIX):
             continue
@@ -790,11 +833,11 @@ class _Ledger:
         if not self.rechoose:
             return
         from neo4j_agent_memory.memory import Memory
-        from neo4j_agent_memory.write.contributions import _choice
+        from neo4j_agent_memory.write.contributions import _choices
 
         memory = Memory(store)
         for entity, choices in self.rechoose:
-            ops = await _choice(memory, entity["key"], entity, [self.clean_sources(c) for c in choices])
+            ops = await _choices(memory, [(entity["key"], entity, [self.clean_sources(c) for c in choices])])
             if ops:
                 await store.write_batch(ops)
 

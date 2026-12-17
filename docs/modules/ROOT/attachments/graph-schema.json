@@ -905,6 +905,13 @@
       "extends": null,
       "properties": [
         {
+          "name": "publishers",
+          "type": "LIST<STRING>",
+          "present": "on a publishing:forget:<user id> record during slice publication or pending recovery",
+          "always": false,
+          "about": "Active slice ids that prevent whole-user erasure from starting until each publisher releases its own id."
+        },
+        {
           "name": "applying",
           "type": "STRING",
           "present": "during an unfinished local refresh",
@@ -6019,6 +6026,13 @@
       ],
       "properties": [
         {
+          "name": "itemId",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The review item id derived from the source and target entity ids in link order."
+        },
+        {
           "name": "reviewReason",
           "type": "STRING",
           "present": "when supplied",
@@ -7879,7 +7893,25 @@
           "from": [
             "Proposal"
           ],
-          "to": []
+          "to": [
+            "Observation"
+          ]
+        },
+        {
+          "from": [
+            "Proposal"
+          ],
+          "to": [
+            "Reflection"
+          ]
+        },
+        {
+          "from": [
+            "Proposal"
+          ],
+          "to": [
+            "Statement"
+          ]
         }
       ],
       "properties": []
@@ -8921,6 +8953,31 @@
       "on": "Proposal",
       "properties": [
         "previousBinding"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_sameas_itemid_ft",
+      "type": "fulltext",
+      "entity": "relationship",
+      "on": "SAME_AS",
+      "properties": [
+        "itemId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_proposal_status_created",
+      "type": "range",
+      "entity": "node",
+      "on": "Proposal",
+      "properties": [
+        "status",
+        "createdAt"
       ],
       "filters": [],
       "options": {},

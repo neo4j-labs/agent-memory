@@ -56,6 +56,8 @@ Observations and reflections follow the users of the supporting runs.
 A period or recurring reflection based on one user's runs stays bound to that user.
 A draft skill stays a draft, with text and grounding available only to reviewers of the new agent.
 
+include::partial$known-limits/reassignment-cost.adoc[]
+
 Deletion takes effect immediately in every process using this store.
 A session naming the retired agent raises `ScopeError` on its next call, even if the session predates deletion.
 The `Memory` that deleted the agent also refuses it immediately in the synchronous `memory.session()` factory.

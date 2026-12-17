@@ -139,9 +139,9 @@ async def test_forget_sends_one_list_whatever_the_switches():
                 expected[0].insert(0, Q.FORGET_JOB_GUARD)
                 expected[0].append(Q.FORGET_JOB_DELETE)
                 expected[0].append(Q.FORGET_JOB_ADVANCE)
-                expected.insert(0, [Q.FORGET_JOB_START_REQUEST])
+                expected.insert(0, [Q.FORGET_PUBLICATION_GUARD, Q.FORGET_JOB_START_REQUEST])
             else:
-                expected[0].insert(0, Q.FORGET_WRITE_GUARD)
+                expected[0][:0] = [Q.FORGET_WRITE_GUARD, Q.ERASE_PROGRESS_GUARD]
             assert await sent(BASE, scope) == expected == await sent(on, scope), scope
         # 19 and 15 of the decisions track, then the graph rows' five deletes (merged 2026-11-27) and
         # rows 21a, 21b and G6's three (suggestions, betweenness, neighbourhood embeddings; ADR 0100).

@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import re
 from enum import Enum
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Literal, Mapping
 
 
 def _rewrite(text: str, old: str | re.Pattern[str], new: str | Callable[[re.Match[str]], str],
@@ -201,6 +201,11 @@ def vector_label(cypher: str) -> str | None:
     return vector[2] if vector else None
 
 
+def selected_spaces(var: str, label: str) -> str:
+    """Seek a batch of exact, already authorized slice spaces before projecting payloads or links."""
+    return f"UNWIND $spaces AS s MATCH ({var}:{label} {{space:s}}) WITH {var}"
+
+
 def distinct_spaces(label: str) -> str:
     """Expand wildcard grants only for the index about to be searched."""
     return f"MATCH (n:{label}) WHERE n.space STARTS WITH $prefix RETURN DISTINCT n.space AS space ORDER BY space"
@@ -354,21 +359,121 @@ PENDING_SKILL_JOBS = (
 )
 
 
-def run_query(*, mode: str, exact: bool, wildcard: bool, agent: bool, after: bool) -> str:
-    """Select a run or one keyset page. Only pre-validated query shapes are interpolated."""
-    pattern = "(c:Conversation {id: $conversationId})" if mode == "get" else "(c:Conversation)"
-    instant = "datetime({datetime:coalesce(c.startedAt,c.createdAt), timezone:'UTC'})"
-    predicates = ["c.userId IS NOT NULL", RUN_SPACE, "NOT c.userId IN $excluded"]
-    if not wildcard:
-        predicates.append("c.userId = $userId" if exact else "c.userId IN $users")
-    if agent:
-        predicates.append("(coalesce(c.agentId, '') = $agentId OR c.userId IN $exactUsers)")
+_START = "coalesce(c.startedAt,c.createdAt)"
+_INSTANT = "datetime({datetime:" + _START + ", timezone:'UTC'})"
+RunFields = Literal["summary", "metrics", "outcome", "ids"]
+RunSeek = Literal["all", "mixed", "since", "daily"]
+_RUN_FIELDS = {
+    "summary": ("userId", "agentId", "completedAt", "durationMs", "success", "kind", "subject", "task", "outcome"),
+    "metrics": ("completedAt", "success"),
+    "outcome": ("success",),
+    "ids": (),
+}
+
+
+def _run_guards(*, filter_users: bool, exact: bool, agent: str | None) -> str:
+    guards = ["c.userId IS NOT NULL", RUN_SPACE, "NOT c.userId IN $excluded"]
+    if filter_users:
+        guards.append("c.userId = $userId" if exact else "c.userId IN $users")
+    if agent is not None:
+        guards.append("c.agentId = $agentId" if agent else "coalesce(c.agentId, '') = $agentId")
+    return " WHERE " + " AND ".join(guards)
+
+
+def run_lookup_query(*, exact: bool, wildcard: bool, agent: str | None) -> str:
+    guards = _run_guards(filter_users=not wildcard, exact=exact, agent=agent)
+    return "MATCH (c:Conversation {id: $conversationId})" + guards + " RETURN " + _run_columns("summary")
+
+
+def run_page_query(*, exact: bool, wildcard: bool, agent: str | None, after: bool = False,
+                   seek: RunSeek = "all", fields: RunFields = "summary") -> str:
+    """Select flat rows for an ordinary list or report."""
+    if fields not in _RUN_FIELDS:
+        raise ValueError("unknown flat run projection")
+    base, join = _run_seek(exact=exact, wildcard=wildcard, agent=agent, seek=seek)
     if after:
-        boundary = "datetime({datetime:$afterTime, timezone:'UTC'})"
-        predicates.append(f"({instant} < {boundary} OR ({instant} = {boundary} AND c.id > $afterId))")
-    suffix = " ORDER BY started DESC, id LIMIT $limit" if mode == "list" else ""
-    return (f"MATCH {pattern} WHERE " + " AND ".join(predicates)
-            + f" RETURN c.id AS id, {instant} AS started, properties(c) AS run" + suffix)
+        base += join + "(" + _run_boundary("$afterTime", "$afterId") + ")"
+    return base + " RETURN " + _run_columns(fields) + _RUN_ORDER
+
+
+def _run_seek(*, exact: bool, wildcard: bool, agent: str | None, seek: RunSeek) -> tuple[str, str]:
+    """Keep the same grants on each seek, with one cursor and limit across the union."""
+    by_user = not wildcard and not exact and not agent
+    match = "UNWIND $users AS u MATCH (c:Conversation {userId:u})" if by_user else "MATCH (c:Conversation)"
+    base = match + _run_guards(filter_users=not wildcard and not by_user, exact=exact, agent=agent)
+    since = seek in ("since", "daily")
+    if since:
+        base += f" AND {_INSTANT} >= datetime({{datetime:$since, timezone:'UTC'}})"
+    if seek == "daily":
+        base += f" AND {_INSTANT} < datetime({{datetime:$end, timezone:'UTC'}})"
+
+    if seek == "mixed":
+        # UNION collapses a run reached through both the agent and an exact grant.
+        users = "UNWIND $exactUsers AS u MATCH (c:Conversation {userId:u})" + _run_guards(
+            filter_users=False, exact=False, agent=None)
+        return "CALL () { " + base + " RETURN c UNION " + users + " RETURN c } WITH c", " WHERE "
+    if since and agent:
+        # Seek the composite range for recorded starts. Missing starts have no
+        # entry there, so seek the agent alone and check creation time instead.
+        recorded = base + " AND c.startedAt >= $prev" + (" AND c.startedAt < $end" if seek == "daily" else "")
+        created = base + " AND c.startedAt IS NULL"
+        return "CALL () { " + recorded + " RETURN c UNION ALL " + created + " RETURN c } WITH c", " WHERE "
+    return base, " AND "
+
+
+_RUN_ORDER = " ORDER BY datetime({datetime:startedAt, timezone:'UTC'}) DESC, id LIMIT $limit"
+
+
+def _run_columns(fields: RunFields) -> str:
+    return ", ".join(["c.id AS id", f"{_START} AS startedAt", *(f"c.{key} AS {key}" for key in _RUN_FIELDS[fields])])
+
+
+def _run_boundary(time: str, identifier: str) -> str:
+    boundary = f"datetime({{datetime:{time}, timezone:'UTC'}})"
+    return f"{_INSTANT} < {boundary} OR ({_INSTANT} = {boundary} AND c.id > {identifier})"
+
+
+def criteria_query(*, exact: bool, wildcard: bool, agent: str | None, since: bool) -> str:
+    base, join = _run_seek(exact=exact, wildcard=wildcard, agent=agent, seek="since" if since else "all")
+    # Keep the same map parameter and query plan on every page. Pack after
+    # LIMIT so the driver decodes one cursor timestamp per page.
+    return (base + join + "($cursor.time IS NULL OR " + _run_boundary("$cursor.time", "$cursor.id") +
+            f") WITH c.id AS id, {_START} AS startedAt, c.agentId AS agentId" + _RUN_ORDER +
+            " RETURN collect({id:id, agentId:agentId}) AS runs, last(collect(startedAt)) AS startedAt")
+
+
+def run_sets_query(workspace: bool) -> str:
+    match = "MATCH (s:RunSet)" if workspace else "UNWIND $agents AS agent MATCH (s:RunSet {agentId:agent})"
+    return (
+        match + " OPTIONAL MATCH (s)-[:INCLUDES]->(c:Conversation) WHERE NOT c.userId IN $excluded "
+        "WITH s, c ORDER BY c.id "
+        "WITH s, collect(CASE WHEN c IS NOT NULL THEN {id:c.id, agentId:c.agentId} END) AS runs "
+        "RETURN properties(s) AS item, runs ORDER BY s.createdAt, s.id"
+    )
+
+
+def skill_ids(visibility: SpaceFilter) -> str:
+    query = (
+        "MATCH (s:Skill) WHERE s.agentId IS NOT NULL AND coalesce(s.retiredReason, '') <> 'forgotten' AND "
+        + visibility.visible("s", "Skill") +
+        " RETURN s.id AS id ORDER BY s.createdAt DESC, id LIMIT $limit"
+    )
+    return visibility.seek_spaces(query, "s", "Skill")
+
+
+def observation_query(visibility: SpaceFilter, *, linked: bool, since: bool = False) -> str:
+    if linked:
+        match = "UNWIND $ids AS id MATCH (o:Observation {conversationId:id}) WHERE "
+    else:
+        match = "MATCH (o:Observation) WHERE o.conversationId IS NULL AND "
+        if since:
+            match += "datetime({datetime:o.createdAt, timezone:'UTC'}) >= datetime({datetime:$since, timezone:'UTC'}) AND "
+    query = (
+        match + visibility.visible("o", "Observation") +
+        " AND ($agentId IS NULL OR o.agentId = $agentId) AND o.supersededById IS NULL "
+        "RETURN o.id AS id, o.conversationId AS run, o.content AS content, o.createdAt AS at"
+    )
+    return visibility.seek_spaces(query, "o", "Observation")
 
 
 def stage_space(cypher: str, *, statements: bool = False) -> str:

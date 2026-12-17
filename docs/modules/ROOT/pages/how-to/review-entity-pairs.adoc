@@ -4,6 +4,8 @@
 include::partial$unreleased.adoc[]
 
 Review possible duplicates before combining their aliases and relationships.
+On a store created before review ids were saved, run the xref:reference/schema-changelog.adoc#review-upgrade[version 2 review upgrade] first.
+The item ids callers already hold still work.
 
 [#personal]
 == Review one user's pairs with agents off
@@ -97,9 +99,29 @@ Otherwise it prefers the entity with more mentions.
 The other entity keeps its provenance and points at the survivor.
 The survivor receives aliases and copies of the other entity's relationships.
 
-To apply one decision across the queue, use `decide_many()` with a minimum similarity.
-Each pair is decided in its own write, highest confidence first.
-A pair invalidated by an earlier merge is skipped.
+The store filters and sorts pairs before returning at most `limit` items.
+Pending pairs use creation time. History uses decision time when present and creation time otherwise.
+Both lists break ties by ascending item id.
+A decision looks up just the named pair before and after the change.
+Counts return all four totals in one row.
+
+== Decide several workspace pairs
+
+Use `decide_many()` with a minimum similarity to apply one decision to all qualifying pending pairs.
+The threshold is inclusive. The call reads up to 1,000 pairs at a time, highest confidence first, breaking ties by ascending item id.
+It returns the number of decisions it committed.
+
+* With `"reject"`, each batch of up to 1,000 pairs commits in one transaction.
+If a pair no longer qualifies, the call selects the batch again.
+* With `"confirm"`, each merge commits separately in order.
+The call rechecks each pair and skips any that a previous merge or another reviewer invalidated.
+
+If a rejection transaction fails, the entire failing batch rolls back and later batches remain unprocessed.
+Earlier batches and completed merges stay committed.
+After a failure or interruption, check `history()` and `pending()` before retrying.
+Repeat the call with the same threshold and decision to process the pairs that still qualify, including any new matches.
+
+include::partial$known-limits/review-queue-cost.adoc[]
 
 If you know both entity ids, a workbench member's session can also xref:how-to/write-entities-facts-preferences.adoc[merge the entities directly] with `session.long_term.merge_duplicate_entities(source_id, target_id)`.
 This requires the same `read` and `share` permissions on `org:` as undoing a merge, even when `curation.direct_writes` is off.

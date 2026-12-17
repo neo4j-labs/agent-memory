@@ -53,14 +53,14 @@ any_on = _leg_gates.any_on
 
 async def require_gds(memory: Memory) -> None:
     """The PageRank leg's check, once per Memory, before any other read of the call."""
-    known = getattr(memory, "_pagerank_gds", None)
+    known = memory._pagerank_gds
     if known is None:
         from neo4j_agent_memory.analytics import GdsAnalytics
 
         bounds = memory.config.analytics
         analytics = await GdsAnalytics.detect(memory.store, timeout=bounds.query_timeout_seconds, grace=bounds.grace_seconds)
         known = (analytics.available, analytics.reason)
-        memory._pagerank_gds = known  # type: ignore[attr-defined]
+        memory._pagerank_gds = known
     if not known[0]:
         raise ConfigError(
             f"context.pagerank_leg needs Graph Data Science, and this store has none ({known[1]}); "
@@ -273,7 +273,7 @@ class GraphRead:
 
         def order(item: str) -> tuple:
             at = when.get(item)
-            stamp = at.timestamp() if hasattr(at, "timestamp") else None
+            stamp = at.timestamp() if at is not None and hasattr(at, "timestamp") else None
             return (-score[item], stamp is None, -(stamp or 0.0), item)
 
         chosen = sorted(score, key=order)[:depth]
@@ -390,14 +390,14 @@ class GraphRead:
                 if not is_user(row):
                     names.setdefault(row["communityId"], []).append(row)
         annotate = await _annotations(self.memory, Community=(row["id"] for row in rows))
-        share = _share(budget, config.communities_share)
+        community_budget = _share(budget, config.communities_share)
         lines: list[ContextLine] = []
         for row in rows:
             named = sorted(names.get(row["id"], ()), key=lambda m: (-int(m.get("mentionCount") or 0),
                                                                      str(m.get("name") or ""), m["id"]))[:NAMED_MEMBERS]
             text = render_community(row, [str(m.get("name") or "") for m in named])
             line = annotate(ContextLine(text, (row["id"], *(m["id"] for m in named)), kind=COMMUNITY))
-            if not budget.admit(COMMUNITIES, line.text, share):
+            if not budget.admit(COMMUNITIES, line.text, community_budget):
                 break
             lines.append(line)
         reports.append(LegReport(COMMUNITY, ROUTE, "ran", len(lines), reason=f"broad: {why}"))
@@ -684,7 +684,7 @@ async def path_leg(memory: Memory, scope: Scope, config: ContextConfig, kind: st
 
     def order(item: str) -> tuple:
         at = when.get(item)
-        stamp = at.timestamp() if hasattr(at, "timestamp") else None
+        stamp = at.timestamp() if at is not None and hasattr(at, "timestamp") else None
         return (-score[item], stamp is None, -(stamp or 0.0), item)
 
     depth = config.leg_depth if kind == MESSAGE else config.statements_depth

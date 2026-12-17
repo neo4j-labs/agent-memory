@@ -25,6 +25,8 @@ All readable workspace statements compete for the same budget, whether or not th
 This includes shared statements from schema version 1 and those written with agents disabled.
 The cache preserves each statement's curation status.
 For a remote pull, the reference server caps the workspace node count at `slices.max_items` and the encoded bytes at `slices.max_bytes`, honoring smaller client limits independently.
+The server ranks workspace candidates in the database and loads their properties in pages of up to 128 nodes.
+It counts the encoded bytes of each complete group and all links that become internal when it joins the selection.
 When the next group exceeds either limit, selection stops before that group.
 
 The agent's own items and published skills are outside this budget.
@@ -45,13 +47,22 @@ The file carries current revisions and conflict ids, leaving out revision histor
 The final line carries the SHA-256 checksum of the intervening record lines, including their newline bytes.
 The header and checksum line are excluded. This detects corruption. The application must still authenticate the server.
 
-A pinned id asks for an accessible item even when it falls outside the budget.
+The server can set a separate `slices.max_non_workspace_items` ceiling.
+By default it includes every required node outside the workspace.
+With a ceiling, these nodes and their metadata must all fit or the server refuses the export.
+This preserves a complete view of each selected user, agent and team.
+Links and deletion records are exempt from this count.
+
+A pinned id asks for an accessible item even when it falls outside the workspace budget.
+Pinned workspace nodes do not count toward the separate ceiling.
 When two entities merge, a pin on a readable former member can follow a redirect to its survivor in the same space.
 The file carries the requested id, the former member's public identifier and the survivor's id.
 It leaves out the former member's content. The cache checks the identity and space before moving a local link.
 When the key can no longer obtain it, the server returns that id as withdrawn.
 The distinction matters for local references.
 A small budget alone must never quarantine a local write.
+
+include::partial$known-limits/slice-export-cost.adoc[]
 
 == What happens at the next refresh
 

@@ -923,7 +923,7 @@ A coroutine: call it with `await`.
 |The store declares a `read_only` that is not a bool.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is at another schema version or draft, or holds data of the hosted service's schema.
+|The store is at another schema version or draft, lacks version 2 review or erasure indexes, or holds data of the hosted service's schema.
 
 |===
 
@@ -994,10 +994,10 @@ A coroutine: call it with `await`.
 |The configuration's embedding dimensions or model differ from the store's.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
-|The store was opened read-only and would have to be written: it is at an older schema version, or it is empty. Nothing is written.
+|The read-only store needs a migration or is empty. Nothing is written.
 
 |xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
-|The store has an unknown schema, an invalid version or no migration path, or an index failed to come online within `index_timeout`. The step from version 1 also reports duplicate node or relationship keys, including prospective keys, malformed aliases and links whose ids cannot be derived. It leaves the version 1 store unchanged in these cases.
+|The store has an unknown schema, an invalid version or no migration path, or an index failed to come online within `index_timeout`. The review upgrade reports inconsistent item ids, missing endpoint ids or duplicate directed pairs. The step from version 1 also reports duplicate node or relationship keys, including prospective keys, malformed aliases and links whose ids cannot be derived. It leaves the version 1 store unchanged in these cases.
 
 |xref:reference/errors.adoc#api-storeerror[`StoreError`]
 |The store declares a `read_only` that is not a bool.

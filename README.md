@@ -23,7 +23,7 @@ uv sync --extra relate        # or: pip install -e ".[relate]"
 | `starlette` (>=0.47, <2) and `uvicorn` (>=0.30, <1), the `server` extra | A reference sync server for one workspace. |
 | A model provider, optional | Whatever neo4j-graphrag's provider classes need, through its own extras, for example `pip install "neo4j-graphrag[openai]"`. |
 
-Importing `neo4j_agent_memory` loads neither `neo4j` nor `relate`; each store imports its engine when it is created.
+Each store imports its engine when it is created. You can read `neo4j_agent_memory.__version__` or use `from neo4j_agent_memory import __version__` to get the installed distribution version without loading either engine or the optional HTTP packages. The wheel includes the `py.typed` marker so type checkers can use the library's annotations.
 
 For hosted REST calls install the `nams` extra and import `MemoryClient` from `neo4j_agent_memory`. See the [optional HTTP client](docs/modules/ROOT/pages/how-to/connect-hosted-service.adoc).
 For an agent synchronizing a local cache, `neo4j_agent_memory.nams.NamsRemote` implements
@@ -283,7 +283,7 @@ Each `LookupResult` contains the memory in `item`, its revision and parents, and
 
 A deletion reason is one of `user_request`, `legal`, `retention_expiry` and `error`. A user's erasure also removes memories supported only by that user in other spaces. Memories still supported by others can retain text from the deleted sources. The store keeps deletion records, including the local space key and the user id on a whole-user erasure.
 
-The package also exports `setup(store, config)` and `migrate(store, config)` as functions; `migrate` moves a store forward to the current schema version, a version 1 store and a store NAMS provisioned included, and is never run implicitly. Existing version 2 stores without the erasure indexes need an explicit `migrate(store, config)` to backfill proposal support links and add the indexes. Stop writers, take a native backup and retry with the same configuration if interrupted. Earlier version 2 drafts require rebuilding the store. Migration checks for duplicate node and relationship keys before writing, including keys it would derive. Pass `convert_judgements=True` to `migrate` to create verdicts from stored conversation judgements. Shared records become workspace memory without curation. Every write through a `Memory` into a store with no schema record, or one at another schema version or draft, is refused before anything is written. Identifier lookup, graph snapshots, slice export and slice import also require a current store. Other reads can still run. A search needs its indexes.
+The package also exports `setup(store, config)` and `migrate(store, config)` as functions; `migrate` moves a store forward to the current schema version, a version 1 store and a store NAMS provisioned included, and is never run implicitly. Existing version 2 stores without the review or erasure indexes need an explicit `migrate(store, config)` to fill in review item ids or proposal support links and add the missing indexes. Stop writers, take a native backup and retry with the same configuration if interrupted. Earlier version 2 drafts require rebuilding the store. Migration checks for duplicate node and relationship keys before writing, including keys it would derive. Pass `convert_judgements=True` to `migrate` to create verdicts from stored conversation judgements. Shared records become workspace memory without curation. Every write through a `Memory` into a store with no schema record, or one at another schema version or draft, is refused before anything is written. Identifier lookup, graph snapshots, slice export and slice import also require a current store. Other reads can still run. A search needs its indexes.
 
 ### Individual stages, analyses and forget jobs
 
@@ -363,6 +363,8 @@ The server can use either backend. A local store has a separate origin. Keep the
 | `cache.outbox.rejected()`, `retry(ids)`, `discard(ids)` | Inspect failed operations, queue them again or discard them locally. These ids identify journal entries. |
 
 The file carries a SHA-256 checksum over its records. Use a trusted channel to authenticate its source.
+An export naming users requires a writable `Memory` and a writable store that implements or delegates `write_guarded`. Unnamed exports remain available on read-only and four-method stores.
+Upgrade all writers together. An erasure admitted during selection or staging makes export raise `VisibilityError` without replacing the destination. During publication, whole-user erasure raises `ConflictError` before admission. Retry after publication or [recovery](docs/modules/ROOT/pages/how-to/pull-and-push.adoc#recover-publication).
 Local sessions are limited to their slice. The server checks grants again on replay.
 Local entity creation is journalled when the outbox is on. Whole-user erasure requires an online store.
 Expiry purges personal nodes. The journal can still contain unsent personal data.
@@ -394,9 +396,13 @@ All results are frozen dataclasses.
 | `Trace`, `Step`, `ToolCall`, `ToolStats`, `Decision` | `reasoning` | a trace's `steps`, a step's `tool_calls`, a tool call's `status` (a `ToolCallStatus` value: `pending`, `success`, `failure`, `error`, `timeout` or `cancelled`), a decision's `chosen` and `alternatives` |
 | `SearchResult`, `Hit`, `LegReport` | `search`, the `search_*` methods, `reasoning.get_precedents` | `hits` (each with `kind`, `id`, `item`, `scores` and `legs`), `legs`, `skipped()`, `crowded()`; each leg report's `status`, `reason`, and the flags `crowded` (a keyword leg that may have missed matches because other rows filled its page) and `cut` (its query was cut at the term limit), which are for the application and are kept out of the memory tools, the adapters and `context()` text |
 | `Context`, `ContextSection`, `ContextLine` | `context`, `recall_*` | `text`, `sections`, `tokens`, `sources`, `section(name)`; each line's `text`, `kind` and `sources`, the ids of the stored items behind it |
-| `FlushResult`, `StageReport` | `flush`, `learn` | `stages`, `complete`, `deferred`, `held`, `stage(name)`; each report's `windows`, `model_calls`, `written` and `failed` |
+| `FlushResult`, `StageReport` | `flush`, `learn` | `stages`, `complete`, `deferred`, `held`, `stage(name)`, each report's `windows`, `model_calls`, `written` and `failed`, and `elapsed_seconds` on both results |
 | `Retained` | `retention.archived` | an item's retention `state`, `reason` and `policy` |
 | `SchemaStatus` | `setup`, `migrate` | `version`, `action` (`created`, `verified`, ...), the embedding model and dimension recorded in the store |
+
+`FlushResult.elapsed_seconds` measures the whole flush. `StageReport.elapsed_seconds` sums the time spent in that stage across passes. Direct `run_stage` and `run_analysis` reports also include durations. Untimed work, including `learn()`, has `None`. Equality ignores both fields.
+
+The [flush guide](docs/modules/ROOT/pages/how-to/flush.adoc) lists the fields on `neo4j_agent_memory.write` records. Each completed stage and call logs at `INFO`. Each recorded failure logs at `WARNING` with its stage and error type. Records at all levels exclude user and conversation IDs, raw errors, stored text, prompts, replies and hook data.
 
 ### Errors
 
@@ -404,8 +410,11 @@ Store, schema, configuration and processing errors are `AgentMemoryError`s. A ca
 
 | Error | Raised when |
 |---|---|
-| `ConfigError` (also a `ValueError`) | A configuration value is invalid or unknown, or a stage cannot run with the models given. |
-| `VisibilityError` | The operation requires another permission or a different scope. Exact reads can instead hide unreadable items with `NotFoundError`. |
+| `ConfigError` (also a `ValueError`) | A configuration value is invalid or unknown, a required hook is missing, or a stage cannot run with the models given. |
+| `StaleError` (a `ConflictError`) | An item, revision or its evidence changed. Catch this first, refresh the data and retry only if the action still applies. |
+| `ConflictError` (also a `ValueError`) | Stored state prevents the operation, for example an agent was deleted. Whole-user erasure blocked by slice publication can be retried after publication or recovery. |
+| `HookError` (also a `ValueError`) | Check `hook` for the configuration name. Fix the redaction function so it returns text. The error omits the hook's exception and data. |
+| `VisibilityError` | The operation requires another permission or a different scope. A failed grant check sets `permission`. `space` gives an already known key or pattern, a safe kind, or `None`. Both fields default to `None`. An unreadable id gives the same result as a missing id. |
 | `QuotaError` | An agent exceeds its configured daily limit. |
 | `LocalStoreError` | A slice fails validation, a refresh is unfinished, the local cache has expired or a local operation is outside its scope. |
 | `RemoteError` | An HTTP request fails or the remote service returns an invalid response. Check `status` for the HTTP status code when available. |
@@ -723,29 +732,44 @@ NAM_TEST_NEO4J_URI=bolt://localhost:7687 NAM_TEST_NEO4J_PASSWORD=... NAM_TEST_RE
 
 Passing means the Relate run passes and the second run passes both engine halves with nothing skipped on Neo4j.
 
-`make help` lists the supported development targets. `make test-library`, `make test-tck`, `make test-langchain`, `make test-pydantic-ai` and `make test-examples` run the corresponding suites through the CI runner below. `make docs` builds the documentation site, and the `ts-*` targets delegate to the TypeScript client's own npm scripts. There are no example-application, Ruff, mypy or publishing targets in 1.0.
+`make help` lists the supported development targets. `make test-library`, `make test-tck`, `make test-langchain`, `make test-pydantic-ai` and `make test-examples` run the corresponding suites through the CI runner below. `make docs` builds the documentation site, and the `ts-*` targets delegate to the TypeScript client's own npm scripts. Run the [static checks](#continuous-integration) directly with the CI script.
 
-Each store-level test runs on Neo4j and on embedded Relate. The suite reads Neo4j from `NAM_TEST_NEO4J_URI`, `NAM_TEST_NEO4J_USER`, `NAM_TEST_NEO4J_PASSWORD` and `NAM_TEST_NEO4J_DATABASE`, and **wipes that database before every test**; unset, the URI defaults to the project's test container on port 17687. Point it only at a database you can lose. The password comes from `NAM_TEST_NEO4J_PASSWORD`: its default is a placeholder that no database accepts, so against a server that answers, the Neo4j tests fail with an authentication error until it is set. `tests/test_readme_examples.py` runs the Python blocks of this README marked `<!-- readme-test -->` on embedded Relate.
+Without `NAM_TEST_NEO4J_URI`, plain pytest runs the embedded Relate cases and skips the Neo4j cases before creating a driver. The reason is `NAM_TEST_NEO4J_URI is not set`. Set `NAM_TEST_REQUIRE_NEO4J=1` to fail on a missing URI or an unreachable server. Authentication errors always fail.
+
+**The tests wipe the selected Neo4j database before every test.** Set `NAM_TEST_NEO4J_URI` and `NAM_TEST_NEO4J_PASSWORD` only for a disposable Neo4j 2026.x database with GDS. `NAM_TEST_NEO4J_USER` and `NAM_TEST_NEO4J_DATABASE` both default to `neo4j`.
+
+`tests/test_readme_examples.py` runs the Python blocks of this README marked `<!-- readme-test -->` on embedded Relate.
 
 ## Continuous integration
 
-GitHub Actions, in `.github/workflows/`. CI is advisory: no branch protection depends on it. No job calls a model or reads a repository secret: every key is the stub placeholder and every model endpoint a closed local port.
+GitHub Actions runs the workflows in `.github/workflows/`. CI is advisory. The Python suites use stub keys and closed local model endpoints.
 
 | When | What runs |
 |---|---|
-| Every pull request into `main` or `v1.0-graphrag-gds` | `ci.yml` runs Python 3.13 on embedded Relate. Two jobs split the library tests, and the compliance kit, LangChain and Pydantic AI adapters, example notebooks, and `docs / site` each run in their own job. The Neo4j cases skip by design. |
-| A pull request into either branch labelled `ci:neo4j` | `ci-neo4j.yml` runs three library shards in parallel, each with its own Neo4j 2026.10.2 service with GDS. A fourth service runs the compliance kit, adapters and example notebooks in sequence. All four jobs set `NAM_TEST_REQUIRE_NEO4J=1`. Without the label, the Neo4j jobs are skipped. |
-| Every push to `main` or `v1.0-graphrag-gds` | Both workflows run. A newer push to `v1.0-graphrag-gds` cancels the previous push run of each workflow. |
-| Nightly (`nightly.yml`, 03:23 UTC) | Both workflows, plus the library suite on embedded Relate on Python 3.11 and 3.14, when `main` has had a commit in the last 24 hours; otherwise only the one-minute check that finds it idle. |
-| On demand | `nightly.yml` from the Actions tab (`workflow_dispatch`): both workflows; tick `pythons` to add 3.11 and 3.14. |
+| Pull request opened, updated or reopened into `main` or `v1.0-graphrag-gds` | `ci.yml` runs the library on embedded Relate with Python 3.11, 3.13 and 3.14. Only 3.13 splits it across two shards and runs the compliance kit, LangChain and Pydantic AI adapters, example notebooks, `Python / static checks` and `docs / site` in separate jobs. |
+| A pull request into either branch labelled `ci:neo4j` | `ci-neo4j.yml` adds three Python 3.13 library shards, each with its own Neo4j 2026.10.2 service with GDS. A fourth service runs the compliance kit, adapters and example notebooks in sequence. All four jobs set `NAM_TEST_REQUIRE_NEO4J=1`. Adding the label starts a run. |
+| A pull request into either branch labelled `ci:scale` | `scale.yml` runs the full workload on Relate and a dedicated Neo4j service with GDS. Adding the label starts a run. |
+| Push to `main` or `v1.0-graphrag-gds` | `ci.yml` and `ci-neo4j.yml` run on 3.13. Pushes to `v1.0-graphrag-gds` also run `scale.yml`. A newer push to `v1.0-graphrag-gds` cancels the previous push run of each of the two CI workflows. |
+| Nightly at 03:23 UTC, once registered | `nightly.yml` runs all three workflows and the 3.11 and 3.14 Relate library jobs if `main` has had a commit in the last 24 hours. Otherwise only the activity check runs. |
+| Manual dispatch, once registered | All three workflows run regardless of activity. Select `pythons` to add 3.11 and 3.14. |
 
 To opt a pull request into the Neo4j half, add the label: `gh pr edit <number> --add-label ci:neo4j`. It then runs on each later push too, until the label is removed. A pull request into any branch other than `main` or `v1.0-graphrag-gds` runs no Python CI.
 
-Each library shard publishes its JUnit report with per-test timings. The library coverage job checks that the reports together contain exactly one result for every collected library test.
+Each library shard publishes its JUnit report with per-test timings. Each engine’s library coverage job checks that the reports together contain exactly one result for every collected test. It then combines Python 3.13 line and branch coverage for `src/neo4j_agent_memory`, shows both percentages in the Actions summary and publishes `coverage.xml` in `coverage-relate` or `coverage-neo4j`. The Neo4j job exercises both engines. Coverage measures the pytest process and excludes child interpreters launched by documentation examples and two-process tests.
+
+Local coverage is off by default. Run `NAM_COVERAGE=1 UV_PYTHON=3.13 .github/scripts/run_suite.sh library relate` to write `coverage.xml` locally.
+
+Scheduling and manual dispatch require `nightly.yml` on the default branch. [Maintainer rollout](CONTRIBUTING.md#continuous-integration) includes selecting required checks, deciding when to register the workflow and recording a manual run. The nightly version job and input stay in place pending that decision.
 
 A job fails on any failed or erroring test, when no test passed, and when a test skips without a listed allowance. Each allowance in `.github/scripts/run_suite.sh` names a skip reason, which must match in full, and the tests it may cover. The Neo4j skip of a Relate run is allowed only on tests of the Neo4j half. For the library suite and the two framework adapters, every test of the Relate half must pass, and with Neo4j every test of both halves must pass; the one exception is a library test that relies on Python 3.12's `isinstance` behaviour, which may skip below Python 3.12. A small pytest plugin, `.github/scripts/nam_ci_backends.py`, records which half each test belongs to. The compliance kit has no halves: there, every test must pass. `.github/scripts/check_junit.py` makes the check from pytest's JUnit output. `test_check_junit.py` checks it on made-up results before every suite.
 
-The same suites run locally with the same script, one at a time (each project's environment is built from its `uv.lock` with `uv sync --locked`):
+The `Python / static checks` job runs mypy on `src/neo4j_agent_memory`, runs Ruff on `src/` and `tests/`, and builds a wheel to verify that `neo4j_agent_memory/py.typed` is present and empty. The script installs the pinned development tools and all library extras from `uv.lock`. Each exception in `pyproject.toml` names the module or file and explains why the rule is relaxed there. Run the job locally from the repository root.
+
+```bash
+UV_PYTHON=3.13 .github/scripts/check_static.sh
+```
+
+Run the test suites one at a time with `run_suite.sh`. It builds each project's environment from its `uv.lock` with `uv sync --locked`.
 
 ```bash
 UV_PYTHON=3.13 .github/scripts/run_suite.sh library relate   # or tck, langchain, pydantic-ai, examples
@@ -759,4 +783,19 @@ The job `docs / site` (in `ci.yml`, so it also runs on pushes to `main` and `v1.
 npm ci && npm run build && npm run test:browser   # needs uv and Google Chrome; docs/README.md has the details
 ```
 
-`relate` mode points `NAM_TEST_NEO4J_URI` at a closed port, so no database is touched. `neo4j` mode needs `NAM_TEST_NEO4J_URI` and `NAM_TEST_NEO4J_PASSWORD` to name a Neo4j with GDS that may be wiped (never the project's own test container on 17687 unless that is what you mean). Never run two suites against one database at the same time.
+`relate` mode points `NAM_TEST_NEO4J_URI` at a closed port, so no database is touched. `neo4j` mode needs `NAM_TEST_NEO4J_URI` and `NAM_TEST_NEO4J_PASSWORD` to name a disposable Neo4j database with GDS. Never run two suites against one database at the same time.
+
+### Scale workload
+
+The library suite runs a smoke test on each selected backend. Use the scale script from the repository root to reproduce it or run the full workload. The script seeds a fresh workspace with stand-in models, checks the inventory and agent totals, times 21 operations and wipes the workspace last.
+
+```bash
+uv run --locked --extra relate python scripts/scale_run.py --engine relate --size smoke --output smoke.json
+uv run --locked --extra relate python scripts/scale_run.py --engine relate --size full --output scale-relate.json
+```
+
+**The Neo4j run deletes all data and schema objects in the selected test database before seeding.** Use only an exclusive disposable Neo4j 2026.x instance with GDS. Set `NAM_TEST_NEO4J_URI` and `NAM_TEST_NEO4J_PASSWORD` as described [above](#development), then run the same command with `--engine neo4j` and a separate output path. Both engines apply their exported file to an empty local Relate store.
+
+Full runs fail if any operation exceeds its [time budget](scripts/scale_budgets.toml) or peak Python memory during export reaches twice the file size. The JSON includes every operation's time, statements and rows returned by reads. Seeding time is separate. The `scale-relate` and `scale-neo4j` artifacts include these results even on a budget miss.
+
+Add `ci:scale` to opt a pull request into full runs. The smoke test ignores the timing and memory budgets. Maintainers manage the label, decide whether to require these checks and review the initial limits against the first full CI measurements on both engines.

@@ -6,11 +6,12 @@ import json
 import math
 import os
 from collections import Counter
+from contextlib import contextmanager
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import TYPE_CHECKING, Any, Callable, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Iterator, Sequence
 
 from neo4j_agent_memory.errors import LocalStoreError
 from neo4j_agent_memory.scope import _literal_id
@@ -100,8 +101,10 @@ def _number(token: str) -> float:
     return n
 
 
-def write(path: Path, header: dict, records: list[dict]) -> SliceInfo:
-    counts = Counter(r["t"] for r in records)
+@contextmanager
+def staged(path: Path, header: dict, records: Sequence[dict | bytes]) -> Iterator[tuple[Path, SliceInfo]]:
+    """Budgeted nodes arrive as their exact encoded lines. Other records are plain maps."""
+    counts = Counter("node" if isinstance(r, bytes) else r["t"] for r in records)
     header.update({name: counts[tag] for tag, name in COUNTS.items()})
     path.parent.mkdir(parents=True, exist_ok=True)
     # Use a distinct private file even for concurrent exports to the same path.
@@ -110,23 +113,29 @@ def write(path: Path, header: dict, records: list[dict]) -> SliceInfo:
             f.write(encoded(header))
             digest = sha256()
             for row in records:
-                line = encoded(row)
+                line = row if isinstance(row, bytes) else encoded(row)
                 f.write(line)
                 digest.update(line)
             f.write(encoded({"t": "checksum", "sha256": digest.hexdigest()}))
             f.close()
-            os.replace(f.name, path)
+            yield Path(f.name), info(header, records)
         finally:
             Path(f.name).unlink(missing_ok=True)
-    return info(header, records)
 
 
-def info(header: dict, records: list[dict]) -> SliceInfo:
+def write(path: Path, header: dict, records: Sequence[dict | bytes]) -> SliceInfo:
+    with staged(path, header, records) as (temp, result):
+        os.replace(temp, path)
+        return result
+
+
+def info(header: dict, records: Sequence[dict | bytes]) -> SliceInfo:
     from neo4j_agent_memory.slices import SliceInfo
 
     return SliceInfo(header["sliceId"], header["agent"], tuple(header["users"]), tuple(header["spaces"]),
                      header["issuedAt"], header["expiresAt"], header["nodes"], header["relationships"],
-                     tuple(r["id"] for r in records if r["t"] == "withdrawn"), header["complete"], header["origin"],
+                     tuple(r["id"] for r in records if isinstance(r, dict) and r["t"] == "withdrawn"),
+                     header["complete"], header["origin"],
                      header["tombstones"], header["withdrawals"], header["erasures"])
 
 

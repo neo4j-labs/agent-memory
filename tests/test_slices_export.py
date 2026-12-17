@@ -1,6 +1,5 @@
 """Server-side selection uses the session's actual grants."""
 
-
 import pytest
 
 from neo4j_agent_memory import Grant, Memory, Principal, Scope, SessionContext, VisibilityError
@@ -8,6 +7,7 @@ from neo4j_agent_memory._slice_format import read
 from neo4j_agent_memory.slices import SliceBudget, read_info
 from neo4j_agent_memory.spaces import grants_user_agent
 from support.sync_cases import A, NOW, seed, server, session
+
 
 async def test_export_selects_only_readable_spaces(store, config, tmp_path):
     memory = await server(store, config)
@@ -277,26 +277,6 @@ async def test_interrupted_upgrade_cannot_export(store, config, tmp_path):
     assert not path.exists()
 
 
-async def test_user_erasure_during_selection_never_publishes_stale_bytes(store, config, tmp_path, monkeypatch):
-    from neo4j_agent_memory._slice_export import _Selection
-
-    memory = await server(store, config.with_values({"forget.batch_nodes": 10}))
-    await memory.remember(A, [{"role": "user", "content": "private text"}])
-    select = _Selection.select
-
-    async def erase_before_publish(selection, **kwargs):
-        await select(selection, **kwargs)
-        assert any(label == "Message" for label, _ in selection.nodes)
-        # A batched job can finish between two reads of the same export.
-        await memory.forget(Scope("sam"))
-
-    monkeypatch.setattr(_Selection, "select", erase_before_publish)
-    path = tmp_path / "interrupted"
-    with pytest.raises(VisibilityError, match="erasure"):
-        await session(memory).slices.export(path=path, users=["sam"])
-    assert not path.exists()
-
-
 async def test_published_skill_does_not_export_private_grounding(store, config, tmp_path):
     from support.skill_scenarios import draft_skill
     from neo4j_agent_memory.stores import RelateStore
@@ -385,3 +365,19 @@ async def test_literal_pull_users_precede_store_and_remote_access(store, config,
         monkeypatch.setattr(cache.store, "read", lambda *args: pytest.fail("read for invalid pull"))
         with pytest.raises(ValueError, match=r"^an id cannot contain '\*'$"):
             await cache.slices.pull(None, users=["*"])
+
+
+async def test_pinned_forwarding_stops_on_broken_hidden_and_cyclic_hops(store, config, tmp_path):
+    memory = await server(store, config)
+    await store.write(
+        "UNWIND $rows AS row CREATE (:Entity {id:row.id, identifier:'public-' + row.id, key:row.id, "
+        "space:row.space, mergedInto:row.target, description:'private'})",
+        {"rows": [dict(id=key, space=space, target=target) for key, space, target in (
+            ("a", "org:", "b"), ("b", "org:", "a"), ("c", "org:", "missing"),
+            ("d", "org:", "other"), ("other", "user:lee", "live"), ("live", "org:", None),
+        )]})
+    path = tmp_path / "cycles"
+    pins = ("public-d", "a", "public-c", "other")
+    info = await session(memory).slices.export(path=path, pinned=pins, budget=SliceBudget(0, 0))
+    assert info.withdrawn == pins
+    assert read(path)[1] == [dict(t="withdrawn", id=pin) for pin in pins]

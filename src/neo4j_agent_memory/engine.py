@@ -29,13 +29,6 @@ _ANALYSIS_VALUES = {
     "betweenness": "betweenness.enabled",
     "retention": "retention.enabled",
 }
-assert tuple(_ANALYSIS_VALUES) == analyse.ORDER
-
-
-def _stage_processing_error(stage: str, error: ModelCallError | OutputError | WindowAbandoned) -> ProcessingError:
-    """Give a single-stage model failure the same public error shape as flush()."""
-    result = FlushResult(stages=(StageReport(stage=stage, failed=(str(error),)),))
-    return ProcessingError(result)
 
 
 async def reclaim(memory: Memory) -> int:
@@ -70,7 +63,7 @@ async def run_stage(memory: Memory, stage: str, scope: Scope, message_ids: Seque
 
         memory._writable()
         async with memory._flush_lock(), memory._forget.flush():
-            return await execute(memory, scope)
+            return await execute(memory, scope, full=scope._wide == "workspace")
     if stage == "skills" and memory.config.agents.enabled:
         from neo4j_agent_memory.write.skills import execute
 
@@ -79,7 +72,7 @@ async def run_stage(memory: Memory, stage: str, scope: Scope, message_ids: Seque
     try:
         return await runner.run_stage(memory, stage, scope, message_ids)
     except (ModelCallError, OutputError, WindowAbandoned) as error:
-        raise _stage_processing_error(stage, error) from error
+        raise ProcessingError._for_stage(stage, str(error)) from error
 
 
 async def run_analysis(memory: Memory, step: str, scope: Scope) -> StageReport:
@@ -126,4 +119,4 @@ async def run_analysis(memory: Memory, step: str, scope: Scope) -> StageReport:
                 raise ProcessingError(result)
             return report
         except (ModelCallError, OutputError, WindowAbandoned) as error:
-            raise _stage_processing_error(step, error) from error
+            raise ProcessingError._for_stage(step, str(error)) from error

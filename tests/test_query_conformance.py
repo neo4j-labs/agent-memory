@@ -119,17 +119,6 @@ EXPECTED = {
     "ENTITY_FULLTEXT_PAGED": lambda r: r == [{"pageSize": 0, "rows": []}],
     "TRACE_VECTOR_SEARCH_USER": lambda r: ids(r) == ["t1"],
     "TRACE_VECTOR_SEARCH_SHARED": lambda r: r == [],
-    # WORKS_AT, RELATED_TO and SAME_AS to e2, EXTRACTED_FROM to m1 and m9; the seed's KNOWS and copied WORKS_AT from e3.
-    "USER_EDGES_FROM_ENTITY": lambda r: sorted((x["source"], x["target"]) for x in r)
-    == [("e1", "e2"), ("e1", "e2"), ("e1", "e2"), ("e1", "m1"), ("e1", "m9"), ("e3", "e1"), ("e3", "e2"), ("e5", "m1")],
-    # STATEMENT_SOURCES_WRITE and ABOUT_WRITE linked st-1 to m1 and e1.
-    # And the seed's property fact pf-1, ABOUT e4 and EXTRACTED_FROM m2; and reconciliation's
-    # links (st-1 SUPERSEDED_BY pf-1, pf-1 CONTRADICTS st-d).
-    "USER_EDGES_FROM_STATEMENT": lambda r: sorted((x["source"], x["target"]) for x in r)
-    # CHOSE_WRITE and REJECTED_WRITE linked st-1 to e1 too (the shared `links` sample); st-d governed by rule-1.
-    # dec-r (DECISION_RECORD's override) is based on m1 and st-1 and follows st-d (ADR 0098).
-    == [("dec-r", "m1"), ("dec-r", "st-1"), ("dec-r", "st-d"), ("pf-1", "e4"), ("pf-1", "m2"), ("pf-1", "st-d"), ("st-1", "e1"),
-        ("st-1", "e1"), ("st-1", "e1"), ("st-1", "m1"), ("st-1", "pf-1"), ("st-d", "rule-1")],
     "DECISION_EXISTING": lambda r: [(sorted(x["labels"]), x["userId"], x["origin"], x["distilled"]) for x in r]
     == [(["Decision", "Statement"], "alice", None, 0)],
     "DECISIONS_BY_ID": lambda r: [(x["id"], x["chosen"]) for x in r] == [("dec-r", "the bus"), ("st-d", "the train")],
@@ -144,7 +133,6 @@ EXPECTED = {
                                                                                        ("GROUNDED_IN", "as-g")])],
     "OWNED_STATEMENTS": lambda r: sorted(x["id"] for x in r) == ["st-1"],
     "OWNED_MESSAGES": lambda r: sorted(x["id"] for x in r) == ["m1", "m9"],
-    "USER_EDGES_FROM_MESSAGE": lambda r: sorted((x["source"], x["target"]) for x in r) == [("m1", "e1"), ("m1", "e4"), ("m2", "e3")],
     "SNAPSHOT_COUNT_NODES": lambda r: first(r)["n"] > 0,
     "SNAPSHOT_COUNT_RELATIONSHIPS": lambda r: first(r)["n"] > 0,
     # The write path. m1 to m3 were seeded without an index; only m9 has one.
@@ -442,7 +430,7 @@ def test_every_fulltext_statement_is_listed_with_the_index_it_queries():
     """Each keyword query is cut to what its index accepts by the index this lists, the read path's
     and the write stages' alike, so every statement that queries a fulltext index is here."""
     fulltext = {getattr(Q, name) for name in QUERY_NAMES if "FULLTEXT INDEX" in getattr(Q, name)}
-    assert set(Q.FULLTEXT_INDEX_OF) == fulltext and len(fulltext) == 13
+    assert set(Q.FULLTEXT_INDEX_OF) == fulltext and len(fulltext) == 15
     for statement, index in Q.FULLTEXT_INDEX_OF.items():
         assert f"(FULLTEXT INDEX {index} FOR $text" in statement
 

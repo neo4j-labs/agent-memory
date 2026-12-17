@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from collections import Counter
@@ -10,13 +11,12 @@ from typing import TYPE_CHECKING, Any, Sequence
 
 from neo4j_agent_memory._local_policy import local_read, local_unsupported
 from neo4j_agent_memory import keys
-from neo4j_agent_memory.errors import NotFoundError, VisibilityError
+from neo4j_agent_memory._scope_filter import run_sets_query
+from neo4j_agent_memory.errors import ConflictError, NotFoundError, VisibilityError
 from neo4j_agent_memory.models import RunSet, RunSetComparison, RunSetMetrics, RunSummary
 from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.namespaces.aggregates import failures, mean, measure, target
-from neo4j_agent_memory.namespaces.runs import _summaries
-from neo4j_agent_memory.namespaces._run_read import user_reads
-from neo4j_agent_memory.namespaces.verdicts import choose, history
+from neo4j_agent_memory.namespaces._run_read import summary_rows, user_reads
 from neo4j_agent_memory.queries import Workbench
 from neo4j_agent_memory.scope import Scope
 
@@ -28,6 +28,12 @@ _MEMBERS = (
     "MATCH (s:RunSet {id: $id})-[:INCLUDES]->(c:Conversation) "
     "RETURN properties(c) AS run ORDER BY c.id"
 )
+
+
+def _run_set(row: dict, runs: list[dict]) -> RunSet:
+    held = sum((c.get("agentId") or "") != row["agentId"] for c in runs)
+    return RunSet(row["id"], row["agentId"], row["name"], row.get("description"), row["createdAt"],
+                  row.get("filter"), row["heldOut"], tuple(c["id"] for c in runs), held, row["erasedMembers"])
 
 
 def _delta(left: RunSetMetrics, right: RunSetMetrics) -> RunSetMetrics:
@@ -81,7 +87,7 @@ class RunSetsMemory:
                 {"ids": ids, "agent": agent, "excluded": sorted(await self._m._forget.excluded_users())})
             missing = set(ids) - {row["id"] for row in rows}
             if missing:
-                raise ValueError(f"runs absent from agent: {sorted(missing)}")
+                raise ConflictError(f"runs absent from agent: {sorted(missing)}")
             props = dict(id=keys.new_id(), agentId=agent, name=name, description=description, filter=filter,
                          heldOut=held_out, erasedMembers=0, createdAt=self._m._now())
             members = [{"id": i, "key": keys.new_id()} for i in ids]
@@ -92,19 +98,16 @@ class RunSetsMemory:
         members = await self._m._read(_MEMBERS, {"id": row["id"]})
         excluded = await self._m._forget.excluded_users()
         runs = [r["run"] for r in members if r["run"]["userId"] not in excluded]
-        held = sum((c.get("agentId") or "") != row["agentId"] for c in runs)
-        result = RunSet(row["id"], row["agentId"], row["name"], row.get("description"), row["createdAt"],
-                        row.get("filter"), row["heldOut"], tuple(c["id"] for c in runs), held, row["erasedMembers"])
-        return result, runs
+        return _run_set(row, runs), runs
 
     @local_read
     async def list(self, scope: Scope) -> list[RunSet]:
         """All sets in the caller's readable agent spaces."""
         agents = await self._readers(scope)
-        rows = await self._m._read(
-            "MATCH (s:RunSet) WHERE $all OR s.agentId IN $agents RETURN properties(s) AS item "
-            "ORDER BY s.createdAt, s.id", {"all": "*" in agents, "agents": sorted(agents)})
-        return [(await self._resolve(r["item"]))[0] for r in rows]
+        rows = await self._m._read(run_sets_query("*" in agents), {
+            "agents": sorted(agents), "excluded": sorted(await self._m._forget.excluded_users()),
+        })
+        return [_run_set(r["item"], r["runs"]) for r in rows]
 
     async def _find(self, agents: set[str] | None, identifier: str) -> tuple[RunSet, list[dict]]:
         rows = await self._m._read("MATCH (s:RunSet {id: $id}) RETURN properties(s) AS item",
@@ -119,16 +122,19 @@ class RunSetsMemory:
         agents = await self._readers(scope)
         return (await self._find(agents, run_set_id))[0]
 
-    async def _members(self, scope: Scope, identifier: str, *, agents: set[str] | None) -> tuple[RunSet, list[RunSummary]]:
+    async def _members(
+        self, scope: Scope, identifier: str, *, agents: set[str] | None,
+    ) -> tuple[RunSet, list[tuple[RunSummary, dict | None]]]:
         # Export is authorized by text access to every user, independently of agent grants.
         users = user_reads(scope, numbers=agents is not None)
         item, runs = await self._find(agents, identifier)
         if "*" not in users and (not runs or any(c["userId"] not in users for c in runs)):
             raise VisibilityError("read permission required on every member's user space")
-        return item, await _summaries(self._m, scope, runs)
+        return item, await summary_rows(self._m, scope, runs)
 
     async def _metrics(self, scope: Scope, identifier: str, agents: set[str]) -> RunSetMetrics:
-        item, runs = await self._members(scope, identifier, agents=agents)
+        item, rows = await self._members(scope, identifier, agents=agents)
+        runs = [summary for summary, _ in rows]
         stats = measure(runs, await failures(self._m, runs))
         distribution = Counter(run.effective_verdict or "none" for run in runs)
         return RunSetMetrics(
@@ -151,14 +157,16 @@ class RunSetsMemory:
     @local_read
     async def export(self, scope: Scope, run_set_id: str, path: str | os.PathLike[str]) -> int:
         """Create a private JSON Lines file, refusing existing paths and numbers-only reads."""
-        item, runs = await self._members(scope, run_set_id, agents=None)
-        verdicts = await history(self._m, item.conversation_ids)
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            for run in runs:
-                v = choose(verdicts[run.id])
-                record = dict(run_id=run.id, task=run.task, first_user_message=run.first_user_message,
-                              outcome=run.outcome, success=run.success,
-                              effective_verdict=dict(value=v.value, score=v.score, source=v.source) if v else None)
-                stream.write(json.dumps(record, ensure_ascii=False) + "\n")
-        return len(runs)
+        _, runs = await self._members(scope, run_set_id, agents=None)
+
+        def write() -> int:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                for run, verdict in runs:
+                    record = dict(run_id=run.id, task=run.task, first_user_message=run.first_user_message,
+                                  outcome=run.outcome, success=run.success,
+                                  effective_verdict=verdict)
+                    stream.write(json.dumps(record, ensure_ascii=False) + "\n")
+            return len(runs)
+
+        return await asyncio.to_thread(write)

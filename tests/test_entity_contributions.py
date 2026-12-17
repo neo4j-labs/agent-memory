@@ -187,3 +187,63 @@ async def test_extract_reassignment_keeps_users_separate(store, config):
     await memory.forget(Scope("v"))
     [row] = await versions(store)
     assert (row["agent"], row["description"], row["chosen"], row["runs"]) == ("b", "First", "First", ["run-u"])
+
+
+async def test_prepare_and_verdict_refresh_are_batched_even_when_winners_change(store, config):
+    from neo4j_agent_memory import keys
+    from neo4j_agent_memory.spaces import grants_workspace
+    from neo4j_agent_memory.write.contributions import prepare
+    from support.scale_metrics import MeteredStore
+    from support.skill_scenarios import session
+
+    meter = MeteredStore(store)
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    m = Memory(meter, config=config.with_values({"agents.enabled": True}), clock=lambda: now)
+    await m.setup()
+    counts = []
+    for size in (5, 500):
+        run = "run" + str(size)
+        await m.runs.start(Scope("u", run, agent_id="a"))
+        await store.write(
+            "UNWIND range(1, $size) AS i WITH $run + toString(i) AS name "
+            "CREATE (e:Entity {id:name, key:name, name:name, space:'org:', description:'recent', rev:'old'}) "
+            "CREATE (:EntityContribution {id:'prior-'+name, agentId:'b', forUserId:'v', source:'extract', "
+            "runIds:['other'], description:'recent', updatedAt:$later})-[:CONTRIBUTES_TO]->(e)",
+            {"run": run, "size": size, "later": now + timedelta(days=1)})
+        rows = [dict(key=run + str(i), id="candidate", description="supported", stamp=keys.mint("extract")["stamp"])
+                for i in range(1, size + 1)]
+        meter.reset()
+        ops = await prepare(m, rows, "a", now, user="u", run_id=run)
+        await m._write_metadata(ops)
+        prepared = meter.statements
+        assert all(r["id"] == r["key"] == r["canonical"] and r["description"] == "recent" for r in rows)
+        meter.reset()
+        await session(m, grants_workspace()).verdicts.record(value="success", conversation_id=run)
+        counts.append((prepared, meter.statements))
+        selected = await store.read(
+            "MATCH (c:EntityContribution)-[:CONTRIBUTES_TO]->(e:Entity) WHERE $run IN c.runIds "
+            "RETURN c.agentId AS agent, c.forUserId AS user, c.runIds AS support, c.description AS text, "
+            "e.description AS chosen, e.parentRevs AS parents, e.id AS id", {"run": run})
+        assert len(selected) == size and {r["id"] for r in selected} == {r["id"] for r in rows}
+        assert all((r["agent"], r["user"], r["support"], r["text"], r["chosen"], r["parents"]) ==
+                   ("a", "u", [run], "supported", "supported", ["old"]) for r in selected)
+    assert counts[0] == counts[1]
+
+
+async def test_refresh_shares_run_outcomes_across_entity_batches(store, config):
+    from support.verdict_projection import NOW, seeded
+
+    m, [run] = await seeded(store, config)
+    await store.write(
+        "UNWIND range(1, 1001) AS i WITH toString(i) AS name "
+        "CREATE (e:Entity {id:name, key:name, name:name, space:'org:', description:'chosen'}) "
+        "CREATE (:EntityContribution {id:'a'+name, source:'extract', runIds:[$run], "
+        "description:'chosen', updatedAt:$now})-[:CONTRIBUTES_TO]->(e) "
+        "CREATE (:EntityContribution {id:'b'+name, source:'extract', runIds:['missing'], "
+        "description:'other', updatedAt:$now})-[:CONTRIBUTES_TO]->(e) "
+        "CREATE (:EntityContribution {id:'c'+name, source:'explicit', runIds:['ignored'], "
+        "description:'explicit', updatedAt:$now})-[:CONTRIBUTES_TO]->(e)",
+        {"run": run, "now": NOW})
+    with m.store.projection([run, "missing"], returned=[run]):
+        await refresh(m, run)
+    assert (await store.read("MATCH (e:Entity) RETURN DISTINCT e.description AS chosen", {})) == [{"chosen": "chosen"}]

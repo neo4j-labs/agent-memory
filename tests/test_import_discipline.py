@@ -7,7 +7,7 @@ import json
 import subprocess
 import sys
 
-import pytest
+from support.missing_target import missing_target as missing_target
 
 SCRIPT = r"""
 import asyncio, json, sys, tempfile, os
@@ -497,7 +497,7 @@ from neo4j_agent_memory.stores import Neo4jStore
 
 
 async def main():
-    store = Neo4jStore.connect(os.environ.get("NAM_TEST_NEO4J_URI", "bolt://127.0.0.1:17687"),
+    store = Neo4jStore.connect(os.environ["NAM_TEST_NEO4J_URI"],
                                (os.environ.get("NAM_TEST_NEO4J_USER", "neo4j"), os.environ.get("NAM_TEST_NEO4J_PASSWORD", "not-a-real-password")),
                                os.environ.get("NAM_TEST_NEO4J_DATABASE", "neo4j"))
     await store.write("MATCH (n) DETACH DELETE n", {})
@@ -534,17 +534,26 @@ def test_the_graph_values_on_relate_import_nothing_heavy():
     assert json.loads(result.stdout.strip().splitlines()[-1])["loaded"] == []
 
 
-def test_the_gds_values_on_neo4j_never_import_the_client():
-    from conftest import neo4j_unreachable, REQUIRE_NEO4J
+def _run_gds_probe() -> subprocess.CompletedProcess[str]:
+    from support.neo4j_target import checked_neo4j_uri
 
-    reason = neo4j_unreachable()
-    if reason:
-        if REQUIRE_NEO4J:
-            pytest.fail(reason)
-        pytest.skip(reason)
-    result = subprocess.run([sys.executable, "-I", "-c", GDS_SCRIPT], capture_output=True, text=True, timeout=120)
+    checked_neo4j_uri()
+    return subprocess.run([sys.executable, "-I", "-c", GDS_SCRIPT], capture_output=True, text=True, timeout=120)
+
+
+def test_the_gds_values_on_neo4j_never_import_the_client():
+    result = _run_gds_probe()
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout.strip().splitlines()[-1])["graphdatascience"] == []
+
+
+def test_gds_probe_needs_a_target(missing_target, monkeypatch):
+    def unexpected_subprocess(*args, **kwargs):
+        raise AssertionError("the GDS subprocess must not run without a test URI")
+
+    monkeypatch.setattr(subprocess, "run", unexpected_subprocess)
+    with missing_target:
+        _run_gds_probe()
 
 
 # The integration modules: importing the package loads none

@@ -6,9 +6,11 @@ from typing import TYPE_CHECKING, AbstractSet, Any, Mapping, NamedTuple, Sequenc
 
 from neo4j_agent_memory import forgetting, keys, queries as Q
 from neo4j_agent_memory._relationships import has_other_relationship, merge_copies, undo_support
+from neo4j_agent_memory._scope_filter import scoped
+from neo4j_agent_memory.errors import StaleError
 from neo4j_agent_memory.forgetting import Op
 from neo4j_agent_memory.scope import Scope
-from neo4j_agent_memory.write.contributions import _choice
+from neo4j_agent_memory.write.contributions import _choices
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -21,21 +23,19 @@ _STALE = "entity contribution selection changed"
 _LOCK = (
     "UNWIND $ids AS id MATCH (e:Entity {space:'org:', id:id}) WITH e ORDER BY e.id "
     "SET e.rev=e.rev WITH e MATCH (e)<-[:CONTRIBUTES_TO]-(c:EntityContribution) "
-    "WITH c ORDER BY c.id SET c.rev=c.rev"
+    "WITH c ORDER BY c.id SET c.rev=c.rev WITH count(c) AS locked "
 )
 # New runs can be added without a revision. Check the complete contribution
 # set, including unselected sources used for re-choosing, under the write lock.
-# As in curation.commit, a conflicting store key aborts the entire batch.
-_CHECK = (
-    "UNWIND $ids AS id MATCH (e:Entity {space:'org:', id:id}) " + Q._entity_support +
+_CHECK = scoped(
+    _LOCK + "UNWIND $ids AS id MATCH (e:Entity {space:'org:', id:id}) " + Q._entity_support +
     "WITH e, $expected[e.id] AS old, versions, sources, members "
     "WHERE e.identifier=old.identifier AND e.key=old.key AND e.rev=old.rev "
     "AND coalesce(e.mergedInto,'')=coalesce(old.mergedInto,'') "
     "AND size(versions)=size(old.versions) AND all(c IN versions WHERE c IN old.versions) "
     "AND size(sources)=size(old.sources) AND all(s IN sources WHERE s IN old.sources) "
     "AND size(members)=size(old.members) AND all(m IN members WHERE m IN old.members) "
-    "WITH count(e) AS found FOREACH (_ IN CASE WHEN found=size($ids) THEN [] ELSE [1] END | "
-    "CREATE (:PipelineMeta {id:'store', workspaceId:''}))"
+    "WITH CASE WHEN count(e)=size($ids) THEN 'committed' ELSE 'stale' END AS outcome RETURN outcome", exact=True,
 )
 
 
@@ -44,8 +44,7 @@ async def read_entities(memory: Memory, ids: set[str]) -> dict[str, dict]:
         return {}
     rows = await memory._read(Q.ERASE_ENTITY, {"ids": sorted(ids)})
     for row in rows:
-        # collect() has no guaranteed order. A rollback for an unrelated
-        # failure must not be mistaken for a stale selection on re-read.
+        # Keep repair order stable across unordered collect() results.
         for field in ("contributions", "versions", "sources", "members"):
             row[field].sort(key=lambda item: item["id"])
     return {row["id"]: row for row in rows}
@@ -120,7 +119,7 @@ async def _repair(memory: Memory, row: dict, selection: Survivor, context: dict,
     pruned, removed_norms, choices = selection
     ops = []
     if choices is not None:
-        ops.extend(await _choice(memory, row["key"], row, choices, aliases=pruned, identity=identity))
+        ops.extend(await _choices(memory, [(row["key"], row, choices)], aliases=pruned, identity=identity))
     if removed_norms:
         params = {**Scope("").params(), "targetId": row["id"]}
         if not ops and pruned is not None:
@@ -260,7 +259,7 @@ async def remove_selected(memory: Memory, agent_id: str, selected: Sequence[Mapp
     current = [(e["id"], c) for e in entities.values() for c in e["contributions"] if c["id"] in wanted]
     if (len(current) != len(wanted) or {c["id"] for _, c in current} != wanted.keys()
             or any(c != wanted[c["id"]] or c["entityId"] != owner for owner, c in current)):
-        raise ValueError(_STALE)
+        raise StaleError(_STALE)
 
     remaining = {}
     for entity in entities.values():
@@ -277,10 +276,7 @@ async def remove_selected(memory: Memory, agent_id: str, selected: Sequence[Mapp
     fields = ("identifier", "key", "rev", "mergedInto", "versions", "sources", "members")
     expected = {i: {field: e[field] for field in fields} for i, e in entities.items()}
     ids = sorted(entities)
-    try:
-        await memory._write_metadata([(_LOCK, {"ids": ids}), (_CHECK, {"ids": ids, "expected": expected}), *ops])
-    except Exception:
-        if await read_entities(memory, set(entities)) != entities:
-            raise ValueError(_STALE) from None
-        raise
+    guard = (_CHECK, {"ids": ids, "expected": expected})
+    plan = forgetting.RemovalPlan(ops, [guard], _STALE)
+    await forgetting.commit_deletion(memory, plan)
     return len(wanted)

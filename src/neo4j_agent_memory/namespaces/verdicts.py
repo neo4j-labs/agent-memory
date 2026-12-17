@@ -4,41 +4,26 @@ from __future__ import annotations
 
 import math
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any, Sequence
+from typing import TYPE_CHECKING, Any
 
 from neo4j_agent_memory._local_policy import local_read, local_unsupported
 from neo4j_agent_memory import keys
 from neo4j_agent_memory._scope_filter import RUN_SPACE
+from neo4j_agent_memory._verdict_read import choose, history
 from neo4j_agent_memory.errors import IdConflictError, NotFoundError, VisibilityError
 from neo4j_agent_memory.models import Verdict
 from neo4j_agent_memory.namespaces._args import _by_arg, _text_arg
 from neo4j_agent_memory.namespaces._ids import caller_id, required_id
-from neo4j_agent_memory.namespaces.runs import run_id
-from neo4j_agent_memory.namespaces._run_read import user_reads
-from neo4j_agent_memory.queries import VERDICT_HISTORY, Workbench
+from neo4j_agent_memory.namespaces._run_read import run_id, user_reads
+from neo4j_agent_memory.queries import Workbench
 from neo4j_agent_memory.scope import Scope, _SessionScope
-from neo4j_agent_memory.spaces import _access, check
+from neo4j_agent_memory.spaces import _access, _check_record
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
 
 
 _VALUES = ("success", "partial", "failure", "cannot_tell")
-
-
-def choose(verdicts: Sequence[Verdict]) -> Verdict | None:
-    """The records are newest first. A human may deliberately choose cannot_tell."""
-    human = next((v for v in verdicts if v.source == "human"), None)
-    return human or next((v for v in verdicts if v.value != "cannot_tell"), None)
-
-
-async def history(memory: Memory, ids: Sequence[str]) -> dict[str, list[Verdict]]:
-    """Bulk read for conversation ids already selected through the caller's grants."""
-    result: dict[str, list[Verdict]] = {cid: [] for cid in ids}
-    if ids:
-        for row in await memory._read(VERDICT_HISTORY, {"ids": list(ids)}):
-            result[row["id"]].append(Verdict.from_row(row["verdict"]))
-    return result
 
 
 async def requested(memory: Memory, cid: str, now: datetime) -> dict[str, Any]:
@@ -80,7 +65,7 @@ async def _run(memory: Memory, scope: Scope, cid: str | None, *, action: str) ->
         if _access(spaces, agent) is None:
             raise NotFoundError("run not found")
     if isinstance(scope, _SessionScope) and action in ("share", "write"):
-        check(scope, action, "user:" + user)
+        _check_record(scope, action, "user:" + user)
     elif scope._wide == "workspace" and action == "write":
         raise VisibilityError("write permission required on user space")
     return row

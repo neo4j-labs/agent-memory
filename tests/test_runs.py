@@ -90,6 +90,34 @@ async def test_paging(memory):
             await memory.runs.list(W, limit=bad)
 
 
+async def test_list_cursor_follows_the_last_returned_run(memory):
+    # One page ends before an older run. The next ends inside a timestamp tie.
+    await memory.store.write(
+        "UNWIND $rows AS row CREATE (c:Conversation) SET c += row",
+        {"rows": [dict(id=cid, userId="u", space="user:u", createdAt=T - timedelta(days=age))
+                  for cid, age in (("x", 0), ("y", 0), ("a", 1), ("b", 1), ("c", 1), ("d", 1))]},
+    )
+    first = await memory.runs.list(S, limit=2)
+    assert first.next == f"{T.isoformat()}|y"
+    second = await memory.runs.list(S, limit=2, after=first.next)
+    assert second.next == f"{(T - timedelta(days=1)).isoformat()}|b"
+    third = await memory.runs.list(S, limit=2, after=second.next)
+    assert third.next is None
+    assert [run.id for page in (first, second, third) for run in page.items] == list("xyabcd")
+
+
+def test_run_lookup_has_no_paging_protocol():
+    from neo4j_agent_memory._scope_filter import run_lookup_query
+
+    grants = dict(exact=True, wildcard=False, agent=None)
+    lookup = run_lookup_query(**grants)
+    assert "$conversationId" in lookup and " AS startedAt" in lookup
+    assert all(token not in lookup for token in ("$cursor", "$after", "$limit", "$since", "$end", "ORDER BY", "collect("))
+    for invalid in (dict(fields="criteria"), dict(after=True), dict(mixed=True), dict(since=True), dict(daily=True)):
+        with pytest.raises(TypeError, match="unexpected keyword"):
+            run_lookup_query(**grants, **invalid)
+
+
 async def test_grants_and_scope(memory):
     m = memory
     user = sess(m, grants_user_agent("u", "a"), "u", "a")
@@ -178,3 +206,26 @@ async def test_stale_supplied_run_times_cannot_recreate_erased_data(memory):
     with pytest.raises(ScopeError):
         await m.runs.complete(S, completed_at=T)
     assert await m.runs.get(S) is None
+
+
+@pytest.mark.parametrize("outcome", ["cancel", "error"])
+@pytest.mark.parametrize("method,args,reads", [
+    ("list", (), 4), ("stats", (), 5), ("daily", (1, "UTC"), 3), ("observations", (), 3),
+])
+async def test_summary_reads_join_siblings(memory, outcome, method, args, reads):
+    from support.read_barrier import ReadBarrier
+    from support.recording import RecordingStore
+    from write_fakes import ScriptedLLM
+
+    await memory.runs.start(S)
+    barrier = ReadBarrier(reads, outcome)
+
+    class BarrierStore(RecordingStore):
+        async def read(self, cypher, params):
+            if "ids" not in params:
+                return await super().read(cypher, params)
+            assert params["ids"] == ["chat"]
+            await barrier.wait(cypher, fail="t.completedAt IS NOT NULL" in cypher)
+
+    m = Memory(BarrierStore(memory.store), config=memory.config.with_values({"extract.enabled": True}), llm=ScriptedLLM())
+    await barrier.check(getattr(m.runs, method)(S, *args))

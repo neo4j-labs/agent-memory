@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ try:
 except ImportError as exc:
     raise ImportError("Install neo4j-agent-memory[nams] to use the HTTP client") from exc
 
+from neo4j_agent_memory._file_io import file_call, finish
 from neo4j_agent_memory._hosted import HostedAPI, HostedReasoning, HostedShortTerm
 from neo4j_agent_memory.errors import ConfigError, LocalStoreError, RemoteError
 from neo4j_agent_memory.remote import (
@@ -99,6 +101,21 @@ class _HTTP:
             return _json(response) if response.content else None
 
 
+@asynccontextmanager
+async def _download_file(directory: Path):
+    opening = asyncio.create_task(asyncio.to_thread(NamedTemporaryFile, dir=directory, delete=False))
+    try:
+        yield await finish(opening)
+    finally:
+        # Even when finish re-raises cancellation, the completed task owns the open file.
+        file = opening.result()
+        try:
+            if not file.closed:
+                await file_call(file.close)
+        finally:
+            await file_call(Path(file.name).unlink, missing_ok=True)
+
+
 class NamsRemote(_HTTP):
     """The sync protocol over HTTP, for the reference server or a compatible service."""
 
@@ -124,20 +141,17 @@ class NamsRemote(_HTTP):
             await self.identify()
         target = Path(target)
         async with self._response("POST", "slices", json=request.to_dict()) as response:
-            file = NamedTemporaryFile(dir=target.parent, delete=False)
-            temporary = Path(file.name)
-            try:
-                with file:
-                    async for chunk in response.aiter_bytes():
-                        file.write(chunk)
+            async with _download_file(target.parent) as file:
+                temporary = Path(file.name)
+                async for chunk in response.aiter_bytes(chunk_size=64 * 1024):
+                    await file_call(file.write, chunk)
+                await file_call(file.close)
                 try:
-                    info = read_info(temporary)
+                    info = await file_call(read_info, temporary)
                 except LocalStoreError:
                     raise RemoteError("Invalid or incomplete slice from the server") from None
-                os.replace(temporary, target)
+                await file_call(os.replace, temporary, target)
                 return info
-            finally:
-                temporary.unlink(missing_ok=True)
 
     async def push(self, entries: Sequence[JournalEntry]) -> list[Ack]:
         if any(b.seq <= a.seq for a, b in zip(entries, entries[1:])):

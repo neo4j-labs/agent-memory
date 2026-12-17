@@ -1,0 +1,20 @@
+[NOTE]
+.Known limit
+====
+A named agent uses an index to find its conversations.
+Without `since`, `runs.stats`, `runs.tool_usage`, `runs.tool_gaps`, `runs.unmet_criteria`, `runs.step_vocabulary`, `runs.similar` and `runs.observations` cover every matching run.
+Pass `since` to limit these reports.
+`runs.daily` uses its own calendar range, including any extra days needed for the rolling rate.
+Both stores can still inspect older runs of that agent to find conversations without a recorded start.
+Relate can also check the date after the agent lookup for runs with a recorded start.
+
+Reports send selected run ids in batches of at most 1,000.
+Tool reports and similarity use pages of 128 runs.
+For run summaries and curation evidence, the store returns at most one verdict row per selected run.
+A long verdict history can still take time to sort inside the store.
+`runs.list` summarizes only its returned page, but finding a page can involve sorting the agent's history.
+Workspace-wide reports and listings can examine all conversations.
+Unassigned can also require a scan because a missing agent id has no index entry.
+Select a named agent or one user where possible.
+See xref:how-to/many-users.adoc#measured-costs[measured costs for agent reports and the first page of runs].
+====

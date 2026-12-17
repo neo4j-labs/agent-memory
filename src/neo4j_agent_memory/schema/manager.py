@@ -133,12 +133,16 @@ async def reset(store: GraphStore) -> None:
 
 
 _ERASURE_INDEXES = frozenset(o.name for o in current.ERASURE_INDEXES)
+_REVIEW_INDEXES = frozenset(o.name for o in current.REVIEW_INDEXES)
 
 
-def _require_erasure_indexes(names: frozenset[str]) -> None:
+def _require_migrated_indexes(names: frozenset[str]) -> None:
     if _ERASURE_INDEXES - names:
         raise UpgradeRequiredError("The version 2 store lacks the erasure indexes",
                                    "migrate() to backfill proposal support and create the erasure indexes")
+    if _REVIEW_INDEXES - names:
+        raise UpgradeRequiredError("The version 2 store lacks the review indexes",
+                                   "migrate() to backfill SAME_AS.itemId and create the review indexes")
 
 
 async def require_schema_record(store: GraphStore) -> None:
@@ -163,7 +167,7 @@ async def require_schema_record(store: GraphStore) -> None:
         raise UpgradeRequiredError(f"{refusal.found}; nothing was written", refusal.required)
     indexes = await store.read(Q.SHOW_INDEXES, {})
     if indexes:
-        _require_erasure_indexes(frozenset(row["name"] for row in indexes))
+        _require_migrated_indexes(frozenset(row["name"] for row in indexes))
     _SET_UP.add(store)
 
 
@@ -407,7 +411,7 @@ async def setup(
     _check_embedding(state, config)
     dimensions = record.embedding_dimensions if record.embedding_dimensions is not None else config.embedding.dimensions
     if version == CURRENT_VERSION:
-        _require_erasure_indexes(state.index_names)
+        _require_migrated_indexes(state.index_names)
         await _check_declared(store, state, index_timeout)
         await current.check_literal_ids(store)
         if not read_only:
@@ -461,17 +465,23 @@ async def migrate(
     if not applied:
         if not is_read_only(store):
             await ensure_batch_guard(store, state.constraint_names)
-        if version == CURRENT_VERSION and _ERASURE_INDEXES - state.index_names:
-            if is_read_only(store):
-                raise ReadOnlyError("migrate() needs a writable store to upgrade the erasure indexes")
-            # Install the indexes last. Until then the store still requires
-            # migration, even after a crash partway through the backfill.
-            await current.backfill_support(store)
-            for index in current.ERASURE_INDEXES:
-                if index.name not in state.index_names:
+        if version == CURRENT_VERSION:
+            missing = (_ERASURE_INDEXES | _REVIEW_INDEXES) - state.index_names
+            if missing and is_read_only(store):
+                raise ReadOnlyError("migrate() needs a writable store to upgrade the version 2 indexes")
+            if missing & _REVIEW_INDEXES:
+                await current.review_keys(store, write=False)
+                await current.review_keys(store, write=True)
+                applied += ("Backfill SAME_AS.itemId and add the version 2 review indexes.",)
+            if missing & _ERASURE_INDEXES:
+                await current.backfill_support(store)
+                applied += ("Backfill proposal support and add the version 2 erasure indexes.",)
+            # Install indexes last. A crash during either backfill leaves migration required.
+            for index in (*current.ERASURE_INDEXES, *current.REVIEW_INDEXES):
+                if index.name in missing:
                     await store.write(index.statement(), {})
-            await _await_indexes(store, index_timeout)
-            applied = ("Backfill proposal support and add the version 2 erasure indexes.",)
+            if missing or any(state.index_states[name] != _IndexState.ONLINE for name in _REVIEW_INDEXES):
+                await _await_indexes(store, index_timeout)
         model = await _pin_model(store, state.record, config, version, config.embedding.dimensions)
     else:
         _BATCH_GUARDS.add(store)

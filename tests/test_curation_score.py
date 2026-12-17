@@ -3,7 +3,8 @@
 import pytest
 
 from neo4j_agent_memory import ConfigError, MemoryConfig
-from neo4j_agent_memory.write.curation import _inputs, equivalence, score
+from neo4j_agent_memory.write.curation import _inputs, score
+from neo4j_agent_memory.write.curation_candidates import equivalence
 
 
 def fact(**fields):
@@ -66,3 +67,75 @@ def test_curation_caps_are_nonnegative_integers(name):
     for value in (-1, 1.0, True, None):
         with pytest.raises(ConfigError, match=key):
             config.with_values({key: value})
+
+
+def test_redaction_version_is_a_nonempty_string():
+    key = "curation.redact_version"
+    assert MemoryConfig().to_dict()[key] == "1"
+    for invalid in (None, 1, "", "  "):
+        with pytest.raises(ConfigError, match=key):
+            MemoryConfig().with_values({key: invalid})
+
+
+async def test_score_configuration_and_verdict_changes_match_a_full_pass(store, config):
+    from neo4j_agent_memory import engine
+    from support.curation_scenarios import W, evidence, scripted
+
+    memory = await scripted(store, config)
+    await evidence(memory, "sam", "a")
+    await memory.flush()
+    assert not await memory.review.pending(W, kind="promotion")
+    memory = await scripted(store, config, extra={"curation.review_at": .2})
+    for verdict, expected in ((None, .24), ("success", .44), ("failure", .24)):
+        if verdict:
+            await memory.verdicts.record(W, conversation_id="run-a", value=verdict)
+        await memory.flush()
+        [row] = await memory.review.pending(W, kind="promotion")
+        assert row.score == pytest.approx(expected)
+        assert not (await memory.flush()).stage("curation").written
+        assert not (await engine.run_stage(memory, "curation", W)).written
+        assert await memory.review.pending(W, kind="promotion") == [row]
+    memory = await scripted(store, config)
+    await memory.flush()
+    assert not await memory.review.pending(W, kind="promotion")
+
+
+@pytest.mark.parametrize("runs,count", [(1, 1), (1, 1000), (1001, 1)])
+async def test_evidence_verdict_projection(store, config, runs, count):
+    from neo4j_agent_memory.write.curation import _evidence
+    from support.verdict_projection import seeded
+
+    m, ids = await seeded(store, config, runs=runs, count=count)
+    items = {key: dict(id=key, agentId="a") for key in ("first", "second")}
+    with m.store.projection(ids):
+        values = await _evidence(m, items)
+    assert values == dict.fromkeys(ids, "success")
+    counts = _inputs(list(items.values()), values)
+    assert counts["runs"] == runs and counts["verdict_balance"] == 1
+    assert [s["verdicts"] for s in counts["support"]] == [{"success": runs}] * 2
+
+
+async def test_evidence_and_recount_match_history(store, config):
+    from neo4j_agent_memory._verdict_read import choose
+    from neo4j_agent_memory.write.curation import _evidence, recount
+    from support.verdict_projection import mixed_histories
+
+    m, records = await mixed_histories(store, config)
+    expected = {cid: v.value if (v := choose(entries)) else None for cid, entries in records.items()}
+    items = {key: dict(id=key, agentId="a") for key in ("first", "second")}
+    with m.store.projection(records, returned=[cid for cid in records if records[cid]]):
+        values = await _evidence(m, items)
+    assert values == expected
+    original = _inputs(list(items.values()), expected)
+    with m.store.projection(records, returned=[cid for cid in records if records[cid]]):
+        _, counts = await recount(m, list(items))
+    assert counts == original and score(counts) == score(original)
+    # Each fixture message shares the run id. Neither exclusion may reach the verdict lookup.
+    run, message = list(records)[-2:]
+    surviving = [cid for cid in records if cid not in (run, message)]
+    for item in items.values():
+        item["sources"] = [s for s in item["sources"] if s["run"] in surviving]
+    with m.store.projection(surviving, returned=[cid for cid in surviving if records[cid]]):
+        kept, counts = await recount(m, list(items), excluding_runs=[run], excluding_message=message)
+    assert kept == list(items)
+    assert counts == _inputs(list(items.values()), expected)

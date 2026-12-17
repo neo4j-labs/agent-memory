@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Catch `StaleError` before `ConflictError` to refresh changed state. Both
+  still match `ValueError`. `HookError` also matches `ValueError` and names
+  the failing hook. A non-string redaction now raises `HookError`, including
+  during summary preparation where it previously raised `TypeError`. Missing
+  required redaction configuration raises `ConfigError`. Memory tools keep
+  `{"error": "<type name>: <message>"}` and report the new exception names.
+- `VisibilityError` now provides optional `permission` and `space` fields.
+  A grant check includes an exact key only when the caller already knows it.
+
 - **1.0 (unreleased):** Replace the 0.8 Python API with the graph-native
   `Memory` core, Neo4j and embedded Relate stores, optional model-driven stages
   and graph analytics, and separate LangChain and Pydantic AI adapters. See
@@ -21,6 +30,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `FlushResult.elapsed_seconds` measures a flush and `StageReport.elapsed_seconds`
+  measures a stage across passes or a direct stage or analysis run. The
+  `neo4j_agent_memory.write` logger emits `INFO` summaries and `WARNING`
+  records with the stage and error type. No level logs user or conversation
+  IDs, raw errors, stored text, prompts, replies or hook data.
+- The wheel ships `py.typed` for type checkers. Read the installed version
+  through `neo4j_agent_memory.__version__` without loading a database engine.
+  Run CI's mypy, Ruff and wheel checks with `.github/scripts/check_static.sh`.
 - `neo4j_agent_memory.testing`: deterministic stand-in models for tests and
   examples (`ScriptedEmbedder`, `scripted_embedding`, `ScriptedLLM`), with a
   default reply for every structured output a write stage asks for. Not for

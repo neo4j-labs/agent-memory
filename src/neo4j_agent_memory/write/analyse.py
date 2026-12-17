@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping, Sequence
 from neo4j_agent_memory.write.llm import UserForgotten
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._write_batch import Op
-from neo4j_agent_memory.errors import AnalyticsUnavailableError, ConfigError
+from neo4j_agent_memory.errors import AnalyticsUnavailableError, ConfigError, ProcessingError
 from neo4j_agent_memory.models import StageReport
 from neo4j_agent_memory.schema.v1 import ANALYSIS_ID_PREFIX
 from neo4j_agent_memory.write.discovery import FlushSelection
@@ -43,7 +43,6 @@ if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
     from neo4j_agent_memory.write.stage_run import StageRun
 
-ERROR_CHARS = 200  # of one user's error in a step's report
 
 # The after-pass steps in run order.
 ORDER = ("entity_structure", "node_similarity", "resolve_structure", "communities", "community_summaries",
@@ -106,8 +105,17 @@ def after_pass_steps(memory: Memory) -> list[Any]:
         from neo4j_agent_memory.write.retention import RetentionStep
 
         steps.append(RetentionStep(memory))
-    assert [s.name for s in steps] == sorted((s.name for s in steps), key=ORDER.index)
+    names = [s.name for s in steps]
+    if names != sorted(names, key=ORDER.index):
+        raise RuntimeError(f"analysis steps are out of order: {names}")
     return steps
+
+
+def check_entities(step: str, nodes: Sequence[str], entities: Sequence[Mapping[str, Any]], *,
+                   message: str = "an edge reached an entity of another user") -> None:
+    """Reject a graph containing any entity outside the rows read for this user."""
+    if not set(nodes) <= {row["id"] for row in entities}:
+        raise ProcessingError._for_stage(step, message)
 
 
 def needs_gds(step: Any) -> str | None:
@@ -168,6 +176,7 @@ async def run_after_pass(memory: Memory, steps: Sequence[Any], semaphore: asynci
         if not run.checkpoint():
             reports.append(run.report())
             break
+        started = memory._timer()
         # The community steps run through communities.py's own functions.
         if step.name in ("communities", "community_summaries"):
             from neo4j_agent_memory.write import communities
@@ -175,7 +184,7 @@ async def run_after_pass(memory: Memory, steps: Sequence[Any], semaphore: asynci
             await (communities._communities if step.name == "communities" else communities._summaries)(run, after)
         else:
             await step.run(run, after)
-        reports.append(run.report())
+        reports.append(run.report(started=started))
     return reports
 
 
@@ -271,10 +280,20 @@ async def each_user(run: StageRun, step: str, config: str, fraction: float,
     One user's failure (a GDS timeout among them) is recorded and leaves it as it was; the others
     go on, and `flush()` raises `ProcessingError` at the end (ADR 0076)."""
     memory = run.memory
-    sizes = await user_sizes(memory, run.selection)
-    if memory.config.agents.enabled and step in ("salience", "structural"):
-        sizes.update({r["space"]: r["size"] for r in await memory._read(Q.ANALYSIS_AGENT_SIZES, {})})
-    known = await records(memory, step, run.selection)
+    try:
+        async with asyncio.TaskGroup() as group:
+            users = group.create_task(user_sizes(memory, run.selection))
+            existing = group.create_task(records(memory, step, run.selection))
+            agents = None
+            if memory.config.agents.enabled and step in ("salience", "structural"):
+                agents = group.create_task(memory._read(Q.ANALYSIS_AGENT_SIZES, {}))
+    except ExceptionGroup as errors:
+        # All sibling reads have finished. Keep the original store exception.
+        raise errors.exceptions[0] from None
+    sizes = users.result()
+    if agents is not None:
+        sizes.update({r["space"]: r["size"] for r in agents.result()})
+    known = existing.result()
     for user in run.selection.users(sizes):
         if not run.checkpoint():
             break
@@ -299,4 +318,4 @@ async def each_user(run: StageRun, step: str, config: str, fraction: float,
         except UserForgotten:
             run.drop("the user is being forgotten")
         except Exception as error:  # noqa: BLE001 - one user's failure leaves it as it was; the others go on
-            run.failed.append(f"user {user}: {type(error).__name__}: {error}"[:ERROR_CHARS])
+            run.fail_user(user, error)

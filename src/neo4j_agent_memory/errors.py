@@ -29,6 +29,22 @@ class ConfigError(AgentMemoryError, ValueError):
     """A configuration value is invalid or unknown."""
 
 
+class ConflictError(AgentMemoryError, ValueError):
+    """Stored state prevents the requested operation."""
+
+
+class StaleError(ConflictError):
+    """The state used for the operation changed. Refresh before retrying."""
+
+
+class HookError(AgentMemoryError, ValueError):
+    """A configured hook failed or returned a value of the wrong type."""
+
+    def __init__(self, message: str, *, hook: str) -> None:
+        self.hook = hook
+        super().__init__(message)
+
+
 class EmbeddingLengthError(AgentMemoryError, ValueError):
     """An embedding does not have the configured number of dimensions.
 
@@ -93,6 +109,11 @@ class QuotaError(AgentMemoryError):
 class VisibilityError(AgentMemoryError):
     """The caller's scope or grants do not allow this operation."""
 
+    def __init__(self, message: str, *, permission: str | None = None, space: str | None = None) -> None:
+        self.permission = permission
+        self.space = space
+        super().__init__(message)
+
 
 class IdConflictError(ScopeError):
     """A write gives an id that already names a record of its scope with other
@@ -116,6 +137,13 @@ class ProcessingError(AgentMemoryError):
     """`flush()` finished what it could, and the store is still not fully processed:
     a window failed, or some messages have no `index` and no stage can reach them.
     `result` is the `FlushResult` of the call (ADR 0076)."""
+
+    @classmethod
+    def _for_stage(cls, stage: str, message: str) -> ProcessingError:
+        """Give a single-stage failure the same report shape as flush()."""
+        from neo4j_agent_memory.models import FlushResult, StageReport
+
+        return cls(FlushResult(stages=(StageReport(stage=stage, failed=(message,)),)))
 
     def __init__(self, result: FlushResult) -> None:
         self.result = result

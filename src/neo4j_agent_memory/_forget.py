@@ -10,8 +10,8 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory._write_batch import CommitCondition, WRITE_GUARD_REASONS, WriteOutcome
-from neo4j_agent_memory.errors import ScopeError
+from neo4j_agent_memory._write_batch import CommitCondition, WRITE_GUARD_REASONS, WriteOutcome, commit_guarded
+from neo4j_agent_memory.errors import ConflictError, ScopeError
 from neo4j_agent_memory.schema import manager as schema
 from neo4j_agent_memory.schema.erasure_records import ERASURE_PREFIX, erasure_id
 from neo4j_agent_memory.scope import Scope
@@ -170,13 +170,9 @@ class ForgetJobs:
                 return WriteOutcome.ERASED
             if fence is not None:
                 return await fence.write(ops, condition)
-            if condition is None:
-                await self.store.write_batch(ops)
-            else:
-                try:
-                    await write_guarded(self.store, [condition.op], ops, reasons=WRITE_GUARD_REASONS)
-                except GuardRefused:
-                    return condition.refused
+            if condition is not None:
+                return await commit_guarded(self.store, ops, condition)
+            await self.store.write_batch(ops)
             return WriteOutcome.COMMITTED
         finally:
             writers.remove(finished)
@@ -242,10 +238,16 @@ class ForgetJobs:
         return job
 
     async def _open_job(self, job: EraseJob, context: dict) -> None:
-        await self.store.write_batch([(Q.FORGET_JOB_START_REQUEST, {
+        params = {
             **self._job_params(job), "at": context["at"], "reason": context["reason"],
             "by": context["by"], "byKind": context["by_kind"],
-        })])
+        }
+        try:
+            await write_guarded(self.store, [(Q.FORGET_PUBLICATION_GUARD, job.key)],
+                                [(Q.FORGET_JOB_START_REQUEST, params)], reasons=("publishing",))
+        except GuardRefused as refusal:
+            raise ConflictError("Slice publication in progress. Retry erasure after publication "
+                                "or explicit recovery of a stopped publisher.") from refusal
 
     @staticmethod
     def _job_params(job: EraseJob) -> dict:

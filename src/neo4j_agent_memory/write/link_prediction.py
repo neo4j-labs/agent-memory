@@ -112,9 +112,9 @@ async def suggestions(memory: Memory, user: str, config: Any) -> list[dict[str, 
     relations = await memory._read(Q.COMMUNITY_RELATIONS, params)
     nodes, edges = build_graph(entities, await memory._read(Q.COMMUNITY_MENTION_LINKS, params),
                                await memory._read(Q.COMMUNITY_ABOUT_LINKS, params), relations, memory.config.communities)
+    analyse.check_entities(LINK_PREDICTION, nodes, entities)
     if len(nodes) < 2:
         return []
-    assert set(nodes) <= {row["id"] for row in entities}, "an edge reached an entity of another user"
     live = live_map(entities)
     related = {frozenset((live[r["source"]], live[r["target"]])) for r in relations
                if r["source"] in live and r["target"] in live}

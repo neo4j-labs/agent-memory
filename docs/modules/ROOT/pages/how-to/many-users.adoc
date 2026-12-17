@@ -64,6 +64,56 @@ include::partial$known-limits/fulltext-scores.adoc[]
 
 include::partial$known-limits/names-shared-across-users.adoc[]
 
+=== With agents enabled
+
+Check how much history each operation examines, even when it returns only a few items.
+
+[cols="2,3"]
+|===
+| Call | What the work depends on
+
+| `runs.stats`, `runs.daily`, `runs.tool_usage`, `runs.tool_gaps`, `runs.unmet_criteria`, `runs.step_vocabulary`, `runs.similar`, `runs.observations`, `runs.list`
+| Run history in the selected scope and time range. A named agent uses an index. A daily report can still check older runs for missing start dates. A listing summarizes only its page but may sort all matching runs. Unassigned and workspace-wide reads can examine all conversations.
+
+| `skills.list`, `run_sets.list`, `verdicts.record`
+| Batches of skills and their latest versions, all readable sets and their members, or the search for contributions and their supporting verdicts.
+
+| `runs.assign`
+| The previous agents' memories and the links to their supporting runs.
+
+| `review.pending`, `review.history`, `review.counts`, `review.decide`, `review.decide_many`
+| Matching pairs for sorting or counting. A decision looks up a single pair. Bulk review reads up to 1,000 pairs per page and commits one batch of rejections or one merge at a time. Stale promotions can require more pages of proposals and support checks.
+
+| `flush` with curation enabled, the curation stage of `engine.run_stage`, `review.decide` for promotion, `curation.promote`
+| Indexed inputs and progress records for change detection. A full pass loads all eligible groups, their evidence, open or rejected proposals and comparable facts. Manual comparisons can inspect all curated facts for matching names and slots.
+
+| `slices.export`
+| Ranking a page of up to 128 nodes can examine all workspace candidates. Allow memory for budgeted groups, a page, pins, links, deletion records and all required user, agent, team and metadata nodes. The server can refuse excess required nodes with `slices.max_non_workspace_items`.
+
+| `slices.apply` on Relate
+| The complete file and prepared writes must fit in memory. The cache installs them in bounded transactions.
+
+| `memory.counts`, `memory.wipe`
+| Library labels and outgoing relationships for inventory. A wipe works one label at a time and skips labels kept in full.
+
+| `forget`, `short_term.delete_message`
+| The affected runs, user bindings and memories reached through their evidence, including shared items. A message or conversation deletion must fit in one transaction. Whole-user erasure uses batches by default.
+|===
+
+include::partial$known-limits/run-aggregates-cost.adoc[]
+
+include::partial$known-limits/workbench-per-row-reads.adoc[]
+
+include::partial$known-limits/reassignment-cost.adoc[]
+
+include::partial$known-limits/review-queue-cost.adoc[]
+
+include::partial$known-limits/curation-pass-cost.adoc[]
+
+include::partial$known-limits/slice-export-cost.adoc[]
+
+include::partial$known-limits/counts-and-wipe-cost.adoc[]
+
 == Scope processing to the work you own
 
 Pass the authenticated user's scope to `flush()` when a worker should process only that user, or add a conversation id to bound it further.
@@ -149,6 +199,35 @@ Before a store holds as many users as you expect, measure these with that many u
 * *Search quality.* The share of searches that come back empty for questions you know the answer to, and the share with a `crowded` fulltext leg, as above.
 * *Processing.* With a write stage on, how long each unscoped `flush()` takes when little is pending; that time includes the cost of reading the whole store. Measure a scoped flush separately against the selected user's data.
 * *The database.* On Neo4j, its own query log and metrics show which statements read the most; they are the library's, not yours to tune, but they tell you when one database has outgrown its users.
+
+With agents enabled, use a disposable test store for changes and deletions.
+Vary one input at a time and keep the caller's grants fixed.
+
+* *Run reports.* Time the aggregates above and the first and later pages of `runs.list` as the selected agent's history grows. Repeat with more runs for other agents and the same `days` for `runs.daily`.
+* *Extra reads.* Count database calls for `skills.list`, `run_sets.list` and `verdicts.record` as you add skills, sets and entities supported by the run.
+* *Reassignment.* Time `runs.assign` for a fixed group of runs as the old agent's other memories grow.
+* *Review.* Time `review.pending`, `review.history`, `review.counts`, `review.decide` and `review.decide_many` with a fixed pending queue and a growing decision history. Measure `review.pending` for promotions separately as open proposals accumulate.
+* *Curation.* Time a scoped `flush`, curation through `engine.run_stage` and manual promotions through `review.decide` and `curation.promote`. Track the number of statements, proposals, redaction calls and automatic promotions.
+* *Sync.* Keep the workspace budget fixed. Measure time and peak memory for `slices.export` and `slices.apply` separately as you add workspace vectors or longer user histories.
+* *Inventory and deletion.* Time `memory.counts` and `memory.wipe` with different amounts of unrelated data. On a fresh copy, measure `forget` and `short_term.delete_message` with different amounts of shared evidence.
+
+[#measured-costs]
+== Measured costs
+
+Use these measurements to choose operations to test on your own data.
+Each engine ran the same workload once with agents and curation enabled and stand-ins for the models.
+Times are elapsed seconds per call.
+Queries count Cypher statements sent to the store, including writes.
+Rows count the results returned by reads. A query can examine many more records inside the database.
+
+* Run reports and lists use agent A. `runs.daily` covers seven days in UTC and `runs.list` requests the first 20 runs.
+* The two `review.pending` rows request ten entity pairs and ten promotions respectively. `review.decide` rejects one pair.
+* `flush` checks for curation work with no changed inputs. The `curation` row measures a full workspace pass through `engine.run_stage`.
+* Each engine exported a slice for agent A and three users with the default budget. Both files applied successfully to fresh local Relate stores. The columns for `slices.apply` identify the source of the file.
+* Export time includes tracing Python allocations with `tracemalloc`. The peak covers those allocations only. Plan separately for database and other process memory.
+* Erasure deletes one message, then a different conversation, then the busiest user. `counts` and `wipe` run on the remaining workspace.
+
+include::partial$generated/scale-run.adoc[]
 
 == Give a tenant its own database
 

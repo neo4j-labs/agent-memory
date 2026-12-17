@@ -40,7 +40,9 @@ from conftest import DIM, open_neo4j
 from neo4j_agent_memory import EmbeddingConfig, MemoryConfig, setup
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._scope_filter import USER_FRAGMENT, ExactStatement, text_to_run
+from neo4j_agent_memory._write_batch import WRITE_GUARD_REASONS
 from neo4j_agent_memory.stores import RelateStore
+from neo4j_agent_memory.stores.base import abort_on_refusal
 from support.query_catalog import QUERY_NAMES, SHARED, SCOPE_PAIRS, SAMPLES, USER, sample_params, shapes, statements
 from support.space_queries import space_targets
 
@@ -63,7 +65,11 @@ OWNER_READS = ("STATEMENT_HELD", "TRACE_HELD", "STEP_HELD", "TOOL_CALL_HELD", "C
 
 def scoped() -> dict[str, str]:
     """The statements the gate plans: user templates, exact dependency queries and owner reads."""
-    return {name: cypher for name, cypher in statements().items()
+    queries = statements()
+    # Also plan the constraint-backed form sent through four-method store wrappers.
+    for guard in ("ERASE_PROGRESS_GUARD", "DELETE_MESSAGE_GUARD", "ERASE_STATEMENT_HEAD_GUARD", "REVIEW_PENDING_GUARD"):
+        queries[f"abort_on_refusal({guard})"] = abort_on_refusal(queries[guard], WRITE_GUARD_REASONS)
+    return {name: cypher for name, cypher in queries.items()
             if "$userId" in cypher or name in OWNER_READS or isinstance(cypher, ExactStatement)}
 
 
@@ -291,6 +297,24 @@ def test_the_allowlist_names_only_statements_and_shapes_that_exist():
     known.update((name, shape) for name, shape, _, _ in space_targets())
     unknown = sorted({(statement, shape) for _, statement, shape in allowlist()} - known)
     assert not unknown, f"allow-list entries for no scoped statement or shape: {unknown}"
+
+
+@pytest.mark.parametrize("seek,missing", [
+    ("mixed", "CALL () { "), ("daily", " } WITH c"), ("since", " UNION ALL "),
+])
+def test_run_plans_require_the_first_page_union(monkeypatch, seek, missing):
+    from neo4j_agent_memory.namespaces import _run_read
+    from support.run_queries import run_targets
+
+    original = _run_read.run_page_query
+
+    def damaged_query(**options):
+        query = original(**options)
+        return query.replace(missing, "") if options["seek"] == seek else query
+
+    monkeypatch.setattr(_run_read, "run_page_query", damaged_query)
+    with pytest.raises(AssertionError, match="missing required union"):
+        list(run_targets())
 
 
 def test_the_scan_rule_catches_what_it_is_for():

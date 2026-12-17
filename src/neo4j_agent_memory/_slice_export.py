@@ -1,23 +1,29 @@
-"""Select the allowed graph first, then budget complete workspace items."""
+"""Rank and budget complete workspace groups in bounded pages."""
 
 from __future__ import annotations
 
+import asyncio
+import os
 from collections import defaultdict
-from datetime import timedelta
-from typing import TYPE_CHECKING, Sequence
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, AsyncIterator, Iterable, Sequence
 
-from neo4j_agent_memory import forgetting, keys, queries as Q
-from neo4j_agent_memory._scope_filter import SpaceFilter
+from neo4j_agent_memory import _slice_queries as S, forgetting, keys, queries as Q
+from neo4j_agent_memory._batching import BATCH_SIZE, batches
+from neo4j_agent_memory._file_io import file_call, file_context, finish
+from neo4j_agent_memory._scope_filter import SpaceFilter, distinct_spaces
 from neo4j_agent_memory._slice_format import (
-    FORMAT, GRAPH_VECTORS, RESERVED, VERSION, closure, encoded, exact_ids, group_link, pin_id, require,
-    string, write,
+    FORMAT, GRAPH_VECTORS, RESERVED, VERSION, encoded, exact_ids, pin_id, require,
+    staged, string, write,
 )
-from neo4j_agent_memory.errors import LocalStoreError, ScopeError, VisibilityError
+from neo4j_agent_memory.errors import LocalStoreError, ReadOnlyError, ScopeError, StoreError, VisibilityError
 from neo4j_agent_memory.schema import v2
+from neo4j_agent_memory.schema.erasure_records import erasure_id
 from neo4j_agent_memory.schema.manager import transfer_schema
 from neo4j_agent_memory.slices import SliceBudget, SliceInfo
 from neo4j_agent_memory.schema.slices import LABELS, RELATIONSHIPS
 from neo4j_agent_memory.spaces import _agent_wide, _check_agents, check
+from neo4j_agent_memory.stores.base import GuardRefused, PropertyProjection, is_read_only, write_guarded
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -50,236 +56,354 @@ def _authorize(context: SessionContext, users: tuple[str, ...], *, programmatic:
     return {g.space for g in context.grants if g.space.startswith("team:") and g.permission in ("read", "write")}
 
 
+class _NonWorkspaceLimit(LocalStoreError):
+    """A safe, actionable refusal the reference server can return to the client."""
+
+
+async def _erasures(memory: Memory, users: Sequence[str]) -> list[dict]:
+    return [row for chunk in batches(users) for row in await forgetting.erasure_evidence(memory, chunk)]
+
+
 async def _deletions(memory: Memory, header: dict) -> list[dict]:
     # One extra day covers skew at the boundary of the server's retention window.
     at = header["issuedAt"]
     since = at - timedelta(days=memory.config.slices.ttl_days + 1)
     records = [dict(t="tombstone", identifier=t.identifier, rev=t.rev, origin=t.origin, reason=t.reason,
                     at=t.forgotten_at)
-               async for t in forgetting.tombstones(memory, spaces=header["spaces"], since=since)
+               for chunk in batches(header["spaces"])
+               async for t in forgetting.tombstones(memory, spaces=chunk, since=since)
                if t.forgotten_at <= at]
-    rows = await memory._read(
-        "MATCH (w:Withdrawal) WHERE w.space IN $spaces AND w.withdrawnAt > $since AND w.withdrawnAt <= $at "
-        "RETURN w.identifier AS identifier, w.rev AS rev, w.origin AS origin, w.space AS space, w.withdrawnAt AS at",
-        {"spaces": [s for s in header["spaces"] if s.startswith(("org:", "team:"))], "since": since, "at": at})
-    records.extend(dict(t="withdrawal", **r) for r in rows)
-    records.extend(dict(t="erasure", **r) for r in await forgetting.erasure_evidence(memory, header["users"]))
+    if len(header["spaces"]) > BATCH_SIZE:
+        records.sort(key=lambda r: (r["at"], r["identifier"], r["rev"] is None, r["rev"]))
+    for spaces in batches(s for s in header["spaces"] if s.startswith(("org:", "team:"))):
+        rows = await memory._read(S.WITHDRAWALS, {"spaces": spaces, "since": since, "at": at})
+        records.extend(dict(t="withdrawal", **r) for r in rows)
+    records.extend(dict(t="erasure", **r) for r in await _erasures(memory, header["users"]))
     return records
+
+
+def _node(row: dict) -> tuple[tuple[str, str], dict]:
+    labels = sorted(row["labels"])
+    label = Q.primary_label(labels)
+    allowed = set().union(*(LABELS[name] for name in labels)) - RESERVED
+    props = {k: v for k, v in row.pop("props").items() if k in allowed and v is not None}
+    if label in v2.MEMORY_LABELS:
+        props.setdefault("parentRevs", [])
+    key = props[Q.snapshot_key(label)]
+    return (label, key), dict(t="node", labels=labels, key=key, props=props)
+
+
+def _charge(node: dict) -> int:
+    """Keep the exact budgeted line after redaction, releasing decoded text vectors."""
+    line = encoded(node)
+    # Pins, link emission and graph dimension checks still need these fields.
+    node["props"] = {k: v for k, v in node["props"].items() if k in ("space", "identifier") or k in GRAPH_VECTORS}
+    node["line"] = line
+    return len(line)
+
+
+def _rank(row: dict) -> tuple:
+    """Match the store order when merging pages across authorized user batches."""
+    return -row["boost"], -row["score"], -row["stamp"].timestamp(), row["kind"], row["key"]
 
 
 class _Selection:
     def __init__(self, memory: Memory, header: dict):
         self.memory = memory
         self.header = header
+        self.personal = [s for s in header["spaces"] if s.startswith("user:")]
+        # For an oversized custom vocabulary leave all filtering to _link.
+        wire = RELATIONSHIPS.keys() | set(memory.config.long_term.allowed_relations)
+        self.wire = sorted(wire) if len(wire) <= BATCH_SIZE else []
         self.nodes = {}
-        self.links = []
-        self.parts = defaultdict(set)
-        self.mentioned = set()
-        self.merged = {}
+        self.taken = set()
+        self.size = 0
 
-    def _add(self, row: dict) -> None:
-        labels = sorted(row["labels"])
-        label = Q.primary_label(labels)
-        props = row["props"]
-        if set(labels) - LABELS.keys():
-            return
-        if "mergedInto" in props:
-            # The complete member and its source links stay on the server.
-            # Only an exact pin on a readable entity can use its forwarding id.
-            if label == "Entity":
-                self.merged[props["id"]] = (props["identifier"], props["space"], props["mergedInto"])
-            return
-        if label == "Skill" and props.get("status") != "published":
-            return
-        if label in ("Reflection", "Observation") and props.get("supersededById"):
-            return
-        if props.get("space", "").startswith("user:") and not self.header["personalVectors"]:
-            props = {k: v for k, v in props.items() if not k.lower().endswith("embedding")}
-        allowed = set().union(*(LABELS[name] for name in labels)) - RESERVED
-        props = {k: v for k, v in props.items() if k in allowed}
-        if label in v2.MEMORY_LABELS:
-            props.setdefault("parentRevs", [])
-        key = props[Q.snapshot_key(label)]
-        self.nodes[label, key] = dict(t="node", labels=labels, key=key, props=props)
+    async def _required(self, query: str, params: dict) -> None:
+        ceiling = self.memory.config.slices.max_non_workspace_items
+        if ceiling is not None:
+            # One extra distinct node proves overflow. Unbound agent items can
+            # occur in every user batch, so allow for already selected keys.
+            query += " LIMIT $ceiling"
+            params = {**params, "ceiling": ceiling + 1}
+        for row in await self.memory._read(PropertyProjection(query), params):
+            key, node = _node(row)
+            self.nodes[key] = node
+            if ceiling is not None and len(self.nodes) > ceiling:
+                raise _NonWorkspaceLimit("Required records exceed slices.max_non_workspace_items. "
+                                         "Select fewer users or ask the server operator to raise the limit.")
 
-    async def select(self, *, agent_metadata: bool) -> None:
-        users = self.header["users"]
+    async def _outside(self, agent_metadata: bool) -> None:
         agent = self.header["agent"]
-        spaces = tuple(self.header["spaces"])
-        personal = tuple("user:" + u for u in users)
-        broad = tuple(s for s in spaces if not s.startswith("user:"))
-        targets = {"Conversation": personal, "Message": personal, "AgentStep": personal,
-                   "ReasoningTrace": personal, "ToolCall": personal, "Statement": spaces,
-                   "Entity": ("org:", *personal), "Observation": broad, "Reflection": broad,
-                   "Skill": broad, "Community": personal + ("agent:" + agent,), "EntityPath": personal}
-        visible = SpaceFilter(targets, tuple(users), set(), None)
-        for label, allowed in targets.items():
-            if not allowed:
-                continue
-            condition = visible.visible("n", label)
-            if label in ("Conversation", "Message", "ReasoningTrace", "AgentStep", "ToolCall"):
-                condition += " AND n.agentId=$agent"
-            if label == "Statement":
-                condition += " AND n.mergedInto IS NULL"
-            for row in await self.memory._read(
-                    f"MATCH (n:{label}) WHERE {condition} RETURN labels(n) AS labels, properties(n) AS props",
-                    {**visible.params, "agent": agent}):
-                self._add(row)
-
+        teams = [s for s in self.header["spaces"] if s.startswith("team:")]
+        for pool, labels, spaces in (("user:*", S.PERSONAL, self.personal), ("team:*", S.TEAM, teams)):
+            for chunk in batches(spaces):
+                for label in labels:
+                    visible = SpaceFilter({label: (pool,)}, (), set(), None)
+                    vectors = pool != "user:*" or self.header["personalVectors"]
+                    query = S.required(label, visible, vectors=vectors, exact_spaces=True)
+                    await self._required(query, {**visible.params, "agent": agent, "spaces": chunk})
+        for users in batches(self.header["users"]) if self.header["users"] else ((),):
+            for label in S.AGENT:
+                visible = SpaceFilter({label: ("agent:" + agent,)}, tuple(users), set(), None)
+                query = S.required(label, visible, vectors=True, exact_spaces=False)
+                await self._required(query, visible.params)
         if agent_metadata:
-            for clause in (
-                "MATCH (n:Agent {id:$agent})",
-                "MATCH (a:Agent {id:$agent})-[:HAS_CRITERIA]->(n:CriteriaRevision) WHERE n.revision=a.criteriaRevision",
-                "MATCH (:Agent {id:$agent})-[:USES_ONTOLOGY]->(n:OntologyRevision)",
-                "MATCH (o:Ontology {workspaceDefault:true})-[:HAS_REVISION]->(n:OntologyRevision) "
-                "WITH n ORDER BY n.revision DESC LIMIT 1",
-            ):
-                await self._expand(clause, {"agent": agent})
-            await self._expand_ids("OntologyRevision", "MATCH (n:Ontology)-[:HAS_REVISION]->(:OntologyRevision {id:id})")
-        for source_label, clause in (
-            ("Skill", "MATCH (s:Skill {id:id})-[:HAS_VERSION]->(n:SkillVersion) WHERE n.id=s.publishedVersionId"),
-            ("SkillVersion", "MATCH (:SkillVersion {id:id})-[:HAS_STEP|HAS_COMPONENT]->(n)"),
-            ("ToolCall", "MATCH (:ToolCall {id:id})-[:INSTANCE_OF]->(n:Tool)"),
-            ("Entity", "MATCH (:Entity {id:id})<-[:ALIAS_OF]-(n:Alias)"),
-        ):
-            await self._expand_ids(source_label, clause)
+            for clause in S.METADATA:
+                await self._required(S.expand(clause), {"agent": agent})
+        for label in S.CHILDREN:
+            for ids in batches([i for kind, i in self.nodes if kind == label]):
+                await self._required(S.expand(S.children(label)), {"ids": ids})
+        await self._sources(self.nodes)
 
-        self._sources()
-        await self._links()
-
-    async def _expand(self, clause: str, params: dict) -> None:
-        for row in await self.memory._read(clause + " RETURN labels(n) AS labels, properties(n) AS props", params):
-            self._add(row)
-
-    async def _expand_ids(self, label: str, clause: str) -> None:
-        ids = [key for source_label, key in self.nodes if source_label == label]
-        if ids:
-            await self._expand("UNWIND $ids AS id " + clause, {"ids": ids})
-
-    def _sources(self) -> None:
-        """Keep a shared claim readable without disclosing its private source ids."""
-        for (label, _), node in self.nodes.items():
-            if label not in ("Statement", "Observation", "Reflection"):
-                continue
-            props = node["props"]
+    async def _sources(self, nodes: dict) -> None:
+        """Check sources against the authorized selection, including eligible summaries outside the budget."""
+        claims = [node["props"] for (label, _), node in nodes.items()
+                  if label in ("Statement", "Observation", "Reflection")]
+        for p in claims:
             for field, source in (("conversationId", "Conversation"), ("traceId", "ReasoningTrace")):
-                if field in props and (source, props[field]) not in self.nodes:
-                    del props[field]
-            for field, sources in (("sourceMsgIds", ("Message",)), ("sourceObsIds", ("Observation",)),
-                                   ("sourceIds", ("Observation", "Reflection"))):
-                if field in props:
-                    props[field] = [i for i in props[field] if any((kind, i) in self.nodes for kind in sources)]
+                if field in p and (source, p[field]) not in self.nodes:
+                    del p[field]
+        for field, kinds in (("sourceMsgIds", ("Message",)), ("sourceObsIds", ("Observation",)),
+                             ("sourceIds", ("Observation", "Reflection"))):
+            ids = {i for p in claims for i in p.get(field, ())}
+            found = {i for i in ids if any((kind, i) in self.nodes or (kind, i) in nodes for kind in kinds)}
+            if field != "sourceMsgIds":
+                for kind in kinds:
+                    for chunk in batches(ids - found):
+                        visible = S.workspace()
+                        query = S.source_ids(kind, visible)
+                        found.update(r["id"] for r in await self.memory._read(query, {**visible.params, "ids": chunk}))
+            for p in claims:
+                if field in p:
+                    p[field] = [i for i in p[field] if i in found]
 
-    async def _links(self) -> None:
-        selected = defaultdict(list)
-        for label, key in self.nodes:
-            selected[label].append(key)
-        for source_label, ids in selected.items():
-            for row in await self.memory._read(Q.snapshot_relationships_read(source_label), {"keys": ids}):
-                if not set(row["targetLabels"]) <= LABELS.keys():
+    def _link(self, row: dict, label: str, targets, incoming: bool) -> dict | None:
+        if not set(row["targetLabels"]) <= LABELS.keys():
+            return None
+        target = Q.primary_label(row["targetLabels"]), row["target"]
+        if target not in targets:
+            return None
+        source = label, row["source"]
+        if incoming:
+            source, target = target, source
+        kind = row["type"]
+        entity = source[0] == target[0] == "Entity"
+        if kind not in RELATIONSHIPS and not (entity and kind in self.memory.config.long_term.allowed_relations):
+            return None
+        allowed = RELATIONSHIPS.get(kind, RELATIONSHIPS["RELATED_TO"])
+        props = {k: v for k, v in row["props"].items() if k in allowed}
+        if "sourceMessages" in props:
+            props["sourceMessages"] = [i for i in props["sourceMessages"] if ("Message", i) in self.nodes]
+        return dict(t="rel", sourceLabel=source[0], targetLabel=target[0],
+                   source=source[1], target=target[1], type=kind, props=props)
+
+    async def _links(self, selected, targets, *, incoming=False):
+        """Return only internal links. The selected end is the index seek in either direction."""
+        sources = defaultdict(list)
+        for label, key in selected:
+            sources[label].append(key)
+        other = sorted({i for _, i in targets})
+        for label in S.ORDER:
+            for keys in batches(sorted(sources[label])):
+                for chunk in batches(other):
+                    query = S.links(label, incoming=incoming)
+                    params = {"keys": keys, "targets": chunk, "wire": self.wire,
+                              "skip": 0, "limit": S.PAGE}
+                    while rows := await self.memory._read(query, params):
+                        for row in rows:
+                            if link := self._link(row, label, targets, incoming):
+                                yield link
+                        if len(rows) < S.PAGE:
+                            break
+                        params["skip"] += len(rows)
+
+    async def _closure(self, root: tuple, node: dict, *, items: int | None, size: int | None,
+                       linked: bool = True) -> tuple[dict, int] | None:
+        """Follow group_link in the store. Do not prefetch an unbounded fan-out to learn it won't fit."""
+        group = {} if root in self.nodes else {root: node}
+        cost = _charge(node) if size is not None else 0
+        if size is not None and cost > size:
+            return None
+        if not linked:
+            return group, cost
+        stack = [root]
+        while stack:
+            label, key = stack.pop()
+            for incoming in (False, True):
+                if not incoming and label not in ("Skill", "SkillVersion", "Entity"):
                     continue
-                target_label = Q.primary_label(row.pop("targetLabels"))
-                source, target = (source_label, row["source"]), (target_label, row["target"])
-                if target not in self.nodes:
-                    continue
-                kind = row["type"]
-                # Ranking must not disclose a mention in a different user's
-                # run. Only the agent's selected messages reach this point.
-                if kind == "MENTIONS" and source_label == "Message" and target_label == "Entity":
-                    self.mentioned.add(row["target"])
-                entity_relation = source_label == target_label == "Entity"
-                if kind not in RELATIONSHIPS and not (entity_relation and kind in self.memory.config.long_term.allowed_relations):
-                    continue
-                props = row["props"]
-                if "sourceMessages" in props:
-                    props["sourceMessages"] = [i for i in props["sourceMessages"] if ("Message", i) in self.nodes]
-                allowed = RELATIONSHIPS.get(kind, RELATIONSHIPS["RELATED_TO"])
-                row["props"] = {k: v for k, v in props.items() if k in allowed}
-                self.links.append((source, target, dict(t="rel", sourceLabel=source_label, targetLabel=target_label, **row)))
-                group_link(self.parts, self.nodes, source, target, kind)
+                visible = S.workspace()
+                query = S.group(label, visible, incoming=incoming)
+                skip = 0
+                while True:
+                    limit = min(S.PAGE, items - len(group) + 1) if items is not None else S.PAGE
+                    params = {**visible.params, "ids": [key], "skip": skip, "limit": limit}
+                    rows = await self.memory._read(query, params)
+                    page = dict(_node(row) for row in rows)
+                    await self._sources(page)
+                    for child, part in page.items():
+                        if child in group or child in self.nodes:
+                            continue
+                        if items is not None and len(group) >= items:
+                            return None
+                        if size is not None:
+                            cost += _charge(part)
+                            if cost > size:
+                                return None
+                        group[child] = part
+                        stack.append(child)
+                    if len(rows) < limit:
+                        break
+                    skip += len(rows)
+        if size is not None:
+            # Each newly internal relationship once, including loops and parallel edges.
+            for incoming, endpoints in ((False, self.taken.union(group)), (True, self.taken)):
+                async for link in self._links(group, endpoints, incoming=incoming):
+                    cost += len(encoded(link))
+                    if cost > size:
+                        return None
+        return group, cost
 
-    def _rank(self, key: tuple) -> tuple:
-        label, i = key
-        p = self.nodes[key]["props"]
-        at = p.get("updatedAt") or p.get("saidAt") or p.get("createdAt")
-        tier = {"Entity": 0, "Statement": 1, "Observation": 1, "Reflection": 1, "Skill": 2}[label]
-        return (tier, i not in self.mentioned, -p.get("salience", p.get("mentionCount", 0)),
-                -at.timestamp() if at else 0, key)
+    async def _ranked(self, tier: tuple, cursor: dict, limit: int) -> list[dict]:
+        visible = S.workspace()
+        query = S.ranked(tier, visible, mentions=bool(self.personal), after=bool(cursor))
+        params = {**visible.params, "agent": self.header["agent"], "epoch": datetime(1970, 1, 1, tzinfo=UTC),
+                  "limit": limit, "wire": self.wire, **cursor}
+        if not self.personal:
+            return await self.memory._read(query, params)
+        # Merge the top page for each chunk. A mentioned id sorts ahead of
+        # its unmentioned copies. Already accepted keys are skipped below.
+        page = []
+        for runs in batches(self.personal):
+            for personal in batches(self.personal if tier != S.TIERS[0] else runs):
+                rows = await self.memory._read(query, {**params, "runs": runs, "personal": personal})
+                if len(runs) == len(self.personal):
+                    return rows
+                by_key = {}
+                for row in sorted(page + rows, key=_rank):
+                    by_key.setdefault((row["kind"], row["key"]), row)
+                    if len(by_key) == limit:
+                        break
+                page = list(by_key.values())
+        return page
 
-    def _redirects(self, missing: set[str]) -> list[dict]:
-        """Resolve a requested id only through a complete, readable same-space chain."""
-        redirects = []
-        for key, (identifier, space, survivor) in self.merged.items():
-            wanted = missing.intersection((key, identifier))
-            if not wanted:
-                continue
-            seen = {key}
-            while survivor not in seen and survivor in self.merged and self.merged[survivor][1] == space:
-                seen.add(survivor)
-                survivor = self.merged[survivor][2]
-            target = self.nodes.get(("Entity", survivor))
-            if target and target["props"]["space"] == space:
-                for pin in sorted(wanted):
-                    redirects.append(dict(t="redirect", id=pin, identifier=identifier, survivor=survivor))
-                    missing.remove(pin)
-        return redirects
+    async def _budget(self, budget: SliceBudget) -> None:
+        for tier in S.TIERS:
+            cursor = {}
+            while len(self.taken) < budget.max_items and self.size < budget.max_bytes:
+                limit = min(S.PAGE, budget.max_items - len(self.taken))
+                rows = await self._ranked(tier, cursor, limit)
+                page = dict(_node(row) for row in rows)
+                await self._sources(page)
+                for (key, node), row in zip(page.items(), rows):
+                    if key in self.taken:
+                        continue
+                    remaining = budget.max_bytes - self.size
+                    items = budget.max_items - len(self.taken)
+                    if not items or not remaining:
+                        return
+                    result = await self._closure(key, node, items=items, size=remaining, linked=row["linked"])
+                    if result is None:
+                        return
+                    group, cost = result
+                    self.nodes.update(group)
+                    self.taken.update(group)
+                    self.size += cost
+                if len(rows) < limit:
+                    break
+                cursor = {field: rows[-1][field] for field in ("boost", "score", "stamp", "kind", "key")}
 
-    def records(self, pinned: tuple[str, ...], budget: SliceBudget) -> list[dict]:
-        """Charge each complete org group once, including newly internal edges."""
-        org = {k for k, row in self.nodes.items() if row["props"].get("space") == "org:"}
-        roots = {k for k in org if k[0] in ("Entity", "Statement", "Observation", "Reflection", "Skill")}
-        adjacent = defaultdict(list)
-        for source, target, r in self.links:
-            adjacent[source].append((target, r))
-            if source != target:
-                adjacent[target].append((source, r))
-        taken = set()
-        size = 0
-        for key in sorted(roots, key=self._rank):
-            if key in taken:
-                continue
-            group = closure(self.parts, {key}) - taken
-            if len(taken) + len(group) > budget.max_items:
-                break
-            extra = sum(len(encoded(self.nodes[k])) for k in group)
-            extra += sum(len(encoded(r)) for k in group for other, r in adjacent[k]
-                         if other in taken or (other in group and k <= other))
-            if size + extra > budget.max_bytes:
-                break
-            taken.update(group)
-            size += extra
-        self.header["budgetedNodes"] = len(taken)
-        self.header["budgetedBytes"] = size
-        included = set(self.nodes) - org
-        # Child records with no independent space follow the selected parent.
-        for root in roots:
-            included.difference_update(self.parts[root] - org)
-        included.update(taken)
+    async def _include(self, key: tuple, node: dict) -> None:
+        if key in self.taken:
+            return
+        await self._sources({key: node})
+        group, _ = await self._closure(key, node, items=None, size=None)
+        self.nodes.update(group)
+
+    async def _forwarding(self, pins: Iterable[str]) -> AsyncIterator[dict]:
+        """Look up merged members only in the workspace and requested personal spaces."""
+        for chunk in batches(pins):
+            for spaces in batches(["org:", *self.personal]):
+                for field in ("id", "identifier"):
+                    for row in await self.memory._read(S.forwarding(field), {"ids": chunk, "spaces": spaces}):
+                        yield row
+
+    async def _pins(self, pins: tuple) -> list[dict]:
+        if not pins:
+            return []
+        wanted = set(pins)
         found = set()
-        wanted = set(pinned)
-        for k, r in self.nodes.items():
-            matched = wanted.intersection((k[1], r["props"].get("identifier")))
+        for key, node in list(self.nodes.items()):
+            matched = wanted.intersection((key[1], node["props"].get("identifier")))
             if matched:
                 found.update(matched)
-                included.update(closure(self.parts, {k}))
+                await self._include(key, node)
+        for chunk in batches(pins):
+            for label in S.PIN_LABELS:
+                for field in (("id", "identifier") if label in v2.MEMORY_LABELS else ("id",)):
+                    visible = S.workspace()
+                    query = S.pin(label, field, visible)
+                    for row in await self.memory._read(query, {**visible.params, "ids": chunk}):
+                        key, node = _node(row)
+                        found.update(wanted.intersection((key[1], node["props"].get("identifier"))))
+                        await self._include(key, node)
         missing = wanted - found
-        redirects = self._redirects(missing)
-        for redirect in redirects:
-            included.update(closure(self.parts, {("Entity", redirect["survivor"])}))
-        records = [self.nodes[k] for k in sorted(taken)] + [self.nodes[k] for k in sorted(included - taken)]
+        redirects = []
+        async for row in self._forwarding(i for i in pins if i in missing):
+            matches = missing.intersection((row["key"], row["identifier"]))
+            if not matches:
+                continue
+            survivor = await self._survivor(row)
+            if survivor:
+                for pin in sorted(matches):
+                    redirects.append(dict(t="redirect", id=pin, identifier=row["identifier"], survivor=survivor))
+                    missing.remove(pin)
+        return redirects + [dict(t="withdrawn", id=i) for i in pins if i in missing]
+
+    async def _survivor(self, member: dict) -> str | None:
+        """Only follow exact ids in the space in which the member was authorized."""
+        space, key = member["space"], member["survivor"]
+        seen = {member["key"]}
+        while key not in seen:
+            seen.add(key)
+            rows = await self.memory._read(S.forwarding("id"), {"ids": [key], "spaces": [space]})
+            if not rows:
+                target = self.nodes.get(("Entity", key))
+                if target is None and space == "org:":
+                    visible = S.workspace()
+                    query = S.pin("Entity", "id", visible)
+                    rows = await self.memory._read(query, {**visible.params, "ids": [key]})
+                    if rows:
+                        _, target = _node(rows[0])
+                if target and target["props"]["space"] == space:
+                    await self._include(("Entity", key), target)
+                    return key
+                break
+            key = rows[0]["survivor"]
+        return None
+
+    async def select(self, *, agent_metadata: bool, pins: tuple, budget: SliceBudget) -> list[dict | bytes]:
+        await self._outside(agent_metadata)
+        await self._budget(budget)
+        self.header.update(budgetedNodes=len(self.taken), budgetedBytes=self.size)
+        exceptions = await self._pins(pins)
+        records: list[dict | bytes] = []
         # These vectors are graph analysis results, independent of the text
         # embedder. Record only widths present in the authorized transfer.
         widths = {}
-        for row in records:
+        for key in sorted(self.taken) + sorted(self.nodes.keys() - self.taken):
+            row = self.nodes[key]
             for name in GRAPH_VECTORS.intersection(row["props"]):
                 width = len(row["props"][name])
                 require(0 < width <= 512 and widths.setdefault(name, width) == width,
                         "inconsistent graph embedding dimensions")
+            records.append(row["line"] if key in self.taken else row)
         if widths:
             self.header["graphDimensions"] = widths
-        records += [r for a, b, r in self.links if a in included and b in included]
-        records += redirects
-        records += [dict(t="withdrawn", id=i) for i in pinned if i in missing]
+        async for link in self._links(self.nodes, self.nodes):
+            records.append(link)
+        records.extend(exceptions)
         return records
 
 
@@ -312,6 +436,12 @@ async def export(memory: Memory, context: SessionContext, *, users: Sequence[str
         raise TypeError("budget must be a SliceBudget")
     meta = await transfer_schema(memory.store)
     require(memory.origin, "setup is required before export")
+    if named:
+        memory._writable()
+        if is_read_only(memory.store):
+            raise ReadOnlyError("exporting named users requires a writable store")
+        if not callable(getattr(memory.store, "write_guarded", None)):
+            raise StoreError("exporting named users requires a store that implements or delegates write_guarded")
     # Selection spans several reads. Serialize transactional deletion, and let
     # the batch eraser signal even a job that starts and ends during selection.
     async with memory._flush_lock(), memory._forget.flush():
@@ -320,13 +450,16 @@ async def export(memory: Memory, context: SessionContext, *, users: Sequence[str
 
 async def _export(memory: Memory, context: SessionContext, named: tuple[str, ...], teams: set[str],
                   pins: tuple[str, ...], budget: SliceBudget, personal_vectors: bool, path: Path, meta: dict) -> SliceInfo:
+    versions = []
+    for chunk in batches(named):
+        jobs = await forgetting.job_versions(memory, set(chunk))
+        if jobs is None:
+            raise VisibilityError("cannot export a user while erasure is pending")
+        versions.append(jobs)
     if "team:*" in teams:
         teams.remove("team:*")
-        teams.update(r["space"] for r in await memory._read(
-            "MATCH (n) WHERE n.space STARTS WITH 'team:' RETURN DISTINCT n.space AS space", {}))
-    if set(named) & await memory._forget.excluded_users():
-        raise VisibilityError("cannot export a user while erasure is pending")
-    prior = await forgetting.erasures(memory, named)
+        for label in S.TEAM_LABELS:
+            teams.update(r["space"] for r in await memory._read(distinct_spaces(label), {"prefix": "team:"}))
     now = memory._now()
     header = dict(format=FORMAT, version=VERSION, meta=meta,
                   origin=memory.origin, sliceId="sl-" + keys.new_id(), agent=context.agent_id,
@@ -335,10 +468,48 @@ async def _export(memory: Memory, context: SessionContext, named: tuple[str, ...
                   issuedAt=now, expiresAt=now + timedelta(days=memory.config.slices.ttl_days), complete=True,
                   personalVectors=personal_vectors, budget=dict(max_items=budget.max_items, max_bytes=budget.max_bytes))
     selection = _Selection(memory, header)
-    await selection.select(agent_metadata=_agent_wide(context))
+    records = await selection.select(agent_metadata=_agent_wide(context), pins=pins, budget=budget)
     ledger = await _deletions(memory, header)
-    if (set(named) & await memory._forget.excluded_users()
-            or prior != {r["user"]: r["at"] for r in ledger if r["t"] == "erasure"}):
+    prior = {r["id"]: r["erasedAt"] for jobs in versions for r in jobs if r["erasedAt"] is not None}
+    if (any(memory._forget.interrupted(user) for user in named)
+            or prior != {erasure_id(r["user"]): r["at"] for r in ledger if r["t"] == "erasure"}):
         raise VisibilityError("user erasure overlapped export")
-    records = selection.records(pins, budget) + ledger
-    return write(path, header, records)
+    records.extend(ledger)
+    if not named:
+        return await file_call(write, path, header, records)
+    async with file_context(staged, path, header, records) as (temp, result):
+        await _publish(memory, versions, result, temp, path)
+    return result
+
+
+async def _publish(memory: Memory, versions: list[list[dict]], result: SliceInfo, temp: Path, path: Path) -> None:
+    """Commit the guard before the one non-replayable operation, then release only our token."""
+    if any(memory._forget.interrupted(user) for user in result.users):
+        raise VisibilityError("user erasure overlapped export")
+    token = result.slice_id
+    guards: list[forgetting.Op] = [(S.GUARD_ORIGIN, {"origin": result.origin})]
+    guards.extend((forgetting.GUARD_JOBS, {"jobs": chunk}) for chunk in versions)
+    params = [{"jobs": chunk, "token": token} for chunk in versions]
+    registration = asyncio.create_task(write_guarded(
+        memory.store, guards, [(S.MARK, p) for p in params], reasons=("erased",)))
+    failure = None
+    try:
+        await finish(registration)
+        await file_call(os.replace, temp, path)
+    except GuardRefused as refusal:
+        raise VisibilityError("user erasure or origin change overlapped export") from refusal
+    except BaseException as error:
+        failure = error
+        error.add_note(f"Slice {token} publication interrupted. Inspect the destination and publication markers.")
+        raise
+    finally:
+        # Cancellation can arrive after commit but before finish returns.
+        # A failed or ambiguous commit must never be followed by a replace.
+        if not registration.cancelled() and registration.exception() is None:
+            try:
+                await finish(asyncio.create_task(memory.store.write_batch([(S.RELEASE, p) for p in params])))
+            except BaseException as error:
+                if failure is None:
+                    error.add_note(f"Slice {token} published. Check publication markers before retrying.")
+                    raise
+                failure.add_note(f"Release of slice {token} also failed with {type(error).__name__}.")

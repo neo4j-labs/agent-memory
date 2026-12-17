@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Iterable, Mapping, Sequence
 
 from neo4j_agent_memory import keys
 from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory._batching import batches
+from neo4j_agent_memory._verdict_read import outcomes
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -22,14 +24,17 @@ async def agent_of(memory: Memory, conversation_id: str) -> str:
     return (rows[0]["agentId"] if rows else None) or ""
 
 
-async def _winning_item(memory: Memory, contributions: Sequence[Mapping[str, Any]]) -> Mapping[str, Any]:
-    from neo4j_agent_memory.namespaces.runs import successful_runs
+async def _successful_support(memory: Memory, groups: Iterable[Sequence[Mapping[str, Any]]],
+                              known: dict[str, str | None]) -> set[str]:
+    # Explicit writes name their conversation for erasure only. Only competing
+    # descriptions need a verdict lookup, shared across all entities.
+    runs = {r for items in groups if len(items) > 1 for item in items
+            if item["source"] == "extract" for r in item["runIds"]}
+    known.update(await outcomes(memory, sorted(runs.difference(known))))
+    return {cid for cid in runs if known[cid] == "success"}
 
-    # Explicit writes name their conversation for erasure only. A successful
-    # run counts towards the rank of an extracted description alone.
-    runs = sorted({r for item in contributions if item["source"] == "extract" for r in item["runIds"]})
-    successes = await successful_runs(memory, runs) if len(contributions) > 1 else set()
 
+def _winning_item(contributions: Sequence[Mapping[str, Any]], successes: set[str]) -> Mapping[str, Any]:
     def rank(item: Mapping[str, Any]) -> tuple:
         support = set(item["runIds"]) if item["source"] == "extract" else set()
         return (item.get("description") is not None, item.get("source") == "admin",
@@ -38,8 +43,13 @@ async def _winning_item(memory: Memory, contributions: Sequence[Mapping[str, Any
     return max(contributions, key=rank)
 
 
-async def _winner(memory: Memory, contributions: Sequence[Mapping[str, Any]]) -> str | None:
-    return (await _winning_item(memory, contributions)).get("description") if contributions else None
+async def _stored(memory: Memory, keys: Iterable[str]) -> dict[str, dict]:
+    # A merged-away key and its live key can be requested together.
+    result = {}
+    for group in batches(dict.fromkeys(keys)):
+        for row in await memory._read(Q.ENTITY_CONTRIBUTIONS, {"keys": group}):
+            result[row["requested"]] = row
+    return result
 
 
 def _contribution_id(entity: str, agent: str, user: str | None, admin: bool = False) -> str:
@@ -60,9 +70,10 @@ async def prepare(
     For a replay, keep the original support and time as well as the revision.
     """
     writes: list[dict[str, Any]] = []
+    current = await _stored(memory, (r["key"] for r in rows))
+    pending = []
     for row in rows:
-        found = await memory._read(Q.ENTITY_CONTRIBUTIONS, {"key": row["key"]})
-        stored = found[0] if found else {}
+        stored = current.get(row["key"], {})
         # Administrator descriptions and Unassigned use different contribution
         # identities even though neither has a named agent.
         contributions = {c["id"]: c for c in stored.get("contributions", ())}
@@ -90,35 +101,50 @@ async def prepare(
                 contributions[key] = item
                 writes.append({"key": stored.get("key", row["key"]), **item})
         if contributions:
-            row["description"] = await _winner(memory, list(contributions.values()))
+            pending.append((row, list(contributions.values())))
+    successes = await _successful_support(memory, (group for _, group in pending), {})
+    for row, group in pending:
+        row["description"] = _winning_item(group, successes).get("description")
     return [(Q.CONTRIBUTIONS_WRITE, {"contributions": writes, "now": now})] if writes else []
 
 
-async def _choice(memory: Memory, key: str, entity: Mapping[str, Any], remaining: list[dict[str, Any]],
-                  *, aliases: list[str] | None = None, identity: dict | None = None) -> list[Op]:
-    description = await _winner(memory, remaining)
-    if description == entity["description"]:
+async def _choices(memory: Memory, candidates: list[tuple[str, Mapping[str, Any], list[dict]]], *,
+                   known: dict[str, str | None] | None = None,
+                   aliases: list[str] | None = None, identity: dict | None = None) -> list[Op]:
+    """Re-embed and write only changed winners, preserving one revision per entity."""
+    successes = await _successful_support(memory, (items for _, _, items in candidates),
+                                          known if known is not None else {})
+    updates = []
+    texts = []
+    for key, entity, remaining in candidates:
+        description = _winning_item(remaining, successes).get("description") if remaining else None
+        if description == entity["description"]:
+            continue
+        name = entity["name"]
+        texts.append(f"{name}: {description}" if description else name)
+        updates.append({"key": key, "description": description, "aliases": aliases})
+    if not updates:
         return []
-    name = entity["name"]
-    vector, = await memory._embed([f"{name}: {description}" if description else name])
-    return [(Q.CONTRIBUTION_CHOICE, {
-        **(identity or keys.mint("choose")), "key": key, "description": description, "embedding": vector,
-        "aliases": aliases, "now": memory._now(),
-    })]
+    for row, vector in zip(updates, await memory._embed(texts), strict=True):
+        row.update(identity or keys.mint("choose"))
+        row.update(embedding=vector, now=memory._now())
+    return [(Q.CONTRIBUTION_CHOICE, {"rows": updates})]
 
 
 async def _entities(memory: Memory, agent: str):
-    for row in await memory._read(Q.CONTRIBUTION_ENTITIES, {"agentId": agent}):
-        key = row["key"]
-        current = await memory._read(Q.ENTITY_CONTRIBUTIONS, {"key": key})
-        if current:
-            yield key, current[0]
+    rows = await memory._read(Q.CONTRIBUTION_ENTITIES, {"agentId": agent})
+    for group in batches(row["key"] for row in rows):
+        stored = await _stored(memory, group)
+        for key in group:
+            if key in stored:
+                yield key, stored[key]
 
 
 async def remove(memory: Memory, agent: str, *, since: datetime | None = None) -> int:
     """Remove one agent's versions and re-choose without disturbing other contributors."""
     memory._writable()
     ops: list[Op] = []
+    known: dict[str, str | None] = {}
     removed = 0
     async for key, entity in _entities(memory, agent):
         contributions = entity["contributions"]
@@ -128,7 +154,7 @@ async def remove(memory: Memory, agent: str, *, since: datetime | None = None) -
             continue
         remaining = [c for c in contributions if c["id"] not in ids]
         ops.append((Q.CONTRIBUTIONS_DELETE, {"ids": ids}))
-        ops.extend(await _choice(memory, key, entity, remaining))
+        ops.extend(await _choices(memory, [(key, entity, remaining)], known=known))
         if not remaining:
             ops.append((Q.UNSUPPORTED_ENTITY_DELETE, {"key": key}))
         removed += len(ids)
@@ -141,6 +167,7 @@ async def reassign(memory: Memory, moves: Mapping[str, Sequence[str]], new_agent
     """Combine all sources of an entity once, even when a batch moves runs from several agents."""
     selected = {agent: set(ids) for agent, ids in moves.items()}
     ops: list[Op] = []
+    known: dict[str, str | None] = {}
     seen: set[str] = set()
     for previous in selected:
         async for key, entity in _entities(memory, previous):
@@ -158,7 +185,7 @@ async def reassign(memory: Memory, moves: Mapping[str, Sequence[str]], new_agent
                 into = _contribution_id(entity["id"], new_agent, user)
                 target = remaining.get(into)
                 candidates = [*moving, target] if target else moving
-                winner = await _winning_item(memory, candidates)
+                winner = _winning_item(candidates, await _successful_support(memory, [candidates], known))
                 if not target:
                     # Keep the winning revision when only the owning agent changes.
                     ops.append((Q.CONTRIBUTION_MOVE, {"id": winner["id"], "newId": into, "agentId": new_agent}))
@@ -171,17 +198,18 @@ async def reassign(memory: Memory, moves: Mapping[str, Sequence[str]], new_agent
                     ops.append((Q.CONTRIBUTIONS_WRITE, {"contributions": [combined], "now": memory._now()}))
                 remaining[into] = combined
             if groups:
-                ops.extend(await _choice(memory, key, entity, list(remaining.values())))
+                ops.extend(await _choices(memory, [(key, entity, list(remaining.values()))], known=known))
     return ops
 
 
 async def refresh(memory: Memory, run_id: str | None = None) -> None:
     """Re-evaluate support when a run's effective verdict changes."""
     ops = []
-    for row in await memory._read(Q.CONTRIBUTION_REFRESH, {"runId": run_id}):
-        key = row["key"]
-        current = await memory._read(Q.ENTITY_CONTRIBUTIONS, {"key": key})
-        if current:
-            ops += await _choice(memory, key, current[0], current[0]["contributions"])
+    known: dict[str, str | None] = {}
+    rows = await memory._read(Q.CONTRIBUTION_REFRESH, {"runId": run_id})
+    for group in batches(r["key"] for r in rows):
+        stored = await _stored(memory, group)
+        candidates = [(key, stored[key], stored[key]["contributions"]) for key in group if key in stored]
+        ops.extend(await _choices(memory, candidates, known=known))
     if ops:
         await memory._write_metadata(ops)

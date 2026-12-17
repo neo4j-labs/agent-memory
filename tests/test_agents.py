@@ -16,13 +16,6 @@ from neo4j_agent_memory.stores import Neo4jStore
 from support.recording import dump
 
 
-@pytest.fixture
-async def workbench(store, config):
-    memory = Memory(store, config=config.with_values({"agents.enabled": True}))
-    await memory.setup()
-    return memory
-
-
 def session(memory, grants, agent=""):
     return memory.session(SessionContext("review", "", agent, memory.origin, Principal("alice", "human"), grants))
 

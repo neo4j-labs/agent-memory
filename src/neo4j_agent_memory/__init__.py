@@ -17,6 +17,9 @@ from neo4j_agent_memory.errors import (
     AgentMemoryError,
     AnalyticsUnavailableError,
     ConfigError,
+    ConflictError,
+    HookError,
+    StaleError,
     EmbeddingLengthError,
     EmbeddingMismatchError,
     IdConflictError,
@@ -106,6 +109,9 @@ __all__ = [
     "ProceduresConfig",
     "AgentMemoryError",
     "ConfigError",
+    "ConflictError",
+    "HookError",
+    "StaleError",
     "Agent", "CriteriaRevision", "Page", "Run", "RunSummary", "TranscriptItem",
     "Context",
     "ContextConfig",
@@ -171,7 +177,14 @@ __all__ = [
 ]
 
 
+__version__: str
+
+
 def __getattr__(name: str):
+    if name == "__version__":
+        from neo4j_agent_memory.remote import LIBRARY_VERSION
+
+        return LIBRARY_VERSION
     if name == "MemoryClient":
         from neo4j_agent_memory.nams import MemoryClient
 
