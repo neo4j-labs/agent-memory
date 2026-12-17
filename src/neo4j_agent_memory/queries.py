@@ -1502,14 +1502,32 @@ _pair_fields = (
     "RETURN a.id AS aid, a.name AS aname, a.type AS atype, b.id AS bid, b.name AS bname, b.type AS btype, "
     "properties(r) AS pair "
 )
-_eligible = (
-    f"AND r.status = 'pending' AND {_live_pair} AND coalesce(r.confidence, 0.0) >= $minSimilarity " + _pair_fields
-)
-_pending = _eligible + "ORDER BY r.createdAt DESC, r.itemId LIMIT $limit"
+_eligible = f"AND r.status = 'pending' AND {_live_pair} AND coalesce(r.confidence, 0.0) >= $minSimilarity "
+_pending = _eligible + _pair_fields + "ORDER BY r.createdAt DESC, r.itemId LIMIT $limit"
 REVIEW_WORKSPACE_PAIRS = scoped(_pair_match + _workspace_pair + _pending, exact=True)
 REVIEW_USER_PAIRS = scoped(_pair_match + _personal_pair + _pending, exact=True)
 REVIEW_BULK = scoped(
-    _pair_match + _workspace_pair + _eligible + "ORDER BY coalesce(r.confidence, 0.0) DESC, r.itemId", exact=True
+    _pair_match + _workspace_pair + _eligible +
+    "WITH a, b, r, coalesce(r.confidence, 0.0) AS confidence "
+    "WHERE $afterConfidence IS NULL OR confidence < $afterConfidence OR "
+    "(confidence = $afterConfidence AND r.itemId > $afterId) "
+    "RETURN a.id AS aid, b.id AS bid, r.itemId AS itemId, confidence, r.method AS method "
+    "ORDER BY confidence DESC, itemId LIMIT $limit", exact=True
+)
+_review_pairs = (
+    "UNWIND $reviewPairs AS row MATCH (a:Entity {id:row.aid})-[r:SAME_AS]->(b:Entity {id:row.bid}) "
+    "WHERE " + _workspace_pair + "AND r.itemId = row.itemId "
+)
+# Lock both endpoints and the directed link before checking the pending state. A
+# changed pair refuses the whole transaction, including any planned merge edits.
+REVIEW_PENDING_GUARD = scoped(
+    _review_pairs + "SET a.mergedInto=a.mergedInto, b.mergedInto=b.mergedInto, r.status=r.status "
+    "WITH a, b, r WHERE " + _workspace_pair + _eligible +
+    "WITH CASE WHEN count(r) = size($reviewPairs) THEN 'committed' ELSE 'changed' END AS outcome RETURN outcome",
+    exact=True
+)
+REVIEW_DECISION = scoped(
+    _review_pairs + "SET r += $sameAs, r.createdAt = coalesce(r.createdAt, $now)", exact=True
 )
 REVIEW_HISTORY = scoped(
     _pair_match + _workspace_pair + "AND r.status IN ['confirmed', 'rejected'] " + _pair_fields +

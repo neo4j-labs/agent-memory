@@ -67,7 +67,7 @@ def scoped() -> dict[str, str]:
     """The statements the gate plans: user templates, exact dependency queries and owner reads."""
     queries = statements()
     # Also plan the constraint-backed form sent through four-method store wrappers.
-    for guard in ("ERASE_PROGRESS_GUARD", "DELETE_MESSAGE_GUARD", "ERASE_STATEMENT_HEAD_GUARD"):
+    for guard in ("ERASE_PROGRESS_GUARD", "DELETE_MESSAGE_GUARD", "ERASE_STATEMENT_HEAD_GUARD", "REVIEW_PENDING_GUARD"):
         queries[f"abort_on_refusal({guard})"] = abort_on_refusal(queries[guard], WRITE_GUARD_REASONS)
     return {name: cypher for name, cypher in queries.items()
             if "$userId" in cypher or name in OWNER_READS or isinstance(cypher, ExactStatement)}

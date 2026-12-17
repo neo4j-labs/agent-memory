@@ -9,9 +9,10 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Sequence
 
 from neo4j_agent_memory._local_policy import local_read, local_unsupported
-from neo4j_agent_memory import keys
+from neo4j_agent_memory import _batching, keys
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._quote import quote_block, quote_line
+from neo4j_agent_memory._write_batch import WRITE_GUARD_REASONS
 from neo4j_agent_memory.checks import check_count
 from neo4j_agent_memory.errors import ConfigError, NotFoundError, ScopeError, StaleError, VisibilityError
 from neo4j_agent_memory.models import ReleaseResult, ReviewItem
@@ -20,6 +21,7 @@ from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.namespaces.agents import workspace
 from neo4j_agent_memory.schema.manager import require_schema_record
 from neo4j_agent_memory.scope import Scope, _SessionScope
+from neo4j_agent_memory.stores.base import GuardRefused, write_guarded
 from neo4j_agent_memory.spaces import _check_record, check, readable
 
 if TYPE_CHECKING:
@@ -307,50 +309,81 @@ class ReviewMemory:
             await self._m._refuse_forgetting(scope)
         async with self._m._flush_lock():
             item = await self._pair(scope, item_id)
-            if item.status != "pending" or not await self._apply(scope, item, decision, by, reason):
+            if item.status != "pending":
+                raise StaleError("review item is no longer pending")
+            pair = dict(aid=item.source_id, bid=item.target_id, itemId=item.id,
+                        confidence=item.similarity, method=item.method)
+            review = _decision(scope, by, reason)
+            if decision == "reject":
+                applied = await self._reject(scope, [pair], review, 0)
+            else:
+                applied = await self._confirm(scope, pair, review, by, 0)
+            if not applied:
                 raise StaleError("review item is no longer pending")
             return await self._pair(scope, item_id)
 
-    async def _apply(self, scope: Scope, item: ReviewItem, decision: str, by: str | None, reason: str | None) -> bool:
-        review = _decision(scope, by, reason)
-        owner = Scope("") if self._m.config.agents.enabled else scope
-        params = owner.params()
-        if decision == "reject":
-            now = self._m._now()
-            props = {**review, "status": "rejected", "reviewedAt": now}
-            ops = [(Q.SAME_AS_UPDATE, {**params, "now": now, "sameAs": props,
-                                       "fromId": item.source_id, "toId": item.target_id})]
-            if owner.shared:
-                await self._m._write_metadata(ops)
-            else:
-                async with self._m._scoped_write(owner) as commit:
-                    await commit(ops)
+    async def _reject(self, scope: Scope, pairs: list[dict], review: dict, threshold: float) -> bool:
+        now = self._m._now()
+        props = {**review, "status": "rejected", "reviewedAt": now}
+        if not self._m.config.agents.enabled:
+            [pair] = pairs
+            async with self._m._scoped_write(scope) as commit:
+                await commit([(Q.SAME_AS_UPDATE, {**scope.params(), "now": now, "sameAs": props,
+                                                  "fromId": pair["aid"], "toId": pair["bid"]})])
             return True
+        params = dict(space="org:", reviewPairs=pairs, minSimilarity=threshold)
+        ops = await self._m._prepare_batch([(Q.REVIEW_DECISION, {**params, "now": now, "sameAs": props})], "metadata")
+        try:
+            await write_guarded(self._m.store, [(Q.REVIEW_PENDING_GUARD, params)], ops, reasons=WRITE_GUARD_REASONS)
+        except GuardRefused:
+            return False
+        return True
+
+    async def _confirm(self, scope: Scope, pair: dict, review: dict, by: str | None, threshold: float) -> bool:
         from neo4j_agent_memory.write.resolve import ResolveStage, Scored
         from neo4j_agent_memory.write.stage_run import StageRun
 
-        rows = await self._m._read(Q.RESOLVE_ENTITIES_BY_IDS, {**params, "entityIds": [item.source_id, item.target_id]})
+        owner = Scope("") if self._m.config.agents.enabled else scope
+        params = {**owner.params(), "entityIds": [pair["aid"], pair["bid"]]}
+        rows = await self._m._read(Q.RESOLVE_ENTITIES_BY_IDS, params)
         if len(rows) != 2 or any(row["mergedInto"] for row in rows):
             return False
         stage = ResolveStage(self._m)
         stage.calls_model = False
         run = StageRun(self._m, stage, asyncio.Semaphore(1))
-        best = Scored(rows[1], item.similarity, item.method or "review")
+        best = Scored(rows[1], pair["confidence"], pair["method"] or "review")
+        workspace_review = (dict(space="org:", reviewPairs=[pair], minSimilarity=threshold)
+                            if owner.shared else None)
         return await stage._merge(run, owner, rows[0], best, reviewed_by=review["reviewedBy"], review=review,
+                                  workspace_review=workspace_review,
                                   identity=keys.mint("review", scope=scope, by=by))
 
     @local_unsupported
     async def decide_many(self, scope: Scope, *, min_similarity: float, decision: str, by: str | None = None) -> int:
         self._workspace(scope)
         _validate(decision, min_similarity)
-        keys.check_by(by)
+        review = _decision(scope, by)
         self._m._writable()
         async with self._m._flush_lock():
             await require_schema_record(self._m.store)
-            rows = await self._m._read(Q.REVIEW_BULK, {"space": "org:", "minSimilarity": min_similarity})
             count = 0
-            for row in rows:
-                count += await self._apply(scope, _item(row), decision, by, None)
+            params: dict[str, Any] = dict(space="org:", minSimilarity=min_similarity, limit=_batching.BATCH_SIZE,
+                                          afterConfidence=None, afterId=None)
+            while rows := await self._m._read(Q.REVIEW_BULK, params):
+                for pairs in _batching.batches(rows):
+                    if decision == "reject":
+                        if not await self._reject(scope, pairs, review, min_similarity):
+                            # A peer changed the page. Reselect from the last committed key.
+                            break
+                        count += len(pairs)
+                    else:
+                        for pair in pairs:
+                            count += await self._confirm(scope, pair, review, by, min_similarity)
+                    last = pairs[-1]
+                    params.update(afterConfidence=last["confidence"], afterId=last["itemId"])
+                else:
+                    if len(rows) < _batching.BATCH_SIZE:
+                        break
             return count
 
     @local_unsupported

@@ -129,6 +129,8 @@ SAMPLES = {
     "limit": 100,
     "skip": 0,
     "minSimilarity": 0.8,
+    "afterConfidence": None,
+    "reviewPairs": [{"aid": "e1", "bid": "e2", "itemId": keys.review_item_id("e1", "e2")}],
     "userId": "alice",
     "space": "user:alice",
     "boundUserId": "alice",
@@ -356,7 +358,8 @@ OVERRIDES = {
     "SAME_AS_CREATE": {"sameAs": {**SAMPLES["sameAs"], "itemId": keys.review_item_id("e1", "e2")}},
     "REVIEW_BACKFILL": {"pairs": [{"aid": "x", "bid": "y", "itemId": keys.review_item_id("x", "y")}]},
     **{name: {"space": "org:"} for name in
-       ("REVIEW_WORKSPACE_PAIRS", "REVIEW_BULK", "REVIEW_HISTORY", "REVIEW_COUNTS")},
+       ("REVIEW_WORKSPACE_PAIRS", "REVIEW_BULK", "REVIEW_HISTORY", "REVIEW_COUNTS",
+        "REVIEW_PENDING_GUARD", "REVIEW_DECISION")},
     **{name: {"space": "org:", "id": keys.review_item_id("e1", "e2"), "text": f'"{keys.review_item_id("e1", "e2")}"'}
        for name in ("REVIEW_WORKSPACE_ITEM", "REVIEW_USER_ITEM")},
     "FLUSH_GUARD": {"jobGeneration": 0},
