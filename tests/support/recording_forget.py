@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory.stores.base import abort_on_refusal
 
 
 _DIRECT_WRITES = frozenset({
@@ -68,6 +69,10 @@ def erasure_calls(items: list[Any]) -> list[Any]:
     """The three recordings erase one run at a time and have no shared dependents."""
     if len(items) == 2 and isinstance(items[0], str):
         query, params = items
+        if query == "write_batch" and len(params) == 1 and params[0][0] == Q.FORGET_JOB_START_REQUEST:
+            # ADR 0479. RecordingStore has only the four required methods.
+            guard = abort_on_refusal(Q.FORGET_PUBLICATION_GUARD, ("publishing",))
+            return [query, [[guard, {"jobId": params[0][1]["jobId"]}], *params]]
         if query.startswith("MATCH (m:Message) WHERE m.conversationId IN $runs AND ($message IS NULL"):
             [run] = params["runs"]
             return [Q.ERASE_RELATION_SOURCES["run"], {"run": run, "message": None}]

@@ -6,10 +6,28 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._scope_filter import SpaceFilter, seek_ids, selected_spaces
 from neo4j_agent_memory._slice_format import RESERVED
 from neo4j_agent_memory.schema import v2
+from neo4j_agent_memory.schema.erasure_records import PUBLICATION_PREFIX
 from neo4j_agent_memory.schema.slices import LABELS
 from neo4j_agent_memory.stores.base import PropertyProjection
 
 PAGE = 128
+
+# Serialize admission on the existing store row, even before a user's first
+# job. Markers survive the transaction and the loss of a database session.
+GUARD_ORIGIN = Q._FORGET_LOCK + (
+    "WITH CASE WHEN origin.origin=$origin THEN 'committed' ELSE 'erased' END AS outcome RETURN outcome"
+)
+MARK = (
+    f"UNWIND $jobs AS row MERGE (p:PipelineMeta {{id:'{PUBLICATION_PREFIX}'+row.id, workspaceId:''}}) "
+    "SET p.publishers=CASE WHEN $token IN coalesce(p.publishers,[]) THEN p.publishers "
+    "ELSE coalesce(p.publishers,[])+[$token] END"
+)
+RELEASE = Q._FORGET_LOCK + (
+    f"UNWIND $jobs AS row MATCH (p:PipelineMeta {{id:'{PUBLICATION_PREFIX}'+row.id, workspaceId:''}}) "
+    "SET p.publishers=[t IN p.publishers WHERE t<>$token] "
+    "FOREACH (_ IN CASE WHEN size(p.publishers)=0 THEN [1] ELSE [] END | DELETE p)"
+)
+
 TIERS = (("Entity",), ("Statement", "Observation", "Reflection"), ("Skill",))
 RUNS = ("Conversation", "Message", "AgentStep", "ReasoningTrace", "ToolCall")
 PERSONAL = (*RUNS, "Statement", "Entity", "Community", "EntityPath")

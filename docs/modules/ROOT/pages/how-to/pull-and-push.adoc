@@ -12,6 +12,10 @@ Run the refresh in that process or close the store first.
 Enable agents on both stores and local mode only on the receiving store.
 Use the current schema version on both stores, with the same embedding model and dimensions.
 Set up both stores before exporting.
+For named users, use a writable server and store. Both shipped stores support publication.
+A wrapper must delegate `write_guarded` so the server can check the erasure state and register publication in one transaction.
+Read-only servers and stores with only the four required methods can export slices without named users.
+Upgrade all writers together. An older eraser can bypass the publication check.
 The example uses separate files and no model.
 
 == Export and apply
@@ -55,6 +59,10 @@ include::partial$known-limits/slice-export-cost.adoc[]
 
 == Diagnose a refusal
 
+An erasure pending or admitted while the server selects or writes a named user's data makes export raise `VisibilityError`.
+The previous destination remains unchanged. Retry with a fresh export after erasure finishes.
+Once publication starts, erasure raises `ConflictError` instead. Retry erasure after publication.
+
 A successful apply deletes the slice file.
 Before writing anything, the cache verifies the SHA-256 checksum of the records and checks the schema, ownership, links, budget and deletion records.
 If the checksum fails, request a new file from the authenticated server.
@@ -72,6 +80,20 @@ The server records the user from the journal entry for erasure. Slices omit this
 After forgetting the user on the server, refresh every cache to replace or remove the entity.
 Leave updates to a pulled entity, relationship or message to the server.
 The cache refuses team and workspace statements, human verdicts, review decisions and whole-user erasure.
+
+[#recover-publication]
+== Recover an interrupted publication
+
+An interrupted server can leave a publication marker that blocks erasure.
+Markers have no timeout. Neither restarting nor reclaiming erasure jobs clears them.
+If the server reported a store failure, inspect the exception notes for the slice id.
+If it crashed without reporting an id, inspect the affected user's `PipelineMeta` record with empty `workspaceId` and id `publishing:forget:<user id>` on the originating store.
+Its `publishers` list contains one slice id per publication.
+
+. Independently confirm that the publisher and its file worker have both stopped. If you cannot identify the stopped publisher, leave the markers in place.
+. Inspect the destination and any private staging file. The replacement can have succeeded even if the server failed to release the marker. Compare the slice id and checksum before retrying.
+. In one administrative transaction on the same store, take a write lock on the `PipelineMeta` record with id `store` and empty `workspaceId`. Check its `origin` against the server's origin.
+. In that transaction remove only the stopped publisher's slice id from every affected `publishing:forget:` record in the empty workspace. Delete each marker whose list becomes empty. Commit before retrying erasure.
 
 == Recover an interrupted refresh
 

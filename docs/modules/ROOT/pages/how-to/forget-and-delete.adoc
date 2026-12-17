@@ -187,6 +187,8 @@ live-cypher::example$cypher/forget-and-delete-user-level.cypher[]
 `forget()` removes what any write stage or `learn()` wrote for the scope, whether or not that feature is on now: distilled statements, summaries, stage progress, learned skills, and the results of the graph analyses for the user, which the next `flush()` computes again.
 It returns nothing; an unknown or already forgotten scope is not an error.
 
+If the server is publishing a slice naming the user, whole-user erasure raises `ConflictError` before starting a job.
+Retry after publication finishes. If the publisher crashed, follow xref:how-to/pull-and-push.adoc#recover-publication[the recovery steps] first.
 Forgetting a whole user saves the request time, reason and requester, when known, before deleting anything.
 While that job is pending, public reads return their empty result (search legs are `skipped` with reason `the user is being forgotten`), and public writes raise `ScopeError` with `this user is being forgotten; write again after forget() returns`.
 Before deleting progress the job waits for other workers to release the user's flush leases or for those leases to expire.

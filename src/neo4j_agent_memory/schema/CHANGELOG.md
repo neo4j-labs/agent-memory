@@ -698,3 +698,14 @@ allowance day (`skipped`). A private redaction policy digest in
 requires revalidation on the next pass. The cursors rebuild from current
 inputs. There is no DDL change, migration or backfill. The stage reuses the
 existing space indexes including `idx_observation_space`.
+
+### Named slice publication (ADR 0479)
+
+Server exports temporarily record a list of slice ids in
+`PipelineMeta.publishers` for each named user. Reserve the prefix
+`publishing:forget:` with empty `workspaceId`. The existing composite key
+suffices on both engines. There is no DDL change, backfill or migration.
+Upgrade all writers together so every whole-user erasure checks the marker.
+Wipe and reset preserve interrupted publications for explicit recovery.
+See [ADR 0479](../../../docs/adr/ADR/0479.md) and the
+[publication tests](../../../tests/test_slices_export.py).

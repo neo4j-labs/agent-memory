@@ -363,6 +363,8 @@ The server can use either backend. A local store has a separate origin. Keep the
 | `cache.outbox.rejected()`, `retry(ids)`, `discard(ids)` | Inspect failed operations, queue them again or discard them locally. These ids identify journal entries. |
 
 The file carries a SHA-256 checksum over its records. Use a trusted channel to authenticate its source.
+An export naming users requires a writable `Memory` and a writable store that implements or delegates `write_guarded`. Unnamed exports remain available on read-only and four-method stores.
+Upgrade all writers together. An erasure admitted during selection or staging makes export raise `VisibilityError` without replacing the destination. During publication, whole-user erasure raises `ConflictError` before admission. Retry after publication or [recovery](docs/modules/ROOT/pages/how-to/pull-and-push.adoc#recover-publication).
 Local sessions are limited to their slice. The server checks grants again on replay.
 Local entity creation is journalled when the outbox is on. Whole-user erasure requires an online store.
 Expiry purges personal nodes. The journal can still contain unsent personal data.
@@ -410,7 +412,7 @@ Store, schema, configuration and processing errors are `AgentMemoryError`s. A ca
 |---|---|
 | `ConfigError` (also a `ValueError`) | A configuration value is invalid or unknown, a required hook is missing, or a stage cannot run with the models given. |
 | `StaleError` (a `ConflictError`) | An item, revision or its evidence changed. Catch this first, refresh the data and retry only if the action still applies. |
-| `ConflictError` (also a `ValueError`) | Stored state prevents the operation, for example an agent was deleted. Stop and choose a different action. |
+| `ConflictError` (also a `ValueError`) | Stored state prevents the operation, for example an agent was deleted. Whole-user erasure blocked by slice publication can be retried after publication or recovery. |
 | `HookError` (also a `ValueError`) | Check `hook` for the configuration name. Fix the redaction function so it returns text. The error omits the hook's exception and data. |
 | `VisibilityError` | The operation requires another permission or a different scope. A failed grant check sets `permission`. `space` gives an already known key or pattern, a safe kind, or `None`. Both fields default to `None`. An unreadable id gives the same result as a missing id. |
 | `QuotaError` | An agent exceeds its configured daily limit. |

@@ -9,11 +9,20 @@ P = ParamSpec("P")
 T = TypeVar("T")
 
 
-async def file_call(call: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs) -> T:
-    """Cancellation cannot stop a worker. Wait before closing its file or removing its directory."""
-    worker = asyncio.create_task(asyncio.to_thread(call, *args, **kwargs))
+async def finish(worker: asyncio.Task[T]) -> T:
+    """Join an in-flight operation even if the caller is cancelled repeatedly."""
     try:
         return await asyncio.shield(worker)
     except asyncio.CancelledError:
-        await worker
+        while not worker.done():
+            try:
+                await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                continue
+        worker.result()
         raise
+
+
+async def file_call(call: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs) -> T:
+    """Cancellation cannot stop a worker. Wait before closing its file or removing its directory."""
+    return await finish(asyncio.create_task(asyncio.to_thread(call, *args, **kwargs)))

@@ -2,10 +2,11 @@
 
 from datetime import UTC, datetime
 
-from neo4j_agent_memory import _slice_queries as S
+from neo4j_agent_memory import _slice_queries as S, forgetting, queries as Q
 from neo4j_agent_memory._scope_filter import SpaceFilter
 from neo4j_agent_memory.schema import v2
 from neo4j_agent_memory.schema.slices import RELATIONSHIPS
+from neo4j_agent_memory.stores.base import abort_on_refusal
 
 
 def slice_targets():
@@ -14,6 +15,13 @@ def slice_targets():
                   targets=["u7-c1"], wire=list(RELATIONSHIPS), runs=["user:u7"], personal=["user:u7"], spaces=["team:t"],
                   skip=0, boost=0, score=0, stamp=now, kind="Statement", key="u7-c1", since=now, at=now)
     yield "slice.withdrawals", "shared", S.WITHDRAWALS, params
+    job = {"jobId": "forget:u7"}
+    yield "slice.jobs", "as written", forgetting.JOB_READ, {"ids": [job["jobId"]]}
+    yield "slice.origin", "as written", S.GUARD_ORIGIN, {"origin": "store:test"}
+    for name, query in (("mark", S.MARK), ("release", S.RELEASE)):
+        yield "slice." + name, "as written", query, {"jobs": [{"id": job["jobId"]}], "token": "sl-test"}
+    yield "slice.admission", "as written", Q.FORGET_PUBLICATION_GUARD, job
+    yield "slice.admission", "wrapper", abort_on_refusal(Q.FORGET_PUBLICATION_GUARD, ("publishing",)), job
 
     for tier in S.TIERS:
         for mentions in (False, True):

@@ -842,6 +842,11 @@ Written: The store and schema records by `setup()`; cursors by `flush()` while a
 |===
 |Property |Type |Present |What it holds
 
+|`publishers`
+|LIST<STRING>
+|on a publishing:forget:<user id> record during slice publication or pending recovery
+|Active slice ids that prevent whole-user erasure from starting until each publisher releases its own id.
+
 |`applying`
 |STRING
 |during an unfinished local refresh
