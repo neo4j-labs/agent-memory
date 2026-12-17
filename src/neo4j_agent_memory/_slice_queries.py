@@ -49,7 +49,7 @@ CHILDREN = {
     "ToolCall": "MATCH (p)-[:INSTANCE_OF]->(n:Tool)",
     "Entity": "MATCH (p)<-[:ALIAS_OF]-(n:Alias)",
 }
-# Insertion order of the old, label-by-label traversal is the file's link order.
+# Source labels are the outermost ordering of links in the file.
 ORDER = (*RUNS, "Statement", "Entity", "Observation", "Reflection", "Skill", "Community", "EntityPath",
          "Agent", "CriteriaRevision", "OntologyRevision", "Ontology", "SkillVersion", "SkillStep",
          "SkillComponent", "Tool", "Alias")
@@ -187,17 +187,16 @@ def forwarding(field: str) -> str:
             "RETURN n.id AS key, n.space AS space, n.identifier AS identifier, n.mergedInto AS survivor")
 
 
-def links(label: str, *, incoming: bool, emit: bool) -> str:
+def links(label: str, *, incoming: bool) -> str:
     """Both endpoints must be selected. Incoming seeks charge earlier roots pointing to new nodes."""
     key = Q.snapshot_key(label)
-    # An UNWIND visits sources in rank order. For the file retain the
-    # source-label traversal of snapshot_relationships_read instead.
-    if emit and label in ("Entity", *TEAM):
-        start = selected_spaces("a", label) + " WHERE coalesce(a.id,a.toolName) IN $keys "
-    else:
-        start = f"UNWIND $keys AS x MATCH (a:{label} {{{key}:x}}) WITH a "
+    start = f"UNWIND $keys AS x MATCH (a:{label} {{{key}:x}}) WITH a "
     match = "MATCH (a)<-[r]-(b)" if incoming else "MATCH (a)-[r]->(b)"
+    # The seek fixes a's label. Normalize Statement sublabels on the other
+    # end and distinguish parallel edges by their persistent id (ADR 0351).
     return (start + match + " WHERE coalesce(b.id,b.toolName) IN $targets "
             "AND (size($wire)=0 OR type(r) IN $wire) "
             f"RETURN a.{key} AS source, type(r) AS type, properties(r) AS props, "
-            "labels(b) AS targetLabels, coalesce(b.id,b.toolName) AS target SKIP $skip LIMIT $limit")
+            "labels(b) AS targetLabels, coalesce(b.id,b.toolName) AS target "
+            "ORDER BY source, target, CASE WHEN b:Statement THEN 'Statement' ELSE targetLabels[0] END, "
+            "type, coalesce(r.id,'') SKIP $skip LIMIT $limit")

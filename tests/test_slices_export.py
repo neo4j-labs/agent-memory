@@ -855,6 +855,62 @@ async def test_non_workspace_limit_refuses_without_changing_the_file(store, conf
     assert not (tmp_path / "new").exists()
 
 
+@pytest.mark.parametrize("source,target", [("a", "b"), ("b", "a")])
+async def test_parallel_links_across_pages(store, config, tmp_path, monkeypatch, source, target):
+    from uuid import UUID
+
+    from support.sync_cases import local_cache
+
+    memory = await server(store, config)
+    nodes = [dict(t="node", labels=["Entity"], key=k,
+                  props=dict(id=k, key=k, space="org:", identifier=str(UUID(int=i)), rev="v1", parentRevs=[]))
+             for i, k in enumerate(("a", "b"), 1)]
+    await store.write("UNWIND $rows AS row CREATE (n:Entity) SET n=row.props", {"rows": nodes})
+
+    # The later root b has a self-loop and links in both directions. Charge
+    # the parallel edges on the incoming seek in one case and outgoing in the other.
+    edges = [(source, target, "x", "one"), (source, target, "y", "second"), (source, target, "z", "the longest"),
+             (target, source, "reverse", "back"), ("b", "b", "loop", "self")]
+    links = [dict(t="rel", sourceLabel="Entity", targetLabel="Entity", source=a, target=b, type="RELATED_TO",
+                  props=dict(id=key, predicate=predicate, sourceMessages=[]))
+             for a, b, key, predicate in sorted(edges)]
+    await store.write(
+        "UNWIND $rows AS row MATCH (a:Entity {id:row.source}), (b:Entity {id:row.target}) "
+        "CREATE (a)-[r:RELATED_TO]->(b) SET r=row.props, r.private='hidden', r.sourceMessages=['private']",
+        {"rows": links})
+
+    original = memory._read
+
+    async def change_traversal(query, params):
+        if "targets" in params:
+            # Flip the traversal within each pair before the query's own page
+            # ordering. Without the latter the two-row pages return x,y,x.
+            direction = "DESC" if params["skip"] else "ASC"
+            query = query.replace("RETURN a.id AS source",
+                                  f"WITH a,b,r ORDER BY a.id,b.id,r.id {direction} RETURN a.id AS source")
+        return await original(query, params)
+
+    monkeypatch.setattr(memory, "_read", change_traversal)
+    export = session(memory).slices.export
+    expected = nodes + links
+    size = sum(len(_slice_format.encoded(row)) for row in expected)
+    path = tmp_path / "parallel"
+    for page in (S.PAGE, 2):
+        monkeypatch.setattr(S, "PAGE", page)
+        await export(path=path, budget=SliceBudget(2, size))
+        header, records = read(path)
+        assert records == expected
+        assert header["budgetedNodes"] == 2 and header["budgetedBytes"] == size
+    async with await local_cache(config, tmp_path / "cache.rl") as cache:
+        applied = await cache.slices.apply(path)
+        assert applied.relationships == len(links)
+
+    await export(path=path, budget=SliceBudget(2, size - 1))
+    header, records = read(path)
+    assert records == nodes[:1]
+    assert header["budgetedNodes"] == 1 and header["budgetedBytes"] == len(_slice_format.encoded(nodes[0]))
+
+
 async def test_ordered_pages_match_eager_export(store, config, tmp_path, monkeypatch):
     from neo4j_agent_memory import _slice_queries
     from support.slice_oracle import eager, sample

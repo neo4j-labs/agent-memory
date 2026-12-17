@@ -194,21 +194,17 @@ class _Selection:
         return dict(t="rel", sourceLabel=source[0], targetLabel=target[0],
                    source=source[1], target=target[1], type=kind, props=props)
 
-    async def _links(self, selected, targets, *, incoming=False, emit=False):
+    async def _links(self, selected, targets, *, incoming=False):
         """Return only internal links. The selected end is the index seek in either direction."""
         sources = defaultdict(list)
         for label, key in selected:
             sources[label].append(key)
-        other = list(dict.fromkeys(i for _, i in targets))
+        other = sorted({i for _, i in targets})
         for label in S.ORDER:
-            for keys in batches(sources[label]):
-                spaces = []
-                if emit and label in ("Entity", *S.TEAM):
-                    held = {self.nodes[label, i]["props"]["space"] for i in keys}
-                    spaces = [s for s in self.header["spaces"] if s in held]
+            for keys in batches(sorted(sources[label])):
                 for chunk in batches(other):
-                    query = S.links(label, incoming=incoming, emit=emit)
-                    params = {"keys": keys, "targets": chunk, "spaces": spaces, "wire": self.wire,
+                    query = S.links(label, incoming=incoming)
+                    params = {"keys": keys, "targets": chunk, "wire": self.wire,
                               "skip": 0, "limit": S.PAGE}
                     while rows := await self.memory._read(query, params):
                         for row in rows:
@@ -398,7 +394,7 @@ class _Selection:
             records.append(row["line"] if key in self.taken else row)
         if widths:
             self.header["graphDimensions"] = widths
-        async for link in self._links(self.nodes, self.nodes, emit=True):
+        async for link in self._links(self.nodes, self.nodes):
             records.append(link)
         records.extend(exceptions)
         return records

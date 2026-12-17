@@ -50,11 +50,10 @@ def slice_targets():
             yield "slice.pin", f"{label} {field}", query, {**params, **visible.params}
 
     for label in S.ORDER:
-        yield "slice.emit", label, S.links(label, incoming=False, emit=True), params
         for incoming in (False, True):
             direction = " in" if incoming else " out"
-            if label in S.PIN_LABELS:
-                yield "slice.links", label + direction, S.links(label, incoming=incoming, emit=False), params
+            if not incoming or label in S.PIN_LABELS:
+                yield "slice.links", label + direction, S.links(label, incoming=incoming), params
             if incoming or label in ("Entity", "Skill", "SkillVersion"):
                 visible = S.workspace()
                 query = S.group(label, visible, incoming=incoming)
