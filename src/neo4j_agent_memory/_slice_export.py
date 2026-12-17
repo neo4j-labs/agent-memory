@@ -5,13 +5,12 @@ from __future__ import annotations
 import asyncio
 import os
 from collections import defaultdict
-from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Sequence
+from typing import TYPE_CHECKING, AsyncIterator, Iterable, Sequence
 
 from neo4j_agent_memory import _slice_queries as S, forgetting, keys, queries as Q
 from neo4j_agent_memory._batching import BATCH_SIZE, batches
-from neo4j_agent_memory._file_io import enter_file, file_call, finish
+from neo4j_agent_memory._file_io import file_call, file_context, finish
 from neo4j_agent_memory._scope_filter import SpaceFilter, distinct_spaces
 from neo4j_agent_memory._slice_format import (
     FORMAT, GRAPH_VECTORS, RESERVED, VERSION, encoded, exact_ids, pin_id, require,
@@ -101,6 +100,11 @@ def _charge(node: dict) -> int:
     node["props"] = {k: v for k, v in node["props"].items() if k in ("space", "identifier") or k in GRAPH_VECTORS}
     node["line"] = line
     return len(line)
+
+
+def _rank(row: dict) -> tuple:
+    """Match the store order when merging pages across authorized user batches."""
+    return -row["boost"], -row["score"], -row["stamp"].timestamp(), row["kind"], row["key"]
 
 
 class _Selection:
@@ -214,12 +218,15 @@ class _Selection:
                             break
                         params["skip"] += len(rows)
 
-    async def _closure(self, root: tuple, node: dict, *, items: int | None, size: int | None) -> tuple[dict, int] | None:
+    async def _closure(self, root: tuple, node: dict, *, items: int | None, size: int | None,
+                       linked: bool = True) -> tuple[dict, int] | None:
         """Follow group_link in the store. Do not prefetch an unbounded fan-out to learn it won't fit."""
         group = {} if root in self.nodes else {root: node}
         cost = _charge(node) if size is not None else 0
         if size is not None and cost > size:
             return None
+        if not linked:
+            return group, cost
         stack = [root]
         while stack:
             label, key = stack.pop()
@@ -273,12 +280,12 @@ class _Selection:
                 rows = await self.memory._read(query, {**params, "runs": runs, "personal": personal})
                 if len(runs) == len(self.personal):
                     return rows
-                by_key = {(r["kind"], r["key"]): r for r in rows + page}
-                for r in rows:
-                    if r["boost"]:
-                        by_key[r["kind"], r["key"]] = r
-                page = sorted(by_key.values(), key=lambda r: (-r["boost"], -r["score"], -r["stamp"].timestamp(),
-                                                              r["kind"], r["key"]))[:limit]
+                by_key = {}
+                for row in sorted(page + rows, key=_rank):
+                    by_key.setdefault((row["kind"], row["key"]), row)
+                    if len(by_key) == limit:
+                        break
+                page = list(by_key.values())
         return page
 
     async def _budget(self, budget: SliceBudget) -> None:
@@ -296,15 +303,10 @@ class _Selection:
                     items = budget.max_items - len(self.taken)
                     if not items or not remaining:
                         return
-                    if row["linked"]:
-                        result = await self._closure(key, node, items=items, size=remaining)
-                        if result is None:
-                            return
-                        group, cost = result
-                    else:
-                        group, cost = {key: node}, _charge(node)
-                        if cost > remaining:
-                            return
+                    result = await self._closure(key, node, items=items, size=remaining, linked=row["linked"])
+                    if result is None:
+                        return
+                    group, cost = result
                     self.nodes.update(group)
                     self.taken.update(group)
                     self.size += cost
@@ -318,6 +320,14 @@ class _Selection:
         await self._sources({key: node})
         group, _ = await self._closure(key, node, items=None, size=None)
         self.nodes.update(group)
+
+    async def _forwarding(self, pins: Iterable[str]) -> AsyncIterator[dict]:
+        """Look up merged members only in the workspace and requested personal spaces."""
+        for chunk in batches(pins):
+            for spaces in batches(["org:", *self.personal]):
+                for field in ("id", "identifier"):
+                    for row in await self.memory._read(S.forwarding(field), {"ids": chunk, "spaces": spaces}):
+                        yield row
 
     async def _pins(self, pins: tuple) -> list[dict]:
         if not pins:
@@ -340,18 +350,15 @@ class _Selection:
                         await self._include(key, node)
         missing = wanted - found
         redirects = []
-        for chunk in batches(i for i in pins if i in missing):
-            for spaces in batches(["org:", *self.personal]):
-                for field in ("id", "identifier"):
-                    for row in await self.memory._read(S.forwarding(field), {"ids": chunk, "spaces": spaces}):
-                        matches = missing.intersection((row["key"], row["identifier"]))
-                        if not matches:
-                            continue
-                        survivor = await self._survivor(row)
-                        if survivor:
-                            for pin in sorted(matches):
-                                redirects.append(dict(t="redirect", id=pin, identifier=row["identifier"], survivor=survivor))
-                                missing.remove(pin)
+        async for row in self._forwarding(i for i in pins if i in missing):
+            matches = missing.intersection((row["key"], row["identifier"]))
+            if not matches:
+                continue
+            survivor = await self._survivor(row)
+            if survivor:
+                for pin in sorted(matches):
+                    redirects.append(dict(t="redirect", id=pin, identifier=row["identifier"], survivor=survivor))
+                    missing.remove(pin)
         return redirects + [dict(t="withdrawn", id=i) for i in pins if i in missing]
 
     async def _survivor(self, member: dict) -> str | None:
@@ -470,17 +477,8 @@ async def _export(memory: Memory, context: SessionContext, named: tuple[str, ...
     records.extend(ledger)
     if not named:
         return await file_call(write, path, header, records)
-    files = ExitStack()
-    try:
-        temp, result = await enter_file(files, staged, path, header, records)
+    async with file_context(staged, path, header, records) as (temp, result):
         await _publish(memory, versions, result, temp, path)
-    except BaseException as error:
-        try:
-            await file_call(files.close)
-        except BaseException as cleanup:
-            error.add_note(f"Private file cleanup also failed with {type(cleanup).__name__}.")
-        raise
-    await file_call(files.close)
     return result
 
 

@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import AbstractContextManager, ExitStack
-from typing import Callable, ParamSpec, TypeVar
+from contextlib import AbstractContextManager, ExitStack, asynccontextmanager
+from typing import AsyncIterator, Callable, ParamSpec, TypeVar
 
 P = ParamSpec("P")
 T = TypeVar("T")
@@ -34,3 +34,21 @@ async def enter_file(
 ) -> T:
     """Register cleanup on the worker before cancellation can lose the return value."""
     return await file_call(lambda: files.enter_context(opener(*args, **kwargs)))
+
+
+@asynccontextmanager
+async def file_context(
+    opener: Callable[P, AbstractContextManager[T]], /, *args: P.args, **kwargs: P.kwargs,
+) -> AsyncIterator[T]:
+    """Join both worker operations and keep an entry or body error primary."""
+    files = ExitStack()
+    try:
+        yield await enter_file(files, opener, *args, **kwargs)
+    except BaseException as error:
+        try:
+            await file_call(files.close)
+        except BaseException as cleanup:
+            error.add_note(f"Private file cleanup also failed with {type(cleanup).__name__}.")
+        raise
+    else:
+        await file_call(files.close)
