@@ -2,6 +2,8 @@
 
 Graph-native memory for AI agents, on Neo4j or on embedded Relate. An agent stores conversations, entities, facts, preferences, reasoning traces and decisions in a property graph, and reads them back as search hits or as a block of context sized to a token budget. It works with no model at all; an embedder adds vector search, and an LLM adds processing stages that turn raw messages into statements, entities and summaries. Models come from [neo4j-graphrag](https://github.com/neo4j/neo4j-graphrag-python).
 
+**Coming from 0.8?** Python 1.0 is a rewrite under the same package name (`neo4j-agent-memory`) and import name (`neo4j_agent_memory`). An unpinned `pip install neo4j-agent-memory` selects the latest compatible stable release on PyPI. To try this rewrite, install from a checkout as shown below. See [Migrate from 0.8](docs/modules/ROOT/pages/how-to/migrate-from-0-8.adoc) and [how 0.8, the hosted service and 1.0 relate](docs/modules/ROOT/pages/explanation/hosted-service-and-0-8.adoc).
+
 **Python 1.0 is unreleased.** The workbench lets you review agent runs, curate shared memory and sync local stores for offline work. The deterministic core runs on both engines and is tested against the [agent memory compliance kit](https://github.com/neo4j-labs/agent-memory-tck). The workbench, model-driven processing, extra context sections, retention and graph analytics are opt-in. Schema version 2 no longer carries a draft number.
 
 The Python library offers asynchronous and synchronous APIs, memory tools, neo4j-graphrag integrations and separate LangChain and Pydantic AI adapters. The [TypeScript client](typescript/) targets the hosted Neo4j Agent Memory Service (NAMS) and has its own release cycle.

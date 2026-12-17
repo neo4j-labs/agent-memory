@@ -1,4 +1,4 @@
-"""Keep the migration guide's 1.0 environment table in sync with the Python package."""
+"""Check links to the migration guide and its table of environment variables."""
 
 import ast
 import re
@@ -9,6 +9,19 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "src" / "neo4j_agent_memory"
 GUIDE = ROOT / "docs" / "modules" / "ROOT" / "pages" / "how-to" / "migrate-from-0-8.adoc"
+
+
+def test_unreleased_links_to_migration_sections():
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    _, heading, rest = changelog.partition("\n## [Unreleased]\n")
+    assert heading
+    unreleased = rest.partition("\n## ")[0]
+    targets = set(re.findall(r"\[[^\]]+\]\(([^)]+)\)", unreleased))
+    guide = GUIDE.relative_to(ROOT).as_posix()
+    page = GUIDE.read_text(encoding="utf-8").splitlines()
+    for section in ("api", "data", "configuration", "missing-features", "integrations"):
+        assert f"{guide}#{section}" in targets
+        assert f"[#{section}]" in page
 
 
 def _environment_reads(package: Path) -> set[str]:
