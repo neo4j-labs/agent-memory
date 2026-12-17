@@ -110,6 +110,9 @@ def test_the_notes_are_accepted_as_they_stand(tmp_path, monkeypatch):
     # an exception described that the source does not raise
     (lambda text: text.replace('["Memory.forget".raises]\n', '["Memory.forget".raises]\nNotFoundError = "never"\n'),
      '["Memory.forget"] raises or ignore names NotFoundError'),
+    # an ignored exception must also be reachable
+    (lambda text: text.replace('["Memory.flush".ignore]\n', '["Memory.flush".ignore]\nQuotaError = "never"\n'),
+     '["Memory.flush"] raises or ignore names QuotaError'),
     # a result field with no meaning
     (lambda text: text.replace('index = "Its place in the conversation, from 0."\n', ""), '["Message"] fields.index has no meaning'),
     # a configuration value that does not exist
@@ -316,3 +319,23 @@ def test_raises_follows_an_error_raised_through_a_variable(tmp_path):
     raises = generator.Raises(package)
     assert raises.raises("neo4j_agent_memory.m.caught") == ["OutputError", "ScopeError"]
     assert raises.raises("neo4j_agent_memory.m.built") == ["StoreError"]
+
+
+def test_raises_follows_a_method_on_a_locally_constructed_object(tmp_path):
+    (tmp_path / "stage.py").write_text(
+        "class Worker:\n"
+        "    async def consider(self):\n"
+        "        self.check()\n"
+        "    def check(self):\n"
+        "        raise StaleError()\n"
+        "\n"
+        "async def execute():\n"
+        "    worker = Worker()\n"
+        "    await worker.consider()\n"
+        "\n"
+        "async def external(worker):\n"
+        "    await worker.consider()\n",
+        encoding="utf-8")
+    raises = GEN.Raises(tmp_path)
+    assert raises.raises("neo4j_agent_memory.stage.execute") == ["StaleError"]
+    assert raises.raises("neo4j_agent_memory.stage.external") == []

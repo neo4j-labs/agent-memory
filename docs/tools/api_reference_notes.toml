@@ -124,7 +124,7 @@ KeyError = "raised by a stored row missing a column, which only a bug in the lib
 text = "Runs every write stage and after-pass step the configuration switches on until the selected work finishes or is deferred. The order is distill, extract, resolve, reconcile, summarize and outcome, then requested skill jobs with agents enabled, then the after-pass steps. With agents and every stage off, the default, it returns an empty result at once without touching the store and calls no model. A stage's lookup meeting a store whose `fulltext_limits()` raised or did not return a pair of positive integers makes `flush()` raise the same `StoreError` `learn()` raises."
 scope = "`None` selects the whole store. A user scope selects that user’s conversations. A conversation must exist and belong to the user. A conversation flush reports deferred analyses. With agents off, `Scope(\"\")` selects shared memory. With agents on, a user scope limits message processing and retention while graph analyses cover workspace entities and agent statements. A scope naming an agent includes its skill jobs. Wide scopes run only jobs, for one agent or the entire workspace."
 needs = "A requested job with agents enabled or a configured write stage or after-pass step, such as xref:reference/configuration.adoc#config-extract[`extract.enabled`] or xref:reference/configuration.adoc#config-distill[`distill.enabled`]; an `llm` for the stages that call a model; Graph Data Science for the analysis steps that use it."
-returns = "One report per stage, pass and unindexed message counts, and work held by other flushers. Repeat with the same scope while `deferred` is true. Wait between calls when `held` is nonempty."
+returns = "One report per stage, pass and unindexed message counts, and work held by other flushers. If a proposal changes, a supporting id is ambiguous or redaction fails during automatic promotion, the curation stage counts the attempt under `review` in `dropped`. Repeat with the same scope while `deferred` is true. Wait between calls when `held` is nonempty."
 ["Memory.flush".params]
 scope = "The work to process: one user, one conversation, or shared items. `None`: the whole store. Any other type is refused before store access."
 ["Memory.flush".raises]
@@ -140,8 +140,8 @@ ScopeError = "A conversation scope names a conversation that does not exist or b
 TypeError = "`scope` is neither a `Scope` nor `None`; raised before store access."
 
 ["Memory.flush".ignore]
-StaleError = "Automatic promotion catches a changed proposal and leaves it for human review."
-ConflictError = "Automatic promotion catches conflicts and leaves the proposal for human review."
+StaleError = "Automatic promotion catches `ValueError` and counts a changed proposal under `review`."
+ConflictError = "Automatic promotion catches `ValueError` and counts an ambiguous supporting id under `review`."
 RuntimeError = "The internal analysis order check depends on fixed stage definitions. Callers can select stages but cannot reorder them."
 KeyError = "The skills worker records internal lookup failures on the job."
 OutputError = "The skills worker converts model output errors to job failures."
@@ -816,6 +816,8 @@ returns = "The trace with its steps, or `None` when the scope's user has no trac
 ["ReasoningMemory.get_trace_with_steps".params]
 scope = "Whose trace it is."
 trace_id = "The trace's id."
+["ReasoningMemory.get_trace_with_steps".ignore]
+KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
 
 ["ReasoningMemory.list_traces"]
 text = "Lists traces, the most recently started first, without their steps."

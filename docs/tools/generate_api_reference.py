@@ -96,13 +96,14 @@ class Raises:
     each and the calls each makes that resolve to another function of the package.
 
     A call resolves when it names (or is passed, to call later) a function of the same module, an imported name, an attribute
-    of an imported module, a method of the same class (`self.m()`), a method of `Memory` from a
-    namespace (`self._m.m()`), or a namespace method (`....short_term.m()`). Calls through an
+    of an imported module, a method of the same class (`self.m()`), a method on a local instance
+    of a class in the same module (`obj.m()` after `obj = Class()`), a method of `Memory` from a namespace
+    (`self._m.m()`), or a namespace method (`....short_term.m()`). Calls through an
     object the package does not define (the store, the embedder, the LLM) do not resolve: what
     those raise passes through unchanged, which the pages say once rather than per call."""
 
     def __init__(self, root: Path) -> None:
-        self.functions: dict[str, tuple[str, ast.AST, str | None]] = {}
+        self.functions: dict[str, tuple[str, ast.FunctionDef | ast.AsyncFunctionDef, str | None]] = {}
         self.imports: dict[str, dict[str, str]] = {}
         for path in sorted(root.rglob("*.py")):
             module = ".".join(("neo4j_agent_memory", *path.relative_to(root).with_suffix("").parts)).removesuffix(".__init__")
@@ -125,7 +126,7 @@ class Raises:
                         if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
                             self.functions[f"{module}.{node.name}.{item.name}"] = (module, item, node.name)
 
-    def _resolve(self, module: str, cls: str | None, call: ast.Call) -> str | None:
+    def _resolve(self, module: str, cls: str | None, call: ast.Call, instances: dict[str, str]) -> str | None:
         func = call.func
         if isinstance(func, ast.Name):
             if f"{module}.{func.id}" in self.functions:
@@ -144,7 +145,7 @@ class Raises:
             namespace_cls = _namespaces()[value.attr]
             return f"{namespace_cls.__module__}.{namespace_cls.__name__}.{func.attr}"
         if isinstance(value, ast.Name):
-            target = self.imports[module].get(value.id)
+            target = instances.get(value.id) or self.imports[module].get(value.id)
             if target and f"{target}.{func.attr}" in self.functions:
                 return f"{target}.{func.attr}"
         return None
@@ -203,6 +204,12 @@ class Raises:
                 continue
             seen[current] = None
             module, node, cls = self.functions[current]
+            instances = {
+                target.id: f"{module}.{stmt.value.func.id}"
+                for stmt in node.body
+                if isinstance(stmt, ast.Assign) and isinstance(stmt.value, ast.Call) and isinstance(stmt.value.func, ast.Name)
+                for target in stmt.targets if isinstance(target, ast.Name)
+            }
             for item in ast.walk(node):
                 if isinstance(item, ast.Call):
                     if forwards_scope:
@@ -216,7 +223,7 @@ class Raises:
                     candidates = [item, *(ast.Call(func=arg, args=[], keywords=[]) for arg in item.args
                                           if isinstance(arg, (ast.Name, ast.Attribute)))]
                     for candidate in candidates:
-                        target = self._resolve(module, cls, candidate)
+                        target = self._resolve(module, cls, candidate, instances)
                         if target and target not in seen:
                             stack.append(target)
         return list(seen)
