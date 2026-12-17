@@ -211,7 +211,7 @@ Creates the memory. Nothing is read or written until the first call; call `setup
 def memory.session(context: SessionContext) -> MemorySession
 ----
 
-Binds a user's conversation and a principal to a view of this memory. Call directly, without `await`, after setup. When agents are enabled, each session call checks the acting agent before accessing memory. See xref:reference/scope.adoc[Scope and sessions].
+Binds a user's conversation and a principal to a view of this memory. Call directly, without `await`, after setup. When agents are enabled, each session call checks the acting agent before accessing memory. See xref:reference/scope.adoc#api-memorysession[session calls and feature requirements].
 
 .Parameters of `session()`
 [cols="2,3,2,6",options="header"]
@@ -1018,7 +1018,7 @@ Retires an identifier, or erases the content of just one revision. Repeating the
 
 A coroutine: call it with `await`.
 
-*Scope.* A session needs permission to read the memory and forget it in its space. An unreadable identifier raises `NotFoundError`. For a team item, use a scope naming the user and team or grant the session both permissions on the team space.
+*Scope.* A session needs read access and the forget grant on the item's space. A trusted program can xref:how-to/forget-and-delete.adoc#session-access[forget an item visible to its scope] without that grant. An unreadable identifier raises `NotFoundError`. For a team item, use a scope naming the user and team or grant the session both permissions on the team space.
 
 .Parameters of `forget_memory()`
 [cols="2,3,2,6",options="header"]

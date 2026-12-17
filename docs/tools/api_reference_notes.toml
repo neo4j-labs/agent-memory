@@ -68,7 +68,7 @@ ConfigError = "`embedder` has neither `embed_query` nor `async_embed_query`; `ll
 ValueError = "The constructor passes the clock to the erase and lease coordinator. Only a later operation reads and checks its value."
 
 ["Memory.session"]
-text = "Binds a user's conversation and a principal to a view of this memory. Call directly, without `await`, after setup. When agents are enabled, each session call checks the acting agent before accessing memory. See xref:reference/scope.adoc[Scope and sessions]."
+text = "Binds a user's conversation and a principal to a view of this memory. Call directly, without `await`, after setup. When agents are enabled, each session call checks the acting agent before accessing memory. See xref:reference/scope.adoc#api-memorysession[session calls and feature requirements]."
 returns = "A `MemorySession` with the scoped calls of this memory and its namespaces. Omit `scope`, `session_id` and `by`. An explicit `agent_id` on a workbench method selects the target agent and leaves the acting principal unchanged."
 ["Memory.session".params]
 context = "The `SessionContext` supplied by your application."
@@ -1069,6 +1069,100 @@ consent = "An optional declaration of consent. Kept on this context only."
 [SessionContext.raises]
 TypeError = "A field has the wrong type, including a non-grant in `grants`."
 ValueError = "A user, agent or team id contains `*`, a required non-empty string is empty, the consent value is unknown or an agent principal differs from the agent."
+
+[MemorySession]
+text = "Call xref:reference/memory.adoc#api-memory-session[`memory.session(context)`] once, then await the methods below. Follow each link for the original signature. Omit `scope`, `session_id` and `by`. The session supplies the scope, conversation and acting identity. The table covers the agents and curation switches. Other prerequisites and xref:reference/scope.adoc#session-permissions[permissions] still apply."
+
+[MemorySession.calls]
+"With agents on or off" = [
+    "search", "context", "recall_traces", "lookup", "remember", "flush", "recall_procedures", "forget", "forget_memory",
+    "short_term.add_message", "short_term.add_messages", "short_term.get_conversation", "short_term.list_sessions",
+    "short_term.search_messages", "short_term.delete_message", "short_term.clear_session",
+    "long_term.add_entity", "long_term.add_relationship", "long_term.get_entity", "long_term.get_entity_by_name",
+    "long_term.get_related_entities", "long_term.merge_duplicate_entities", "long_term.search_entities",
+    "long_term.add_fact", "long_term.add_preference", "long_term.search_facts", "long_term.search_preferences",
+    "reasoning.start_trace", "reasoning.add_step", "reasoning.record_tool_call", "reasoning.complete_trace",
+    "reasoning.get_trace_with_steps", "reasoning.get_similar_traces", "reasoning.list_traces", "reasoning.get_tool_stats",
+    "reasoning.record_decision", "reasoning.get_precedents", "reasoning.set_decision_outcome",
+    "retention.archived", "retention.reinstate", "retention.release", "retention.clear",
+]
+"`agents.enabled` off" = ["learn"]
+"`agents.enabled` on" = [
+    "counts", "wipe",
+    "verdicts.record", "verdicts.request_judge", "verdicts.list", "verdicts.effective", "verdicts.state",
+    "review.decide_many", "review.history", "review.counts", "review.unmerge", "review.release",
+    "skills.distill", "skills.job", "skills.list", "skills.get", "skills.check_drift", "skills.recall",
+    "skills.publish", "skills.unpublish",
+    "ontologies.create", "ontologies.revise", "ontologies.get", "ontologies.list", "ontologies.revisions",
+    "ontologies.assign", "ontologies.set_default",
+    "runs.start", "runs.complete", "runs.get", "runs.list", "runs.assign", "runs.stats", "runs.daily",
+    "runs.markers", "runs.add_marker", "runs.tool_usage", "runs.tool_gaps", "runs.unmet_criteria",
+    "runs.step_vocabulary", "runs.similar", "runs.observations",
+    "run_sets.create", "run_sets.list", "run_sets.get", "run_sets.compare", "run_sets.export",
+    "agents.create", "agents.update", "agents.get", "agents.list", "agents.criteria", "agents.delete",
+]
+"`agents.enabled` and `curation.enabled` on" = [
+    "curation.promote", "curation.demote", "curation.demote_by_agent", "curation.remove", "review.remove_by_agent",
+]
+"Personal entity pairs with agents off, workspace pairs with `agents.enabled`, promotions with both `agents.enabled` and `curation.enabled`" = [
+    "review.pending", "review.decide",
+]
+
+["spaces.grants_org_read"]
+text = "Give a caller read access to shared workspace memory."
+returns = "The workspace read grant in a tuple."
+
+["spaces.grants_user"]
+text = "Build a personal session for one user."
+returns = "Write and forget on the user space, plus read on the workspace and the optional team."
+["spaces.grants_user".params]
+user = "The end user's id."
+team = "The team to read. Omit it to exclude team access."
+["spaces.grants_user".raises]
+TypeError = "A supplied id is not a string."
+ValueError = "A supplied id is empty or contains an asterisk."
+
+["spaces.grants_user_agent"]
+text = "Let an agent serve one user. This set excludes the agent record, success criteria and assigned ontology revisions."
+returns = "The user's grants, including the optional team read, plus write on the agent space."
+["spaces.grants_user_agent".params]
+user = "The end user's id."
+agent = "The agent's id, or the empty string for Unassigned."
+team = "The team to read. Omit it to exclude team access."
+["spaces.grants_user_agent".raises]
+TypeError = "A supplied id is not a string."
+ValueError = "A user or team id is empty, or an id contains an asterisk."
+
+["spaces.grants_agent_wide"]
+text = "Read the agent record, its criteria and assigned ontology revisions across users."
+returns = "Read on the agent, workspace and optional team, plus run numbers across users without run text."
+["spaces.grants_agent_wide".params]
+agent = "The agent's id, or the empty string for Unassigned."
+team = "The team to read. Omit it to exclude team access."
+["spaces.grants_agent_wide".raises]
+TypeError = "A supplied id is not a string."
+ValueError = "A team id is empty or an id contains an asterisk."
+
+["spaces.grants_workspace"]
+text = "Give a workbench member access to review runs and shared memory."
+returns = "Read and share across all four kinds of space, with user reads limited to runs. Includes forget on agents and teams."
+
+["spaces.grant_admin"]
+text = "Allow direct workspace writes when `curation.direct_writes` is enabled."
+returns = "The workspace write grant in a tuple. This alone cannot authorize a wipe."
+
+["spaces.grants_workspace_admin"]
+text = "Give a workbench administrator the permissions needed to wipe the workspace."
+returns = "The workbench member grants plus write and forget on the workspace."
+
+["spaces.grants_team_writer"]
+text = "Write a team statement for a user. Name the user and team on the session. Add the user's own grants to also create a personal conversation."
+returns = "Write on the selected team, which includes read and leaves forget separate."
+["spaces.grants_team_writer".params]
+team = "The team's id."
+["spaces.grants_team_writer".raises]
+TypeError = "The team id is not a string."
+ValueError = "The team id is empty or contains an asterisk."
 
 # --- Results ---------------------------------------------------------------------------------
 
@@ -3220,7 +3314,7 @@ ValueError = "Both the permission and the workspace key are constants."
 
 ["Memory.forget_memory"]
 text = "Retires an identifier, or erases the content of just one revision. Repeating the same request has no effect. An erased head never makes an older revision current."
-scope = "A session needs permission to read the memory and forget it in its space. An unreadable identifier raises `NotFoundError`. For a team item, use a scope naming the user and team or grant the session both permissions on the team space."
+scope = "A session needs read access and the forget grant on the item's space. A trusted program can xref:how-to/forget-and-delete.adoc#session-access[forget an item visible to its scope] without that grant. An unreadable identifier raises `NotFoundError`. For a team item, use a scope naming the user and team or grant the session both permissions on the team space."
 returns = "Completes after writing a content-free tombstone in the deletion transaction."
 ["Memory.forget_memory".params]
 scope = "The reader whose access to check."
@@ -3304,6 +3398,105 @@ TypeError = "The ids are not a sequence of strings."
 ["Outbox.discard".ignore]
 EmbeddingLengthError = "The write check receives only journal entry ids and local state, with no embeddings."
 
+[MemoryRemote]
+text = "The asynchronous protocol a transport implements for local sync. Use the same authenticated agent for metadata, slice selection and replay. The protocol itself opens no connection and specifies no transport exceptions."
+
+["MemoryRemote.identify"]
+text = "Identify the workspace and agent before transferring data."
+returns = "The remote store's version, origin, embedding settings and authorized user ids."
+
+["MemoryRemote.pull"]
+text = "Download a complete slice for the authenticated agent to a file. To refresh a local store, use xref:reference/namespaces.adoc#api-slices-pull[`memory.slices.pull`]."
+returns = "The selection and counts for the downloaded slice."
+["MemoryRemote.pull".params]
+request = "Users, pins, vector selection and budget for this pull."
+target = "Destination path for the slice."
+
+["MemoryRemote.push"]
+text = "Replay an ordered batch of offline operations. Use xref:reference/namespaces.adoc#api-outbox-push[`memory.outbox.push`] to manage delivery and record results locally."
+returns = "One acknowledgement per operation in request order."
+["MemoryRemote.push".params]
+entries = "Journal entries in increasing sequence order."
+
+[RemoteInfo]
+text = "The remote metadata for this authenticated connection."
+[RemoteInfo.fields]
+library_version = "Version of the library serving the workspace."
+api_revision = "Revision of the sync protocol."
+schema_version = "Workspace schema version."
+embedding_model = "Embedding model identifier, if recorded."
+embedding_dimensions = "Vector size configured for this store."
+origin = "Stable identity of the remote workspace."
+agent_id = "Agent authenticated by the transport."
+users = "User ids covered by write grants. An asterisk covers every user."
+[RemoteInfo.raises]
+ValueError = "A required text field is empty or invalid, an id is invalid, the version or dimensions are not positive integers, or the model is neither a string nor None."
+
+["RemoteInfo.to_dict"]
+text = "Serialize the metadata for transfer."
+returns = "A dictionary with the user ids as a list."
+["RemoteInfo.from_dict"]
+text = "Read metadata, ignoring extra fields. Missing fields raise `KeyError` and invalid values raise `ValueError`."
+returns = "Validated workspace and agent metadata."
+["RemoteInfo.from_dict".params]
+data = "All the metadata fields, including the model field even when unset."
+
+[PullRequest]
+text = "A slice selection. Authentication supplies the agent id. The server checks the selection against current grants."
+[PullRequest.fields]
+users = "End users whose personal records to include. Each user requires write access."
+personal_vectors = "Include embeddings of personal records."
+pinned = "Ids of records to retain outside the workspace budget, subject to current permissions."
+budget = "Optional workspace limits. The reference server caps each value at its configured maximum."
+[PullRequest.raises]
+ValueError = "Users or pins are not arrays of nonempty strings, a user id contains an asterisk, the vector flag is not boolean, or the budget is neither a SliceBudget nor None."
+
+["PullRequest.to_dict"]
+text = "Serialize a slice selection."
+returns = "A dictionary with lists for users and pins and a nested dictionary for a supplied budget."
+["PullRequest.from_dict"]
+text = "Read a selection and construct its optional budget. Invalid fields can raise `TypeError` or `ValueError`."
+returns = "The validated selection."
+["PullRequest.from_dict".params]
+data = "Selection fields, with a dictionary for any explicit budget."
+
+[Ack]
+text = "The remote decision on one journal entry."
+[Ack.fields]
+entry_id = "Id of the journal entry being acknowledged."
+result = "Applied for a new operation, duplicate for an existing receipt, rejected for a refusal, or blocked when earlier failed work prevents replay."
+reason = "Reason for rejection or blocking. Accepted entries carry no reason."
+[Ack.raises]
+ValueError = "The id is missing or empty, the result is unknown, or the reason disagrees with the result."
+
+["Ack.accepted"]
+text = "True for `applied` and `duplicate`."
+["Ack.to_dict"]
+text = "Serialize an acknowledgement for transfer."
+returns = "A dictionary with the entry id, result and reason."
+["Ack.from_dict"]
+text = "Read an acknowledgement. Missing required keys raise `KeyError` and invalid values raise `ValueError`."
+returns = "A validated decision."
+["Ack.from_dict".params]
+data = "The entry id and result, with a reason for a refused or blocked entry."
+
+["reference_server.create_app"]
+text = "Build an ASGI application for one workspace. Install the `server` extra before importing this module or the import raises `ImportError`. The caller owns setup and closure of the memory."
+returns = "A Starlette application serving `GET /v1/meta`, `POST /v1/slices` and `POST /v1/journal`."
+["reference_server.create_app".params]
+memory = "A workspace memory after setup, with `agents.enabled` on and `local.enabled` off."
+token_file = "Path to the TOML file of hashed bearer tokens, agent principals and grants. The server validates it at startup and reloads it on each request."
+["reference_server.create_app".raises]
+ConfigError = "Setup has not established the store origin, agents are disabled, the memory is a local cache, or the token file is unreadable or invalid."
+["reference_server.create_app".ignore]
+SchemaError = "The metadata handler catches schema failures at request time and responds with HTTP 503."
+UpgradeRequiredError = "The handler catches this subclass of SchemaError and returns HTTP 503."
+ScopeError = "Agent and operation checks run at request time and respond with HTTP 403."
+VisibilityError = "The request handler turns a permission failure into HTTP 403."
+TypeError = "Token validation wraps invalid field types in ConfigError."
+ValueError = "Token validation wraps invalid values in ConfigError. The route handlers run later."
+_BodyError = "The request handler catches malformed and oversized requests at request time."
+
 [JournalEntry]
 text = "One local write. Its arguments may include personal data."
 [JournalEntry.fields]
@@ -3343,6 +3536,8 @@ text = "The file failed validation, a local operation would change a pulled item
 
 [SliceBudget]
 text = "Limits the workspace items selected by an export."
+[SliceBudget.raises]
+ValueError = "A limit is not a nonnegative integer."
 [SliceBudget.fields]
 max_items = "Maximum number of workspace nodes in the budgeted selection."
 max_bytes = "Maximum encoded bytes of these nodes and links among them."

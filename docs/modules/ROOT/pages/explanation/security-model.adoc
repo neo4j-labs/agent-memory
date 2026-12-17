@@ -15,7 +15,11 @@ Five parties meet in a memory, and each is trusted to a different degree.
 
 *The application* is trusted completely.
 It creates the `Memory`, chooses the store and its credentials, picks the models, and supplies a scope or a session context.
-Code holding the memory can choose any scope directly.
+Code holding the memory can choose any scope directly. Only calls through a xref:reference/scope.adoc#session-permissions[session] enforce the caller's grants.
+Each operation still limits what a given scope can select.
+For example, with agents enabled, `forget_memory()` can xref:how-to/forget-and-delete.adoc#session-access[delete a visible workspace entity] with `Scope("alice")`, while a session with `grants_user("alice")` raises `VisibilityError`.
+
+include::partial$known-limits/session-access.adoc[]
 
 *The model* is not trusted with the scope.
 It chooses which memory tools to call and with what arguments, but no tool argument names a user, a conversation or a workspace: the application binds those when it creates the tools, so a model can access only the memory the application made available to its tools.

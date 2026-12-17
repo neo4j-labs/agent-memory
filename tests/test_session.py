@@ -9,9 +9,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from neo4j_agent_memory import ConfigError, Grant, Memory, Principal, Scope, ScopeError, SessionContext, VisibilityError
+from neo4j_agent_memory import (
+    ConfigError, Grant, Memory, NotFoundError, Principal, Scope, ScopeError, SessionContext, VisibilityError,
+)
 from neo4j_agent_memory.session import MemorySession
-from neo4j_agent_memory.spaces import grants_user
+from neo4j_agent_memory.spaces import grants_user, grants_user_agent
 
 USER = Principal("alice", "human")
 CONTEXT = SessionContext("weekend", "alice", "traveller", "store:trip", USER, team_id="guides")
@@ -127,6 +129,37 @@ async def test_every_scoped_call_has_a_session_form_and_nothing_can_override_the
         await session.remember([{**MESSAGE, "metadata": {"data": [Scope("other")]}}])
     with pytest.raises(ValueError, match="Scope"):
         await session.search("train", Scope("other"))
+
+
+@pytest.mark.parametrize(("scope", "grants", "space"), [
+    (Scope("alice"), grants_user("alice"), "org:"),
+    (Scope(""), grants_user("alice"), "org:"),
+    (Scope("alice", agent_id="travel"), grants_user_agent("alice", "travel"), "agent:travel"),
+    (Scope("alice", team_id="guides"), grants_user("alice", team="guides"), "team:guides"),
+])
+async def test_forget_memory_checks_grants_only_through_a_session(store, config, scope, grants, space):
+    memory = Memory(store, config=config.with_values({"agents.enabled": True}))
+    await memory.setup()
+    session = memory.session(replace(_context(memory), grants=grants, agent_id=scope.agent_id or "",
+                                     team_id=scope.team_id))
+    if space == "org:":
+        item = await memory.long_term.add_entity(Scope("alice"), "Bristol", "City")
+    elif scope.agent_id:
+        item = await memory.long_term.add_fact(scope, "Desk", "opens at", "eight", level="agent")
+        released = await memory.review.release(Scope.workspace(), [item.id])
+        assert released.released == (item.id,)
+    else:
+        item = await memory.long_term.add_fact(scope, "Desk", "opens at", "eight", level="team")
+
+    [visible] = await session.lookup(item.identifier)
+    assert visible.space == space
+    with pytest.raises(VisibilityError) as denied:
+        await session.forget_memory(item.identifier, reason="error")
+    assert (denied.value.permission, denied.value.space) == ("forget", space)
+    assert await memory.lookup(scope, item.identifier) == [visible]
+    await memory.forget_memory(scope, item.identifier, reason="error")
+    with pytest.raises(NotFoundError):
+        await memory.lookup(scope, item.identifier)
 
 
 async def test_session_merge_stays_in_its_user_partition(store, config):

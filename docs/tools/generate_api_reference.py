@@ -13,10 +13,14 @@ What the public API is (the line this script draws, in `inventory()`):
 - the namespaces: each attribute of `Memory` that its constructor sets to an object of a class
   of `neo4j_agent_memory.namespaces` (`short_term`, `long_term`, `reasoning`, `retention`),
   and that class's methods without a leading underscore;
-- `Scope` and the three value types that bind a session;
+- `Scope`, the three value types that bind a session, the grant builders (`spaces.grants_*`
+  and `spaces.grant_admin`) and the methods bound on `MemorySession` by the session module;
 - the result types: the classes `neo4j_agent_memory` exports from `neo4j_agent_memory.models`,
   and `SchemaStatus`; their fields, properties and methods, except `from_row`, which builds a
   result from a stored row for the library's own queries;
+- sync: the remote protocol `MemoryRemote`, its `PullRequest`, `RemoteInfo` and `Ack`,
+  `reference_server.create_app`, the slice types `SliceBudget` and `SliceInfo`, and the
+  outbox types `JournalEntry` and `PushReport`;
 - the errors: every exception class in `neo4j_agent_memory.errors`, exported or not;
 - the stores: what `neo4j_agent_memory.stores` exports, `setup` and `migrate`, and the
   public functions of `neo4j_agent_memory.snapshot`;
@@ -61,7 +65,10 @@ from neo4j_agent_memory import engine as nam_engine
 from neo4j_agent_memory import errors as nam_errors
 from neo4j_agent_memory import memory as nam_memory
 from neo4j_agent_memory import models as nam_models
+from neo4j_agent_memory import remote as nam_remote
+from neo4j_agent_memory import session as nam_session
 from neo4j_agent_memory import snapshot as nam_snapshot
+from neo4j_agent_memory import spaces as nam_spaces
 from neo4j_agent_memory import stores as nam_stores
 from neo4j_agent_memory import tools as nam_tools
 from neo4j_agent_memory.config import MemoryConfig
@@ -73,7 +80,7 @@ HERE = Path(__file__).resolve().parent
 NOTES = HERE / "api_reference_notes.toml"
 OUT_DIR = HERE.parent / "modules" / "ROOT" / "partials" / "generated"
 SRC = Path(nam.__file__).resolve().parent
-PAGES = ("memory", "namespaces", "scope", "results", "errors", "stores", "tools")
+PAGES = ("memory", "namespaces", "scope", "results", "sync", "errors", "stores", "tools")
 
 if __package__:
     from .api_exceptions import Raises
@@ -242,18 +249,34 @@ def inventory() -> dict[str, list[Entry]]:
         _add_dataclass_members(entry, cls, "scope")
         pages["scope"].append(entry)
 
+    pages["scope"].append(Entry("MemorySession", "class", "scope", anchor("MemorySession"),
+                                nam_session.MemorySession, title="MemorySession"))
+    for name, obj in vars(nam_spaces).items():
+        if name.startswith("grants_") or name == "grant_admin":
+            pages["scope"].append(Entry(f"spaces.{name}", "function", "scope", anchor(name), obj,
+                                        title=f"{name}()", access=nam_spaces.__name__))
+
     # results: what the package exports from models, in the order models defines them, and SchemaStatus.
     exported = set(nam.__all__)
     result_classes = [(cls, nam.__name__) for name, cls in vars(nam_models).items()
                       if isinstance(cls, type) and cls.__module__ == nam_models.__name__ and name in exported]
     result_classes.append((nam.SchemaStatus, nam.__name__))
-    for module, names in ((nam_slices, ("SliceBudget", "SliceInfo")), (nam_outbox, ("JournalEntry", "PushReport"))):
-        result_classes.extend((getattr(module, name), module.__name__) for name in names)
     for cls, module in result_classes:
         entry = Entry(cls.__name__, "class", "results", anchor(cls.__name__), cls,
                       title=cls.__name__, export_module=module)
         _add_dataclass_members(entry, cls, "results")
         pages["results"].append(entry)
+
+    # Only building this inventory needs the optional server dependencies.
+    from neo4j_agent_memory.reference_server import create_app
+
+    for cls in (nam_remote.MemoryRemote, nam_remote.RemoteInfo, nam_remote.PullRequest, nam_remote.Ack,
+                nam_slices.SliceBudget, nam_slices.SliceInfo, nam_outbox.JournalEntry, nam_outbox.PushReport):
+        entry = Entry(cls.__name__, "class", "sync", anchor(cls.__name__), cls, title=cls.__name__)
+        _add_dataclass_members(entry, cls, "sync")
+        pages["sync"].append(entry)
+    pages["sync"].append(Entry("reference_server.create_app", "function", "sync", anchor("create_app"),
+                               create_app, title="create_app()", access=create_app.__module__))
 
     # errors: every exception class of the errors module, in the order it defines them.
     for name, cls in vars(nam_errors).items():
@@ -505,8 +528,10 @@ class Renderer:
         fields_ = [m for m in entry.members if m.kind == "field"]
         if fields_:
             out += self.fields(entry, fields_)
-        if entry.page == "scope":
+        if entry.page in ("scope", "sync"):
             out += self.constructor_raises(entry)
+        if cls is nam_session.MemorySession:
+            out += self.session_calls(note)
         attributes = [m for m in entry.members if m.kind == "attribute"]
         if entry.page == "errors" and attributes:
             out += self.attributes(entry, attributes)
@@ -526,6 +551,33 @@ class Renderer:
             out.pop()
         return out
 
+    def session_calls(self, note: dict[str, Any]) -> list[str]:
+        """Link the explicitly delegated calls to their signatures, grouped by feature setting."""
+        requirements = {}
+        for setting, calls in note.get("calls", {}).items():
+            for call in calls:
+                if call in requirements:
+                    self.problems.append(f"MemorySession.{call} has two settings")
+                requirements[call] = setting
+        out = ['[cols="2,5",options="header"]', "|===", "|Feature settings |Session calls and their signatures", ""]
+        groups = {"": nam_session._VERBS, **nam_session._NAMESPACES, **nam_session._WORKBENCH}
+        for namespace, methods in groups.items():
+            links: dict[str, list[str]] = {}
+            for method in methods:
+                call = f"{namespace}.{method}" if namespace else method
+                setting = requirements.pop(call, None)
+                if not setting:
+                    self.problems.append(f"MemorySession.{call} has no feature setting note")
+                    continue
+                page = "namespaces" if namespace else "memory"
+                target = anchor(namespace or "memory", method)
+                links.setdefault(setting, []).append(f"xref:reference/{page}.adoc#{target}[`session.{call}`]")
+            for setting, calls in links.items():
+                out += [f"|{cell(setting)}", "|" + ", ".join(calls), ""]
+        for extra in sorted(requirements):
+            self.problems.append(f"MemorySession.{extra} is not a delegated call")
+        return out + ["|===", ""]
+
     def error_head(self, entry: Entry, note: dict[str, Any]) -> list[str]:
         cls = entry.obj
         bases = ", ".join(f"`{base.__name__}`" for base in cls.__bases__)
@@ -540,7 +592,7 @@ class Renderer:
         return self.raise_table(entry.key, self.note(entry.key), func, entry)
 
     def fields(self, entry: Entry, members: list[Entry]) -> list[str]:
-        with_default = entry.page in ("scope",)
+        with_default = entry.page in ("scope", "sync")
         out = [f".Fields of `{entry.title}`"]
         if with_default:
             out += ['[cols="2,3,2,6",options="header"]', "|===", "|Field |Type |Default |Meaning", ""]
@@ -623,6 +675,12 @@ class Renderer:
             out += [f"*Returns* {code(ret)}. " + self.text(entry.key, note, "returns"), ""]
         elif note.get("returns"):
             out += ["*Returns* nothing. " + note["returns"].strip(), ""]
+        if entry.access == nam_spaces.__name__:
+            # Execute the grant builders with the example ids used on the scope page.
+            ids = {"user": "alice", "agent": "travel", "team": "guides"}
+            grants = func(**{name: ids[name] for name in sig.parameters})
+            values = [f"`{g.permission}` on `{g.space}`" + (f" (`{g.part}`)" if g.part else "") for g in grants]
+            out += ["*Grants.* " + ", ".join(values) + ".", ""]
         out += self.raise_table(entry.key, note, func, entry)
         return out
 

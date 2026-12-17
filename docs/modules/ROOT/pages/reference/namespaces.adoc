@@ -22,11 +22,12 @@ The server exports through `session.slices.export()` using the authenticated age
 A trusted program can call `memory.slices.export()` with a matching agent principal and explicit grants.
 On the receiving Relate store, enable `local.enabled` to apply or pull a slice through `memory.slices`.
 Enable `outbox.enabled` before writing offline to journal supported operations and send them with `memory.outbox`.
+See xref:reference/sync.adoc[] for the transport protocol, slice metadata and journal results.
 See xref:explanation/local-stores-and-sync.adoc[] for selection, expiry and the handling of rejected writes.
 
 The default namespaces write exactly what you give them and call no model but the embedder, which, when `Memory` has one, embeds the text of messages, entities, facts, preferences, trace tasks and decisions as they are written.
 Every method is a coroutine: call it with `await`.
-xref:reference/memory.adoc[] has the verbs and the errors that every call can pass through; xref:reference/results.adoc[] has the records these methods return.
+xref:reference/memory.adoc[] has the verbs and the errors that every call can pass through; xref:reference/results.adoc[] lists the other records these methods return.
 
 == How to read this page
 

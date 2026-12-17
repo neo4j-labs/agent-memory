@@ -162,6 +162,40 @@ def _tagged(text: str) -> dict[str, str]:
     return out
 
 
+def test_session_table_lists_exactly_the_delegated_calls_with_their_signatures():
+    from neo4j_agent_memory import session
+
+    expected = list(session._VERBS)
+    for groups in (session._NAMESPACES, session._WORKBENCH):
+        expected.extend(f"{namespace}.{method}" for namespace, methods in groups.items() for method in methods)
+    texts = GEN.render()
+    table = _tagged(texts["api-scope.adoc"])["MemorySession"]
+    links = re.findall(r"xref:reference/(\w+)\.adoc#([\w-]+)\[`session\.([\w.]+)`\]", table)
+    assert sorted(call for _, _, call in links) == sorted(expected)
+    for page, target, call in links:
+        assert f"[#{target}]\n=== `{call.split('.')[-1]}()`" in texts[f"api-{page}.adoc"]
+        assert target == GEN.anchor(*(["memory", call] if "." not in call else call.split(".")))
+
+
+def test_adding_a_delegated_call_requires_a_note(monkeypatch):
+    from neo4j_agent_memory import session
+
+    monkeypatch.setattr(session, "_VERBS", (*session._VERBS, "new_call"))
+    with pytest.raises(SystemExit, match=r"MemorySession\.new_call has no feature setting note"):
+        GEN.render()
+
+
+def test_scope_documents_all_grant_builders():
+    from neo4j_agent_memory import spaces
+
+    tags = _tagged(GEN.render()["api-scope.adoc"])
+    names = {f"spaces.{name}" for name in vars(spaces) if name.startswith("grants_") or name == "grant_admin"}
+    assert {key for key in tags if key.startswith("spaces.")} == names
+    for key in names:
+        assert f"def {key.split('.')[-1]}(" in tags[key]
+        assert "*Grants.*" in tags[key]
+
+
 def _requiring(fact: str) -> set[str]:
     """The members whose generated scope line states this fact."""
     found = set()

@@ -303,3 +303,348 @@ The identity and conversation your application binds with `memory.session()`. Th
 
 // end::SessionContext.head[]
 // end::SessionContext[]
+
+// tag::MemorySession[]
+// tag::MemorySession.head[]
+[#api-memorysession]
+== `MemorySession`
+
+`MemorySession`, from `neo4j_agent_memory.session`.
+
+Call xref:reference/memory.adoc#api-memory-session[`memory.session(context)`] once, then await the methods below. Follow each link for the original signature. Omit `scope`, `session_id` and `by`. The session supplies the scope, conversation and acting identity. The table covers the agents and curation switches. Other prerequisites and xref:reference/scope.adoc#session-permissions[permissions] still apply.
+
+[cols="2,5",options="header"]
+|===
+|Feature settings |Session calls and their signatures
+
+|With agents on or off
+|xref:reference/memory.adoc#api-memory-search[`session.search`], xref:reference/memory.adoc#api-memory-context[`session.context`], xref:reference/memory.adoc#api-memory-recall-traces[`session.recall_traces`], xref:reference/memory.adoc#api-memory-lookup[`session.lookup`], xref:reference/memory.adoc#api-memory-remember[`session.remember`], xref:reference/memory.adoc#api-memory-flush[`session.flush`], xref:reference/memory.adoc#api-memory-recall-procedures[`session.recall_procedures`], xref:reference/memory.adoc#api-memory-forget[`session.forget`], xref:reference/memory.adoc#api-memory-forget-memory[`session.forget_memory`]
+
+|`agents.enabled` off
+|xref:reference/memory.adoc#api-memory-learn[`session.learn`]
+
+|`agents.enabled` on
+|xref:reference/memory.adoc#api-memory-counts[`session.counts`], xref:reference/memory.adoc#api-memory-wipe[`session.wipe`]
+
+|With agents on or off
+|xref:reference/namespaces.adoc#api-short-term-add-message[`session.short_term.add_message`], xref:reference/namespaces.adoc#api-short-term-add-messages[`session.short_term.add_messages`], xref:reference/namespaces.adoc#api-short-term-get-conversation[`session.short_term.get_conversation`], xref:reference/namespaces.adoc#api-short-term-list-sessions[`session.short_term.list_sessions`], xref:reference/namespaces.adoc#api-short-term-search-messages[`session.short_term.search_messages`], xref:reference/namespaces.adoc#api-short-term-delete-message[`session.short_term.delete_message`], xref:reference/namespaces.adoc#api-short-term-clear-session[`session.short_term.clear_session`]
+
+|With agents on or off
+|xref:reference/namespaces.adoc#api-long-term-add-entity[`session.long_term.add_entity`], xref:reference/namespaces.adoc#api-long-term-add-relationship[`session.long_term.add_relationship`], xref:reference/namespaces.adoc#api-long-term-get-entity[`session.long_term.get_entity`], xref:reference/namespaces.adoc#api-long-term-get-entity-by-name[`session.long_term.get_entity_by_name`], xref:reference/namespaces.adoc#api-long-term-get-related-entities[`session.long_term.get_related_entities`], xref:reference/namespaces.adoc#api-long-term-merge-duplicate-entities[`session.long_term.merge_duplicate_entities`], xref:reference/namespaces.adoc#api-long-term-search-entities[`session.long_term.search_entities`], xref:reference/namespaces.adoc#api-long-term-add-fact[`session.long_term.add_fact`], xref:reference/namespaces.adoc#api-long-term-add-preference[`session.long_term.add_preference`], xref:reference/namespaces.adoc#api-long-term-search-facts[`session.long_term.search_facts`], xref:reference/namespaces.adoc#api-long-term-search-preferences[`session.long_term.search_preferences`]
+
+|With agents on or off
+|xref:reference/namespaces.adoc#api-reasoning-start-trace[`session.reasoning.start_trace`], xref:reference/namespaces.adoc#api-reasoning-add-step[`session.reasoning.add_step`], xref:reference/namespaces.adoc#api-reasoning-record-tool-call[`session.reasoning.record_tool_call`], xref:reference/namespaces.adoc#api-reasoning-complete-trace[`session.reasoning.complete_trace`], xref:reference/namespaces.adoc#api-reasoning-get-trace-with-steps[`session.reasoning.get_trace_with_steps`], xref:reference/namespaces.adoc#api-reasoning-get-similar-traces[`session.reasoning.get_similar_traces`], xref:reference/namespaces.adoc#api-reasoning-list-traces[`session.reasoning.list_traces`], xref:reference/namespaces.adoc#api-reasoning-get-tool-stats[`session.reasoning.get_tool_stats`], xref:reference/namespaces.adoc#api-reasoning-record-decision[`session.reasoning.record_decision`], xref:reference/namespaces.adoc#api-reasoning-get-precedents[`session.reasoning.get_precedents`], xref:reference/namespaces.adoc#api-reasoning-set-decision-outcome[`session.reasoning.set_decision_outcome`]
+
+|With agents on or off
+|xref:reference/namespaces.adoc#api-retention-archived[`session.retention.archived`], xref:reference/namespaces.adoc#api-retention-reinstate[`session.retention.reinstate`], xref:reference/namespaces.adoc#api-retention-release[`session.retention.release`], xref:reference/namespaces.adoc#api-retention-clear[`session.retention.clear`]
+
+|`agents.enabled` on
+|xref:reference/namespaces.adoc#api-verdicts-record[`session.verdicts.record`], xref:reference/namespaces.adoc#api-verdicts-request-judge[`session.verdicts.request_judge`], xref:reference/namespaces.adoc#api-verdicts-list[`session.verdicts.list`], xref:reference/namespaces.adoc#api-verdicts-effective[`session.verdicts.effective`], xref:reference/namespaces.adoc#api-verdicts-state[`session.verdicts.state`]
+
+|`agents.enabled` and `curation.enabled` on
+|xref:reference/namespaces.adoc#api-curation-promote[`session.curation.promote`], xref:reference/namespaces.adoc#api-curation-demote[`session.curation.demote`], xref:reference/namespaces.adoc#api-curation-demote-by-agent[`session.curation.demote_by_agent`], xref:reference/namespaces.adoc#api-curation-remove[`session.curation.remove`]
+
+|Personal entity pairs with agents off, workspace pairs with `agents.enabled`, promotions with both `agents.enabled` and `curation.enabled`
+|xref:reference/namespaces.adoc#api-review-pending[`session.review.pending`], xref:reference/namespaces.adoc#api-review-decide[`session.review.decide`]
+
+|`agents.enabled` on
+|xref:reference/namespaces.adoc#api-review-decide-many[`session.review.decide_many`], xref:reference/namespaces.adoc#api-review-history[`session.review.history`], xref:reference/namespaces.adoc#api-review-counts[`session.review.counts`], xref:reference/namespaces.adoc#api-review-unmerge[`session.review.unmerge`], xref:reference/namespaces.adoc#api-review-release[`session.review.release`]
+
+|`agents.enabled` and `curation.enabled` on
+|xref:reference/namespaces.adoc#api-review-remove-by-agent[`session.review.remove_by_agent`]
+
+|`agents.enabled` on
+|xref:reference/namespaces.adoc#api-skills-distill[`session.skills.distill`], xref:reference/namespaces.adoc#api-skills-job[`session.skills.job`], xref:reference/namespaces.adoc#api-skills-list[`session.skills.list`], xref:reference/namespaces.adoc#api-skills-get[`session.skills.get`], xref:reference/namespaces.adoc#api-skills-check-drift[`session.skills.check_drift`], xref:reference/namespaces.adoc#api-skills-recall[`session.skills.recall`], xref:reference/namespaces.adoc#api-skills-publish[`session.skills.publish`], xref:reference/namespaces.adoc#api-skills-unpublish[`session.skills.unpublish`]
+
+|`agents.enabled` on
+|xref:reference/namespaces.adoc#api-ontologies-create[`session.ontologies.create`], xref:reference/namespaces.adoc#api-ontologies-revise[`session.ontologies.revise`], xref:reference/namespaces.adoc#api-ontologies-get[`session.ontologies.get`], xref:reference/namespaces.adoc#api-ontologies-list[`session.ontologies.list`], xref:reference/namespaces.adoc#api-ontologies-revisions[`session.ontologies.revisions`], xref:reference/namespaces.adoc#api-ontologies-assign[`session.ontologies.assign`], xref:reference/namespaces.adoc#api-ontologies-set-default[`session.ontologies.set_default`]
+
+|`agents.enabled` on
+|xref:reference/namespaces.adoc#api-runs-start[`session.runs.start`], xref:reference/namespaces.adoc#api-runs-complete[`session.runs.complete`], xref:reference/namespaces.adoc#api-runs-get[`session.runs.get`], xref:reference/namespaces.adoc#api-runs-list[`session.runs.list`], xref:reference/namespaces.adoc#api-runs-assign[`session.runs.assign`], xref:reference/namespaces.adoc#api-runs-stats[`session.runs.stats`], xref:reference/namespaces.adoc#api-runs-daily[`session.runs.daily`], xref:reference/namespaces.adoc#api-runs-markers[`session.runs.markers`], xref:reference/namespaces.adoc#api-runs-add-marker[`session.runs.add_marker`], xref:reference/namespaces.adoc#api-runs-tool-usage[`session.runs.tool_usage`], xref:reference/namespaces.adoc#api-runs-tool-gaps[`session.runs.tool_gaps`], xref:reference/namespaces.adoc#api-runs-unmet-criteria[`session.runs.unmet_criteria`], xref:reference/namespaces.adoc#api-runs-step-vocabulary[`session.runs.step_vocabulary`], xref:reference/namespaces.adoc#api-runs-similar[`session.runs.similar`], xref:reference/namespaces.adoc#api-runs-observations[`session.runs.observations`]
+
+|`agents.enabled` on
+|xref:reference/namespaces.adoc#api-run-sets-create[`session.run_sets.create`], xref:reference/namespaces.adoc#api-run-sets-list[`session.run_sets.list`], xref:reference/namespaces.adoc#api-run-sets-get[`session.run_sets.get`], xref:reference/namespaces.adoc#api-run-sets-compare[`session.run_sets.compare`], xref:reference/namespaces.adoc#api-run-sets-export[`session.run_sets.export`]
+
+|`agents.enabled` on
+|xref:reference/namespaces.adoc#api-agents-create[`session.agents.create`], xref:reference/namespaces.adoc#api-agents-update[`session.agents.update`], xref:reference/namespaces.adoc#api-agents-get[`session.agents.get`], xref:reference/namespaces.adoc#api-agents-list[`session.agents.list`], xref:reference/namespaces.adoc#api-agents-criteria[`session.agents.criteria`], xref:reference/namespaces.adoc#api-agents-delete[`session.agents.delete`]
+
+|===
+
+// end::MemorySession.head[]
+// end::MemorySession[]
+
+// tag::spaces.grants_org_read[]
+[#api-grants-org-read]
+== `grants_org_read()`
+
+[source,python]
+----
+def grants_org_read() -> tuple[Grant, ...]
+----
+
+From `neo4j_agent_memory.spaces`.
+
+Give a caller read access to shared workspace memory.
+
+*Returns* `+tuple[Grant, ...]+`. The workspace read grant in a tuple.
+
+*Grants.* `read` on `org:`.
+
+// end::spaces.grants_org_read[]
+
+// tag::spaces.grants_user[]
+[#api-grants-user]
+== `grants_user()`
+
+[source,python]
+----
+def grants_user(user: str, team: str | None = None) -> tuple[Grant, ...]
+----
+
+From `neo4j_agent_memory.spaces`.
+
+Build a personal session for one user.
+
+.Parameters of `grants_user()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+user+`
+|`+str+`
+|required
+|The end user's id.
+
+|`+team+`
+|`+str \| None+`
+|`+None+`
+|The team to read. Omit it to exclude team access.
+
+|===
+
+*Returns* `+tuple[Grant, ...]+`. Write and forget on the user space, plus read on the workspace and the optional team.
+
+*Grants.* `write` on `user:alice`, `forget` on `user:alice`, `read` on `org:`, `read` on `team:guides`.
+
+.Errors `grants_user()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|`TypeError`
+|A supplied id is not a string.
+
+|`ValueError`
+|A supplied id is empty or contains an asterisk.
+
+|===
+
+// end::spaces.grants_user[]
+
+// tag::spaces.grants_user_agent[]
+[#api-grants-user-agent]
+== `grants_user_agent()`
+
+[source,python]
+----
+def grants_user_agent(
+    user: str,
+    agent: str,
+    team: str | None = None,
+) -> tuple[Grant, ...]
+----
+
+From `neo4j_agent_memory.spaces`.
+
+Let an agent serve one user. This set excludes the agent record, success criteria and assigned ontology revisions.
+
+.Parameters of `grants_user_agent()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+user+`
+|`+str+`
+|required
+|The end user's id.
+
+|`+agent+`
+|`+str+`
+|required
+|The agent's id, or the empty string for Unassigned.
+
+|`+team+`
+|`+str \| None+`
+|`+None+`
+|The team to read. Omit it to exclude team access.
+
+|===
+
+*Returns* `+tuple[Grant, ...]+`. The user's grants, including the optional team read, plus write on the agent space.
+
+*Grants.* `write` on `user:alice`, `forget` on `user:alice`, `write` on `agent:travel`, `read` on `org:`, `read` on `team:guides`.
+
+.Errors `grants_user_agent()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|`TypeError`
+|A supplied id is not a string.
+
+|`ValueError`
+|A user or team id is empty, or an id contains an asterisk.
+
+|===
+
+// end::spaces.grants_user_agent[]
+
+// tag::spaces.grants_agent_wide[]
+[#api-grants-agent-wide]
+== `grants_agent_wide()`
+
+[source,python]
+----
+def grants_agent_wide(agent: str, team: str | None = None) -> tuple[Grant, ...]
+----
+
+From `neo4j_agent_memory.spaces`.
+
+Read the agent record, its criteria and assigned ontology revisions across users.
+
+.Parameters of `grants_agent_wide()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+agent+`
+|`+str+`
+|required
+|The agent's id, or the empty string for Unassigned.
+
+|`+team+`
+|`+str \| None+`
+|`+None+`
+|The team to read. Omit it to exclude team access.
+
+|===
+
+*Returns* `+tuple[Grant, ...]+`. Read on the agent, workspace and optional team, plus run numbers across users without run text.
+
+*Grants.* `read` on `agent:travel`, `read` on `user:*` (`numbers`), `read` on `org:`, `read` on `team:guides`.
+
+.Errors `grants_agent_wide()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|`TypeError`
+|A supplied id is not a string.
+
+|`ValueError`
+|A team id is empty or an id contains an asterisk.
+
+|===
+
+// end::spaces.grants_agent_wide[]
+
+// tag::spaces.grants_workspace[]
+[#api-grants-workspace]
+== `grants_workspace()`
+
+[source,python]
+----
+def grants_workspace() -> tuple[Grant, ...]
+----
+
+From `neo4j_agent_memory.spaces`.
+
+Give a workbench member access to review runs and shared memory.
+
+*Returns* `+tuple[Grant, ...]+`. Read and share across all four kinds of space, with user reads limited to runs. Includes forget on agents and teams.
+
+*Grants.* `read` on `user:*` (`runs`), `read` on `agent:*`, `read` on `org:`, `share` on `org:`, `share` on `user:*`, `forget` on `agent:*`, `share` on `agent:*`, `read` on `team:*`, `share` on `team:*`, `forget` on `team:*`.
+
+// end::spaces.grants_workspace[]
+
+// tag::spaces.grant_admin[]
+[#api-grant-admin]
+== `grant_admin()`
+
+[source,python]
+----
+def grant_admin() -> tuple[Grant, ...]
+----
+
+From `neo4j_agent_memory.spaces`.
+
+Allow direct workspace writes when `curation.direct_writes` is enabled.
+
+*Returns* `+tuple[Grant, ...]+`. The workspace write grant in a tuple. This alone cannot authorize a wipe.
+
+*Grants.* `write` on `org:`.
+
+// end::spaces.grant_admin[]
+
+// tag::spaces.grants_workspace_admin[]
+[#api-grants-workspace-admin]
+== `grants_workspace_admin()`
+
+[source,python]
+----
+def grants_workspace_admin() -> tuple[Grant, ...]
+----
+
+From `neo4j_agent_memory.spaces`.
+
+Give a workbench administrator the permissions needed to wipe the workspace.
+
+*Returns* `+tuple[Grant, ...]+`. The workbench member grants plus write and forget on the workspace.
+
+*Grants.* `read` on `user:*` (`runs`), `read` on `agent:*`, `read` on `org:`, `share` on `org:`, `share` on `user:*`, `forget` on `agent:*`, `share` on `agent:*`, `read` on `team:*`, `share` on `team:*`, `forget` on `team:*`, `write` on `org:`, `forget` on `org:`.
+
+// end::spaces.grants_workspace_admin[]
+
+// tag::spaces.grants_team_writer[]
+[#api-grants-team-writer]
+== `grants_team_writer()`
+
+[source,python]
+----
+def grants_team_writer(team: str) -> tuple[Grant, ...]
+----
+
+From `neo4j_agent_memory.spaces`.
+
+Write a team statement for a user. Name the user and team on the session. Add the user's own grants to also create a personal conversation.
+
+.Parameters of `grants_team_writer()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+team+`
+|`+str+`
+|required
+|The team's id.
+
+|===
+
+*Returns* `+tuple[Grant, ...]+`. Write on the selected team, which includes read and leaves forget separate.
+
+*Grants.* `write` on `team:guides`.
+
+.Errors `grants_team_writer()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|`TypeError`
+|The team id is not a string.
+
+|`ValueError`
+|The team id is empty or contains an asterisk.
+
+|===
+
+// end::spaces.grants_team_writer[]
