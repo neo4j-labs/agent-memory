@@ -315,7 +315,7 @@ class RunAggregates:
         first = datetime.combine(today - timedelta(days=days + window - 2), time.min, zone)
         end = datetime.combine(today + timedelta(days=1), time.min, zone)
         groups: dict[date, _Totals] = defaultdict(_Totals)
-        async for page in self._run_pages(scope, agent_id, first, RunPage(_PAGE_SIZE, report="metrics"), end=end):
+        async for page in self._run_pages(scope, agent_id, first, RunPage(_PAGE_SIZE, report="metrics", end=end)):
             for run, failed in await self._metrics(page, _DAILY_COUNTS):
                 groups[run.started_at.astimezone(zone).date()].add(run, failed)
         points = []
@@ -367,11 +367,10 @@ class RunAggregates:
         return marker
 
     async def _run_pages(self, scope: Scope, agent_id: str | None, since: datetime | None,
-                         page: RunPage | CriteriaPage, *, text: bool = False,
-                         end: datetime | None = None) -> AsyncIterator[list[dict]]:
+                         page: RunPage | CriteriaPage, *, text: bool = False) -> AsyncIterator[list[dict]]:
         agent = target(scope, agent_id)
         while True:
-            selection = await select_runs(self._m, scope, page, agent_id=agent, text_only=text, since=since, end=end)
+            selection = await select_runs(self._m, scope, page, agent_id=agent, text_only=text, since=since)
             if selection.rows:
                 yield selection.rows
             if selection.next_cursor is None:

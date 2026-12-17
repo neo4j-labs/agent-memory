@@ -107,15 +107,15 @@ async def test_list_cursor_follows_the_last_returned_run(memory):
 
 
 def test_run_lookup_has_no_paging_protocol():
-    from neo4j_agent_memory._scope_filter import run_query
+    from neo4j_agent_memory._scope_filter import run_lookup_query
 
-    grants = dict(mode="get", exact=True, wildcard=False, agent=None)
-    lookup = run_query(**grants)
+    grants = dict(exact=True, wildcard=False, agent=None)
+    lookup = run_lookup_query(**grants)
     assert "$conversationId" in lookup and " AS startedAt" in lookup
-    assert all(token not in lookup for token in ("$cursor", "$after", "$limit", "collect("))
-    for invalid in (dict(fields="criteria"), dict(after=True)):
-        with pytest.raises(ValueError):
-            run_query(**grants, **invalid)
+    assert all(token not in lookup for token in ("$cursor", "$after", "$limit", "$since", "$end", "ORDER BY", "collect("))
+    for invalid in (dict(fields="criteria"), dict(after=True), dict(mixed=True), dict(since=True), dict(daily=True)):
+        with pytest.raises(TypeError, match="unexpected keyword"):
+            run_lookup_query(**grants, **invalid)
 
 
 async def test_grants_and_scope(memory):
