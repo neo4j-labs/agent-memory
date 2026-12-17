@@ -314,6 +314,22 @@ def test_every_python_example_is_run_or_checked():
     assert found == listed, f"in no group.toml: {sorted(found - listed)}; listed but missing: {sorted(listed - found)}"
 
 
+def test_package_names_imported_in_documentation_examples_are_exported():
+    import neo4j_agent_memory as package
+
+    imports = {
+        alias.name
+        for path in EXAMPLES.rglob("*.py")
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path)))
+        if isinstance(node, ast.ImportFrom) and node.module == "neo4j_agent_memory"
+        for alias in node.names
+    }
+    # engine is a public submodule. The optional HTTP client stays lazy on explicit import.
+    exports = set(package.__all__)
+    assert "Memory" in imports
+    assert imports - {"engine", "MemoryClient"} <= exports
+
+
 def test_helper_modules_compile_and_every_input_file_has_its_script():
     for group in GROUPS.values():
         for helper in group.helpers:
