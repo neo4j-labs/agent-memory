@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, AsyncIterator, Iterable, Mapping, NamedTuple, Sequence
+from typing import TYPE_CHECKING, Any, Iterable, Mapping, NamedTuple, Sequence
 
 from neo4j_agent_memory import keys, queries as Q
 from neo4j_agent_memory._scope_filter import scoped
 from neo4j_agent_memory._write_batch import CommitCondition, WRITE_GUARD_REASONS, WriteOutcome
 from neo4j_agent_memory.errors import ConflictError, NotFoundError, StaleError, VisibilityError
-from neo4j_agent_memory.stores.base import GuardRefused, write_guarded
+from neo4j_agent_memory.stores.base import GraphStore, GuardRefused, write_guarded
 from neo4j_agent_memory.scope import Scope, _SessionScope, _validate_space
 from neo4j_agent_memory.schema.erasure_records import erasure_id
 from neo4j_agent_memory.spaces import _check_record
@@ -236,8 +235,29 @@ def retire_proposal(context: dict, *, removal: bool = False) -> dict:
                 erasedByKind=context["by_kind"])
 
 
-def _removal_checks(items: Sequence[dict], members: Sequence[dict]) -> list[Op]:
-    """Check the authorized versions and the complete membership, including newly attached members."""
+class _DeletionPlan(NamedTuple):
+    ops: list[Op]
+    guards: Sequence[Op] = ()
+    stale_message: str | None = None
+
+
+async def commit_deletion(store: GraphStore, guards: Sequence[Op], batch: Sequence[tuple[str, Mapping[str, Any]]],
+                          stale_message: str | None) -> bool:
+    """Commit the prepared batch. Only an ordinary statement head can request a fresh lookup."""
+    reasons = ("stale",) if stale_message else WRITE_GUARD_REASONS
+    try:
+        await write_guarded(store, guards, batch, reasons=reasons)
+    except GuardRefused as refusal:
+        if refusal.reason == "stale" and stale_message:
+            raise StaleError(stale_message) from None
+        if refusal.reason == "changed" and not stale_message:
+            return False
+        raise
+    return True
+
+
+def _removal_checks(items: Sequence[dict], members: Sequence[dict] | None = None) -> list[Op]:
+    """Check authorized versions and, for whole groups, their complete membership."""
     checks = []
     for label in dict.fromkeys(i["label"] for i in items):
         rows = [{key: i[key] for key in ("id", "identifier", "rev", "space")} for i in items if i["label"] == label]
@@ -246,7 +266,7 @@ def _removal_checks(items: Sequence[dict], members: Sequence[dict]) -> list[Op]:
                      "WITH count(n) AS found ")
         checks.append((selection, {"rows": rows, "expected": len(rows)}))
     owners = [i["id"] for i in items if i["label"] == "Statement"]
-    if owners:
+    if owners and members is not None:
         selection = (
             "UNWIND $owners AS id MATCH (m:Statement)-[:PROMOTED_FROM]->(n:Statement {id:id}) "
             "WITH count(m) AS total, count(CASE WHEN m.mergedInto=id AND "
@@ -254,12 +274,13 @@ def _removal_checks(items: Sequence[dict], members: Sequence[dict]) -> list[Op]:
             "WITH CASE WHEN total=known THEN total ELSE -1 END AS found "
         )
         checks.append((selection, {"owners": owners, "members": members, "expected": len(members)}))
-    return checks
+    # Serialize with curation and erasure across Memory instances.
+    outcome = "WITH CASE WHEN found=$expected THEN 'committed' ELSE 'stale' END AS outcome RETURN outcome"
+    return [(scoped(Q._FORGET_LOCK + query + outcome, exact=True), params) for query, params in checks]
 
 
-@asynccontextmanager
-async def removal(memory: Memory, items: Sequence[dict], context: dict) -> AsyncIterator[list[Op]]:
-    """Prepare the removal and report a stale selection only if its transaction fails."""
+async def removal(memory: Memory, items: Sequence[dict], context: dict) -> _DeletionPlan:
+    """Prepare a whole-group removal, including its tombstones and membership checks."""
     owners = [i["id"] for i in items if i["label"] == "Statement"]
     members = await memory._read(
         "UNWIND $owners AS id MATCH (m:Statement)-[:PROMOTED_FROM]->(:Statement {id:id}) "
@@ -280,51 +301,14 @@ async def removal(memory: Memory, items: Sequence[dict], context: dict) -> Async
     if previous:
         ops.append((Q.RECONCILE_VALID_UNTIL, {"userId": None, "statementIds": [r["id"] for r in previous]}))
     ops.append(record_op(targets, **context))
-    # Serialize with promotion and erasure across Memory instances. As with
-    # proposal admission, a failed guard aborts the entire batch, including
-    # tombstones and changes to earlier claims.
-    checks = _removal_checks(items, members)
-    abort = ("FOREACH (_ IN CASE WHEN found=$expected THEN [] ELSE [1] END | "
-             "CREATE (:PipelineMeta {id:'store', workspaceId:''}))")
-    guards = [(Q._FORGET_LOCK + query + abort, params) for query, params in checks]
-    try:
-        yield [*guards, *ops]
-    except Exception:
-        for query, params in checks:
-            if await memory._read(query + "RETURN found=$expected AS ok", params) == [{"ok": False}]:
-                raise StaleError("curated item or membership changed before removal") from None
-        raise
+    return _DeletionPlan(ops, _removal_checks(items, members), "curated item or membership changed before removal")
 
 
-class _DeletionPlan(NamedTuple):
-    ops: list[Op]
-    head_guard: Op | None = None
-
-    async def commit(self, memory: Memory) -> bool:
-        """Only an ordinary statement head can request a fresh lookup."""
-        if self.head_guard is None:
-            await memory._write_metadata(self.ops)
-            return True
-        batch = await memory._prepare_batch(self.ops, "metadata")
-        try:
-            await write_guarded(memory.store, [self.head_guard], batch, reasons=WRITE_GUARD_REASONS)
-        except GuardRefused:
-            return False
-        return True
-
-
-@asynccontextmanager
-async def _published_head(memory: Memory, label: str, props: dict, context: dict,
-                          ops: list[Op]) -> AsyncIterator[_DeletionPlan]:
+async def _published_head(memory: Memory, label: str, props: dict, context: dict, ops: list[Op]) -> _DeletionPlan:
     """Erase just this revision. Retain older revisions and independent members."""
-    from neo4j_agent_memory.write.curation_queries import CHECK_ONE
-
     params = {k: props[k] for k in ("identifier", "rev", "space")}
     owner = f"MATCH (n:{label} {{identifier:$identifier, rev:$rev, space:$space, curated:true}}) "
-    # A peer may have moved or edited the authorized head since lookup.
-    # Serialize with curation and reject the entire batch if the head changed.
     before = [
-        (Q._FORGET_LOCK + owner + CHECK_ONE, params),
         (owner + "MATCH (p:Proposal)-[:PROPOSES|TARGETS]->(n) "
          "SET p += $changes" + Q._PRUNE_SUPPORT, {**params, "changes": retire_proposal(context)}),
     ]
@@ -337,25 +321,19 @@ async def _published_head(memory: Memory, label: str, props: dict, context: dict
                                      "RETURN DISTINCT s.id AS id", params)
         if earlier:
             ops.append((Q.RECONCILE_VALID_UNTIL, {"userId": None, "statementIds": [r["id"] for r in earlier]}))
-    try:
-        yield _DeletionPlan([*before, *ops])
-    except Exception:
-        if not await memory._read(owner + "RETURN n.id AS id", params):
-            raise StaleError("curated revision changed before forget") from None
-        raise
+    return _DeletionPlan([*before, *ops], _removal_checks([dict(props, label=label)]),
+                         "curated revision changed before forget")
 
 
-@asynccontextmanager
 async def _deletion_plan(memory: Memory, scope: Scope, label: str, props: dict, rev: str | None,
-                         context: dict) -> AsyncIterator[_DeletionPlan]:
-    """Plan one authorized lookup. Keep publication checks active through commit."""
+                         context: dict) -> _DeletionPlan:
+    """Plan one authorized lookup and the checks needed at commit."""
     if label == "Entity" and props["space"] == "org:":
         from neo4j_agent_memory.write.remove_contributions import forget_entity
 
         entity_ops = await forget_entity(memory, props, rev, context)
         if entity_ops is not None:
-            yield _DeletionPlan(entity_ops)
-            return
+            return _DeletionPlan(entity_ops)
         # The requested revision belongs to the entity, not a contribution.
 
     def tombstone() -> Op:
@@ -363,24 +341,21 @@ async def _deletion_plan(memory: Memory, scope: Scope, label: str, props: dict, 
 
     reviewable = label in ("Statement", "Observation", "Reflection")
     published = reviewable and props.get("curated")
-    guard = None
+    guards: list[Op] = []
     if rev is None:
         if published:
             # Retire the entire promoted group even after curation is switched off.
-            async with removal(memory, [dict(props, label=label)], context) as ops:
-                yield _DeletionPlan(ops)
-            return
+            return await removal(memory, [dict(props, label=label)], context)
         ops = remove_ops(label, props["identifier"])
     else:
         head = rev == props["rev"]
         ops = await _revision_ops(memory, label, props, rev, head=head)
         if not head:
             # A historical cut leaves the owner and its reviews alone.
-            yield _DeletionPlan([*ops, tombstone()])
-            return
+            return _DeletionPlan([*ops, tombstone()])
         if label == "Statement" and not published:
             params = {k: props[k] for k in ("identifier", "rev", "space")}
-            guard = Q.ERASE_STATEMENT_HEAD_GUARD, params
+            guards.append((Q.ERASE_STATEMENT_HEAD_GUARD, params))
 
     if reviewable and props.get("space", "").startswith("agent:"):
         # A review row can hold a redacted summary or name an unmerged
@@ -391,10 +366,8 @@ async def _deletion_plan(memory: Memory, scope: Scope, label: str, props: dict, 
         ops.extend(await _proposals(memory, gone, gone, {}, [], None, scope.user_id, context))
     ops.append(tombstone())
     if published:
-        async with _published_head(memory, label, props, context, ops) as plan:
-            yield plan
-    else:
-        yield _DeletionPlan(ops, guard)
+        return await _published_head(memory, label, props, context, ops)
+    return _DeletionPlan(ops, guards)
 
 
 async def _retired_here(memory: Memory, scope: Scope, identifier: str) -> bool:
@@ -450,9 +423,13 @@ async def forget_memory(memory: Memory, scope: Scope, identifier: str, *, reason
                 raise ValueError("rev must be a non-empty string")
             if await forgotten(memory, [(identifier, rev)]):
                 return
-            async with _deletion_plan(memory, scope, label, props, rev, context) as plan:
-                if await plan.commit(memory):
-                    return
+            plan = await _deletion_plan(memory, scope, label, props, rev, context)
+            if not plan.guards:
+                await memory._write_metadata(plan.ops)
+                return
+            batch = await memory._prepare_batch(plan.ops, "metadata")
+            if await commit_deletion(memory.store, plan.guards, batch, plan.stale_message):
+                return
             # An edit can turn the selected head into a historical revision.
             # Recheck visibility and plan the exact cut against its new owner.
 

@@ -1,8 +1,10 @@
 """All curation discovery and administration shapes for the EXPLAIN gate."""
 
+from neo4j_agent_memory.forgetting import _removal_checks
+from neo4j_agent_memory.stores.base import abort_on_refusal
 from neo4j_agent_memory.write import (
     curation_candidates as candidates, curation_cursor as cursor, curation_eligibility as eligibility,
-    curation_queries as queries,
+    curation_queries as queries, remove_contributions,
 )
 
 
@@ -30,7 +32,16 @@ def curation_targets():
     charge = {"id": "quota", "limit": 1, "amount": 1}
     yield "CURATION_CHARGE", "automatic", queries.CHARGE, charge
     yield "CURATION_CHARGE", "review", queries.REVIEW_CHARGE, {**charge, "proposal": "new"}
+    values = {"ids": ["id"], "expected": {"id": {"identifier": "i", "key": "k", "rev": "r", "mergedInto": None,
+                                                "versions": [], "sources": [], "members": []}}}
+    yield "CURATION_REMOVAL", "contributions", remove_contributions._CHECK, values
+    yield "CURATION_REMOVAL", "contributions batch", abort_on_refusal(remove_contributions._CHECK, ("stale",)), values
     for label in dict.fromkeys(queries.LABELS.values()):
+        item = dict(label=label, id="id", identifier="identifier", rev="r", space="org:")
+        for guard, values in _removal_checks([item], []):
+            shape = "membership" if "members" in values else label
+            yield "CURATION_REMOVAL", shape, guard, values
+            yield "CURATION_REMOVAL", shape + " batch", abort_on_refusal(guard, ("stale",)), values
         for compared in (False, True) if label == "Statement" else (False,):
             for publishing in (False, True):
                 guard = queries.source_guard(label, compared=compared, publishing=publishing)

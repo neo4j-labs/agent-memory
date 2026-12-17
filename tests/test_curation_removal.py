@@ -3,7 +3,8 @@
 import pytest
 
 from neo4j_agent_memory import Memory, NotFoundError, Scope, StaleError, VisibilityError, queries as Q
-from support.recording import dump
+from support.curation_scenarios import assert_removal_outcome
+from support.recording import RecordingStore, dump
 
 
 @pytest.mark.parametrize("via_identifier", [False, True])
@@ -158,15 +159,15 @@ async def test_forgetting_published_revision_rechecks_owner_at_commit(store, con
                                  {"id": row.item_id})
     peer = Memory(store, config=memory.config)
     await peer.setup()
-    commit = memory._write_metadata
+    commit = store.write_guarded
     after_peer = []
 
-    async def race(ops):
+    async def race(guards, ops):
         await peer.curation.demote(W, [row.item_id], reason="withdraw")
         after_peer.append(await dump(store))
-        await commit(ops)
+        await commit(guards, ops)
 
-    monkeypatch.setattr(memory, "_write_metadata", race)
+    monkeypatch.setattr(store, "write_guarded", race)
     with pytest.raises(ValueError, match="changed") as error:
         await memory.forget_memory(W, current["id"], rev=current["rev"], reason="legal")
     assert isinstance(error.value, StaleError)
@@ -264,10 +265,10 @@ async def test_removal_rechecks_the_authorized_group_at_commit(store, config, mo
         await store.write(*link)
     peer = Memory(store, config=memory.config)
     await peer.setup()
-    commit = memory._write_metadata
+    commit = store.write_guarded
     after_peer = []
 
-    async def race(ops):
+    async def race(guards, ops):
         if change == "demote":
             await store.write("MATCH (n:Statement {id:$id}) SET n.space='agent:a', n.agentId='a', "
                               "n.rev='moved' REMOVE n.curated", {"id": owner.id})
@@ -280,13 +281,45 @@ async def test_removal_rechecks_the_authorized_group_at_commit(store, config, mo
             await store.write("MATCH (m:Statement {id:$id})-[r:PROMOTED_FROM]->() DELETE r REMOVE m.mergedInto",
                               {"id": member.id})
         after_peer.append(await dump(store))
-        await commit(ops)
+        await commit(guards, ops)
 
-    monkeypatch.setattr(memory, "_write_metadata", race)
+    monkeypatch.setattr(store, "write_guarded", race)
     with pytest.raises(ValueError, match="changed") as error:
         await memory.curation.remove(Scope.workspace(), [owner.id])
     assert isinstance(error.value, StaleError)
     assert after_peer == [await dump(store)]
+
+
+@pytest.mark.parametrize("operation", ["remove", "identifier", "published-head"])
+@pytest.mark.parametrize("stale", [False, True], ids=["store-failure", "stale"])
+async def test_removal_uses_the_transaction_outcome(store, config, monkeypatch, operation, stale):
+    # A four-method store reports the failure after another writer has changed the evidence.
+    wrapper = RecordingStore(store)
+    memory = Memory(wrapper, config=config.with_values({
+        "agents.enabled": True, "curation.enabled": True, "curation.direct_writes": True,
+    }))
+    await memory.setup()
+    owner = await memory.long_term.add_fact(Scope(""), "Museum", "opens", "daily")
+    member = await memory.long_term.add_fact(Scope("u", agent_id="a"), "Museum", "opens", "daily", level="agent")
+    link = (Q.CURATION_MERGE_MEMBERS, {"id": owner.id, "ids": [member.id]})
+    await store.write(*link)
+
+    async def peer_change(*, restore=False):
+        if operation == "published-head":
+            await store.write("MATCH (s:Statement {id:$id}) SET s.rev=$rev",
+                              {"id": owner.id, "rev": owner.rev if restore else "edited"})
+        elif restore:
+            await store.write(*link)
+        else:
+            await store.write("MATCH (m:Statement {id:$id})-[r:PROMOTED_FROM]->() DELETE r REMOVE m.mergedInto",
+                              {"id": member.id})
+
+    if operation == "remove":
+        request = memory.curation.remove(Scope.workspace(), [owner.id])
+    else:
+        rev = owner.rev if operation == "published-head" else None
+        request = memory.forget_memory(Scope.workspace(), owner.identifier, rev=rev, reason="legal")
+    await assert_removal_outcome(wrapper, monkeypatch, stale, peer_change, request)
 
 
 async def test_remove_scrubs_reasons_and_preserves_each_decision(store, config):

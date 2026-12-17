@@ -148,6 +148,7 @@ class CurationMemory:
                 if not item.get("curated") or not item["space"].startswith(("org:", "team:")):
                     raise ConflictError("remove requires a curated item")
             if items:
-                async with forgetting.removal(self._m, items, context) as ops:
-                    await self._m._write_metadata(ops)
+                plan = await forgetting.removal(self._m, items, context)
+                batch = await self._m._prepare_batch(plan.ops, "metadata")
+                await forgetting.commit_deletion(self._m.store, plan.guards, batch, plan.stale_message)
         return len(items)

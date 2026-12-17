@@ -3432,6 +3432,7 @@ by = "Optional actor id from a program. Supply a nonblank string. A session uses
 ids = "Internal ids of curated memories."
 ["CurationMemory.remove".raises]
 StaleError = "An item or its group membership changed before removal."
+StoreError = "The store returned an invalid result while checking the items or their membership."
 ConflictError = "An id is ambiguous or the item is outside curated team and workspace memory."
 LocalStoreError = "A local cache cannot remove curated memories."
 NotFoundError = "A requested item is missing or unreadable. The entire batch is unchanged."
@@ -3457,6 +3458,7 @@ agent_id = "Agent whose contributions to remove."
 since = "Inclusive lower time bound with a time zone."
 ["ReviewMemory.remove_by_agent".raises]
 StaleError = "The selected entity contributions or their supporting records changed before removal."
+StoreError = "The store returned an invalid result while checking the selected contributions."
 ConfigError = "Curation is disabled."
 TypeError = "An argument has the wrong type."
 ValueError = "An id or argument value is invalid."

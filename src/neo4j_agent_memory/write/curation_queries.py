@@ -96,6 +96,6 @@ PENDING_DECISION = abort_on_refusal(scoped(
     exact=True), GUARD_REASONS)
 
 
-# Demotion and erasure both require exactly one active publication.
+# Demotion requires exactly one active publication.
 CHECK_ONE = ("WITH count(*) AS found FOREACH (_ IN CASE WHEN found=1 THEN [] ELSE [1] END | "
              "CREATE (:PipelineMeta {id:'store', workspaceId:''}))")
