@@ -47,3 +47,9 @@ Recorded success and outcome stay unchanged.
 
 Check `verdicts.state()` for `none`, `waiting`, `done` or `failed`.
 If processing reaches the configured failure limit, make a new request after correcting the problem.
+
+== Try the notebook
+
+In https://github.com/neo4j-labs/agent-memory/blob/{repository-branch}/examples/05-evaluate-and-improve.ipynb[Evaluate and improve a support agent], a reviewer overrides a judge when a refund times out.
+Run it without a model key on embedded Relate or give it exclusive use of a fresh, empty Neo4j database with GDS.
+It leaves the graph in Neo4j.

@@ -143,3 +143,9 @@ When `whole` is `False`, call `recall_procedures()` again with a larger limit, s
 To change the default for all calls, set `procedures.char_budget`.
 
 See xref:reference/namespaces.adoc#api-skills[the method reference] for the arguments and xref:explanation/memory-model.adoc[] for the visibility rules.
+
+== Try the notebook
+
+In https://github.com/neo4j-labs/agent-memory/blob/{repository-branch}/examples/05-evaluate-and-improve.ipynb[Evaluate and improve a support agent], a reviewer publishes a draft for Support and checks that Catalog cannot recall it.
+Run it without a model key on embedded Relate or give it exclusive use of a fresh, empty Neo4j database with GDS.
+It leaves the graph in Neo4j.
