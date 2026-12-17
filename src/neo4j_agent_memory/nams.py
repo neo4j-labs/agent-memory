@@ -15,7 +15,7 @@ try:
 except ImportError as exc:
     raise ImportError("Install neo4j-agent-memory[nams] to use the HTTP client") from exc
 
-from neo4j_agent_memory._file_io import file_call
+from neo4j_agent_memory._file_io import file_call, finish
 from neo4j_agent_memory._hosted import HostedAPI, HostedReasoning, HostedShortTerm
 from neo4j_agent_memory.errors import ConfigError, LocalStoreError, RemoteError
 from neo4j_agent_memory.remote import (
@@ -103,17 +103,17 @@ class _HTTP:
 
 @asynccontextmanager
 async def _download_file(directory: Path):
-    # Keep ownership even if the caller cancels while the worker is opening the file.
     opening = asyncio.create_task(asyncio.to_thread(NamedTemporaryFile, dir=directory, delete=False))
     try:
-        yield await asyncio.shield(opening)
+        yield await finish(opening)
     finally:
-        file = await opening
+        # Even when finish re-raises cancellation, the completed task owns the open file.
+        file = opening.result()
         try:
             if not file.closed:
-                await asyncio.to_thread(file.close)
+                await file_call(file.close)
         finally:
-            await asyncio.to_thread(Path(file.name).unlink, missing_ok=True)
+            await file_call(Path(file.name).unlink, missing_ok=True)
 
 
 class NamsRemote(_HTTP):
