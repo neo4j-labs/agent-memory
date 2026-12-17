@@ -549,7 +549,6 @@ async def _summaries(run: StageRun, scope: Scope | None, cursor: Cursor, pending
             if users is None or excluded.intersection(users) or any(memory._forget.interrupted(u) for u in users):
                 continue
             row["kind"] = label.lower()
-            row["_owners"] = users
             previous = pending.get(row["id"])
             if previous and previous["supportRevs"] == [row["rev"]] and _reviewed(previous, config):
                 row["reviewText"] = previous["reviewText"]
@@ -894,9 +893,12 @@ async def execute(memory: Memory, scope: Scope | None, budget: FlushBudget | Non
                 cursor.cover(items, cursor.review)
                 continue
         if "content" in head:
-            if config.redact is None or any(memory._forget.interrupted(user) for user in head["_owners"]):
+            if config.redact is None:
                 continue
             if "reviewText" not in head:
+                # A peer may have started erasure since discovery, including during quota reads.
+                if not await admitted(memory, _support([head])):
+                    continue
                 try:
                     text = config.redact(head.pop("content"))
                 except Exception:
