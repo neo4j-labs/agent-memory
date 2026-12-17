@@ -406,7 +406,7 @@ Runs every write stage and after-pass step the configuration switches on until t
 
 A coroutine: call it with `await`.
 
-*Scope.* `None` selects the whole store. A user scope selects that user’s conversations. A conversation must exist and belong to the user. A conversation flush reports deferred analyses. With agents off, `Scope("")` selects shared memory. With agents on, a user scope limits message processing and retention while graph analyses cover workspace entities and agent statements. A scope naming an agent includes its skill jobs. Wide scopes run only jobs, for one agent or the entire workspace.
+*Scope.* `None` selects the whole store. A user scope selects that user’s conversations. A conversation must exist and belong to the user. A conversation flush reports deferred analyses. With agents off, `Scope("")` selects shared memory. With agents on, a user scope limits message processing and retention while graph analyses cover workspace entities and agent statements. A scope naming an agent includes its skill jobs. Wide scopes run only jobs, for one agent or the entire workspace. A session without write permission on its user space raises `VisibilityError` before the flush starts.
 
 *Needs.* A requested job with agents enabled or a configured write stage or after-pass step, such as xref:reference/configuration.adoc#config-extract[`extract.enabled`] or xref:reference/configuration.adoc#config-distill[`distill.enabled`]; an `llm` for the stages that call a model; Graph Data Science for the analysis steps that use it.
 
@@ -458,9 +458,6 @@ A coroutine: call it with `await`.
 
 |`ValueError`
 |A curation input is invalid.
-
-|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
-|The caller lacks access to the requested space.
 
 |===
 
@@ -1293,7 +1290,7 @@ For `curation`, compares eligible agent memories within the selected scope on th
 
 A coroutine: call it with `await`.
 
-*Scope.* Message stages require a conversation scope owning the messages. The `skills` stage takes the agent or workspace scope with access to the requested jobs. Use `Scope.workspace()` to reconsider eligible items across agents with `curation`.
+*Scope.* Message stages require a conversation scope owning the messages. With agents enabled, an agent-wide or workspace-wide scope raises `VisibilityError` for a message stage. The `skills` stage takes the agent or workspace scope with access to the requested jobs. Use `Scope.workspace()` to reconsider eligible items across agents with `curation`.
 
 *Needs.* The named stage's model, embedder, or other configuration requirements, as for `flush()`.
 
@@ -1357,9 +1354,6 @@ A coroutine: call it with `await`.
 
 |`ValueError`
 |A message stage received no message ids or the curation stage received a nonempty list.
-
-|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
-|The caller cannot read the required space.
 
 |===
 

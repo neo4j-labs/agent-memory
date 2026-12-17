@@ -122,7 +122,7 @@ KeyError = "raised by a stored row missing a column, which only a bug in the lib
 
 ["Memory.flush"]
 text = "Runs every write stage and after-pass step the configuration switches on until the selected work finishes or is deferred. The order is distill, extract, resolve, reconcile, summarize and outcome, then requested skill jobs with agents enabled, then the after-pass steps. With agents and every stage off, the default, it returns an empty result at once without touching the store and calls no model. A stage's lookup meeting a store whose `fulltext_limits()` raised or did not return a pair of positive integers makes `flush()` raise the same `StoreError` `learn()` raises."
-scope = "`None` selects the whole store. A user scope selects that user’s conversations. A conversation must exist and belong to the user. A conversation flush reports deferred analyses. With agents off, `Scope(\"\")` selects shared memory. With agents on, a user scope limits message processing and retention while graph analyses cover workspace entities and agent statements. A scope naming an agent includes its skill jobs. Wide scopes run only jobs, for one agent or the entire workspace."
+scope = "`None` selects the whole store. A user scope selects that user’s conversations. A conversation must exist and belong to the user. A conversation flush reports deferred analyses. With agents off, `Scope(\"\")` selects shared memory. With agents on, a user scope limits message processing and retention while graph analyses cover workspace entities and agent statements. A scope naming an agent includes its skill jobs. Wide scopes run only jobs, for one agent or the entire workspace. A session without write permission on its user space raises `VisibilityError` before the flush starts."
 needs = "A requested job with agents enabled or a configured write stage or after-pass step, such as xref:reference/configuration.adoc#config-extract[`extract.enabled`] or xref:reference/configuration.adoc#config-distill[`distill.enabled`]; an `llm` for the stages that call a model; Graph Data Science for the analysis steps that use it."
 returns = "One report per stage, pass and unindexed message counts, and work held by other flushers. If a proposal changes, a supporting id is ambiguous or redaction fails during automatic promotion, the curation stage counts the attempt under `review` in `dropped`. Repeat with the same scope while `deferred` is true. Wait between calls when `held` is nonempty."
 ["Memory.flush".params]
@@ -132,7 +132,6 @@ OutputError = "During curation, the reconciliation model returned no usable deci
 HookError = "`curation.redact` returned a non-string while preparing a summary for review."
 NotFoundError = "A proposed item disappeared during automatic promotion or a selected skill job became unavailable."
 StoreError = "A store lookup, job claim or write failed."
-VisibilityError = "The caller lacks access to the requested space."
 ValueError = "A curation input is invalid."
 ReadOnlyError = "The `Memory` is read-only, even when no stage is on."
 ConfigError = "Before anything is written: a stage that calls a model is on and `Memory` has no `llm`; a stage's `<stage>.model` names a model the `llm` (or the `llm` mapping) does not provide; a stage needs structured output that the LLM does not support; a step needs Graph Data Science and the store has none; or a cache is used and the model's name is not set."
@@ -144,7 +143,6 @@ TypeError = "`scope` is neither a `Scope` nor `None`; raised before store access
 StaleError = "Automatic promotion catches `ValueError` and counts a changed proposal under `review`."
 ConflictError = "Automatic promotion catches `ValueError` and counts an ambiguous supporting id under `review`."
 RuntimeError = "The internal analysis order check depends on fixed stage definitions. Callers can select stages but cannot reorder them."
-KeyError = "The skills worker records internal lookup failures on the job."
 
 # --- Individual write stages and analyses ---------------------------------------------------
 
@@ -167,7 +165,7 @@ TypeError = "`stage` is not a string; stage objects are internal."
 
 ["engine.run_stage"]
 text = "For `curation`, compares eligible agent memories within the selected scope on the server and updates the review queue. For `skills`, claims pending distillation jobs just as `flush()` does. A worker without a usable model fails the named pending jobs with `no_model` and raises `ConfigError`. Otherwise runs one named message-processing stage over the given messages as one window, writing the same derived items as `flush()` but reading and writing no cursor. The caller keeps progress and retries. Listed messages are targets whatever their roles; overlap before the first and unlisted messages between targets are context."
-scope = "Message stages require a conversation scope owning the messages. The `skills` stage takes the agent or workspace scope with access to the requested jobs. Use `Scope.workspace()` to reconsider eligible items across agents with `curation`."
+scope = "Message stages require a conversation scope owning the messages. With agents enabled, an agent-wide or workspace-wide scope raises `VisibilityError` for a message stage. The `skills` stage takes the agent or workspace scope with access to the requested jobs. Use `Scope.workspace()` to reconsider eligible items across agents with `curation`."
 needs = "The named stage's model, embedder, or other configuration requirements, as for `flush()`."
 returns = "The stage report. A message stage reports model or output failure through `ProcessingError`. For `skills`, check the job's error code."
 ["engine.run_stage".params]
@@ -176,7 +174,6 @@ stage = "A message stage, `skills` for requested distillation with agents enable
 scope = "The conversation to process, the agent or workspace that can read the skill job, or the scope to reconsider for curation."
 message_ids = "One or more target message ids. For `skills`, supply the id of each requested job instead. Duplicates are ignored. For `curation`, omit this argument."
 ["engine.run_stage".ignore]
-KeyError = "The skills worker records internal lookup failures on the job."
 StaleError = "Automatic promotion catches `ValueError` and counts a changed proposal under `review`."
 ConflictError = "Automatic promotion catches `ValueError` and counts an ambiguous supporting id under `review`."
 ["engine.run_stage".raises]
@@ -185,7 +182,6 @@ HookError = "`curation.redact` returned a non-string while preparing a summary f
 LocalStoreError = "Curation can run only on the server. Local caches cannot approve or publish items."
 NotFoundError = "A requested skill job is missing or inaccessible."
 StoreError = "The store could not read or save a requested job."
-VisibilityError = "The caller cannot read the required space."
 ConfigError = "The stage name is unknown, the stage judges traces or conversations rather than messages, or its model and configuration requirements are not met."
 ScopeError = "The scope has no `conversation_id`, the conversation does not exist in the scope, or a listed message is not in that conversation."
 TypeError = "`stage` is not a string or the curation scope is invalid."
@@ -277,9 +273,6 @@ ProcessingError = "After doing everything else: a family of traces failed. The e
 StoreError = "With `learn.decisions` on and `search.fulltext` on, the store's own `fulltext_limits()` raised or did not return a pair of positive integers (a store of your own; the two shipped stores always do). The limits are read only when a decision's lookup is built; with `search.fulltext` off, `learn()` does not read them."
 ["Memory.learn".ignore]
 TypeError = "The stamp for an offline learning run has no caller-provided actor to validate."
-NotFoundError = "The learning stage calls get() on a dictionary of rendered runs, which the source scan resolved to the workbench namespace."
-VisibilityError = "The workbench run reader is unreachable here. Learning rejects agents.enabled at entry."
-KeyError = "The workbench row conversion is reachable only along the dictionary lookup that the scan resolved to RunsMemory.get()."
 OutputError = "an unusable model reply is caught inside learn() and counted as a failed family, which raises ProcessingError"
 
 ["Memory.recall_procedures"]
