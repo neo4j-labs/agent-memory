@@ -1,4 +1,4 @@
 # How tests/test_docs_examples.py runs this group: the scripts, in the order a reader runs them.
-run = ["agent.py", "traces.py", "decisions.py"]
+run = ["make-folder.sh", "run-agent.sh", "run-traces.sh", "run-decisions.sh"]
 # tools.py defines the agent's tools; agent.py imports it.
 helpers = ["tools.py"]

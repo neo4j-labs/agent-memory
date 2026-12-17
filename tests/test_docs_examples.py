@@ -3,7 +3,9 @@
 Examples come in groups: one folder per group, holding a `group.toml` that says how the
 group runs (docs/README.md, "Add a tested Python example"):
 
-    run = ["remember.py", "search.py"]                  # the scripts, in the order a reader runs them
+    run = ["start.sh", "run-remember.sh", "search.py"]  # the scripts, in the order a reader runs them
+    background = ["start.sh"]                           # optional: mark a server step in run
+    not_run = {"clone.sh" = "Needs GitHub"}             # optional: give every excluded shell file a reason
     backend = "neo4j"                                   # optional: "relate" (the default) or "neo4j"
     models = ["models_openai.py", "models_ollama.py"]   # optional: the provider files, see below
     stand_in = "chat_agent"                             # optional: tests/docs_models/<name>.py
@@ -11,6 +13,8 @@ group runs (docs/README.md, "Add a tested Python example"):
     uses = ["trip-planning/trip_planning.py"]           # optional: another group's files, kept beside these
     requires = ["neo4j_agent_memory_pydantic_ai"]       # optional: modules it imports that the library does not install
 
+A shell step containing `python name.py` owns the script and its recording. Other shell steps
+must exit successfully. The Relate TCK job runs the checkout commands of conformance-kit.
 Every script is run in a fresh interpreter, in a temporary directory that the scripts of
 its group share, as a reader following the page would. When `name.in` sits beside `name.py`,
 it is the script's standard input, as if the reader typed it. A helper module (`helpers`) is
@@ -61,23 +65,30 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import http.client
 import importlib.util
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+import yaml
 
 TESTS = Path(__file__).resolve().parent
 EXAMPLES = TESTS.parent / "docs" / "modules" / "ROOT" / "examples"
 GROUP_FILE = "group.toml"
+TCK_STEPS = ("run-relate.sh", "report.sh")
+STEP_TIMEOUT = 300
 BACKENDS = ("relate", "neo4j")
 NEO4J_VARIABLES = ("NEO4J_URI", "NEO4J_USERNAME", "NEO4J_PASSWORD", "NEO4J_DATABASE")
 SCRIPTED = "[Recorded with scripted stand-ins for the models, not OpenAI or Ollama: real models print different results.]"
@@ -97,6 +108,8 @@ class Group:
     helpers: tuple[str, ...] = ()
     uses: tuple[str, ...] = ()
     requires: tuple[str, ...] = ()
+    background: tuple[str, ...] = ()
+    not_run: tuple[str, ...] = ()
 
     def missing(self) -> list[str]:
         """The modules of `requires` this interpreter cannot import."""
@@ -105,16 +118,30 @@ class Group:
     def used(self) -> set[str]:
         return {Path(path).name for path in self.uses}
 
+    def script(self, step: str) -> str | None:
+        """A Python step, or the script run by a one-command shell wrapper."""
+        if not step.endswith(".sh"):
+            return step
+        source = (self.folder / step).read_text(encoding="utf-8").strip()
+        match = re.fullmatch(r"python\s+([\w.-]+\.py)", source)
+        return match[1] if match else None
+
+    def scripts(self) -> tuple[str, ...]:
+        return tuple(script for step in self.run if (script := self.script(step)))
+
     def files(self) -> set[str]:
-        return {f"{self.name}/{name}" for name in (*self.run, *self.models, *self.helpers) if name not in self.used()}
+        return {f"{self.name}/{name}" for name in (*self.scripts(), *self.models, *self.helpers) if name not in self.used()}
 
 
 def load_group(path: Path) -> Group:
     with path.open("rb") as handle:
         data = tomllib.load(handle)
-    unknown = set(data) - {"run", "backend", "models", "stand_in", "helpers", "uses", "requires"}
+    unknown = set(data) - {"run", "backend", "models", "stand_in", "helpers", "uses", "requires", "background", "not_run"}
     if unknown:
         raise ValueError(f"{path}: unknown keys {sorted(unknown)}")
+    excluded = data.get("not_run", {})
+    if not isinstance(excluded, dict) or any(not isinstance(r, str) or not r.strip() for r in excluded.values()):
+        raise ValueError(f"{path}: `not_run` needs a nonempty reason for each shell file")
     group = Group(
         name=path.parent.name,
         folder=path.parent,
@@ -125,8 +152,10 @@ def load_group(path: Path) -> Group:
         helpers=tuple(data.get("helpers", ())),
         uses=tuple(data.get("uses", ())),
         requires=tuple(data.get("requires", ())),
+        background=tuple(data.get("background", ())),
+        not_run=tuple(excluded),
     )
-    if not group.run:
+    if not group.run and not group.not_run:
         raise ValueError(f"{path}: `run` lists no script")
     if group.backend not in BACKENDS:
         raise ValueError(f"{path}: backend must be one of {BACKENDS}, got {group.backend!r}")
@@ -137,15 +166,24 @@ def load_group(path: Path) -> Group:
         raise ValueError(f"{path}: `requires` must list top-level module names, got {data['requires']!r}")
     if group.requires and group.backend != "relate":
         raise ValueError(f"{path}: `requires` is for Relate-backed groups")
-    if set(group.helpers) & set(group.run):
-        raise ValueError(f"{path}: a helper is imported, not run: {sorted(set(group.helpers) & set(group.run))}")
+    shell = [name for name in group.run if name.endswith(".sh")]
+    if not set(group.background) <= set(shell) or len(set(group.background)) != len(group.background):
+        raise ValueError(f"{path}: `background` must mark distinct shell steps in `run`")
+    for name in (*shell, *group.not_run):
+        if "/" in name or not name.endswith(".sh") or not (group.folder / name).is_file():
+            raise ValueError(f"{path}: {name!r} is not a .sh file in {group.name}/")
+    if len(set(shell) | set(group.not_run)) != len(shell) + len(group.not_run):
+        raise ValueError(f"{path}: each shell file must occur exactly once in run or not_run")
     for used in group.uses:
         source = EXAMPLES / used
-        if source.parent == group.folder or source.parent.parent != EXAMPLES or not source.is_file():
+        if source.suffix != ".py" or source.parent == group.folder or source.parent.parent != EXAMPLES or not source.is_file():
             raise ValueError(f"{path}: uses {used!r}, which is not a file of another group under examples/")
         if (group.folder / source.name).exists():
             raise ValueError(f"{path}: uses {used!r} and has a file of that name in its own folder")
-    for name in (*group.run, *group.models, *group.helpers):
+    owned = [*group.scripts(), *group.models, *group.helpers]
+    if len(owned) != len(set(owned)):
+        raise ValueError(f"{path}: a Python file is listed more than once, directly or through a wrapper")
+    for name in owned:
         if name in group.used():
             continue
         if "/" in name or not name.endswith(".py") or not (group.folder / name).is_file():
@@ -156,7 +194,13 @@ def load_group(path: Path) -> Group:
 
 
 def load_groups(root: Path = EXAMPLES) -> dict[str, Group]:
-    return {path.parent.name: load_group(path) for path in sorted(root.glob(f"*/{GROUP_FILE}"))}
+    groups = {path.parent.name: load_group(path) for path in sorted(root.glob(f"*/{GROUP_FILE}"))}
+    listed = {group.folder / step for group in groups.values()
+              for step in (*group.run, *group.not_run) if step.endswith(".sh")}
+    missing = sorted(set(root.rglob("*.sh")) - listed)
+    if missing:
+        raise ValueError(f"shell files in no group.toml: {missing}")
+    return groups
 
 
 GROUPS = load_groups()
@@ -250,31 +294,122 @@ def write_stand_in(group: Group, provider: dict, cwd: Path) -> None:
     (cwd / "models.py").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def run(group: Group, script: str, cwd: Path, neo4j: dict[str, str] | None = None) -> str:
-    """Run one script; its output, headed by SCRIPTED when it imports the stand-in models."""
-    extra = dict(neo4j or {})
-    if group.models or group.uses:
-        extra["PYTHONPATH"] = str(cwd)  # models.py and used files are there, as beside a reader's scripts
-    path = cwd / script if script in group.used() else group.folder / script
+def shell_source(path: Path) -> str:
+    """Expand the page's Antora attributes, using our checkout for the reader's."""
+    descriptor = yaml.safe_load((TESTS.parent / "docs/antora.yml").read_text(encoding="utf-8"))
+    attributes = {**descriptor["asciidoc"]["attributes"], "checkout-dir": TESTS.parent}
+    return re.sub(r"(?<!\$)\{([\w-]+)\}", lambda m: str(attributes[m[1]]), path.read_text(encoding="utf-8"))
+
+
+def _ready(server: subprocess.Popen, log: Path, token: str) -> int:
+    # Let the server bind port zero. Reading the assigned port avoids a find-free-then-bind race.
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and server.poll() is None:
+        match = re.search(r"Uvicorn running on http://127\.0\.0\.1:(\d+)", log.read_text(encoding="utf-8"))
+        if match:
+            port = int(match[1])
+            client = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            try:
+                client.request("GET", "/v1/meta", headers={"Authorization": f"Bearer {token}"})
+                response = client.getresponse()
+                assert response.status == 200 and json.load(response)["agent_id"] == "desk"
+                return port
+            finally:
+                client.close()
+        time.sleep(0.05)
+    raise AssertionError(f"reference server did not start:\n{log.read_text(encoding='utf-8')}")
+
+
+@contextmanager
+def reference_server(source: str, cwd: Path, env: dict[str, str], token: str):
+    """Start the documented loopback command and own it until the last step finishes."""
+    assert "--host 127.0.0.1" in source and "--port 8000" in source
+    command = ["sh", "-e", "-c", "exec " + source.replace("--port 8000", "--port 0")]
+    log = cwd / "server.log"
+    with log.open("w") as out, subprocess.Popen(
+        command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+        start_new_session=True,
+    ) as server:
+        try:
+            yield _ready(server, log, token)
+            assert server.poll() is None, log.read_text(encoding="utf-8")
+        finally:
+            server.terminate()
+            try:
+                server.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                server.kill()
+
+
+def run(group: Group, step: str, cwd: Path, env: dict[str, str]) -> tuple[str, Path]:
+    """Return stdout and the directory a reader's shell is in after this step."""
+    path = group.folder / step
     typed = path.with_suffix(".in")
-    done = subprocess.run(
-        [sys.executable, str(path)], cwd=cwd, capture_output=True, text=True, timeout=300, env=_env(extra),
-        input=typed.read_text(encoding="utf-8") if typed.exists() else "",
-    )
-    assert done.returncode == 0, f"{group.name}/{script} failed:\n{done.stdout}\n{done.stderr}"
-    if group.models and imports_models(path):
-        return SCRIPTED + "\n" + done.stdout
-    return done.stdout
+    script = group.script(step)
+    if script and not typed.exists():
+        typed = (group.folder / script).with_suffix(".in")
+    if step.endswith(".sh"):
+        # Keep pwd separate from the script's recorded stdout.
+        pwd = cwd / ".shell-pwd"
+        env = {**env, "DOCS_PWD": str(pwd)}
+        command = ["sh", "-e", "-c", """trap 'pwd -P > "$DOCS_PWD"' EXIT\n""" + shell_source(path)]
+    else:
+        command = [sys.executable, step]
+    with subprocess.Popen(command, cwd=cwd, env=env, text=True, start_new_session=True,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+        try:
+            stdout, stderr = process.communicate(typed.read_text(encoding="utf-8") if typed.exists() else "",
+                                                 timeout=STEP_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            raise
+    assert process.returncode == 0, f"{group.name}/{step} failed:\n{stdout}\n{stderr}"
+    if group.models and script and imports_models(cwd / script):
+        stdout = SCRIPTED + "\n" + stdout
+    if step.endswith(".sh"):
+        cwd = Path(pwd.read_text(encoding="utf-8").rstrip("\n"))
+        pwd.unlink()
+    return stdout, cwd
 
 
-def run_group(group: Group, model: str | None, cwd: Path, neo4j: dict[str, str] | None = None) -> dict[str, str]:
-    """Run the group's scripts in order in `cwd` (with `model`'s stand-in); each one's output."""
-    if group.models:
-        write_stand_in(group, check_provider(group, model), cwd)
-    for used in group.uses:
-        shutil.copyfile(EXAMPLES / used, cwd / Path(used).name)
-    outputs = {script: run(group, script, cwd, neo4j) for script in group.run}
-    return {script: output for script, output in outputs.items() if script not in group.used()}
+def run_group(group: Group, model: str | None, cwd: Path, neo4j: dict[str, str] | None = None,
+              *, tck: bool = False) -> dict[str, str]:
+    """Run steps in reader order, staging Python files in the directory the reader uses."""
+    root = cwd.resolve()
+    home = cwd / "home"
+    home.mkdir(exist_ok=True)
+    env = _env({"HOME": str(home), "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"],
+                **(neo4j or {})})
+    if tck:
+        # Reproduce the checkout layout without writing reports over a developer's files.
+        shutil.copytree(TESTS.parent / "conformance", cwd / "conformance")
+        env.update(UV_PROJECT=str(TESTS.parent), UV_NO_SYNC="1", UV_OFFLINE="1")
+    provider = check_provider(group, model) if group.models else None
+    scripts = [group.folder / name for name in (*group.scripts(), *group.helpers) if name not in group.used()]
+    scripts.extend(EXAMPLES / used for used in group.uses)
+    outputs = {}
+    staged = set()
+    with ExitStack() as stack:
+        for step in group.run:
+            if (group.name == "conformance-kit" and step in TCK_STEPS) != tck:
+                continue
+            if cwd not in staged:
+                assert cwd.resolve().is_relative_to(root), f"{group.name}: left the temporary directory"
+                for path in scripts:
+                    shutil.copyfile(path, cwd / path.name)
+                if provider is not None:
+                    write_stand_in(group, provider, cwd)
+                staged.add(cwd)
+            env["PYTHONPATH"] = str(cwd)
+            if step in group.background:
+                token = (group.folder / "tokens.in").read_text(encoding="utf-8").strip()
+                stack.enter_context(reference_server(shell_source(group.folder / step), cwd, env, token))
+                continue
+            output, cwd = run(group, step, cwd, env)
+            script = group.script(step)
+            if script and script not in group.used():
+                outputs[script] = output
+    return outputs
 
 
 def compare(group: Group, outputs: dict[str, str]) -> None:
@@ -337,7 +472,8 @@ def test_helper_modules_compile_and_every_input_file_has_its_script():
             compile(path.read_text(encoding="utf-8"), str(path), "exec")
     for typed in EXAMPLES.rglob("*.in"):
         group = GROUPS.get(typed.parent.name)
-        assert group and typed.with_suffix(".py").name in group.run, f"{typed} is the input of no script a group runs"
+        assert group and (typed.with_suffix(".py").name in group.scripts()
+                          or typed.with_suffix(".sh").name in group.run), f"{typed} is the input of no script a group runs"
 
 
 def test_no_example_folder_holds_a_models_file():
@@ -353,7 +489,7 @@ def test_every_recorded_output_has_its_script():
 def test_scripted_output_is_marked_and_no_other_output_is():
     """SCRIPTED heads every recorded output a stand-in model produced, and no other."""
     for group in GROUPS.values():
-        for script in group.run:
+        for script in group.scripts():
             recorded = (group.folder / script).with_suffix(".out")
             if not recorded.exists():
                 continue
@@ -494,9 +630,100 @@ def test_the_scripted_distiller_writes_every_kind_of_item():
 
 def test_provider_files_are_not_scripts():
     for group in GROUPS.values():
-        assert not set(group.run) & set(group.models), group.name
+        assert not set(group.scripts()) & set(group.models), group.name
         for model in group.models:
             assert not imports_models(group.folder / model), f"{group.name}/{model} imports models"
+
+
+# --- Shell runner --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("manifest", "problem"), [
+    ('run = ["missing.sh"]', "not a .sh file"),
+    ('run = ["run.sh", "run.sh"]', "exactly once"),
+    ('run = ["run.sh"]\nnot_run = {"run.sh" = "offline"}', "exactly once"),
+    ('not_run = {"run.sh" = "  "}', "nonempty reason"),
+    ('not_run = {"missing.sh" = "offline"}', "not a .sh file"),
+    ('run = ["run.sh"]\nbackground = ["other.sh"]', "background"),
+    ('run = ["run.sh", "hello.py"]', "Python file is listed more than once"),
+    ('run = ["hello.py"]', "shell files in no group"),
+])
+def test_shell_files_have_exactly_one_owner(tmp_path, manifest, problem):
+    folder = tmp_path / "toy"
+    folder.mkdir()
+    (folder / "run.sh").write_text("python hello.py\n")
+    (folder / "hello.py").touch()
+    (folder / GROUP_FILE).write_text(manifest)
+    with pytest.raises(ValueError, match=problem):
+        load_groups(tmp_path)
+
+
+def test_shell_only_folder_needs_a_manifest(tmp_path):
+    folder = tmp_path / "toy"
+    folder.mkdir()
+    (folder / "install.sh").touch()
+    with pytest.raises(ValueError, match="install.sh"):
+        load_groups(tmp_path)
+    (folder / GROUP_FILE).write_text('[not_run]\n"install.sh" = "Needs the network"\n')
+    assert load_groups(tmp_path)["toy"].not_run == ("install.sh",)
+
+
+def test_shell_follows_the_reader_and_records_a_wrapper_once(tmp_path):
+    folder = tmp_path / "toy"
+    folder.mkdir()
+    (folder / GROUP_FILE).write_text('run = ["folder.sh", "setup.py", "run.sh"]\n')
+    (folder / "folder.sh").write_text(
+        'mkdir ~/tutorial\ncd ~/tutorial\n'
+        'echo "{repository-url} {repository-branch} {checkout-dir} ${HOME}" > attributes\n'
+    )
+    (folder / "setup.py").write_text('open("called", "x").close()\n')
+    (folder / "run.sh").write_text("python hello.py\n")
+    (folder / "hello.py").write_text(
+        'from pathlib import Path\nPath("called").unlink()\nprint(input(), "2026-04-02")\n'
+    )
+    (folder / "hello.in").write_text("hello\n")
+    (folder / "hello.out").write_text("hello 2025-01-01\n")
+    group = load_group(folder / GROUP_FILE)
+    outputs = run_group(group, None, tmp_path)
+    attrs = yaml.safe_load((TESTS.parent / "docs/antora.yml").read_text())["asciidoc"]["attributes"]
+    home = tmp_path / "home"
+    assert (home / "tutorial" / "attributes").read_text().strip() == (
+        f"{attrs['repository-url']} {attrs['repository-branch']} {TESTS.parent} {home}"
+    )
+    assert outputs == {"setup.py": "", "hello.py": "hello 2026-04-02\n"}
+    compare(group, outputs)
+    (folder / "hello.out").write_text("wrong\n")
+    with pytest.raises(AssertionError, match="no longer prints"):
+        compare(group, outputs)
+
+
+@pytest.mark.parametrize("after", ["success", "failure", "timeout"])
+def test_shell_stops_the_server_even_on_error(tmp_path, monkeypatch, after):
+    folder = tmp_path / "server"
+    shutil.copytree(GROUPS["run-reference-server"].folder, folder)
+    (folder / GROUP_FILE).write_text('run = ["tokens.sh", "start.sh", "after.sh"]\nbackground = ["start.sh"]\n')
+    (folder / "after.sh").write_text({"success": "true", "failure": "false\ntrue", "timeout": "sleep 60"}[after])
+    group = load_group(folder / GROUP_FILE)
+    ready = _ready
+    servers = []
+
+    def observe(server, log, token):
+        port = ready(server, log, token)
+        servers.append(server)
+        if after == "timeout":
+            monkeypatch.setattr(__name__ + ".STEP_TIMEOUT", 0.1)
+        return port
+
+    monkeypatch.setattr(__name__ + "._ready", observe)
+    if after == "success":
+        assert run_group(group, None, tmp_path) == {}
+    elif after == "failure":
+        with pytest.raises(AssertionError, match="after.sh failed"):
+            run_group(group, None, tmp_path)
+    else:
+        with pytest.raises(subprocess.TimeoutExpired):
+            run_group(group, None, tmp_path)
+    assert len(servers) == 1 and servers[0].poll() is not None
 
 
 # --- Running them ---------------------------------------------------------------------------
@@ -505,6 +732,17 @@ def test_provider_files_are_not_scripts():
 @pytest.mark.parametrize(("group", "model"), cases("relate"))
 def test_example_group_runs_and_prints_what_the_pages_show(group, model, tmp_path):
     compare(GROUPS[group], run_group(GROUPS[group], model, tmp_path))
+
+
+def test_conformance_kit_shell_snippets(tmp_path):
+    """Only the Relate TCK job runs the full suite and generates its compliance report."""
+    group = GROUPS["conformance-kit"]
+    assert tuple(step for step in group.run if step in TCK_STEPS) == TCK_STEPS
+    if os.environ.get("NAM_TEST_TCK_DOCS") != "1":
+        pytest.skip("runs in the Relate TCK job")
+    run_group(group, None, tmp_path, tck=True)
+    for report in ("results.json", "compliance_report.json", "report.html"):
+        assert (tmp_path / report).stat().st_size
 
 
 def run_if_importable(group: Group, model: str | None, cwd: Path) -> None:
