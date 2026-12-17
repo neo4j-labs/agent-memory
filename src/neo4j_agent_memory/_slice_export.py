@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Sequence
 
 from neo4j_agent_memory import _slice_queries as S, forgetting, keys, queries as Q
-from neo4j_agent_memory._file_io import file_call, finish
+from neo4j_agent_memory._file_io import enter_file, file_call, finish
 from neo4j_agent_memory._scope_filter import SpaceFilter, distinct_spaces
 from neo4j_agent_memory._slice_format import (
     FORMAT, GRAPH_VECTORS, RESERVED, VERSION, encoded, exact_ids, pin_id, require,
@@ -470,11 +470,9 @@ async def _export(memory: Memory, context: SessionContext, named: tuple[str, ...
     records.extend(ledger)
     if not named:
         return await file_call(write, path, header, records)
-    # Establish ownership on the worker before returning the path. Even a
-    # cancelled stage leaves the caller able to clean up its private file.
     files = ExitStack()
     try:
-        temp, result = await file_call(files.enter_context, staged(path, header, records))
+        temp, result = await enter_file(files, staged, path, header, records)
         await _publish(memory, versions, result, temp, path)
     except BaseException as error:
         try:
