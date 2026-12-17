@@ -826,11 +826,11 @@ class _Ledger:
         if not self.rechoose:
             return
         from neo4j_agent_memory.memory import Memory
-        from neo4j_agent_memory.write.contributions import _choice
+        from neo4j_agent_memory.write.contributions import _choices
 
         memory = Memory(store)
         for entity, choices in self.rechoose:
-            ops = await _choice(memory, entity["key"], entity, [self.clean_sources(c) for c in choices])
+            ops = await _choices(memory, [(entity["key"], entity, [self.clean_sources(c) for c in choices])])
             if ops:
                 await store.write_batch(ops)
 

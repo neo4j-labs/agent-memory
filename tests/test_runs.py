@@ -178,3 +178,45 @@ async def test_stale_supplied_run_times_cannot_recreate_erased_data(memory):
     with pytest.raises(ScopeError):
         await m.runs.complete(S, completed_at=T)
     assert await m.runs.get(S) is None
+
+
+@pytest.mark.parametrize("failure", [False, True])
+async def test_summary_reads_join_siblings(memory, failure):
+    import asyncio
+
+    from neo4j_agent_memory import StoreError
+    from support.recording import RecordingStore
+    from write_fakes import ScriptedLLM
+
+    await memory.runs.start(S)
+    started, finished = set(), set()
+    ready = asyncio.Event()
+
+    class BarrierStore(RecordingStore):
+        async def read(self, cypher, params):
+            if "ids" not in params:
+                return await super().read(cypher, params)
+            assert params["ids"] == ["chat"]
+            started.add(cypher)
+            if len(started) == 4:
+                ready.set()
+            try:
+                await ready.wait()
+                if failure and ":Verdict" in cypher:
+                    raise StoreError("verdict read failed")
+                await asyncio.Event().wait()
+            finally:
+                await asyncio.sleep(0)
+                finished.add(cypher)
+
+    m = Memory(BarrierStore(memory.store), config=memory.config.with_values({"extract.enabled": True}), llm=ScriptedLLM())
+    async with asyncio.timeout(5):
+        task = asyncio.create_task(m.runs.list(S))
+        try:
+            await ready.wait()
+        finally:
+            if not failure or not ready.is_set():
+                task.cancel()
+        with pytest.raises(StoreError if failure else asyncio.CancelledError):
+            await task
+    assert started == finished

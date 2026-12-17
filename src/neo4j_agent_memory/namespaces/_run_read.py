@@ -1,28 +1,26 @@
-"""Grant-filtered run rows and their keyset cursor."""
+"""Grant-filtered run selection, projections and summary assembly."""
 
 from __future__ import annotations
 
+import asyncio
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from itertools import islice
-from typing import TYPE_CHECKING, Any, Iterable, Iterator
+from typing import TYPE_CHECKING, Any, Sequence
 
+from neo4j_agent_memory._batching import batches
 from neo4j_agent_memory._scope_filter import run_query
+from neo4j_agent_memory._verdict_read import verdict_query
+from neo4j_agent_memory.config import WRITE_STAGES
 from neo4j_agent_memory.errors import VisibilityError
-from neo4j_agent_memory.namespaces._args import _aware
+from neo4j_agent_memory.models import RunSummary
+from neo4j_agent_memory.namespaces._args import _aware, _conversation
 from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.scope import Scope, _SessionScope, _literal_id
 from neo4j_agent_memory.spaces import check, readable
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
-
-
-def batches(items: Iterable[Any]) -> Iterator[list[Any]]:
-    """Bound workbench lookups and updates to 1,000 items per statement."""
-    iterator = iter(items)
-    while batch := list(islice(iterator, 1000)):
-        yield batch
 
 
 def started_at(row: dict) -> datetime:
@@ -140,3 +138,142 @@ async def select_runs(memory: Memory, scope: Scope, selection: str | RunPage | N
         rows = rows[:selection.limit]
         return RunSelection(rows, RunCursor(started_at(rows[-1]), rows[-1]["id"]))
     return RunSelection(rows)
+
+
+def run_id(scope: Scope, conversation_id: str | None) -> str:
+    if isinstance(scope, _SessionScope):
+        return _conversation(scope) if conversation_id is None else required_id(conversation_id, "conversation_id")
+    if scope._wide == "workspace":
+        if not conversation_id:
+            raise ValueError("a workspace read needs conversation_id")
+        return required_id(conversation_id, "conversation_id")
+    if not scope.user_id:
+        raise VisibilityError("read permission required on user run content")
+    if conversation_id is not None:
+        raise ValueError("a user scope already selects the conversation_id")
+    return _conversation(scope)
+
+
+def extraction_state(config: Any, cursors: Sequence[dict], last: int | None) -> dict[str, str]:
+    by_stage = {p["stage"]: p for p in cursors}
+    result = {}
+    for stage in WRITE_STAGES:
+        if not getattr(config, stage).enabled:
+            continue
+        row = by_stage.get(stage, {})
+        if row.get("failures") and row.get("lastError"):
+            state = "error"
+        elif row.get("skipped"):
+            state = "partial"
+        elif row.get("throughIndex") is None or (last is not None and row["throughIndex"] < last):
+            state = "pending"
+        else:
+            state = "done"
+        result[stage] = state
+    return result
+
+
+_STEP_COUNTS = (
+    "COUNT { (c)-[:HAS_TRACE]->(rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep) "
+    "WHERE rt.space = c.space AND s.space = c.space } AS steps, "
+    "COUNT { (c)-[:HAS_TRACE]->(rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep)-[:USED_TOOL]->(tc:ToolCall) "
+    "WHERE rt.space = c.space AND s.space = c.space AND coalesce(tc.space, s.space) = c.space } AS tools"
+)
+_RUN_COUNTS = (
+    "UNWIND $ids AS id MATCH (c:Conversation {id: id}) OPTIONAL MATCH (c)-[:HAS_MESSAGE]->(m:Message) "
+    "WHERE m.space = c.space "
+)
+_SUMMARY_COUNTS = (
+    _RUN_COUNTS + "WITH c, m ORDER BY m.index, m.id "
+    "WITH c, count(m) AS messages, max(m.index) AS last, sum(coalesce(m.tokenCount, 0)) AS tokens, "
+    "head(collect(CASE WHEN m.role = 'user' THEN m.content END)) AS firstMessage "
+    "RETURN c.id AS id, messages, last, tokens, firstMessage, " + _STEP_COUNTS
+)
+_STATS_COUNTS = _RUN_COUNTS + "WITH c, max(m.index) AS last RETURN c.id AS id, last, " + _STEP_COUNTS
+_DAILY_COUNTS = (_RUN_COUNTS + "WITH c, sum(coalesce(m.tokenCount, 0)) AS tokens "
+                 "RETURN c.id AS id, tokens, " + _STEP_COUNTS)
+_CURSORS = (
+    "MATCH (p:PipelineMeta) WHERE p.conversationId IN $ids AND p.stage IS NOT NULL "
+    "RETURN p.conversationId AS id, p.stage AS stage, p.failures AS failures, p.lastError AS lastError, "
+    "p.skipped AS skipped, p.throughIndex AS throughIndex"
+)
+
+
+def trace_query(text: bool) -> str:
+    return (
+        "UNWIND $ids AS id MATCH (c:Conversation {id: id})-[:HAS_TRACE]->(t:ReasoningTrace) "
+        "WHERE t.space = c.space AND t.completedAt IS NOT NULL "
+        "RETURN c.id AS id, t.success AS success" + (", t.task AS task, t.outcome AS outcome" if text else "") +
+        " ORDER BY t.completedAt DESC, t.id DESC"
+    )
+
+
+async def completed_traces(memory: Memory, ids: list[str], *, text: bool = False) -> dict[str, dict]:
+    fallback: dict[str, dict] = {}
+    for row in await memory._read(trace_query(text), {"ids": ids}):
+        fallback.setdefault(row["id"], row)
+    return fallback
+
+
+async def cursors_for(memory: Memory, ids: list[str]) -> dict[str, list[dict]]:
+    cursors: dict[str, list[dict]] = defaultdict(list)
+    if any(getattr(memory.config, stage).enabled for stage in WRITE_STAGES):
+        for row in await memory._read(_CURSORS, {"ids": ids}):
+            cursors[row["id"]].append(row)
+    return cursors
+
+
+async def summaries(memory: Memory, scope: Scope, runs: list[dict]) -> list[RunSummary]:
+    return [summary for summary, _ in await summary_rows(memory, scope, runs)]
+
+
+async def summary_rows(memory: Memory, scope: Scope, runs: list[dict]) -> list[tuple[RunSummary, dict | None]]:
+    """Keep the effective verdict with its summary for run-set export."""
+    result = []
+    for group in batches(runs):
+        result.extend(await _summary_batch(memory, scope, group))
+    return result
+
+
+async def _summary_batch(memory: Memory, scope: Scope, runs: list[dict]) -> list[tuple[RunSummary, dict | None]]:
+    users = user_reads(scope, numbers=True)
+    ids = [run["id"] for run in runs]
+    # A rejected append stays attached for retry. Its parent may still be
+    # readable, so check each child's current space before counting or quoting it.
+    try:
+        async with asyncio.TaskGroup() as group:
+            counts = group.create_task(memory._read(_SUMMARY_COUNTS, {"ids": ids}))
+            traces = group.create_task(completed_traces(memory, ids, text=True))
+            stages = group.create_task(cursors_for(memory, ids))
+            verdicts = group.create_task(memory._read(verdict_query("summary"), {"ids": ids}))
+    except ExceptionGroup as errors:
+        # The group has joined all reads. Preserve the original store exception.
+        raise errors.exceptions[0] from None
+
+    stats = {r["id"]: r for r in counts.result()}
+    fallback = traces.result()
+    cursors = stages.result()
+    batch = {r["id"]: r for r in verdicts.result()}
+    result = []
+    for c in runs:
+        identifier = c["id"]
+        count = stats[identifier]
+        row = batch.get(identifier, {})
+        verdict = row.get("effective")
+        text = users.get(c["userId"], users.get("*")) != "numbers"
+        trace = fallback.get(identifier, {})
+        summary = RunSummary(
+            id=identifier, user_id=c["userId"], agent_id=c.get("agentId") or "",
+            started_at=started_at(c), completed_at=c.get("completedAt"),
+            duration_ms=c.get("durationMs"), token_count=count["tokens"], message_count=count["messages"],
+            step_count=count["steps"], tool_call_count=count["tools"],
+            success=c.get("success", trace.get("success")),
+            extraction_state=extraction_state(memory.config, cursors[identifier], count["last"]),
+            kind=c.get("kind") if text else None, subject=c.get("subject") if text else None,
+            task=c.get("task", trace.get("task")) if text else None, outcome=c.get("outcome", trace.get("outcome")) if text else None,
+            first_user_message=count["firstMessage"] if text else None,
+            effective_verdict=verdict["value"] if verdict else None, verdict_score=verdict["score"] if verdict else None,
+            verdict_count=row.get("n", 0),
+        )
+        result.append((summary, verdict))
+    return result

@@ -13,7 +13,7 @@ from neo4j_agent_memory.errors import NotFoundError, VisibilityError
 from neo4j_agent_memory.models import DistillJob, SkillInfo
 from neo4j_agent_memory.namespaces._args import _text_arg
 from neo4j_agent_memory.namespaces._ids import required_id
-from neo4j_agent_memory.namespaces._run_read import batches
+from neo4j_agent_memory._batching import batches
 from neo4j_agent_memory.scope import Scope, _SessionScope
 from neo4j_agent_memory.spaces import ReadableSpace, _access, _check_record, check, readable
 

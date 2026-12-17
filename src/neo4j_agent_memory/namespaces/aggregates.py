@@ -13,13 +13,17 @@ from zoneinfo import ZoneInfo
 
 from neo4j_agent_memory._local_policy import local_read, local_unsupported
 from neo4j_agent_memory import keys
-from neo4j_agent_memory._scope_filter import scoped
+from neo4j_agent_memory._batching import batches
+from neo4j_agent_memory._verdict_read import outcomes, verdict_query
 from neo4j_agent_memory.checks import check_count
 from neo4j_agent_memory.context import excerpt
 from neo4j_agent_memory.errors import VisibilityError
 from neo4j_agent_memory.models import AgentStats, DayPoint, Marker, RunObservation, RunSummary, ToolGap, ToolUsage, UnmetCriterion
 from neo4j_agent_memory.namespaces._args import _aware, _text_arg
-from neo4j_agent_memory.namespaces._run_read import RunPage, batches, select_runs, user_reads
+from neo4j_agent_memory.namespaces._run_read import (
+    _DAILY_COUNTS, _STATS_COUNTS, RunPage, completed_traces, cursors_for, extraction_state,
+    select_runs, summaries, user_reads,
+)
 from neo4j_agent_memory.namespaces.agents import workspace
 from neo4j_agent_memory.queries import Workbench
 from neo4j_agent_memory.scope import Scope, _literal_id
@@ -101,21 +105,6 @@ _CRITERIA = (
     "UNWIND $ids AS id MATCH (a:Agent {id: id})-[:HAS_CRITERIA]->(r:CriteriaRevision) "
     "RETURN a.id AS agent, r.id AS revision"
 )
-
-
-def verdict_query(field: str) -> str:
-    # Same priority as choose(). An inconclusive judge counts as a verdict
-    # even if there is no effective verdict.
-    value = {"stats": "v.score", "outcome": "v.value",
-             "summary": "{value:v.value, score:v.score, source:v.source}",
-             "criteria": "{revision:v.criteriaRevisionId, criteria:v.criteria}"}[field]
-    count = ", count(v) AS n" if field in ("stats", "summary") else ""
-    return scoped(
-        "UNWIND $ids AS id MATCH (c:Conversation {id:id})-[:HAS_VERDICT]->(v:Verdict) "
-        "WITH c, v ORDER BY v.source, v.createdAt DESC, v.id DESC "
-        "RETURN c.id AS id, head(collect(CASE WHEN v.source = 'human' OR v.value <> 'cannot_tell' "
-        f"THEN {{value:{value}}} END)).value AS effective" + count, exact=True
-    )
 
 
 async def failures(memory: Memory, runs: Sequence[RunSummary | _Metrics]) -> Counter:
@@ -214,10 +203,6 @@ class RunAggregates:
 
     async def _metrics(self, scope: Scope, agent_id: str | None, since: datetime | None,
                        end: datetime | None = None) -> list[_Metrics]:
-        from neo4j_agent_memory.namespaces.runs import (
-            _DAILY_COUNTS, _STATS_COUNTS, _states, completed_traces, cursors_for,
-        )
-
         agent = target(scope, agent_id)
         selection = await select_runs(self._m, scope, agent_id=agent, aggregate=True, fields="metrics",
                                       since=since, end=end)
@@ -237,7 +222,7 @@ class RunAggregates:
                 run = _Metrics(cid, row["startedAt"], row.get("completedAt"), success,
                                count["steps"], count["tools"], count.get("tokens", 0))
                 if end is None:
-                    run.extraction_state = _states(self._m.config, cursors[cid], count["last"])
+                    run.extraction_state = extraction_state(self._m.config, cursors[cid], count["last"])
                     if cid in verdicts:
                         run.verdict_count = verdicts[cid]["n"]
                         run.verdict_score = verdicts[cid]["effective"]
@@ -445,7 +430,6 @@ class RunAggregates:
         check_count(k, "k")
         if not _text_arg(query, "query"):
             raise ValueError("query is required")
-        from neo4j_agent_memory.namespaces.runs import _summaries
 
         agent = target(scope, agent_id, required=True)
         terms = set(tokens(query))
@@ -453,7 +437,7 @@ class RunAggregates:
         best: list[tuple[float, str, RunSummary]] = []
 
         async for page in self._run_pages(scope, agent, since, text=True):
-            runs = await _summaries(self._m, scope, page)
+            runs = await summaries(self._m, scope, page)
             base = {run.id: set(tokens(run.task or run.first_user_message)) | set(tokens(run.kind)) for run in runs}
             counts = (await _entity_overlap(self._m, base, terms) if with_entities else
                       {cid: (len(terms & words), len(words)) for cid, words in base.items()})
@@ -470,7 +454,6 @@ class RunAggregates:
         """Classify observations by run outcome and effective verdict when requested."""
         from neo4j_agent_memory._levels import filters
         from neo4j_agent_memory._scope_filter import observation_query
-        from neo4j_agent_memory.namespaces.runs import completed_traces
 
         agent = target(scope, agent_id)
         spaces = await self._m._reader(scope).store.spaces()
@@ -491,8 +474,8 @@ class RunAggregates:
             if classify:
                 traces = await completed_traces(self._m, ids)
                 bad.update(r["id"] for r in group if r.get("success", traces.get(r["id"], {}).get("success")) is False)
-                verdicts = await self._m._read(verdict_query("outcome"), {"ids": ids})
-                bad.update(r["id"] for r in verdicts if r["effective"] not in (None, "success"))
+                verdicts = await outcomes(self._m, ids)
+                bad.update(cid for cid, value in verdicts.items() if value not in (None, "success"))
         rows.sort(key=lambda o: (o["at"] is None, o["at"], o["id"]))
         return [RunObservation(o["id"], o["run"], o["content"],
                                ("bad" if o["run"] in bad else "good") if classify else None) for o in rows]

@@ -150,7 +150,7 @@ async def test_evidence_verdict_projection(store, config, runs, count):
 
 
 async def test_evidence_and_recount_match_history(store, config):
-    from neo4j_agent_memory.namespaces.verdicts import choose
+    from neo4j_agent_memory._verdict_read import choose
     from neo4j_agent_memory.write.curation import _evidence, recount
     from support.verdict_projection import mixed_histories
 

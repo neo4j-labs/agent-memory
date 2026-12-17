@@ -299,7 +299,7 @@ async def _retire_relationships(memory: Memory, support: list[dict], erased: dic
 async def _retire_contributions(memory: Memory, local: list[dict], erased: dict, journal: RefreshJournal, held):
     """Repair local projections before saving links or marking their support for eviction."""
     from neo4j_agent_memory._relationships import has_other_relationship
-    from neo4j_agent_memory.write.contributions import _choice
+    from neo4j_agent_memory.write.contributions import _choices
     from neo4j_agent_memory.write.remove_contributions import read_entities
 
     if not erased:
@@ -329,7 +329,7 @@ async def _retire_contributions(memory: Memory, local: list[dict], erased: dict,
             entry = max(keep, key=lambda c: c["updatedAt"], default={}).get("journalId")
             owners[key]["journalId"] = entry
             ops.append(("MATCH (e:Entity {id:$id}) SET e.journalId=$entry", {"id": key, "entry": entry}))
-        ops.extend(await _choice(memory, row["key"], row, keep))
+        ops.extend(await _choices(memory, [(row["key"], row, keep)]))
     return ops, unsupported, changes
 
 

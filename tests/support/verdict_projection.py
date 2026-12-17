@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 from neo4j_agent_memory import Memory
-from neo4j_agent_memory.namespaces.verdicts import history
+from neo4j_agent_memory._verdict_read import history
 from neo4j_agent_memory.queries import VERDICT_HISTORY
 from support.scale_metrics import MeteredStore
 

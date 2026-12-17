@@ -234,7 +234,7 @@ class ShortTermMemory:
             rows = await self._m._read(Q.CONVERSATION_JUDGEMENTS, {"ids": list(ids), "roles": list(config.roles)})
             result = {row["id"]: row for row in rows if row["current"]}
         if self._m.config.agents.enabled and ids:
-            from neo4j_agent_memory.namespaces.verdicts import choose, history
+            from neo4j_agent_memory._verdict_read import choose, history
 
             for cid, verdicts in (await history(self._m, ids)).items():
                 if verdict := choose(verdicts):
