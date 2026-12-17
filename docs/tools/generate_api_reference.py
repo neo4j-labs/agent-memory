@@ -48,12 +48,13 @@ import ast
 import dataclasses
 import functools
 import importlib
+import importlib.util
 import inspect
 import re
 import sys
 import tomllib
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterator, NamedTuple
 
 import neo4j_agent_memory as nam
 from neo4j_agent_memory import engine as nam_engine
@@ -91,48 +92,66 @@ def _caller_error(name: str) -> bool:
 # --- Raises: the exceptions a callable's source raises, through the package's call graph ------
 
 
+class _Instance(NamedTuple):
+    """A receiver's class, distinct from a name bound to the constructor itself."""
+    owner: str
+
+
+_Bindings = dict[str, str | _Instance | None]
+
+
 class Raises:
     """An index of every function and method in the package, with the `raise` statements in
     each and the calls each makes that resolve to another function of the package.
 
     A call resolves when it names (or is passed, to call later) a function of the same module, an imported name, an attribute
     of an imported module, a method of the same class (`self.m()`), a method on a local instance
-    of a class in the same module (`obj.m()` after `obj = Class()`), a method of `Memory` from a namespace
+    of a package class (`obj.m()` after `obj = Class()`), a method of `Memory` from a namespace
     (`self._m.m()`), or a namespace method (`....short_term.m()`). Calls through an
     object the package does not define (the store, the embedder, the LLM) do not resolve: what
     those raise passes through unchanged, which the pages say once rather than per call."""
 
     def __init__(self, root: Path) -> None:
         self.functions: dict[str, tuple[str, ast.FunctionDef | ast.AsyncFunctionDef, str | None]] = {}
-        self.imports: dict[str, dict[str, str]] = {}
+        self.classes: set[str] = set()
+        self.symbols: dict[str, _Bindings] = {}
+        self.packages: set[str] = set()
         for path in sorted(root.rglob("*.py")):
             module = ".".join(("neo4j_agent_memory", *path.relative_to(root).with_suffix("").parts)).removesuffix(".__init__")
+            if path.stem == "__init__":
+                self.packages.add(module)
             tree = ast.parse(path.read_text(encoding="utf-8"))
-            table: dict[str, str] = {}
-            for node in ast.walk(tree):
-                if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("neo4j_agent_memory"):
-                    for alias in node.names:
-                        table[alias.asname or alias.name] = f"{node.module}.{alias.name}"
-                elif isinstance(node, ast.Import):
-                    for alias in node.names:
-                        if alias.name.startswith("neo4j_agent_memory"):
-                            table[alias.asname or alias.name] = alias.name
-            self.imports[module] = table
+            table: _Bindings = {}
+            self.symbols[module] = table
             for node in tree.body:
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    self.functions[f"{module}.{node.name}"] = (module, node, None)
-                elif isinstance(node, ast.ClassDef):
-                    for item in node.body:
-                        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                            self.functions[f"{module}.{node.name}.{item.name}"] = (module, item, node.name)
+                if isinstance(node, (ast.Import, ast.ImportFrom)):
+                    self._import(module, node, table)
+                elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    qualified = f"{module}.{node.name}"
+                    table[node.name] = qualified
+                    if isinstance(node, ast.ClassDef):
+                        self.classes.add(qualified)
+                        for item in node.body:
+                            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                                self.functions[f"{qualified}.{item.name}"] = (module, item, node.name)
+                    else:
+                        self.functions[qualified] = (module, node, None)
 
-    def _resolve(self, module: str, cls: str | None, call: ast.Call, instances: dict[str, str]) -> str | None:
-        func = call.func
+    def _import(self, module: str, node: ast.Import | ast.ImportFrom, bindings: _Bindings) -> None:
+        if isinstance(node, ast.ImportFrom):
+            package = module if module in self.packages else module.rpartition(".")[0]
+            source = importlib.util.resolve_name("." * node.level + (node.module or ""), package)
+            for alias in node.names:
+                bindings[alias.asname or alias.name] = f"{source}.{alias.name}"
+        else:
+            for alias in node.names:
+                name = alias.name if alias.asname else alias.name.split(".")[0]
+                bindings[alias.asname or name] = name
+
+    def _resolve(self, module: str, cls: str | None, func: ast.expr, bindings: _Bindings) -> str | None:
         if isinstance(func, ast.Name):
-            if f"{module}.{func.id}" in self.functions:
-                return f"{module}.{func.id}"
-            target = self.imports[module].get(func.id)
-            return target if target in self.functions else None
+            symbol = bindings.get(func.id)
+            return symbol if isinstance(symbol, str) else None
         if not isinstance(func, ast.Attribute):
             return None
         value = func.value
@@ -144,11 +163,124 @@ class Raises:
         if isinstance(value, ast.Attribute) and value.attr in _namespaces():
             namespace_cls = _namespaces()[value.attr]
             return f"{namespace_cls.__module__}.{namespace_cls.__name__}.{func.attr}"
-        if isinstance(value, ast.Name):
-            target = instances.get(value.id) or self.imports[module].get(value.id)
-            if target and f"{target}.{func.attr}" in self.functions:
-                return f"{target}.{func.attr}"
+        owner = bindings.get(value.id) if isinstance(value, ast.Name) else self._resolve(module, cls, value, bindings)
+        if isinstance(owner, _Instance):
+            owner = owner.owner
+        return f"{owner}.{func.attr}" if owner else None
+
+    def _context_class(self, target: str | None) -> str | None:
+        """The yielded package class of a typed context manager used in `with ... as obj`."""
+        if target is None or target not in self.functions:
+            return None
+        module, node, _ = self.functions[target]
+        names = self.symbols[module]
+        decorators = ("contextlib.contextmanager", "contextlib.asynccontextmanager")
+        if (isinstance(node.returns, ast.Subscript) and isinstance(node.returns.value, ast.Name)
+                and node.returns.value.id in ("Iterator", "AsyncIterator")
+                and any(self._resolve(module, None, d, names) in decorators for d in node.decorator_list)):
+            return self._resolve(module, None, node.returns.slice, names)
         return None
+
+    def _join(self, bindings: _Bindings, other: _Bindings) -> None:
+        """Keep only bindings that agree. A lazy module import may be absent on an unused path."""
+        for name in bindings.keys() | other.keys():
+            if bindings.get(name) != other.get(name):
+                single = bindings.get(name, other.get(name))
+                lazy = name not in bindings or name not in other
+                bindings[name] = single if lazy and single in self.symbols else None
+
+    def _callees(self, qualname: str, *, forwards_scope: bool) -> Iterator[str]:
+        """Direct calls and callbacks, with the bindings in effect at each call."""
+        module, node, cls = self.functions[qualname]
+
+        def walk(item: ast.AST, bindings: _Bindings) -> Iterator[str]:
+            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+                if item is not node and not isinstance(item, ast.Lambda):
+                    bindings[item.name] = None
+                bindings = bindings.copy()
+            elif isinstance(item, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+                local = bindings.copy()
+                for generator in item.generators:
+                    yield from walk(generator.iter, local)
+                    yield from walk(generator.target, local)
+                    for condition in generator.ifs:
+                        yield from walk(condition, local)
+                for expr in (item.key, item.value) if isinstance(item, ast.DictComp) else (item.elt,):
+                    yield from walk(expr, local)
+                return
+            elif isinstance(item, ast.arg):
+                bindings[item.arg] = None
+            elif isinstance(item, (ast.Import, ast.ImportFrom)):
+                self._import(module, item, bindings)
+            elif isinstance(item, ast.Name) and isinstance(item.ctx, (ast.Store, ast.Del)):
+                bindings[item.id] = None
+            elif isinstance(item, (ast.Assign, ast.AnnAssign, ast.withitem)):
+                if isinstance(item, ast.withitem):
+                    value = item.context_expr
+                    targets = [item.optional_vars] if item.optional_vars else []
+                else:
+                    value = item.value
+                    targets = item.targets if isinstance(item, ast.Assign) else [item.target]
+                if value is None:  # An annotation alone does not assign.
+                    return
+                yield from walk(value, bindings)
+                constructor = self._resolve(module, cls, value.func, bindings) if isinstance(value, ast.Call) else None
+                if isinstance(item, ast.withitem):
+                    constructor = self._context_class(constructor)
+                for target in targets:
+                    yield from walk(target, bindings)
+                    if isinstance(target, ast.Name) and constructor is not None and constructor in self.classes:
+                        bindings[target.id] = _Instance(constructor)
+                return
+            elif isinstance(item, ast.If):
+                yield from walk(item.test, bindings)
+                other = bindings.copy()
+                for stmt in item.body:
+                    yield from walk(stmt, bindings)
+                for stmt in item.orelse:
+                    yield from walk(stmt, other)
+                self._join(bindings, other)
+                return
+            elif isinstance(item, (ast.Try, ast.TryStar)):
+                # A handler may run after any prefix of the try block.
+                interrupted = bindings.copy()
+                for stmt in item.body:
+                    yield from walk(stmt, bindings)
+                    self._join(interrupted, bindings)
+                for stmt in item.orelse:
+                    yield from walk(stmt, bindings)
+                for handler in item.handlers:
+                    caught = interrupted.copy()
+                    if handler.name:
+                        caught[handler.name] = None
+                    yield from walk(handler, caught)
+                    self._join(bindings, caught)
+                for stmt in item.finalbody:
+                    yield from walk(stmt, bindings)
+                return
+            elif isinstance(item, (ast.For, ast.AsyncFor, ast.While, ast.Match)):
+                # A loop may never run or run again. A match may select no case.
+                for write in ast.walk(item):
+                    if isinstance(write, ast.Name) and isinstance(write.ctx, (ast.Store, ast.Del)):
+                        bindings[write.id] = None
+                    elif isinstance(write, (ast.MatchAs, ast.MatchStar)) and write.name:
+                        bindings[write.name] = None
+                bindings = bindings.copy()
+            elif isinstance(item, ast.match_case):
+                bindings = bindings.copy()
+            elif isinstance(item, ast.Call):
+                # Only a helper receiving the caller's scope can impose a conversation requirement.
+                args = [*item.args, *(keyword.value for keyword in item.keywords)]
+                if not forwards_scope or any(isinstance(arg, ast.Name) and arg.id == "scope" for arg in args):
+                    # Include callbacks such as `asyncio.to_thread(_copy, ...)`.
+                    for candidate in (item.func, *item.args):
+                        target = self._resolve(module, cls, candidate, bindings)
+                        if target is not None and target in self.functions:
+                            yield target
+            for child in ast.iter_child_nodes(item):
+                yield from walk(child, bindings)
+
+        yield from walk(node, self.symbols[module])
 
     @staticmethod
     def _bound(node: ast.AST) -> dict[str, set[str]]:
@@ -203,29 +335,7 @@ class Raises:
             if current in seen or current not in self.functions:
                 continue
             seen[current] = None
-            module, node, cls = self.functions[current]
-            instances = {
-                target.id: f"{module}.{stmt.value.func.id}"
-                for stmt in node.body
-                if isinstance(stmt, ast.Assign) and isinstance(stmt.value, ast.Call) and isinstance(stmt.value.func, ast.Name)
-                for target in stmt.targets if isinstance(target, ast.Name)
-            }
-            for item in ast.walk(node):
-                if isinstance(item, ast.Call):
-                    if forwards_scope:
-                        # A helper processing a conversation it selects internally
-                        # imposes no conversation requirement on its caller.
-                        args = [*item.args, *(keyword.value for keyword in item.keywords)]
-                        if not any(isinstance(arg, ast.Name) and arg.id == "scope" for arg in args):
-                            continue
-                    # The call itself, and a function of the package passed to it to be called
-                    # later, as in `asyncio.to_thread(_copy, ...)`.
-                    candidates = [item, *(ast.Call(func=arg, args=[], keywords=[]) for arg in item.args
-                                          if isinstance(arg, (ast.Name, ast.Attribute)))]
-                    for candidate in candidates:
-                        target = self._resolve(module, cls, candidate, instances)
-                        if target and target not in seen:
-                            stack.append(target)
+            stack.extend(self._callees(current, forwards_scope=forwards_scope))
         return list(seen)
 
     def raises(self, qualname: str) -> list[str]:
@@ -624,7 +734,7 @@ class Renderer:
     # one page
 
     def page(self, page: str, entries: list[Entry]) -> str:
-        out = [f"// Generated by docs/tools/generate_api_reference.py from src/neo4j_agent_memory/",
+        out = ["// Generated by docs/tools/generate_api_reference.py from src/neo4j_agent_memory/",
                "// and docs/tools/api_reference_notes.toml. Do not edit: change those and run the script.", ""]
         if page == "errors":
             out += ["// tag::hierarchy[]", *self.hierarchy(entries), "// end::hierarchy[]", ""]

@@ -344,3 +344,89 @@ def test_raises_follows_a_method_on_a_locally_constructed_object(tmp_path):
     raises = GEN.Raises(tmp_path)
     assert raises.raises("neo4j_agent_memory.stage.execute") == ["StaleError"]
     assert raises.raises("neo4j_agent_memory.stage.external") == []
+
+
+@pytest.mark.parametrize("body, errors", [
+    ("worker = First()\nworker.check()\nworker = Second()", ["FirstError"]),
+    ("worker = First()\nworker.check()\nworker = Second()\nworker.check()", ["FirstError", "SecondError"]),
+    ("worker: First = First()\nworker.check()", ["FirstError"]),
+    ("worker = First()\nworker = worker.check()\nworker.check()", ["FirstError"]),
+    ("worker = First()\nworker = external\nworker.check()", []),
+    ("worker = First()\nworker: Second = external\nworker.check()", []),
+    ("worker = First()\nworker = factory()\nworker.check()", []),
+    ("factory = First()\nworker = factory()\nworker.check()", []),
+    ("def First(): return external\nworker = First()\nworker.check()", []),
+    ("worker = First()\n[worker.check() for worker in values]", []),
+    ("worker = First()\n[worker for worker in values]\nworker.check()", ["FirstError"]),
+    ("worker = First()\ntry:\n    worker.check()\n    worker = Second()\nexcept Exception:\n    pass", ["FirstError"]),
+    ("worker = First()\nmatch external:\n    case worker:\n        worker.check()", []),
+    ("worker = First()\nfor value in values:\n    worker = Second()\nworker.check()", []),
+    ("worker = First()\ntry:\n    worker = Second()\nexcept Exception:\n    pass\nworker.check()", []),
+    ("worker = First()\nif flag:\n    worker = Second()\n    worker.check()\nworker.check()", ["SecondError"]),
+    ("worker = First()\nif flag:\n    worker = external\nworker.check()", []),
+    ("if flag:\n    worker = First()\nelse:\n    worker = Second()\nworker.check()", []),
+    ("if flag:\n    worker = First()\nelse:\n    worker = First()\nworker.check()", ["FirstError"]),
+])
+def test_raises_uses_the_binding_at_each_call(tmp_path, body, errors):
+    from textwrap import indent
+
+    (tmp_path / "stage.py").write_text(
+        "class First:\n"
+        "    def __call__(self): return Second()\n"
+        "    def check(self): raise FirstError()\n"
+        "class Second:\n"
+        "    def check(self): raise SecondError()\n"
+        "def factory() -> First: return First()\n"
+        "def execute(external, flag, values):\n" + indent(body, "    "),
+        encoding="utf-8")
+    assert GEN.Raises(tmp_path).raises("neo4j_agent_memory.stage.execute") == errors
+
+
+def test_raises_follows_package_constructors_and_callbacks_through_cycles(tmp_path):
+    (tmp_path / "workers.py").write_text(
+        "class Worker:\n"
+        "    def check(self, scope):\n"
+        "        self.check(scope)\n"
+        "        raise WorkerError()\n"
+        "    def other(self): raise OtherError()\n",
+        encoding="utf-8")
+    (tmp_path / "stage.py").write_text(
+        "from neo4j_agent_memory.workers import Worker as Imported\n"
+        "import neo4j_agent_memory.workers as workers\n"
+        "def execute(scope, submit):\n"
+        "    first: Imported = Imported()\n"
+        "    submit(first.check, scope=scope)\n"
+        "    second = workers.Worker()\n"
+        "    second.other()\n"
+        "def relative():\n"
+        "    from .workers import Worker\n"
+        "    worker = Worker()\n"
+        "    worker.other()\n"
+        "def external(Imported):\n"
+        "    worker = Imported()\n"
+        "    worker.other()\n",
+        encoding="utf-8")
+    raises = GEN.Raises(tmp_path)
+    entry = "neo4j_agent_memory.stage.execute"
+    worker = "neo4j_agent_memory.workers.Worker"
+    assert raises.reached(entry) == [entry, f"{worker}.check", f"{worker}.other"]
+    assert raises.reached(entry, forwards_scope=True) == [entry, f"{worker}.check"]
+    assert raises.raises(entry) == ["OtherError", "WorkerError"]
+    assert raises.raises("neo4j_agent_memory.stage.external") == []
+    assert raises.raises("neo4j_agent_memory.stage.relative") == ["OtherError"]
+
+
+def test_raises_follows_the_class_yielded_by_a_package_context_manager(tmp_path):
+    (tmp_path / "stage.py").write_text(
+        "from contextlib import asynccontextmanager\n"
+        "from typing import AsyncIterator\n"
+        "class Worker:\n"
+        "    def run(self): raise WorkerError()\n"
+        "@asynccontextmanager\n"
+        "async def prepare() -> AsyncIterator[Worker]:\n"
+        "    yield Worker()\n"
+        "async def execute():\n"
+        "    async with prepare() as worker:\n"
+        "        worker.run()\n",
+        encoding="utf-8")
+    assert GEN.Raises(tmp_path).raises("neo4j_agent_memory.stage.execute") == ["WorkerError"]
