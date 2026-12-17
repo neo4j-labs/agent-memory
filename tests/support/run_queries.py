@@ -40,20 +40,23 @@ def run_targets():
                     params["agentId"] = agent
                 if mixed:
                     params["exactUsers"] = ["u7"]
-                if mode == "list":
-                    params["limit"] = 50
-                elif mode == "get":
-                    params["conversationId"] = "u7-c1"
-                if fields == "criteria":
-                    params["cursor"] = {"time": now, "id": "u7-c1"} if after else {}
-                elif after:
-                    params.update(afterTime=now, afterId="u7-c1")
                 if bound:
                     params.update(since=now, prev=now - timedelta.resolution)
                 if bound == "daily":
                     params["end"] = now + timedelta(days=7)
-                query = run_query(mode=mode, fields=fields, exact=users == 1, wildcard=not users,
-                                  agent=agent, after=after, mixed=mixed, since=bool(bound), daily=bound == "daily")
+                grants = dict(exact=users == 1, wildcard=not users, agent=agent, since=bool(bound))
+                if fields == "criteria":
+                    page = _run_read.CriteriaPage(50, _run_read.RunCursor(now, "u7-c1") if after else None)
+                    query, paging = page.request(**grants)
+                    params.update(paging)
+                else:
+                    if mode == "list":
+                        params["limit"] = 50
+                    else:
+                        params["conversationId"] = "u7-c1"
+                    if after:
+                        params.update(afterTime=now, afterId="u7-c1")
+                    query = run_query(mode=mode, fields=fields, after=after, mixed=mixed, daily=bound == "daily", **grants)
                 yield name, shape + projection + (" after" if after else ""), query, params
                 if query.startswith("CALL () { ") and not after:
                     yield name, shape + projection + " union", query.removeprefix("CALL () { ").split(" } WITH c")[0], params
