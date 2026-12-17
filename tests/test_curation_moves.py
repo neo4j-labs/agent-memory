@@ -144,8 +144,10 @@ async def test_team_move_detaches_comparison_until_workspace_join(store, config)
     assert await props(store, row.item_id) == dict(team, mergedInto=owner["id"])
     [join] = await store.read(
         "MATCH (p:Proposal {sourceSpace:'team:red'})-[:TARGETS]->(s) "
-        "RETURN p.priorPromotion AS prior, p.promotedRev AS rev, p.textFrom AS wording, s.id AS target", {})
-    assert join == dict(prior=row.id, rev=None, wording=None, target=owner["id"])
+        "MATCH (p)-[:SUPPORTED_BY]->(m:Statement) "
+        "RETURN p.priorPromotion AS prior, p.promotedRev AS rev, p.textFrom AS wording, "
+        "s.id AS target, m.id AS member", {})
+    assert join == dict(prior=row.id, rev=None, wording=None, target=owner["id"], member=row.item_id)
 
 
 @pytest.mark.parametrize("kind", ["fact", "decision"])
