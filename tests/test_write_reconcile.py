@@ -786,9 +786,13 @@ async def test_without_a_failure_the_judge_requests_are_unchanged(store, judge_p
     memory, model = await _four(store, FOUR_VERDICTS, ON.with_values({"reconcile.judge_pairs": judge_pairs}), calls)
     result = await memory.flush()
     judged = [request for stage, request in calls.requests if stage == "reconcile"]
-    assert _sizes(model) == sizes and report(result).failed == ()
+    assert report(result).failed == ()
+    submitted = [request["messages"] for request in judged]
+    assert [len(pairs_of(messages[-1]["content"])) for messages in submitted] == sizes
     digest = hashlib.sha256(json.dumps(judged, sort_keys=True).encode()).hexdigest()
     assert digest == recorded, digest
+    # Independent cache lookups can finish in any order. Every submitted pack must reach the model once.
+    assert sorted(model.of("Reconciled"), key=json.dumps) == sorted(submitted, key=json.dumps)
 
 
 TRIES = 3  # flush.attempts, set so the call counts below do not rest on the default
