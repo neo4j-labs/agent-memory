@@ -1107,7 +1107,7 @@ async def memory.forget(
 ) -> None
 ----
 
-Deletes one conversation transactionally, or by default hides a whole user’s memory and erases it in bounded, resumable transactions. Whole-user erasure waits for other flushers’ live leases for the user. A retry resumes the saved request and ignores different reason or requester values. A new request after completion replaces the previous erasure record when it finishes. Erasure checks the evidence for each published fact, merged member and skill version separately. See xref:how-to/forget-and-delete.adoc[deletion and recovery].
+Deletes one conversation transactionally, or by default hides a whole user’s memory and erases it in bounded, resumable transactions. If a slice is being published for the user, whole-user erasure raises `ConflictError` before admission. Retry after publication or recovery. Admitted jobs wait for other flushers’ live leases for the user. A retry resumes the saved request and ignores different reason or requester values. A new request after completion replaces the previous erasure record when it finishes. Erasure checks the evidence for each published fact, merged member and skill version separately. See xref:how-to/forget-and-delete.adoc[deletion and recovery].
 
 A coroutine: call it with `await`.
 

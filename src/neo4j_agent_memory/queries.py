@@ -33,6 +33,7 @@ from neo4j_agent_memory.stores.base import abort_on_refusal
 from neo4j_agent_memory._scope_filter import RUN_SPACE as _RUN_SPACE, _rewrite, in_conversation, in_user, scoped
 from neo4j_agent_memory.schema import v1, v2
 from neo4j_agent_memory.schema.erasure_records import ERASURE_PREFIX as _ERASURE_PREFIX
+from neo4j_agent_memory.schema.erasure_records import PUBLICATION_PREFIX as _PUBLICATION_PREFIX
 from neo4j_agent_memory.schema.sync_records import SYNC_RECORDS
 from neo4j_agent_memory.schema.shared import grounding_id, through_id
 from neo4j_agent_memory.scope import Scope
@@ -3414,6 +3415,10 @@ _FORGET_LOCK = (
     "OPTIONAL MATCH (origin:PipelineMeta {id:'store', workspaceId:''}) "
     "FOREACH (_ IN CASE WHEN origin IS NULL THEN [] ELSE [1] END | SET origin.id=origin.id) "
     "WITH origin "
+)
+FORGET_PUBLICATION_GUARD = _FORGET_LOCK + (
+    f"OPTIONAL MATCH (p:PipelineMeta {{id:'{_PUBLICATION_PREFIX}'+$jobId, workspaceId:''}}) "
+    "WITH CASE WHEN p IS NULL THEN 'committed' ELSE 'publishing' END AS outcome RETURN outcome"
 )
 FORGET_JOB_START = _FORGET_LOCK + (
     "MERGE (j:PipelineMeta {id: $jobId, workspaceId: ''}) "

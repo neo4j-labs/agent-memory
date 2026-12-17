@@ -7,7 +7,7 @@ from contextlib import AsyncExitStack
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Sequence
 
-from neo4j_agent_memory import keys
+from neo4j_agent_memory import forgetting, keys
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._scope_filter import PENDING_SKILL_JOBS
 from neo4j_agent_memory.errors import ConfigError
@@ -225,7 +225,7 @@ async def execute(memory: Memory, scope: Scope, job_ids: Sequence[str], budget: 
             owners = await _select(memory, job)
             users = set(owners.values())
             # Snapshot generations before reading any trace text or calling the model.
-            jobs = await curation._jobs(memory, users)
+            jobs = await forgetting.job_versions(memory, users)
             selected = list(owners)
             await memory._write_metadata([_progress(job_id, "grounding", conversationIds=selected)])
             family = await _family(memory, owners, job) if jobs is not None else None
@@ -247,7 +247,7 @@ async def execute(memory: Memory, scope: Scope, job_ids: Sequence[str], budget: 
             ops = await _draft(run, job, selected, done)
             sources = [{"id": t.id, "conversationId": t.conversation_id, "userId": owners[t.conversation_id]}
                        for t in family.traces]
-            guards = [(curation._GUARD_JOBS, {"jobs": jobs}), (Q.WorkbenchSkills.CHECK_TRACES, {
+            guards = [(forgetting.GUARD_JOBS, {"jobs": jobs}), (Q.WorkbenchSkills.CHECK_TRACES, {
                 "sources": sources, "agentId": job["agentId"], "workspace": job.get("workspaceSelection", False),
             })]
             batch = await memory._prepare_batch(ops, "metadata")

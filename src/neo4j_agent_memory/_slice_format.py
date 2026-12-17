@@ -6,11 +6,12 @@ import json
 import math
 import os
 from collections import Counter
+from contextlib import contextmanager
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import TYPE_CHECKING, Any, Callable, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Iterator, Sequence
 
 from neo4j_agent_memory.errors import LocalStoreError
 from neo4j_agent_memory.scope import _literal_id
@@ -100,7 +101,8 @@ def _number(token: str) -> float:
     return n
 
 
-def write(path: Path, header: dict, records: Sequence[dict | bytes]) -> SliceInfo:
+@contextmanager
+def staged(path: Path, header: dict, records: Sequence[dict | bytes]) -> Iterator[tuple[Path, SliceInfo]]:
     """Budgeted nodes arrive as their exact encoded lines. Other records are plain maps."""
     counts = Counter("node" if isinstance(r, bytes) else r["t"] for r in records)
     header.update({name: counts[tag] for tag, name in COUNTS.items()})
@@ -116,10 +118,15 @@ def write(path: Path, header: dict, records: Sequence[dict | bytes]) -> SliceInf
                 digest.update(line)
             f.write(encoded({"t": "checksum", "sha256": digest.hexdigest()}))
             f.close()
-            os.replace(f.name, path)
+            yield Path(f.name), info(header, records)
         finally:
             Path(f.name).unlink(missing_ok=True)
-    return info(header, records)
+
+
+def write(path: Path, header: dict, records: Sequence[dict | bytes]) -> SliceInfo:
+    with staged(path, header, records) as (temp, result):
+        os.replace(temp, path)
+        return result
 
 
 def info(header: dict, records: Sequence[dict | bytes]) -> SliceInfo:

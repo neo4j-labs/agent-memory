@@ -139,7 +139,7 @@ async def test_forget_sends_one_list_whatever_the_switches():
                 expected[0].insert(0, Q.FORGET_JOB_GUARD)
                 expected[0].append(Q.FORGET_JOB_DELETE)
                 expected[0].append(Q.FORGET_JOB_ADVANCE)
-                expected.insert(0, [Q.FORGET_JOB_START_REQUEST])
+                expected.insert(0, [Q.FORGET_PUBLICATION_GUARD, Q.FORGET_JOB_START_REQUEST])
             else:
                 expected[0][:0] = [Q.FORGET_WRITE_GUARD, Q.ERASE_PROGRESS_GUARD]
             assert await sent(BASE, scope) == expected == await sent(on, scope), scope

@@ -2,25 +2,29 @@
 
 from __future__ import annotations
 
+import asyncio
+import os
 from collections import defaultdict
+from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Sequence
 
 from neo4j_agent_memory import _slice_queries as S, forgetting, keys, queries as Q
-from neo4j_agent_memory._file_io import file_call
+from neo4j_agent_memory._file_io import file_call, finish
 from neo4j_agent_memory._scope_filter import SpaceFilter, distinct_spaces
 from neo4j_agent_memory._slice_format import (
     FORMAT, GRAPH_VECTORS, RESERVED, VERSION, encoded, exact_ids, pin_id, require,
-    string, write,
+    staged, string, write,
 )
-from neo4j_agent_memory.errors import LocalStoreError, ScopeError, VisibilityError
+from neo4j_agent_memory.errors import LocalStoreError, ReadOnlyError, ScopeError, StoreError, VisibilityError
 from neo4j_agent_memory.namespaces._run_read import batches
 from neo4j_agent_memory.schema import v2
+from neo4j_agent_memory.schema.erasure_records import erasure_id
 from neo4j_agent_memory.schema.manager import transfer_schema
 from neo4j_agent_memory.slices import SliceBudget, SliceInfo
 from neo4j_agent_memory.schema.slices import LABELS, RELATIONSHIPS
 from neo4j_agent_memory.spaces import _agent_wide, _check_agents, check
-from neo4j_agent_memory.stores.base import PropertyProjection
+from neo4j_agent_memory.stores.base import GuardRefused, PropertyProjection, is_read_only, write_guarded
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -429,6 +433,12 @@ async def export(memory: Memory, context: SessionContext, *, users: Sequence[str
         raise TypeError("budget must be a SliceBudget")
     meta = await transfer_schema(memory.store)
     require(memory.origin, "setup is required before export")
+    if named:
+        memory._writable()
+        if is_read_only(memory.store):
+            raise ReadOnlyError("exporting named users requires a writable store")
+        if not callable(getattr(memory.store, "write_guarded", None)):
+            raise StoreError("exporting named users requires a store that implements or delegates write_guarded")
     # Selection spans several reads. Serialize transactional deletion, and let
     # the batch eraser signal even a job that starts and ends during selection.
     async with memory._flush_lock(), memory._forget.flush():
@@ -437,13 +447,16 @@ async def export(memory: Memory, context: SessionContext, *, users: Sequence[str
 
 async def _export(memory: Memory, context: SessionContext, named: tuple[str, ...], teams: set[str],
                   pins: tuple[str, ...], budget: SliceBudget, personal_vectors: bool, path: Path, meta: dict) -> SliceInfo:
+    versions = []
+    for chunk in batches(named):
+        jobs = await forgetting.job_versions(memory, set(chunk))
+        if jobs is None:
+            raise VisibilityError("cannot export a user while erasure is pending")
+        versions.append(jobs)
     if "team:*" in teams:
         teams.remove("team:*")
         for label in S.TEAM_LABELS:
             teams.update(r["space"] for r in await memory._read(distinct_spaces(label), {"prefix": "team:"}))
-    if set(named) & await memory._forget.excluded_users():
-        raise VisibilityError("cannot export a user while erasure is pending")
-    prior = {r["user"]: r["at"] for r in await _erasures(memory, named)}
     now = memory._now()
     header = dict(format=FORMAT, version=VERSION, meta=meta,
                   origin=memory.origin, sliceId="sl-" + keys.new_id(), agent=context.agent_id,
@@ -454,8 +467,57 @@ async def _export(memory: Memory, context: SessionContext, named: tuple[str, ...
     selection = _Selection(memory, header)
     records = await selection.select(agent_metadata=_agent_wide(context), pins=pins, budget=budget)
     ledger = await _deletions(memory, header)
-    if (set(named) & await memory._forget.excluded_users()
-            or prior != {r["user"]: r["at"] for r in ledger if r["t"] == "erasure"}):
+    prior = {r["id"]: r["erasedAt"] for jobs in versions for r in jobs if r["erasedAt"] is not None}
+    if (any(memory._forget.interrupted(user) for user in named)
+            or prior != {erasure_id(r["user"]): r["at"] for r in ledger if r["t"] == "erasure"}):
         raise VisibilityError("user erasure overlapped export")
     records.extend(ledger)
-    return await file_call(write, path, header, records)
+    if not named:
+        return await file_call(write, path, header, records)
+    # Establish ownership on the worker before returning the path. Even a
+    # cancelled stage leaves the caller able to clean up its private file.
+    files = ExitStack()
+    try:
+        temp, result = await file_call(files.enter_context, staged(path, header, records))
+        await _publish(memory, versions, result, temp, path)
+    except BaseException as error:
+        try:
+            await file_call(files.close)
+        except BaseException as cleanup:
+            error.add_note(f"Private file cleanup also failed with {type(cleanup).__name__}.")
+        raise
+    await file_call(files.close)
+    return result
+
+
+async def _publish(memory: Memory, versions: list[list[dict]], result: SliceInfo, temp: Path, path: Path) -> None:
+    """Commit the guard before the one non-replayable operation, then release only our token."""
+    if any(memory._forget.interrupted(user) for user in result.users):
+        raise VisibilityError("user erasure overlapped export")
+    token = result.slice_id
+    guards: list[forgetting.Op] = [(S.GUARD_ORIGIN, {"origin": result.origin})]
+    guards.extend((forgetting.GUARD_JOBS, {"jobs": chunk}) for chunk in versions)
+    params = [{"jobs": chunk, "token": token} for chunk in versions]
+    registration = asyncio.create_task(write_guarded(
+        memory.store, guards, [(S.MARK, p) for p in params], reasons=("erased",)))
+    failure = None
+    try:
+        await finish(registration)
+        await file_call(os.replace, temp, path)
+    except GuardRefused as refusal:
+        raise VisibilityError("user erasure or origin change overlapped export") from refusal
+    except BaseException as error:
+        failure = error
+        error.add_note(f"Slice {token} publication interrupted. Inspect the destination and publication markers.")
+        raise
+    finally:
+        # Cancellation can arrive after commit but before finish returns.
+        # A failed or ambiguous commit must never be followed by a replace.
+        if not registration.cancelled() and registration.exception() is None:
+            try:
+                await finish(asyncio.create_task(memory.store.write_batch([(S.RELEASE, p) for p in params])))
+            except BaseException as error:
+                if failure is None:
+                    error.add_note(f"Slice {token} published. Check publication markers before retrying.")
+                    raise
+                failure.add_note(f"Release of slice {token} also failed with {type(error).__name__}.")

@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Iterable, Mapping, NamedTuple
 
 from neo4j_agent_memory import keys, queries as Q
+from neo4j_agent_memory._scope_filter import scoped
 from neo4j_agent_memory._write_batch import CommitCondition, WRITE_GUARD_REASONS, WriteOutcome
 from neo4j_agent_memory.errors import ConflictError, NotFoundError, StaleError, VisibilityError
 from neo4j_agent_memory.stores.base import GuardRefused, write_guarded
@@ -70,6 +71,30 @@ async def erasure_evidence(memory: Memory, user_ids: Iterable[str]) -> list[dict
 
 async def erasures(memory: Memory, user_ids: Iterable[str]) -> dict[str, datetime]:
     return {r["user"]: r["at"] for r in await erasure_evidence(memory, user_ids)}
+
+
+# Curation, skill drafts and named slices must detect even a second erasure
+# with the same cutoff. A missing job is a real version (None, 0).
+JOB_READ = scoped(
+    "UNWIND $ids AS key OPTIONAL MATCH (j:PipelineMeta {id:key, workspaceId:''}) "
+    "RETURN key AS id, j.erasedAt AS erasedAt, j.nextStatement AS pending, "
+    "coalesce(j.eraseGeneration,0) AS generation ORDER BY id", exact=True,
+)
+JOB_VERSIONS = Q._FORGET_LOCK + (
+    "UNWIND $jobs AS row OPTIONAL MATCH (j:PipelineMeta {id:row.id, workspaceId:''}) "
+    "WITH count(CASE WHEN j.nextStatement IS NOT NULL OR coalesce(j.eraseGeneration,0)<>row.generation "
+    f"OR NOT coalesce({Q._erasure_unchanged('row.erasedAt')},false) THEN 1 END) AS changed "
+)
+GUARD_JOBS = JOB_VERSIONS + "WITH CASE WHEN changed=0 THEN 'committed' ELSE 'erased' END AS outcome RETURN outcome"
+
+
+async def job_versions(memory: Memory, users: set[str]) -> list[dict] | None:
+    ids = [erasure_id(u) for u in sorted(users)]
+    rows = await memory._read(JOB_READ, {"ids": ids})
+    if (len(rows) != len(ids) or {r["id"] for r in rows} != set(ids) or any(r["pending"] is not None for r in rows)
+            or any(memory._forget.interrupted(u) for u in users)):
+        return None
+    return rows
 
 
 async def tombstones(memory: Memory, *, spaces: Iterable[str], since: datetime | None = None):

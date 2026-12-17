@@ -7068,11 +7068,17 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
 |The store has no origin, the export is from a local cache, or the required nodes exceed `slices.max_non_workspace_items`. For a size refusal, select fewer users or raise the server ceiling.
 
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|An export that names users requires a writable server and store.
+
 |xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
 |The server has no schema record.
 
 |xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
 |The principal does not match the agent or a named user lacks authorization.
+
+|xref:reference/errors.adoc#api-storeerror[`StoreError`]
+|The store cannot publish safely. A wrapper must delegate `write_guarded` to export named users.
 
 |`TypeError`
 |An argument has the wrong type.
@@ -7084,7 +7090,7 @@ A coroutine: call it with `await`.
 |An identifier or grant is invalid.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
-|The authenticated agent cannot read a requested space.
+|The authenticated agent cannot read a requested space, the origin changed or a named user's erasure is pending or overlapped selection or staging.
 
 |===
 

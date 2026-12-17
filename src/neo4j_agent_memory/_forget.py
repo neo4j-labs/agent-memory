@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._write_batch import CommitCondition, WRITE_GUARD_REASONS, WriteOutcome
-from neo4j_agent_memory.errors import ScopeError
+from neo4j_agent_memory.errors import ConflictError, ScopeError
 from neo4j_agent_memory.schema import manager as schema
 from neo4j_agent_memory.schema.erasure_records import ERASURE_PREFIX, erasure_id
 from neo4j_agent_memory.scope import Scope
@@ -242,10 +242,16 @@ class ForgetJobs:
         return job
 
     async def _open_job(self, job: EraseJob, context: dict) -> None:
-        await self.store.write_batch([(Q.FORGET_JOB_START_REQUEST, {
+        params = {
             **self._job_params(job), "at": context["at"], "reason": context["reason"],
             "by": context["by"], "byKind": context["by_kind"],
-        })])
+        }
+        try:
+            await write_guarded(self.store, [(Q.FORGET_PUBLICATION_GUARD, job.key)],
+                                [(Q.FORGET_JOB_START_REQUEST, params)], reasons=("publishing",))
+        except GuardRefused as refusal:
+            raise ConflictError("Slice publication in progress. Retry erasure after publication "
+                                "or explicit recovery of a stopped publisher.") from refusal
 
     @staticmethod
     def _job_params(job: EraseJob) -> dict:

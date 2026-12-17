@@ -8,7 +8,7 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.errors import ConfigError, VisibilityError
 from neo4j_agent_memory.models import Counts
 from neo4j_agent_memory.schema import v1, v2
-from neo4j_agent_memory.schema.erasure_records import ERASURE_PREFIX
+from neo4j_agent_memory.schema.erasure_records import ERASURE_PREFIX, PUBLICATION_PREFIX
 from neo4j_agent_memory.scope import Scope, _SessionScope
 from neo4j_agent_memory.spaces import check
 
@@ -80,7 +80,7 @@ _WIPE_MATCH = {
     label: (
         f"MATCH (n:{label}) WHERE NOT any(l IN labels(n) WHERE l IN $keep OR "
         f"(l = 'PipelineMeta' AND (n.id IN ['schema','store'] OR n.id STARTS WITH '{ERASURE_PREFIX}' "
-        "OR n.id STARTS WITH 'evidence:'))) WITH n LIMIT $size "
+        f"OR n.id STARTS WITH '{PUBLICATION_PREFIX}{ERASURE_PREFIX}' OR n.id STARTS WITH 'evidence:'))) WITH n LIMIT $size "
     )
     for label in v2.LIBRARY_LABELS if label not in _RETAIN
 }

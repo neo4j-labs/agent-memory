@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Callable, Sequence
 from neo4j_agent_memory import keys, queries as Q
 from neo4j_agent_memory._scope_filter import scoped, seek_ids
 from neo4j_agent_memory.errors import ConfigError, ConflictError, HookError, StaleError
+from neo4j_agent_memory.forgetting import JOB_VERSIONS, job_versions as _jobs
 from neo4j_agent_memory.namespaces._run_read import batches
 from neo4j_agent_memory.namespaces.aggregates import verdict_query
 from neo4j_agent_memory.scope import Scope
@@ -120,25 +121,9 @@ async def _excluded(memory: Memory) -> set[str]:
 # Lock against erasure starts and check every source in the write transaction.
 # Skill drafts consume the guard result directly. A stale curation batch
 # deliberately violates uniqueness, as QUOTA_CHARGE does, to roll back.
-_JOB_VERSIONS = Q._FORGET_LOCK + (
-    "UNWIND $jobs AS row OPTIONAL MATCH (j:PipelineMeta {id:row.id, workspaceId:''}) "
-    "WITH count(CASE WHEN j.nextStatement IS NOT NULL OR coalesce(j.eraseGeneration,0)<>row.generation "
-    f"OR NOT coalesce({Q._erasure_unchanged('row.erasedAt')},false) THEN 1 END) AS changed "
-)
-_GUARD_JOBS = _JOB_VERSIONS + "WITH CASE WHEN changed=0 THEN 'committed' ELSE 'erased' END AS outcome RETURN outcome"
-_CHECK_JOBS = _JOB_VERSIONS + (
+_CHECK_JOBS = JOB_VERSIONS + (
     "FOREACH (_ IN CASE WHEN changed>0 THEN [1] ELSE [] END | CREATE (:PipelineMeta {id:'store', workspaceId:''}))"
 )
-
-
-async def _jobs(memory: Memory, users: set[str]) -> list[dict] | None:
-    rows = await memory._read(
-        "UNWIND $ids AS key OPTIONAL MATCH (j:PipelineMeta {id:key, workspaceId:''}) "
-        "RETURN key AS id, j.erasedAt AS erasedAt, j.nextStatement AS pending, "
-        "coalesce(j.eraseGeneration,0) AS generation ORDER BY id", {"ids": [erasure_id(u) for u in sorted(users)]})
-    if any(r["pending"] is not None for r in rows) or any(memory._forget.interrupted(u) for u in users):
-        return None
-    return rows
 
 
 async def commit(memory: Memory, proposal: dict, ops: Sequence[tuple[str, dict]]) -> bool:

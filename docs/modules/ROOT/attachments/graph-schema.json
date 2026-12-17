@@ -905,6 +905,13 @@
       "extends": null,
       "properties": [
         {
+          "name": "publishers",
+          "type": "LIST<STRING>",
+          "present": "on a publishing:forget:<user id> record during slice publication or pending recovery",
+          "always": false,
+          "about": "Active slice ids that prevent whole-user erasure from starting until each publisher releases its own id."
+        },
+        {
           "name": "applying",
           "type": "STRING",
           "present": "during an unfinished local refresh",

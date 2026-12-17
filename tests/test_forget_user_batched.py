@@ -309,7 +309,8 @@ async def test_a_custom_store_uses_the_explicit_transaction_strategy(store):
     await Memory(recording, config=config).forget(Scope(user))
     writes = [call for call in recording.calls if call[0] != "read"]
     assert writes[0][0] == "write_batch"
-    [start] = writes[0][1]
+    [guard, start] = writes[0][1]
+    assert guard == [abort_on_refusal(Q.FORGET_PUBLICATION_GUARD, ("publishing",)), {"jobId": "forget:u-custom"}]
     assert start[0] == Q.FORGET_JOB_START_REQUEST
     assert start[1]["jobId"] == "forget:u-custom" and start[1]["jobGeneration"] == 1
     assert start[1]["reason"] == "user_request" and start[1]["at"] is not None

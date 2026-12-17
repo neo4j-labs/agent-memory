@@ -4,12 +4,11 @@ from pathlib import Path
 import re
 from typing import Any, Iterator
 
-from neo4j_agent_memory import _lookup, _slice_queries, _workspace, queries as Q
+from neo4j_agent_memory import _lookup, _slice_queries, _workspace, forgetting, queries as Q
 from neo4j_agent_memory._levels import filters, variant
 from neo4j_agent_memory._scope_filter import PENDING_SKILL_JOBS, PERSONAL_ENTITY, SUMMARY_VECTORS, distinct_spaces, vector_label
 from neo4j_agent_memory.namespaces.curation import _item_query
 from neo4j_agent_memory.scope import Scope
-from neo4j_agent_memory.write import curation
 from neo4j_agent_memory.spaces import readable
 from support.query_catalog import sample_params, statements
 from support.run_queries import run_targets
@@ -54,7 +53,7 @@ def space_targets() -> Iterator[tuple[str, str, str, dict[str, Any]]]:
     yield "CHECK_SKILL_TRACES", "as written", Q.WorkbenchSkills.CHECK_TRACES, {
         "sources": [{"id": "u1-c1-t0", "conversationId": "u1-c1", "userId": "u1"}], "agentId": "a", "workspace": False,
     }
-    yield "GUARD_ERASURE_JOBS", "as written", curation._GUARD_JOBS, {
+    yield "GUARD_ERASURE_JOBS", "as written", forgetting.GUARD_JOBS, {
         "jobs": [{"id": "forget:u1", "generation": 0, "erasedAt": None}],
     }
     for name in ("EXISTING", "RECORD", "OUTCOME", "READ", "LINKS"):
