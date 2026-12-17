@@ -27,7 +27,9 @@ from neo4j_agent_memory._local_policy import (
     check_conversation, local_messages, local_maintenance, local_read, local_unsupported, local_write,
 )
 from neo4j_agent_memory._write_batch import Commit as _Commit
-from neo4j_agent_memory._write_batch import CommitCondition, Op, Purpose, WriteEffects, WriteOutcome, augment as _augment_batch
+from neo4j_agent_memory._write_batch import (
+    CommitCondition, Op, Purpose, WriteEffects, WriteOutcome, augment as _augment_batch, commit_guarded,
+)
 from neo4j_agent_memory.checks import check_count, check_embeddings
 from neo4j_agent_memory.config import MemoryConfig, any_flush_work
 from neo4j_agent_memory.embedding import check_embedder, embed_texts
@@ -633,6 +635,11 @@ class Memory:
         """Write internal metadata with no user ownership, such as stage model evidence."""
         ops = await self._prepare_batch(ops, "metadata")
         await self.store.write_batch(ops)
+
+    async def _write_guarded_metadata(self, ops: Sequence[Op], condition: CommitCondition) -> WriteOutcome:
+        """Commit internal metadata and its bookkeeping under one condition."""
+        batch = await self._prepare_batch(ops, "metadata")
+        return await commit_guarded(self.store, batch, condition)
 
     @asynccontextmanager
     async def _scoped_write(self, scope: Scope, supplied: datetime | None = None) -> AsyncIterator[_Commit]:

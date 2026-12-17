@@ -10,7 +10,7 @@ from neo4j_agent_memory import (
     keys, queries as Q,
 )
 from neo4j_agent_memory.spaces import grants_agent_wide, grants_workspace
-from support.entity_merges import pair_row, seed_pairs
+from support.entity_merges import pair_row, seed_pairs, session
 from support.recording import dump
 from support.scale_metrics import MeteredStore
 from test_write_resolve import BAND, ON, Names, entities, make, naming, say
@@ -19,10 +19,6 @@ from write_fakes import ScriptedLLM
 W = Scope.workspace()
 A = Scope.agent("a")
 U = Scope("u", "c", agent_id="a")
-
-
-def session(memory, grants):
-    return memory.session(SessionContext("s", "", "a", memory.origin, Principal("member", "human"), grants))
 
 
 async def pending(store, *, agents=True, user="u"):
