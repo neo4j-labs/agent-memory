@@ -284,6 +284,7 @@ You verified that erasing one user can also remove shared information.
 
 == Next steps
 
+* xref:tutorials/offline.adoc[Work offline with a local store] and send a reply back to a fresh support desk.
 * xref:how-to/record-runs.adoc[Record a task and its outcome] for each support conversation.
 * xref:how-to/security-hardening.adoc[Bind sessions to authenticated callers] and read about the xref:explanation/security-model.adoc[security model] before serving real users.
 * xref:how-to/memory-tools.adoc[Give an agent memory tools] and look up the available xref:reference/scope.adoc#api-memorysession[session calls] and xref:reference/scope.adoc#grant-sets[grant sets].

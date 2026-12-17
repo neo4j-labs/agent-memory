@@ -1,0 +1,197 @@
+= Work offline with a local store
+:description: Copy Alice's conversation to a local support desk, reply offline and check that the central store received the reply.
+
+include::partial$unreleased.adoc[]
+
+In this tutorial you take a support ticket offline.
+Alice needs a replacement lid. Bob has a question about an invoice.
+You copy Alice's conversation to the support agent's laptop, check that Bob's private message stayed behind and send your reply back to the desk.
+
+Allow about fifteen minutes.
+Both stores run on embedded Relate.
+The reference server runs inside the Python scripts, so you need no server process, network connection, model or provider key.
+
+== Before you start
+
+Follow the pip instructions in xref:install.adoc[], using `.[relate,sync,server]` in the install command.
+Keep that environment active.
+The support desk uses the agents, sessions and grants from xref:tutorials/team-sharing.adoc[].
+You will use a new central store and a new local cache, leaving the earlier store and Alice's erasure untouched.
+
+Create a private temporary folder and note the path it prints.
+On Windows, use a new empty folder.
+Save the files and run each step once, in order, in that folder.
+
+[source,shell]
+----
+include::example$offline/make-folder.sh[]
+----
+
+== Step 1: Open a fresh support desk
+
+Save the support desk script as `desk.py`.
+It enables agents, creates the central store in `desk.rl` and registers support and billing.
+
+[source,python]
+----
+include::example$team-sharing/desk.py[]
+----
+
+Run the script.
+
+[source,shell]
+----
+include::example$team-sharing/run-desk.sh[]
+----
+
+You should see both agents.
+
+[source,text]
+----
+include::example$team-sharing/desk.out[]
+----
+
+== Step 2: Check which customers the agent can sync
+
+Save the session helper as `chat.py` without running it.
+The next scripts import `chat()` to open the same conversation for a customer and an agent on the care team.
+
+[source,python]
+----
+include::example$team-sharing/chat.py[]
+----
+
+Save the following script as `connect.py`.
+It creates a private conversation for each customer in the central store.
+Each time you connect, it generates a temporary token for `support` and gives the server its hash and grants.
+The only personal space the token grants access to is `user:alice`.
+
+[source,python]
+----
+include::example$offline/connect.py[]
+----
+
+Run `connect.py`.
+
+[source,shell]
+----
+include::example$offline/run-connect.sh[]
+----
+
+You should see the agent's identity, the user it can sync and a check that the server has the right workspace.
+
+[source,text]
+----
+include::example$offline/connect.out[]
+----
+
+`HttpRemote` uses HTTPX's `ASGITransport` to send requests directly to the application returned by xref:reference/sync.adoc#api-create-app[`create_app()`].
+The server answers xref:reference/sync.adoc#api-memoryremote-identify[`identify()`] using the token's grants.
+
+== Step 3: Pull Alice's conversation
+
+A *slice* is the selection of memory the server sends to an agent.
+Use xref:reference/namespaces.adoc#api-slices-pull[`slices.pull()`] to request a slice for Alice.
+The local store in `cache.rl` needs `local.enabled` to hold that copy and `outbox.enabled` to queue writes for delivery.
+
+Save this as `pull.py`.
+
+[source,python]
+----
+include::example$offline/pull.py[]
+----
+
+Run the script.
+
+[source,shell]
+----
+include::example$offline/run-pull.sh[]
+----
+
+Compare the two lists of message spaces.
+
+[source,text]
+----
+include::example$offline/pull.out[]
+----
+
+The xref:reference/sync.adoc#api-sliceinfo[`SliceInfo`] result names Alice and the spaces available to support.
+The trusted setup script uses xref:reference/stores.adoc#api-relatestore-read[`RelateStore.read()`] to list each message's space without any session filters.
+Only the central store contains a message in `user:bob`.
+
+== Step 4: Reply offline
+
+This script opens only `cache.rl`.
+It appends a reply to Alice's conversation and checks the outbox with xref:reference/namespaces.adoc#api-outbox-pending[`pending()`].
+
+Save this as `work.py`.
+
+[source,python]
+----
+include::example$offline/work.py[]
+----
+
+Run the script.
+
+[source,shell]
+----
+include::example$offline/run-work.sh[]
+----
+
+You should see both sides of the conversation and one queued operation.
+
+[source,text]
+----
+include::example$offline/work.out[]
+----
+
+The cache saves the reply and its xref:reference/sync.adoc#api-journalentry[journal entry] together.
+The script prints just the entry's sequence number and operation name because the arguments can contain private text.
+
+== Step 5: Send the reply and check the central store
+
+Reconnect to the desk and call xref:reference/namespaces.adoc#api-outbox-push[`outbox.push()`].
+Read Alice's xref:reference/results.adoc#api-conversation[conversation] on the central store before and after the push.
+
+Save this as `push.py`.
+
+[source,python]
+----
+include::example$offline/push.py[]
+----
+
+Run the script.
+
+[source,shell]
+----
+include::example$offline/run-push.sh[]
+----
+
+You should see the original message count, the delivery result and the conversation the desk now holds.
+
+[source,text]
+----
+include::example$offline/push.out[]
+----
+
+The server checks the agent's current permissions when it receives each write.
+If support loses access to Alice while offline, the server can reject the reply.
+Check the xref:reference/sync.adoc#api-pushreport[`PushReport`] for rejected and blocked entries even when the pending count is zero.
+
+== What you built
+
+Your support desk copied Alice's ticket to a separate store, left Bob's message behind and received the reply after the agent reconnected.
+The slice expires after seven days by default.
+After expiry, ordinary reads and writes raise xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`] until you pull a fresh slice.
+With the outbox enabled, a pull tries to deliver pending work first.
+
+You can remove the temporary folder when you finish.
+
+include::partial$known-limits/personal-data-on-disk.adoc[]
+
+== Next steps
+
+* xref:tutorials/team-sharing.adoc[Share memory between agents and a team] and see how erasure affects shared items.
+* xref:how-to/pull-and-push.adoc[Refresh a slice and handle rejected work].
+* xref:how-to/run-reference-server.adoc[Run the reference server] in a separate process.
+* Read xref:explanation/local-stores-and-sync.adoc[] for the selection and expiry rules or look up the xref:reference/sync.adoc[sync protocol and records].
