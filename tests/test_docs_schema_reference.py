@@ -75,6 +75,15 @@ def test_neo4j_setup_example_counts_match_the_declared_schema():
     ), "Record relate-to-neo4j-server again on a disposable Neo4j database"
 
 
+def test_schema_queries_include_proposal_creation_and_replacement(generator):
+    from neo4j_agent_memory.write.curation_queries import LABELS, proposal_write
+
+    queries = generator.query_strings()
+    for label in set(LABELS.values()):
+        for replace in (False, True):
+            assert queries[f"proposal_write({label!r}, replace={replace})"] == proposal_write(label, replace)
+
+
 def test_schema_reference_is_what_the_code_generates(generator, model):
     assert generator.OUT.read_text(encoding="utf-8") == generator.render(model), (
         "the graph schema partial is stale: run `uv run python docs/tools/generate_schema_reference.py`")

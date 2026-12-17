@@ -7893,7 +7893,25 @@
           "from": [
             "Proposal"
           ],
-          "to": []
+          "to": [
+            "Observation"
+          ]
+        },
+        {
+          "from": [
+            "Proposal"
+          ],
+          "to": [
+            "Reflection"
+          ]
+        },
+        {
+          "from": [
+            "Proposal"
+          ],
+          "to": [
+            "Statement"
+          ]
         }
       ],
       "properties": []
