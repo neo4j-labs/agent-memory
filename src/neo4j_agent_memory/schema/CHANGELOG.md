@@ -708,4 +708,4 @@ suffices on both engines. There is no DDL change, backfill or migration.
 Upgrade all writers together so every whole-user erasure checks the marker.
 Wipe and reset preserve interrupted publications for explicit recovery.
 See [ADR 0479](../../../docs/adr/ADR/0479.md) and the
-[publication tests](../../../tests/test_slices_export.py).
+[publication tests](../../../tests/test_slice_publication.py).
