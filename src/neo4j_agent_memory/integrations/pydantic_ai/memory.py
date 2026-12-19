@@ -191,10 +191,12 @@ def create_memory_tools(memory: "MemoryClient") -> list[Callable[..., Any]]:
         Args:
             query: Search query
             memory_types: Types to search. Use episodic (short_term), semantic
-                (long_term), or reasoning. Omit to search all types.
+                (long_term), or reasoning. Omit to search all types on Bolt.
+                On NAMS, pass ["semantic"] to search entities.
 
         Returns:
-            Relevant memories as formatted text
+            Relevant memories as formatted text. Entity hits include an entity_id
+            for follow-up tools such as get_entity_provenance.
         """
         results = []
         types = memory_types or ["short_term", "long_term", "reasoning"]
@@ -212,11 +214,15 @@ def create_memory_tools(memory: "MemoryClient") -> list[Callable[..., Any]]:
                 entity_type = (
                     entity.type.value if hasattr(entity.type, "value") else str(entity.type)
                 )
-                results.append(f"[{entity_type}] {entity.display_name}{desc}")
+                results.append(
+                    f"[{entity_type}] {entity.display_name}{desc} (entity_id: {entity.id})"
+                )
 
-            prefs = await memory.long_term.search_preferences(query, limit=5)
-            for pref in prefs:
-                results.append(f"[PREFERENCE:{pref.category}] {pref.preference}")
+            # NAMS has no preferences endpoint.
+            if memory.backend != "nams":
+                prefs = await memory.long_term.search_preferences(query, limit=5)
+                for pref in prefs:
+                    results.append(f"[PREFERENCE:{pref.category}] {pref.preference}")
 
         if "reasoning" in types:
             traces = await memory.reasoning.get_similar_traces(query, limit=3)
@@ -525,7 +531,7 @@ def nams_memory_tools(memory: "MemoryClient") -> list[Callable[..., Any]]:
         Record feedback (e.g. "positive"/"negative") on an entity.
 
         Args:
-            entity_id: Entity UUID.
+            entity_id: Entity UUID, as returned by search_memory.
             feedback: Feedback string — convention is "positive" or
                 "negative", but any string the server accepts works.
 
@@ -545,7 +551,7 @@ def nams_memory_tools(memory: "MemoryClient") -> list[Callable[..., Any]]:
         Get the recent edit/mention history for an entity.
 
         Args:
-            entity_id: Entity UUID.
+            entity_id: Entity UUID, as returned by search_memory.
             limit: Maximum history entries to return. Must be at least 1.
 
         Returns:
@@ -568,7 +574,7 @@ def nams_memory_tools(memory: "MemoryClient") -> list[Callable[..., Any]]:
         Get the recorded provenance for an entity.
 
         Args:
-            entity_id: Entity UUID.
+            entity_id: Entity UUID, as returned by search_memory.
 
         Returns:
             Formatted provenance summary.

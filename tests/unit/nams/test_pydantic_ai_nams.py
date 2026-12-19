@@ -14,6 +14,7 @@ import pytest
 
 from neo4j_agent_memory import MemoryClient, MemorySettings
 from neo4j_agent_memory.integrations.pydantic_ai.memory import nams_memory_tools
+from neo4j_agent_memory.memory.long_term import Entity, Preference
 
 
 @pytest.fixture
@@ -56,6 +57,24 @@ class TestToolList:
     def test_all_tools_are_callable(self, mock_client):
         for tool in nams_memory_tools(mock_client):
             assert callable(tool)
+
+
+class TestSearchMemory:
+    async def test_bolt_keeps_preferences_alongside_entity_ids(self, mock_client):
+        mock_client.backend = "bolt"
+        entity = Entity(name="NYC", canonical_name="New York", type="LOCATION")
+        mock_client.long_term.search_entities.return_value = [entity]
+        mock_client.long_term.search_preferences.return_value = [
+            Preference(category="travel", preference="Take the train")
+        ]
+        search = next(t for t in nams_memory_tools(mock_client) if t.__name__ == "search_memory")
+
+        result = await search("NYC", memory_types=["semantic"])
+
+        assert result.splitlines() == [
+            f"[LOCATION] New York (entity_id: {entity.id})",
+            "[PREFERENCE:travel] Take the train",
+        ]
 
 
 class TestSetEntityFeedback:
@@ -111,6 +130,23 @@ class TestGetEntityHistory:
 
 
 class TestGetEntityProvenance:
+    async def test_search_returns_id_for_hosted_provenance(self, nams_config, respx_mock):
+        entity_id = "00000000-0000-0000-0000-000000000001"
+        entity = {"id": entity_id, "name": "Alice", "type": "person"}
+        respx_mock.post("https://memory.test/v1/entities/search").respond(
+            200, json={"entities": [entity]}
+        )
+        respx_mock.get(f"https://memory.test/v1/reasoning/provenance/{entity_id}").respond(
+            200, json={"entity_id": entity_id, "provenance": [{"id": "step-1"}]}
+        )
+
+        settings = MemorySettings(backend="nams", nams=nams_config)
+        async with MemoryClient(settings) as client:
+            tools = {tool.__name__: tool for tool in nams_memory_tools(client)}
+            hit = await tools["search_memory"]("Alice", memory_types=["semantic"])
+            assert hit == f"[PERSON] Alice (entity_id: {entity_id})"
+            assert "step-1" in await tools["get_entity_provenance"](entity_id)
+
     @pytest.mark.parametrize(
         ("payload", "count"),
         [
