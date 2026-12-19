@@ -14,6 +14,7 @@ import pytest
 
 from neo4j_agent_memory import MemoryClient, MemorySettings
 from neo4j_agent_memory.integrations.pydantic_ai.memory import nams_memory_tools
+from neo4j_agent_memory.memory.long_term import Entity, Preference
 
 
 @pytest.fixture
@@ -56,6 +57,24 @@ class TestToolList:
     def test_all_tools_are_callable(self, mock_client):
         for tool in nams_memory_tools(mock_client):
             assert callable(tool)
+
+
+class TestSearchMemory:
+    async def test_bolt_keeps_preferences_alongside_entity_ids(self, mock_client):
+        mock_client.backend = "bolt"
+        entity = Entity(name="NYC", canonical_name="New York", type="LOCATION")
+        mock_client.long_term.search_entities.return_value = [entity]
+        mock_client.long_term.search_preferences.return_value = [
+            Preference(category="travel", preference="Take the train")
+        ]
+        search = next(t for t in nams_memory_tools(mock_client) if t.__name__ == "search_memory")
+
+        result = await search("NYC", memory_types=["semantic"])
+
+        assert result.splitlines() == [
+            f"[LOCATION] New York (entity_id: {entity.id})",
+            "[PREFERENCE:travel] Take the train",
+        ]
 
 
 class TestSetEntityFeedback:
