@@ -162,11 +162,11 @@ class TestMemoryTools:
         [
             (["episodic"], ["[user] Waypoint 21"]),
             (["short_term"], ["[user] Waypoint 21"]),
-            (["semantic"], ["[LOCATION] Waypoint 21"]),
-            (["long_term"], ["[LOCATION] Waypoint 21"]),
+            (["semantic"], ["[LOCATION] Waypoint 21 (entity_id: {entity_id})"]),
+            (["long_term"], ["[LOCATION] Waypoint 21 (entity_id: {entity_id})"]),
             (
                 ["episodic", "short_term", "semantic", "long_term"],
-                ["[user] Waypoint 21", "[LOCATION] Waypoint 21"],
+                ["[user] Waypoint 21", "[LOCATION] Waypoint 21 (entity_id: {entity_id})"],
             ),
         ],
     )
@@ -184,7 +184,7 @@ class TestMemoryTools:
         await memory_client.short_term.add_message(
             session_id, MessageRole.USER, "Waypoint 21", extract_entities=False
         )
-        await memory_client.long_term.add_entity("Waypoint 21", "LOCATION")
+        entity, _ = await memory_client.long_term.add_entity("Waypoint 21", "LOCATION")
 
         def model(messages, _info):
             if len(messages) == 1:
@@ -207,7 +207,27 @@ class TestMemoryTools:
             if isinstance(part, ToolReturnPart) and part.tool_name == "search_memory"
         ]
 
-        assert tool_results == ["\n".join(expected)]
+        assert tool_results == ["\n".join(expected).format(entity_id=entity.id)]
+
+    @pytest.mark.asyncio
+    async def test_search_result_identifies_entity_for_provenance(self, memory_client, session_id):
+        """An agent can use a search hit to look up its source without guessing an ID."""
+        from neo4j_agent_memory.integrations.pydantic_ai import nams_memory_tools
+
+        message = await memory_client.short_term.add_message(
+            session_id, MessageRole.USER, "Ada", extract_entities=False
+        )
+        entity, _ = await memory_client.long_term.add_entity(
+            "Ada", "PERSON", description="Engineer"
+        )
+        await memory_client.long_term.link_entity_to_message(entity, message.id)
+        tools = {tool.__name__: tool for tool in nams_memory_tools(memory_client)}
+
+        hit = await tools["search_memory"]("Ada", memory_types=["semantic"])
+        assert hit == f"[PERSON] Ada: Engineer (entity_id: {entity.id})"
+        entity_id = hit.rsplit("(entity_id: ", 1)[1].removesuffix(")")
+        provenance = await tools["get_entity_provenance"](entity_id)
+        assert f"- message {message.id}" in provenance
 
     @pytest.mark.asyncio
     async def test_save_preference_tool(self, memory_client):
