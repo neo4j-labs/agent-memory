@@ -1186,13 +1186,16 @@ class ReasoningMemory(BaseMemory[ReasoningStep], ReasoningProtocol):
         Get reasoning context for similar tasks.
 
         Args:
-            query: Task description to find similar traces
+            query: Task description. A blank query yields no reasoning context.
             max_traces: Maximum traces to include
             include_successful_only: Only include successful traces
 
         Returns:
             Formatted context string
         """
+        if not query.strip():
+            return ""
+
         max_traces = kwargs.get("max_traces", 3)
         success_only = kwargs.get("include_successful_only", True)
 

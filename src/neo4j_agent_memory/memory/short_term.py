@@ -1353,7 +1353,7 @@ class ShortTermMemory(BaseMemory[Message], ShortTermProtocol):
         Get conversation context for LLM prompts.
 
         Args:
-            query: Query to find relevant context
+            query: Search query. A blank query includes only recent conversation history.
             session_id: Optional session filter
             max_messages: Maximum messages to include
             include_related: Whether to include related entities
@@ -1374,8 +1374,7 @@ class ShortTermMemory(BaseMemory[Message], ShortTermProtocol):
                 for msg in conv.messages[-max_messages:]:
                     parts.append(f"**{msg.role.value}**: {msg.content}")
 
-        # Search for relevant messages
-        if self._embedder is not None:
+        if self._embedder is not None and query.strip():
             relevant = await self.search_messages(query, session_id=session_id, limit=5)
             if relevant:
                 parts.append("\n### Relevant Past Messages")

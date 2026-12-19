@@ -1675,7 +1675,7 @@ class LongTermMemory(BaseMemory[Entity], LongTermProtocol):
         Get long-term context for LLM prompts.
 
         Args:
-            query: Query to find relevant context
+            query: Search query. A blank query yields no long-term context.
             include_entities: Whether to include entities
             include_preferences: Whether to include preferences
             max_items: Maximum items per category
@@ -1683,6 +1683,9 @@ class LongTermMemory(BaseMemory[Entity], LongTermProtocol):
         Returns:
             Formatted context string
         """
+        if not query.strip():
+            return ""
+
         include_entities = kwargs.get("include_entities", True)
         include_preferences = kwargs.get("include_preferences", True)
         max_items = kwargs.get("max_items", 10)

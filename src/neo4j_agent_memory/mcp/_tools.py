@@ -134,7 +134,8 @@ def _register_core_tools(mcp: FastMCP) -> None:
 
         Args:
             session_id: Session to get context for (uses current session if not set).
-            query: Optional search query to focus context retrieval.
+            query: Optional search query. With Bolt, omitting it or passing
+                a blank query returns only recent conversation history.
             max_items: Maximum items per memory type (default: 10).
             include_short_term: Include conversation history (default: true).
             include_long_term: Include entities and preferences (default: true).
