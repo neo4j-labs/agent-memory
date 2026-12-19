@@ -586,3 +586,54 @@ class TestMCPServerIntegration:
             templates = await client.list_resource_templates()
             assert len(resources) == 3  # entities, preferences, graph/stats
             assert len(templates) == 1  # context/{session_id}
+
+    @pytest.mark.asyncio
+    async def test_session_context_without_query(
+        self, clean_memory_client, session_id, mock_embedder, monkeypatch
+    ):
+        """Reading session history must work with providers that reject blank inputs."""
+        await clean_memory_client.short_term.add_message(
+            session_id,
+            MessageRole.USER,
+            "Find Italian restaurants",
+            extract_entities=False,
+            generate_embedding=False,
+        )
+        embed = mock_embedder.embed
+        inputs = []
+
+        async def reject_blank(text):
+            inputs.append(text)
+            if not text.strip():
+                raise ValueError("Empty embedding input")
+            return await embed(text)
+
+        monkeypatch.setattr(mock_embedder, "embed", reject_blank)
+        server = _create_server_with_client(clean_memory_client)
+        async with Client(server) as client:
+            resource = await client.read_resource(f"memory://context/{session_id}")
+            history = json.loads(resource[0].text)
+            assert "error" not in history
+            assert history["session_id"] == session_id
+            assert history["has_context"] is True
+            assert "Find Italian restaurants" in history["context"]
+
+            for options in ({}, {"query": "  "}):
+                result = await client.call_tool(
+                    "memory_get_context", {"session_id": session_id, **options}
+                )
+                assert json.loads(result.content[0].text) == history
+
+            empty = await client.read_resource(f"memory://context/{session_id}-other")
+            assert json.loads(empty[0].text) == {
+                "session_id": f"{session_id}-other",
+                "context": "",
+                "has_context": False,
+            }
+            assert inputs == []
+
+            result = await client.call_tool(
+                "memory_get_context", {"session_id": session_id, "query": "restaurants"}
+            )
+            assert json.loads(result.content[0].text)["has_context"] is True
+            assert "restaurants" in inputs

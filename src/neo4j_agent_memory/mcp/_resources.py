@@ -41,9 +41,9 @@ def _register_core_resources(mcp: FastMCP) -> None:
     async def get_context(session_id: str, ctx: Context) -> str:
         """Assembled context for a session.
 
-        Returns conversation history, relevant entities, preferences,
-        and similar reasoning traces for the given session. Suitable
-        for embedding in the system prompt at conversation start.
+        With Bolt, this returns recent conversation history for the given
+        session. Use memory_get_context with a query to include relevant
+        entities, preferences, and similar reasoning traces.
         """
         client = get_client(ctx)
         try:
