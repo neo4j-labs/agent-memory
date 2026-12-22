@@ -114,13 +114,68 @@ def test_timeout_never_authorizes_upload(get):
 
 def test_wait_for_propagation(get):
     get.side_effect = [TimeoutError(), ABSENT, index(PARTIAL), index()]
-    assert pypi.reconcile(RECORD, after_upload=True)["state"] == "match"
+    result = pypi.reconcile(RECORD, after_upload=True)
+    assert result["state"] == "match"
+    assert result["observed"] == FILES
     assert get.call_count == 4
+
+
+def test_partial_then_missing_clears_stale_state_and_hashes(get):
+    get.side_effect = [index(PARTIAL), ABSENT, ABSENT, ABSENT]
+    result = pypi.reconcile(RECORD, after_upload=True)
+    assert result["state"] == "unknown"
+    assert result["observed"] is None
+    assert result["detail"] == "PyPI has not confirmed publication"
+    assert get.call_count == 4
+
+
+def test_partial_then_timeout_clears_stale_state_and_hashes(get):
+    get.side_effect = [
+        index(PARTIAL),
+        TimeoutError("slow"),
+        TimeoutError("slow"),
+        TimeoutError("slow"),
+    ]
+    result = pypi.reconcile(RECORD, after_upload=True)
+    assert result["state"] == "unknown"
+    assert result["observed"] is None
+    assert result["detail"] == "slow"
+    assert get.call_count == 4
+
+
+def test_partial_then_match_advances_immediately(get):
+    get.side_effect = [index(PARTIAL), index()]
+    result = pypi.reconcile(RECORD, after_upload=True)
+    assert result["state"] == "match"
+    assert result["observed"] == FILES
+    assert "detail" not in result
+    assert get.call_count == 2
+
+
+def test_partial_then_malformed_clears_stale_hashes(get):
+    get.side_effect = [index(PARTIAL), (200, b"broken")]
+    result = pypi.reconcile(RECORD, after_upload=True)
+    assert result["state"] == "unknown"
+    assert result["observed"] is None
+    assert result["detail"].startswith("Invalid PyPI metadata:")
+    assert get.call_count == 2
+
+
+def test_partial_then_conflict_stops_with_latest_hashes(get):
+    conflict = dict.fromkeys(FILES, "1" * 64)
+    get.side_effect = [index(PARTIAL), index(conflict)]
+    result = pypi.reconcile(RECORD, after_upload=True)
+    assert result["state"] == "conflict"
+    assert result["observed"] == conflict
+    assert "detail" not in result
+    assert get.call_count == 2
 
 
 def test_missing_after_upload_never_authorizes_another_upload(get):
     get.return_value = ABSENT
-    assert pypi.reconcile(RECORD, after_upload=True)["state"] == "unknown"
+    result = pypi.reconcile(RECORD, after_upload=True)
+    assert result["state"] == "unknown"
+    assert result["observed"] is None
     assert get.call_count == 4
 
 

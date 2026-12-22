@@ -44,6 +44,52 @@ def lookup(version: str) -> dict | None:
     return files
 
 
+def _classify_lookup(
+    version: str, expected: dict[str, str], *, after_upload: bool
+) -> tuple[dict, bool]:
+    """Classify one lookup into a fresh result and whether retrying is allowed."""
+    try:
+        files = lookup(version)
+    except (OSError, HTTPException) as error:
+        return (
+            {
+                "state": "unknown",
+                "expected": expected,
+                "observed": None,
+                "detail": str(error),
+            },
+            True,
+        )
+    except (ValueError, KeyError, TypeError) as error:
+        return (
+            {
+                "state": "unknown",
+                "expected": expected,
+                "observed": None,
+                "detail": f"Invalid PyPI metadata: {error}",
+            },
+            False,
+        )
+    if files is None:
+        if not after_upload:
+            return {"state": "absent", "expected": expected, "observed": None}, False
+        return (
+            {
+                "state": "unknown",
+                "expected": expected,
+                "observed": None,
+                "detail": "PyPI has not confirmed publication",
+            },
+            True,
+        )
+    observed = {name: file["sha256"] for name, file in files.items()}
+    if observed == expected:
+        return {"state": "match", "expected": expected, "observed": observed}, False
+    if not observed.items() < expected.items():
+        return {"state": "conflict", "expected": expected, "observed": observed}, False
+    return {"state": "partial", "expected": expected, "observed": observed}, after_upload
+
+
 def reconcile(record: dict, *, after_upload: bool = False) -> dict:
     """Only 'absent' is eligible for approval. After upload only 'match' can advance."""
     check_record(record)
@@ -52,28 +98,9 @@ def reconcile(record: dict, *, after_upload: bool = False) -> dict:
     for delay in (0, 2, 5, 10):
         if delay:
             time.sleep(delay)
-        try:
-            files = lookup(record["version"])
-        except (OSError, HTTPException) as error:
-            result["detail"] = str(error)
-            continue
-        except (ValueError, KeyError, TypeError) as error:
-            return {**result, "state": "unknown", "detail": f"Invalid PyPI metadata: {error}"}
-        result.pop("detail", None)
-        if files is None:
-            if not after_upload:
-                return {**result, "state": "absent"}
-            result["detail"] = "PyPI has not confirmed publication"
-            continue
-        observed = {name: file["sha256"] for name, file in files.items()}
-        result["observed"] = observed
-        if observed == expected:
-            return {**result, "state": "match"}
-        if not observed.items() < expected.items():
-            return {**result, "state": "conflict"}
-        result["state"] = "partial"
-        if not after_upload:
-            break
+        result, retry = _classify_lookup(record["version"], expected, after_upload=after_upload)
+        if not retry:
+            return result
     return result
 
 
