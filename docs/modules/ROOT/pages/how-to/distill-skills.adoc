@@ -143,3 +143,5 @@ When `whole` is `False`, call `recall_procedures()` again with a larger limit, s
 To change the default for all calls, set `procedures.char_budget`.
 
 See xref:reference/namespaces.adoc#api-skills[the method reference] for the arguments and xref:explanation/memory-model.adoc[] for the visibility rules.
+
+Run the https://github.com/neo4j-labs/agent-memory/blob/v1.0-graphrag-gds/examples/05-evaluate-and-improve.ipynb[returns workbench notebook] to follow a skill from its source traces through publication and a later refund timeout.

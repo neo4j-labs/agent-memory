@@ -42,3 +42,5 @@ Use a new path.
 The file is created with mode 0600, one JSON object per surviving run.
 Each line gives the run id, task, first user message, outcome, success and effective verdict.
 The verdict is either `null` or an object with `value`, `score` and `source`.
+
+Run the https://github.com/neo4j-labs/agent-memory/blob/v1.0-graphrag-gds/examples/05-evaluate-and-improve.ipynb[returns workbench notebook] to compare two frozen samples against the same return policy.

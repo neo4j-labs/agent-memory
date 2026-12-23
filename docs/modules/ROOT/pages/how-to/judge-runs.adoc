@@ -47,3 +47,5 @@ Recorded success and outcome stay unchanged.
 
 Check `verdicts.state()` for `none`, `waiting`, `done` or `failed`.
 If processing reaches the configured failure limit, make a new request after correcting the problem.
+
+Run the https://github.com/neo4j-labs/agent-memory/blob/v1.0-graphrag-gds/examples/05-evaluate-and-improve.ipynb[returns workbench notebook] to compare human and model verdicts on the same return.
