@@ -150,6 +150,7 @@ The stored stage, prompt and model come from the write operation.
 
 == Related
 
+* https://github.com/neo4j-labs/agent-memory/blob/v1.0-graphrag-gds/examples/04-erasure-and-audit.ipynb[Erasure and its audit trail], an executable example covering the central store, a local cache and snapshot recovery.
 * xref:how-to/security-hardening.adoc[]: the checklist.
 * xref:explanation/scope-and-isolation.adoc[]: scopes, the shared scope, and when a tenant needs its own database.
 * xref:how-to/many-users.adoc[]: running many users in one database.
