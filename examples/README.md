@@ -12,6 +12,7 @@ so a notebook that stops working fails the build.
 | [`01-one-agent-relate.ipynb`](01-one-agent-relate.ipynb) | One agent's memory on embedded Relate | Relate |
 | [`02-one-agent-neo4j-gds.ipynb`](02-one-agent-neo4j-gds.ipynb) | The same agent on Neo4j with Graph Data Science | Neo4j |
 | [`03-organisational-memory.ipynb`](03-organisational-memory.ipynb) | Neo4j (or an embedded Relate file) as the organisation's memory for three agents that each keep their own on Relate | Relate, Neo4j |
+| [`04-erasure-and-audit.ipynb`](04-erasure-and-audit.ipynb) | Erase one user, inspect the audit records and verify the surviving evidence in the store, a local cache and a restored snapshot | Relate, Neo4j |
 
 The committed notebooks show the output of a run with a real model, so what you read on GitHub is what a
 model wrote. Your own run will differ wherever a model's wording appears.
@@ -62,7 +63,7 @@ prints a key, a password or the model's name from the environment.
 
 Set `NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD` and `NEO4J_DATABASE` for an **empty, disposable
 Neo4j 2026.x database with Graph Data Science**. The username and database default to `neo4j`.
-Notebook 02 requires Neo4j. With `NEO4J_URI` unset, 00 and 03 use embedded Relate.
+Notebook 02 requires Neo4j. With `NEO4J_URI` unset, 00, 03 and 04 use embedded Relate. Notebook 04 requires an empty database on Neo4j.
 
 Give 02 and 03 exclusive access to their database. On a fresh database, `setup()` creates the schema.
 Both notebooks default to `RESET_MEMORY = False` and stop before seeding an existing memory.

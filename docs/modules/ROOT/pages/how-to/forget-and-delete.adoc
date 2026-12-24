@@ -327,6 +327,7 @@ To prevent a memory returning from an older graph snapshot, forget it before wip
 
 == Related
 
+* https://github.com/neo4j-labs/agent-memory/blob/v1.0-graphrag-gds/examples/04-erasure-and-audit.ipynb[Erasure and its audit trail], an executable example covering the central store, a local cache and snapshot recovery.
 * xref:how-to/retention.adoc[]
 * xref:explanation/forgetting-and-retention.adoc[]
 * xref:how-to/scope-memory.adoc[]

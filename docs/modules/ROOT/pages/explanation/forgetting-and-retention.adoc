@@ -192,6 +192,7 @@ Explicit memory leaves only when your code deletes it.
 
 == Related
 
+* https://github.com/neo4j-labs/agent-memory/blob/v1.0-graphrag-gds/examples/04-erasure-and-audit.ipynb[Erasure and its audit trail], an executable example covering the central store, a local cache and snapshot recovery.
 * xref:how-to/forget-and-delete.adoc[]: forgetting a conversation, a user or a message.
 * xref:how-to/retention.adoc[]: turning on retention and auditing what it sets aside.
 * xref:reference/configuration.adoc#config-retention[The `retention` configuration values].
