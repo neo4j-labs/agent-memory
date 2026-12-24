@@ -82,3 +82,5 @@ Filtering its results by success can leave fewer than `k` runs.
 By default it classifies a negative recorded outcome or a verdict other than success as `bad`.
 Other observations, including those without runs, are `good`.
 Pass `classify=False` to skip classification.
+
+Run the https://github.com/neo4j-labs/agent-memory/blob/v1.0-graphrag-gds/examples/05-evaluate-and-improve.ipynb[returns workbench notebook] to trace a missing order lookup from a tool call to the dashboard.
