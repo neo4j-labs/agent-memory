@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import textwrap
@@ -12,11 +13,11 @@ from pathlib import Path
 
 CODE_BLOCK_PATTERN = re.compile(
     r"""
-    (?:\.([^\n]+)\n)?                    # Optional title (e.g., .Example title)
-    \[source,[ \t]*(\w+)(?:,[^\n]*)?\]                      # [source,language]
+    (?:\.(?P<title>[^\n]+)\n)?            # Optional title (e.g., .Example title)
+    \[source,[ \t]*(?P<language>\w+)(?:,[^\n]*)?\]  # [source,language]
     \n                                    # Newline
     (?P<fence>-{4,})(?!-)\n              # Opening delimiter
-    (.*?)                                 # Code content (non-greedy)
+    (?P<code>.*?)                         # Code content (non-greedy)
     \n(?P=fence)-*[ \t]*(?=\n|$)          # Matching or longer closing delimiter
     """,
     re.DOTALL | re.VERBOSE,
@@ -32,17 +33,20 @@ MARKDOWN_BLOCK_PATTERN = re.compile(
 
 def code_blocks(content: str, file_path: Path):
     """Yield raw listings before any Antora expansion, including non-Python listings."""
-    markdown = file_path.suffix == ".md"
-    pattern = MARKDOWN_BLOCK_PATTERN if markdown else CODE_BLOCK_PATTERN
-    for match in pattern.finditer(content):
-        if markdown:
-            title = None
-            language = match["language"].lower()
-            code = textwrap.dedent(match["code"].removesuffix("\n"))
-        else:
-            title, language, code = match.group(1), match.group(2), match.group(4)
-            language = language.lower()
-        yield content.count("\n", 0, match.start()) + 1, title, language, code
+    if file_path.suffix == ".md":
+        blocks = (
+            (m, None, textwrap.dedent(m["code"].removesuffix("\n")))
+            for m in MARKDOWN_BLOCK_PATTERN.finditer(content)
+        )
+    else:
+        blocks = ((m, m["title"], m["code"]) for m in CODE_BLOCK_PATTERN.finditer(content))
+    for match, title, code in blocks:
+        yield content.count("\n", 0, match.start()) + 1, title, match["language"].lower(), code
+
+
+def check_python_syntax(code: str, filename: str) -> None:
+    """Compile the displayed listing as written, allowing notebook-style top-level await."""
+    compile(code, filename, "exec", flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
 
 
 @dataclass(frozen=True)

@@ -20,7 +20,12 @@ from dataclasses import dataclass, field
 from enum import Enum, auto
 from pathlib import Path
 
-from scripts.docs_listings import ExampleIncludes, code_blocks, expand_example_includes
+from scripts.docs_listings import (
+    ExampleIncludes,
+    check_python_syntax,
+    code_blocks,
+    expand_example_includes,
+)
 
 from .consumers import update_pins
 from .docs_plan import ROOT, EditPlan, MissingPrerequisite
@@ -309,6 +314,7 @@ def _listing_failures(root, edits, programs):
                     raise ValueError(
                         f"No execution evidence for {region.directive} in {region.source}"
                     )
+            check_python_syntax(block.code, f"{path}:{block.line}")
             # A single whole program may have optional paths. Tagged excerpts
             # have already been checked at their actual positions in the source.
             if includes.regions and not includes.authored:
