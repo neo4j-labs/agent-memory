@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `OpenAIEmbeddingProvider`, `OpenAIEmbedder` and `LiteLLMEmbeddingProvider` accept batch responses without `index`, as some OpenAI-compatible servers return them, instead of raising `TypeError` or `EmbeddingError`.
+
 ## [0.9.0] - 2026-12-15
 
 ### Added

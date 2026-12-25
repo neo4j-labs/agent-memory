@@ -446,7 +446,9 @@ class OpenAIEmbeddingProvider(_OpenAISDKMixin):
                 getattr(response, "usage", None),
             )
             # OpenAI does not guarantee response order, so sort by index.
-            sorted_data = sorted(response.data, key=lambda d: d.index)
+            # Compatible servers may omit it (None): the sort is stable, so
+            # those responses keep the order they arrived in.
+            sorted_data = sorted(response.data, key=lambda d: d.index or 0)
             all_embeddings.extend(d.embedding for d in sorted_data)
 
         return all_embeddings
