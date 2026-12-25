@@ -310,7 +310,10 @@ def test_included_source_loses_evidence(release, monkeypatch):
         assert git("show", f"HEAD:{path}") == (verified / path).read_text() == expected
 
 
-LISTING_PROGRAM = """# tag::first[]
+LISTING_PROGRAM = """# tag::future[]
+from __future__ import annotations
+# end::future[]
+# tag::first[]
 print(1)
 # end::first[]
 print(2)
@@ -321,6 +324,10 @@ print(3)
 def optional():
     print(4)
 # end::unused[]
+if True:
+    # tag::indented[]
+    value = 4
+    # end::indented[]
 """
 FIRST = "include::example$version.py[tag=first]"
 LAST = "include::example$version.py[tag=last]"
@@ -332,6 +339,8 @@ LAST = "include::example$version.py[tag=last]"
     [
         (f"{FIRST}\n{LAST}", None),
         (f"{FIRST}\n\n{LAST}", None),
+        (f"include::example$version.py[tag=indented]\n{LAST}", "unexpected indent"),
+        (f"{FIRST}\ninclude::example$version.py[tag=future]", "from __future__ imports"),
         (f"{FIRST}\n\ninclude::example$version.py[tag=unused]", "execution evidence"),
         ("include::example$version.py[]", None),
         (f"{FIRST}\nprint(2)", None),
@@ -339,15 +348,29 @@ LAST = "include::example$version.py[tag=last]"
         # The rendered listing is the entire source, including the uncalled function.
         (LISTING_PROGRAM.replace("print(1)", FIRST), "supply a runnable program"),
     ],
-    ids=["adjacent", "blank", "unused", "whole", "mixed", "mixed-gap", "mixed-identical"],
+    ids=[
+        "adjacent",
+        "blank",
+        "indented",
+        "late-future",
+        "unused",
+        "whole",
+        "mixed",
+        "mixed-gap",
+        "mixed-identical",
+    ],
 )
 def test_listing_provenance(release, monkeypatch, code, reason):
     listing = f"[source,python]\n----\n{code}\n----"
     change = edit("listing", INDEX, "Guides", listing)
     change["files"].append({"path": SAMPLE, "before": "print(0)\n", "after": LISTING_PROGRAM})
-    _, results = run(release, monkeypatch, [change])
+    clarify = edit("clarify", "README.md", "old API", "released API")
+    _, results = run(release, monkeypatch, [clarify, change])
+    assert results["clarify"]["status"] == "passed"
+    assert "released API" in git("show", "HEAD:README.md")
     if reason:
         assert results["listing"]["status"] == "unavailable"
+        assert f"{INDEX}:1:" in results["listing"]["reason"]
         assert reason in results["listing"]["reason"]
         assert git("show", f"HEAD:{INDEX}") == "Guides\n"
     else:

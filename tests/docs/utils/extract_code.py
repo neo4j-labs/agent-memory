@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from scripts.docs_listings import code_blocks, expand_example_includes
+from scripts.docs_listings import check_python_syntax, code_blocks, expand_example_includes
 
 
 @dataclass
@@ -110,12 +110,7 @@ class CodeSnippet:
         written), but through the full compiler, so compile-phase errors such
         as ``await`` inside a plain ``def`` are caught too.
         """
-        compile(
-            self.code,
-            f"{self.file_path}:{self.line_number}",
-            "exec",
-            flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT,
-        )
+        check_python_syntax(self.code, f"{self.file_path}:{self.line_number}")
 
     def __repr__(self) -> str:
         preview = (
