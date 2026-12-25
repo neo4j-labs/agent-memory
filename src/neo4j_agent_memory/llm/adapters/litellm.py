@@ -321,11 +321,12 @@ class LiteLLMEmbeddingProvider:
                     raise
                 raise translated from exc
             # LiteLLM returns an ``EmbeddingResponse`` with ``.data`` list
-            # of {"embedding": [...], "index": N}
+            # of {"embedding": [...], "index": N}. ``index`` is None when an
+            # OpenAI-compatible server omits it: keep the order it returned.
             data = response.data if hasattr(response, "data") else response.get("data", [])
             sorted_data = sorted(
                 data,
-                key=lambda d: d.get("index", 0) if isinstance(d, dict) else d.index,
+                key=lambda d: (d.get("index") if isinstance(d, dict) else d.index) or 0,
             )
             for item in sorted_data:
                 vec = item["embedding"] if isinstance(item, dict) else item.embedding

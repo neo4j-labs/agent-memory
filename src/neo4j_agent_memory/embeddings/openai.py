@@ -176,8 +176,9 @@ class OpenAIEmbedder(BaseEmbedder):
                     getattr(response, "model", None) or self._model,
                     getattr(response, "usage", None),
                 )
-                # Sort by index to maintain order
-                sorted_data = sorted(response.data, key=lambda x: x.index)
+                # Sort by index to maintain order. Compatible servers may omit
+                # it (None): the sort is stable, so arrival order is kept.
+                sorted_data = sorted(response.data, key=lambda x: x.index or 0)
                 all_embeddings.extend([d.embedding for d in sorted_data])
 
             return all_embeddings
