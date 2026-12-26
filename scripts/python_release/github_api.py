@@ -16,18 +16,9 @@ REPOSITORY = REPO.removeprefix("https://github.com/")
 PR_VERSION = "2022-11-28"
 
 
-def request(path: str, data: dict | None = None, *, method: str | None = None):
-    """Read JSON with GET or submit it with POST. Docs PR updates use gh PATCH."""
+def request(path: str, data: dict | None = None):
+    """Return the JSON response from a repository GET or POST."""
     body = None if data is None else json.dumps(data).encode()
-    if method == "PATCH":
-        endpoint = f"repos/{{owner}}/{{repo}}/{path}"
-        subprocess.run(
-            ["gh", "api", endpoint, "--method", method, "--input", "-"],
-            input=body,
-            check=True,
-        )
-        return
-
     endpoint = path.partition("?")[0]
     pull_read = body is None and (
         endpoint.startswith("pulls/") or endpoint.endswith("/pulls") or endpoint == "pulls"
@@ -35,7 +26,6 @@ def request(path: str, data: dict | None = None, *, method: str | None = None):
     req = Request(
         f"https://api.github.com/repos/{REPOSITORY}/{path}",
         data=body,
-        method=method,
         headers={
             "Authorization": "Bearer " + os.environ["GITHUB_TOKEN"],
             "X-GitHub-Api-Version": PR_VERSION if pull_read else "2026-03-10",
@@ -44,3 +34,24 @@ def request(path: str, data: dict | None = None, *, method: str | None = None):
     )
     with urlopen(req, timeout=30) as response:
         return json.load(response)
+
+
+def update_docs_pr_body(number: int, body: str) -> None:
+    """Send the description on stdin and raise CalledProcessError if gh rejects the update."""
+    endpoint = f"repos/{REPOSITORY}/pulls/{number}"
+    subprocess.run(
+        [
+            "gh",
+            "api",
+            endpoint,
+            "--hostname",
+            "github.com",
+            "--method",
+            "PATCH",
+            "--input",
+            "-",
+            "--silent",
+        ],
+        input=json.dumps({"body": body}).encode(),
+        check=True,
+    )

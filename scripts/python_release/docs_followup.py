@@ -548,7 +548,7 @@ def write_pr(intent, *, resume=False):
         summary("PR or branch changed. Preserving reviewer work.")
         return
     if pr:
-        github_api.request(f"pulls/{pr['number']}", {"body": description}, method="PATCH")
+        github_api.update_docs_pr_body(pr["number"], description)
         url = pr["html_url"]
     else:
         url = github_api.request(

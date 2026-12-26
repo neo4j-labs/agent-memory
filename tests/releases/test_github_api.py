@@ -40,15 +40,27 @@ def test_json_request(transport, method):
     transport.run.assert_not_called()
 
 
-def test_patch_stdin(transport):
-    data = {"body": "界" * 65536}
-    github_api.request("pulls/123", data, method="PATCH")
+def test_update_docs_pr_body(transport, monkeypatch):
+    monkeypatch.setattr(github_api, "REPOSITORY", "example/release-target")
+    body = "a界é🙂" * 16384
+    assert github_api.update_docs_pr_body(123, body) is None
 
-    transport.run.assert_called_once_with(
-        ["gh", "api", "repos/{owner}/{repo}/pulls/123", "--method", "PATCH", "--input", "-"],
-        input=json.dumps(data).encode(),
-        check=True,
-    )
+    transport.run.assert_called_once()
+    (command,) = transport.run.call_args.args
+    assert command == [
+        "gh",
+        "api",
+        "repos/example/release-target/pulls/123",
+        "--hostname",
+        "github.com",
+        "--method",
+        "PATCH",
+        "--input",
+        "-",
+        "--silent",
+    ]
+    assert transport.run.call_args.kwargs["check"] is True
+    assert json.loads(transport.run.call_args.kwargs["input"]) == {"body": body}
     transport.urlopen.assert_not_called()
 
 
@@ -59,7 +71,7 @@ def test_rejected_requests(transport):
 
     transport.run.side_effect = subprocess.CalledProcessError(1, "gh")
     with pytest.raises(subprocess.CalledProcessError):
-        github_api.request("pulls/123", {"body": "update"}, method="PATCH")
+        github_api.update_docs_pr_body(123, "update")
 
 
 @pytest.mark.parametrize("path", ["pulls/584", "commits/abc/pulls"])

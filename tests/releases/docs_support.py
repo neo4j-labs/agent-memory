@@ -141,14 +141,14 @@ def release(package, tmp_path, monkeypatch, service, request):
     write(directory / "publisher/record.json", json.dumps(record))
     prs = []
 
-    def remote(path, data=None, *, method=None):
-        if method == "PATCH":
-            assert path == "pulls/123" and data.keys() == {"body"}
-            service.writes.append(("PATCH", data["body"]))
-            if service.fail:
-                raise RuntimeError("API failure")
-            prs[0]["body"] = data["body"]
-            return
+    def update_docs_pr_body(number, body):
+        assert number == prs[0]["number"]
+        service.writes.append(("PATCH", body))
+        if service.fail:
+            raise RuntimeError("API failure")
+        prs[0]["body"] = body
+
+    def remote(path, data=None):
         if path == f"git/matching-refs/heads/docs/{TAG}":
             sha = service.head or (prs and prs[0]["head"]["sha"])
             return [{"ref": f"refs/heads/docs/{TAG}", "object": {"sha": sha}}] if sha else []
@@ -215,6 +215,7 @@ def release(package, tmp_path, monkeypatch, service, request):
     monkeypatch.setattr(docs.publish, "artifact", artifact)
     monkeypatch.setattr(docs, "git", local_git)
     monkeypatch.setattr(github_api, "request", remote)
+    monkeypatch.setattr(github_api, "update_docs_pr_body", update_docs_pr_body)
     monkeypatch.setattr(docs.pypi, "download_verified", verified)
     monkeypatch.setattr(docs, "released_package", lambda *_: nullcontext(package))
     return directory, prs
