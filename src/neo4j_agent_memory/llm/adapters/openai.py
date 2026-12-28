@@ -24,6 +24,7 @@ from pydantic import BaseModel, ValidationError
 
 from neo4j_agent_memory.llm import usage as usage_ledger
 from neo4j_agent_memory.llm.defaults import lookup_embedding_dimensions
+from neo4j_agent_memory.llm.embedding_order import in_input_order
 from neo4j_agent_memory.llm.errors import (
     ProviderAuthError,
     ProviderInvalidRequestError,
@@ -445,11 +446,9 @@ class OpenAIEmbeddingProvider(_OpenAISDKMixin):
                 getattr(response, "model", None) or self._bare_model,
                 getattr(response, "usage", None),
             )
-            # OpenAI does not guarantee response order, so sort by index.
-            # Compatible servers may omit it (None): the sort is stable, so
-            # those responses keep the order they arrived in.
-            sorted_data = sorted(response.data, key=lambda d: d.index or 0)
-            all_embeddings.extend(d.embedding for d in sorted_data)
+            all_embeddings.extend(
+                in_input_order(((d.index, d.embedding) for d in response.data), len(batch))
+            )
 
         return all_embeddings
 
