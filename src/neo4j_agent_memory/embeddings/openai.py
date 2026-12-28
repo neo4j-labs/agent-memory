@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 from neo4j_agent_memory.core.exceptions import EmbeddingError
 from neo4j_agent_memory.embeddings.base import BaseEmbedder
 from neo4j_agent_memory.llm import usage as usage_ledger
+from neo4j_agent_memory.llm.embedding_order import in_input_order
 
 if TYPE_CHECKING:
     from openai import AsyncOpenAI
@@ -176,9 +177,9 @@ class OpenAIEmbedder(BaseEmbedder):
                     getattr(response, "model", None) or self._model,
                     getattr(response, "usage", None),
                 )
-                # Sort by index to maintain order
-                sorted_data = sorted(response.data, key=lambda x: x.index)
-                all_embeddings.extend([d.embedding for d in sorted_data])
+                all_embeddings.extend(
+                    in_input_order(((d.index, d.embedding) for d in response.data), len(batch))
+                )
 
             return all_embeddings
         except Exception as e:

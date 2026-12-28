@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from pydantic import BaseModel
 
 from neo4j_agent_memory.llm.defaults import lookup_embedding_dimensions
+from neo4j_agent_memory.llm.embedding_order import in_input_order
 from neo4j_agent_memory.llm.errors import (
     ProviderAuthError,
     ProviderInvalidRequestError,
@@ -323,13 +324,17 @@ class LiteLLMEmbeddingProvider:
             # LiteLLM returns an ``EmbeddingResponse`` with ``.data`` list
             # of {"embedding": [...], "index": N}
             data = response.data if hasattr(response, "data") else response.get("data", [])
-            sorted_data = sorted(
-                data,
-                key=lambda d: d.get("index", 0) if isinstance(d, dict) else d.index,
+            all_embeddings.extend(
+                in_input_order(
+                    (
+                        (d.get("index"), d["embedding"])
+                        if isinstance(d, dict)
+                        else (d.index, d.embedding)
+                        for d in data
+                    ),
+                    len(batch),
+                )
             )
-            for item in sorted_data:
-                vec = item["embedding"] if isinstance(item, dict) else item.embedding
-                all_embeddings.append(vec)
         return all_embeddings
 
     async def embed_one(self, text: str) -> list[float]:
