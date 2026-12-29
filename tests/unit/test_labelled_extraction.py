@@ -84,6 +84,35 @@ class TestLabelledPayload:
 
 class TestLabelledExtraction:
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("blank_type", ["", "   "])
+    async def test_default_path_skips_blank_types_and_their_relations(
+        self, blank_type: str, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        provider = StructuredProvider(
+            {
+                "entities": [
+                    {"name": "Alice", "type": blank_type},
+                    {"name": "Bob", "type": "PERSON"},
+                    {"name": "bike", "type": "OBJECT"},
+                ],
+                "relations": [
+                    {"source": "Alice", "target": "Bob", "relation_type": "KNOWS"},
+                    {"source": "Bob", "target": "bike", "relation_type": "OWNS"},
+                ],
+            }
+        )
+        result = await LLMEntityExtractor(provider=provider).extract(
+            "Alice knows Bob. Bob owns a bike."
+        )
+
+        assert [(e.name, e.type) for e in result.entities] == [
+            ("Bob", "PERSON"),
+            ("bike", "OBJECT"),
+        ]
+        assert [(r.source, r.target) for r in result.relations] == [("Bob", "bike")]
+        assert "blank entity type" in caplog.text
+
+    @pytest.mark.asyncio
     async def test_a_label_becomes_its_type_and_subtype(self) -> None:
         provider = StructuredProvider(
             {
