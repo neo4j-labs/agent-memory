@@ -594,7 +594,10 @@ class LLMEntityExtractor(EntityExtractor):
         """Convert an :class:`ExtractionPayload` to an :class:`ExtractionResult`."""
         entities: list[ExtractedEntity] = []
         for ent in payload.entities:
-            entity_type = (ent.type or "OBJECT").upper()
+            if not ent.type.strip():
+                logger.warning("Skipping LLM extraction result with a blank entity type")
+                continue
+            entity_type = ent.type.upper()
             if entity_type not in allowed_types:
                 entity_type = self._map_to_allowed_type(entity_type, allowed_types)
             subtype = ent.subtype.upper() if ent.subtype else None
