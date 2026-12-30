@@ -297,7 +297,12 @@ try:
 
             # ---- Optionally augment with semantic search results ----
             if input:
-                short_term_results = await self._client.short_term.search_messages(input, limit=5)
+                session_id = (
+                    self._session_id if getattr(self._client, "backend", None) == "nams" else None
+                )
+                short_term_results = await self._client.short_term.search_messages(
+                    input, session_id=session_id, limit=5
+                )
                 for msg in short_term_results:
                     msg_id = str(msg.id)
                     if msg_id not in seen_ids:

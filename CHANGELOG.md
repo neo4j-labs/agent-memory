@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `Neo4jLlamaIndexMemory.aget(input)` and `get(input)` now pass the conversation ID required for message search on NAMS. Bolt message search still spans sessions.
+
 ## [0.9.0] - 2026-12-15
 
 ### Added

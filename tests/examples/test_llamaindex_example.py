@@ -3,6 +3,7 @@
 import ast
 import importlib.util
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -74,6 +75,31 @@ class TestLlamaIndexIntegrationModule:
 @pytest.mark.skipif(not LLAMAINDEX_AVAILABLE, reason="LlamaIndex not installed")
 class TestLlamaIndexMemoryInterface:
     """Test the LlamaIndex memory interface compliance."""
+
+    @pytest.mark.parametrize("backend", ["nams", "bolt"])
+    async def test_query_uses_backend_message_scope(self, backend: str, session_id: str) -> None:
+        """NAMS requires a conversation for recall; Bolt searches across sessions."""
+        from neo4j_agent_memory.integrations.llamaindex import Neo4jLlamaIndexMemory
+        from neo4j_agent_memory.memory.short_term import Conversation, Message, MessageRole
+
+        recent = Message(role=MessageRole.USER, content="Which language?")
+        match = Message(role=MessageRole.USER, content="I use Python")
+        client = MagicMock(backend=backend)
+        client.short_term.get_conversation = AsyncMock(
+            return_value=Conversation(session_id=session_id, messages=[recent])
+        )
+        client.short_term.search_messages = AsyncMock(return_value=[recent, match])
+        client.long_term.search_entities = AsyncMock(return_value=[])
+        memory = Neo4jLlamaIndexMemory(memory_client=client, session_id=session_id)
+
+        messages = await memory.aget(input="language")
+
+        search = client.short_term.search_messages
+        search.assert_awaited_once()
+        assert search.await_args.kwargs.get("session_id") == (
+            session_id if backend == "nams" else None
+        )
+        assert [message.content for message in messages] == [recent.content, match.content]
 
     def test_get_method_signature(self):
         """Test that get method has correct signature."""
