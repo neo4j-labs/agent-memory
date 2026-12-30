@@ -13,7 +13,7 @@ cd docs
 npm ci                   # the pinned packages, from package-lock.json
 npm run build            # sample graph, browser bundle, then the site; fails on any Antora warning
 npm run serve            # http://127.0.0.1:8051/  (live Cypher blocks need HTTP, not file://)
-npm run test:browser     # checks the built pages in headless Chrome, on a free port
+npm run test:browser     # checks the built pages in headless Chrome, on a free port (DOCS_CHECK_ENGINE=firefox or webkit for the others)
 ```
 
 The browser check serves the built site on a free port of its own, so several checkouts can run it at once; set `DOCS_CHECK_PORT` to fix the port. Port 8051 is the preview server's (`npm run serve`).

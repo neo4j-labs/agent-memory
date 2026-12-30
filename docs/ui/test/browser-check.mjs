@@ -38,7 +38,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { chromium } from 'playwright-core'
+import * as playwright from 'playwright-core'
 import { serve } from '../serve.mjs'
 
 const server = await serve(Number(process.env.DOCS_CHECK_PORT || 0))
@@ -65,7 +65,9 @@ const check = (ok, what) => {
   if (!ok) failures++
 }
 
-const browser = await chromium.launch({ channel: process.env.DOCS_CHECK_CHANNEL || 'chrome', headless: true })
+// DOCS_CHECK_ENGINE=firefox or webkit runs the same checks there (`npx playwright-core install firefox webkit` first).
+const engine = process.env.DOCS_CHECK_ENGINE || 'chromium'
+const browser = await playwright[engine].launch({ headless: true, ...(engine === 'chromium' && { channel: process.env.DOCS_CHECK_CHANNEL || 'chrome' }) })
 try {
   // 1. Every page loads with no script error.
   {
@@ -310,6 +312,7 @@ try {
 
     // A click on a node shows its labels and properties; so does the keyboard's node list.
     await page.waitForTimeout(2500) // let the layout settle
+    await explorer.locator('.nam-graph').evaluate((graph) => graph.scrollIntoView({ block: 'center' })) // clear of the sticky header, which engines scroll it under differently
     const positions = await nvl('positions')
     const frame = await explorer.locator('.nam-graph').boundingBox()
     const target = positions.find((p) => p.x > 20 && p.y > 40 && p.x < frame.width - 20 && p.y < frame.height - 20) || positions[0]

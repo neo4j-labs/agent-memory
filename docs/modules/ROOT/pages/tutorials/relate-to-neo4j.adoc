@@ -252,6 +252,7 @@ include::example$relate-to-neo4j-server/stop-neo4j.sh[]
 ----
 
 The database stays in the folder `neo4j-data`; delete the folder to start again from an empty database.
+On Linux the folder belongs to the user the container runs as, so delete it with `sudo`.
 
 == What you built
 
