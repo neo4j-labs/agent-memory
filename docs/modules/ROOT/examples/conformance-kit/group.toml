@@ -2,3 +2,8 @@
 # Needs the `tck` extra. kit_plugin.py is a pytest plugin that run_kit.py loads by name.
 run = ["run_kit.py"]
 helpers = ["kit_plugin.py"]
+shell = ["run-relate.sh", "report.sh", "run-example.sh"]
+
+[not_run]
+"install-kit.sh" = "Resolves packages over the network. CI runs uv sync in setup."
+"run-neo4j.sh" = "Contains placeholders for the reader. CI sets its own test connection."

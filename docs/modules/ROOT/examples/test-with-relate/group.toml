@@ -2,3 +2,4 @@
 # The test file runs itself with pytest; trip_planning.py is the seed data its fixture loads.
 run = ["test_trip_memory.py"]
 uses = ["trip-planning/trip_planning.py"]
+shell = ["run-tests.sh", "run-script.sh"]

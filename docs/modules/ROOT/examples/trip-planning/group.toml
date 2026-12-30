@@ -3,3 +3,4 @@
 # memory trip_planning.py wrote and changes nothing in it.
 run = ["trip_planning.py", "read_with_cypher.py", "reference_conversations.py", "reference_traces.py",
        "reference_entities.py", "reference_shared.py", "reference_tools.py", "reference_read_only.py"]
+shell = ["run-trip-planning.sh", "run-read-with-cypher.sh"]

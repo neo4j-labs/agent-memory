@@ -1,2 +1,10 @@
 # How tests/test_docs_examples.py runs this group: the scripts, in the order a reader runs them.
 run = ["check_install.py"]
+shell = ["run-check.sh"]
+
+[not_run]
+"clone.sh" = "Clones the repository over the network."
+"install-pip.sh" = "Resolves packages from PyPI. The clean-install check belongs to #541."
+"install-pypi-0.8.sh" = "Installs 0.8 from PyPI. The page says not to run this command."
+"install-uv.sh" = "Resolves packages from PyPI. The clean-install check belongs to #541."
+"provider-extra.sh" = "Downloads a provider or framework from PyPI."

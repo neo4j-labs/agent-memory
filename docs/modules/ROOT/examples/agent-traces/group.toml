@@ -2,3 +2,4 @@
 run = ["agent.py", "traces.py", "decisions.py"]
 # tools.py defines the agent's tools; agent.py imports it.
 helpers = ["tools.py"]
+shell = ["make-folder.sh", "run-agent.sh", "run-traces.sh", "run-decisions.sh"]

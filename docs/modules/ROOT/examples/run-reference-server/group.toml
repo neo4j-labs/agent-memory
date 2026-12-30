@@ -1,0 +1,3 @@
+run = []
+shell = ["tokens.sh", "start.sh"]
+background = ["start.sh"]

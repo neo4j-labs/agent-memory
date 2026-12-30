@@ -58,9 +58,9 @@ The Jupyter notebooks in the repository's root `examples/` folder are not part o
    - *Adapter-backed scripts* (`requires`), which import a framework adapter the library's environment does not install, run in that adapter's CI job, in the adapter's own environment; the library suite skips them.
    - *Provider files* (the OpenAI and Ollama tabs) are not run: each is constructed against neo4j-graphrag with the client packages replaced by stubs, which checks its imports and the arguments neo4j-graphrag accepts, nothing a real client or model would answer.
    - *Helper modules* (`helpers`) are compiled, not run on their own; the scripts that import them run.
-   - *Shell snippets* (`.sh`) are not run (rule 4), and neither is anything a page describes doing outside Python, such as starting a server or a step in Neo4j Browser.
+   - *Shell snippets* that invoke a script also check its recorded output (rule 4). Manual steps such as clicking in Neo4j Browser are outside these tests.
 3. **Cypher examples run when the site is built.** A live block records its result on the sample graph at build time; a query that fails there is an error, which fails the build.
-4. **Shell snippets are includes too, but are not run.** Keep them to commands whose effect CI exercises another way (installing with pip or uv, running an example).
+4. **Every shell snippet runs in CI or has a reason in its group.** Put each `.sh` in `shell` or give it a nonblank reason in `not_run`. The suite fails on an unlisted file. See [Add a shell snippet](#add-a-shell-snippet).
 5. **Reference is generated from the code** where the code can say it, by four generators, each with a notes file of hand-written descriptions; prose goes around a partial, never inside it, and a test fails when a committed partial differs from what its generator writes. Run a generator after changing the code it reads or its notes, and commit what it writes.
    - *Configuration* (`tools/generate_config_reference.py`, `tools/configuration_notes.toml`, `partials/generated/configuration-values.adoc`): names, defaults, the first check on each value. Any further rule on what a value accepts is written in the notes, with `inside` and `outside` examples that the tests build against the library; the tests also fail when the code refuses a value its first check accepts with no rule stated (`tests/test_docs_site.py`).
    - *API* (`tools/generate_api_reference.py`, `tools/api_reference_notes.toml`, `partials/generated/api-<page>.adoc`, one per page of `reference/memory.adoc` and its six neighbours): every name, signature, default, type, field, the error hierarchy, each tool's schema and the errors each call's source raises. The notes describe every public object, parameter, field and raised error, keyed by qualified name; a missing note, or a note on something the code lacks, stops the generator (`tests/test_docs_api_reference.py`). Each object has a tag in the partial, so a page places prose and examples between them.
@@ -139,7 +139,7 @@ include::partial$unreleased.adoc[]
 An example group is a folder `modules/ROOT/examples/<group>/`, usually named after the page. Its scripts share one directory when they run, in the order its `group.toml` gives, as a reader running them one after the other would.
 
 1. Write the file in the group's folder. It must run from an empty directory (or after the earlier scripts of its group), with no model and, unless the group is Neo4j-backed, no server: on embedded Relate.
-2. List it in the group's `group.toml`, in the order a reader runs it. The suite fails on a `.py` that no `group.toml` lists. A new group's file:
+2. List its Python filename in `run` in the order a reader runs the scripts, including those launched by shell snippets. The suite fails on a `.py` that no `group.toml` lists. A new group can start with the following file.
 
    ```toml
    # How tests/test_docs_examples.py runs this group: the scripts, in the order a reader runs them.
@@ -150,11 +150,35 @@ An example group is a folder `modules/ROOT/examples/<group>/`, usually named aft
 4. Include the file and its `.out` in the page.
 5. Run `NAM_TEST_NEO4J_URI=bolt://127.0.0.1:1 uv run pytest -q tests/test_docs_examples.py tests/test_docs_site.py`, in an environment synced with `uv sync --extra relate --extra tck --extra nams --extra server` (the examples use the compliance kit, HTTP client and in-process test server).
 
-`group.toml` takes seven keys: `run` (required), `backend` (`"relate"`, the default, or `"neo4j"`), `models` and `stand_in` (both for model-backed groups), `helpers`, modules the scripts import from their folder (`from tools import search_hotels`) that are compiled but not run, `uses`, files of another group that the reader keeps beside these scripts, and `requires`, for a group that uses a framework adapter (see "Add an example that uses a framework adapter" below). Any other key is an error.
+The required `run` list gives the Python scripts in order. Use `run = []` for a shell-only group. Optional keys are `backend` (`"relate"` by default, or `"neo4j"`), `models` and `stand_in` for model-backed groups, `helpers` for modules the scripts import from their folder, `uses` for files from another group and `requires` for framework adapters. Helpers are compiled but only run through their importers. The three shell keys are described below. Any other key is an error.
 
 `uses` is how a group starts from the sample store without a copy or a link of `trip_planning.py` (links break on Windows checkouts): with `uses = ["trip-planning/trip_planning.py"]` the tests copy that file into the run directory before the group's scripts run, where they can import it (`from trip_planning import build`), and `run` may name `trip_planning.py` to run it there first, as the reader does. Its output belongs to its own group: it is not compared or recorded here. The page tells the reader to create the store as `how-to/query-with-cypher.adoc` describes.
 
 A script that reads standard input gets the contents of `name.in` beside it, when that file exists, as if the reader had typed them; with none it reads an empty input. The groups `add-embedder/` (model-backed) and `connect-neo4j/` (Neo4j-backed) are working examples of the two kinds below.
+
+## Add a shell snippet
+
+Save the commands in a `.sh` file beside the scripts and include it in the page. Add its name to `shell` in reader order. For example, the first-memory tutorial uses the following two lists.
+
+```toml
+run = ["remember.py", "search.py", "context.py"]
+shell = ["make-folder.sh", "run-remember.sh", "run-search.sh", "run-context.sh"]
+```
+
+Each snippet runs with `sh -e`, a timeout and a temporary `HOME` in the group's directory. Files persist between commands. Each command starts in a fresh shell. The runner expands attributes from `docs/antora.yml` and sets `{checkout-dir}` to the checkout root. Use `name.in` to supply standard input.
+
+A command consisting of `python X.py` takes the place of `X.py` in `run`. Earlier Python steps run first. The wrapper uses the script's `X.in` unless the snippet supplies its own input. Its output is checked and recorded as `X.out`. Other snippets must exit successfully. The same provider stand-ins and backend settings apply.
+
+For the reference server, list `tokens.sh` then `start.sh` in `shell` and mark `background = ["start.sh"]`. The runner supplies a disposable token, starts the server on loopback, checks the authenticated response to `GET /v1/meta` and stops it when the group finishes, even on failure. Leave its port free for this test.
+
+The conformance kit's `run-relate.sh` and `report.sh` run in `.github/scripts/run_suite.sh tck relate`. They use the checkout's uv project and a temporary copy of `conformance/` so reports cannot overwrite a reader's files. The library suite skips only this extra test for that reason.
+
+For a command CI cannot run, put the filename and a specific reason in a `[not_run]` table at the end of the group file.
+
+```toml
+[not_run]
+"clone.sh" = "Clones the repository over the network."
+```
 
 ## Add a model-backed example
 
@@ -337,4 +361,4 @@ NAM_TEST_NEO4J_URI=bolt://127.0.0.1:1 uv run pytest -q tests/test_docs_examples.
 cd docs && npm run build && npm run test:browser
 ```
 
-The Neo4j-backed examples and the schema page's comparison with Neo4j skip on that run; they run in the CI job that has a Neo4j server, or locally against a database that may be wiped (see "Add a Neo4j-backed example"). The examples that use a framework adapter skip there too; run them in the adapter's environment (see "Add an example that uses a framework adapter").
+The Neo4j-backed examples and the schema page's comparison with Neo4j skip on that run; they run in the CI job that has a Neo4j server, or locally against a database that may be wiped (see "Add a Neo4j-backed example"). The examples that use a framework adapter skip there too; run them in the adapter's environment (see "Add an example that uses a framework adapter"). The conformance kit's two shell commands run separately. From the checkout root, run `.github/scripts/run_suite.sh tck relate`.

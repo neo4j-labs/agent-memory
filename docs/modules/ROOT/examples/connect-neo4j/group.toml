@@ -2,3 +2,8 @@
 # It needs a Neo4j server: the tests give it one through NEO4J_URI and the other NEO4J_* variables.
 run = ["connect.py", "own_driver.py", "connection_errors.py", "check_gds.py"]
 backend = "neo4j"
+shell = ["run-connect.sh"]
+
+[not_run]
+"set-connection-aura.sh" = "Needs an Aura account."
+"set-connection.sh" = "Contains placeholders for the reader. CI sets its own test connection."

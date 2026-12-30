@@ -2,3 +2,8 @@
 # and the provider file a reader saves as models.py (the tests use tests/docs_models/default.py).
 run = ["local.py"]
 models = ["models_ollama.py"]
+shell = ["run-local.sh"]
+
+[not_run]
+"install-clients.sh" = "Downloads a provider or framework from PyPI."
+"pull-models.sh" = "Requires Ollama and downloads models or packages."
