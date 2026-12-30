@@ -28,6 +28,9 @@
 # names the adapter's module must have a passing case (the job fails when there is none), and
 # only the other adapter's skip is accepted.
 #
+# The two repository commands in conformance-kit run once in the Relate TCK job.
+# The library accepts exactly that test's skip, with its full reason.
+#
 # check_junit.py makes the check; test_check_junit.py, which runs first, checks it.
 # nam_ci_backends.py, a pytest plugin, records which half each test belongs to.
 # Library jobs can set NAM_CI_SHARD_INDEX and NAM_CI_SHARD_COUNT (both one-based).
@@ -69,6 +72,9 @@ docs_scope="tests\.test_docs_examples::$docs_test\[[^]]+\]"
 docs_needs_pydantic_ai='needs neo4j_agent_memory_pydantic_ai, which this environment cannot import'
 docs_needs_langchain='needs neo4j_agent_memory_langchain, which this environment cannot import'
 
+docs_tck='test_conformance_kit_shell_commands'
+docs_tck_scope="tests\.test_docs_examples::$docs_tck"
+
 sync=()
 args=()
 check=()
@@ -95,6 +101,7 @@ case $suite in
     fi
     # The library's environment has neither adapter: their documentation groups skip, in both modes.
     check+=(--allow "$docs_scope" "$docs_needs_pydantic_ai" --allow "$docs_scope" "$docs_needs_langchain")
+    check+=(--allow "$docs_tck_scope" 'the conformance kit shell commands run in the Relate TCK job')
     ;;
   examples)
     # The notebooks in examples/ on the stand-in models (tests/test_examples.py): the test removes the
@@ -174,6 +181,15 @@ PYTHONPATH="$root/.github/scripts" NAM_CI_BACKENDS_FILE="$backends" \
 
 python3 "$root/.github/scripts/check_junit.py" "$junit" --suite "$suite ($mode, Python $python)" \
   --backends "$backends" ${check[@]+"${check[@]}"} || status=1
+
+if [[ $suite == tck && $mode == relate ]]; then
+  docs_junit="$out/junit-$suite-docs-$mode.xml"
+  rm -f "$docs_junit"
+  NAM_CI_TCK_DOCS=1 uv run --no-sync python -m pytest -p no:cacheprovider -rfEs --junitxml="$docs_junit" \
+    "$root/tests/test_docs_examples.py::$docs_tck" || status=$?
+  python3 "$root/.github/scripts/check_junit.py" "$docs_junit" --suite "TCK shell examples ($mode, Python $python)" \
+    --require-pass "$docs_tck_scope" || status=1
+fi
 
 if [[ -n ${docs_other:-} ]]; then
   # The documentation examples that need this adapter, in its environment (the root's pytest

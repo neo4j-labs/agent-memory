@@ -7,3 +7,6 @@ run = ["history.py", "retriever.py", "tools.py"]
 models = ["models_openai.py", "models_ollama.py"]
 stand_in = "langchain_chat"
 requires = ["neo4j_agent_memory_langchain"]
+
+[not_run]
+"install.sh" = "Downloads a provider or framework from PyPI."

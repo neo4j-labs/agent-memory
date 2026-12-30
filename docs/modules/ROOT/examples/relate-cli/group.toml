@@ -1,1 +1,6 @@
 run = ["prepare.py"]
+
+[not_run]
+"pull.sh" = "Pending #540, which checks this recipe against the locked relate-db release."
+"push.sh" = "Pending #540, which checks this recipe against the locked relate-db release."
+"transfer.sh" = "Pending #540, which checks this recipe against the locked relate-db release."
