@@ -642,10 +642,21 @@ async def test_extracted_workspace_entity_cannot_outlive_its_users_erasure(store
                                 "e.mentionCount AS mentions", {})
 
     assert await entities() == [{"space": "org:", "mentions": 2 if other else 1}]
+    [identifier] = [r["i"] for r in await store.read("MATCH (e:Entity {name:'Vireo824'}) RETURN e.identifier AS i", {})]
+
+    async def retired():
+        # A whole-memory tombstone (no revision) records the entity's retirement.
+        return await store.read("MATCH (t:Tombstone {identifier:$i}) WHERE t.rev IS NULL "
+                                "RETURN t.space AS space, t.reason AS reason", {"i": identifier})
+
+    expected = [] if other else [{"space": "org:", "reason": "user_request"}]
     if first == "message":
         assert await alice.short_term.delete_message(pickup.id, reason="user_request")
     else:
         await alice.forget(reason="user_request")
+    # The narrower deletion already retires an entity it leaves without support; another
+    # user's surviving mention keeps it. The user's erasure then leaves nothing more behind.
+    remaining = [{"space": "org:", "mentions": 1}] if other else []
+    assert (await entities(), await retired()) == (remaining, expected)
     await memory.forget(Scope("u"))
-    # Another user's surviving mention keeps the entity; otherwise nothing of it may remain.
-    assert await entities() == ([{"space": "org:", "mentions": 1}] if other else [])
+    assert (await entities(), await retired()) == (remaining, expected)
