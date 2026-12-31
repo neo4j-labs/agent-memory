@@ -82,7 +82,9 @@ It deletes example data on embedded Relate or a fresh, empty, disposable Neo4j d
 
 `delete_message` removes the message, and with it whatever a processing step drew from that message and no other: statements, summaries listing only it, and what was in turn drawn only from those.
 An item that also rests on another message stays and loses its link to this one.
-Entities stay, with their mention counts corrected.
+Entities in the user's own space stay, with their mention counts corrected.
+A workspace entity whose last support was this message goes, and leaves a whole-memory tombstone.
+Another user's contribution, an administrator's contribution, a relationship or another message keeps it.
 
 It is not an erasure of what the message said.
 An entity's description and aliases, a shared relationship with other support and any item that also rests on another message can still carry the message's content.

@@ -611,3 +611,52 @@ async def test_forget_merged_relationship_interrupted_with_both_ends_unsupported
     assert not await store.read("MATCH (c:EntityContribution) RETURN c.id", {})
     assert {r["id"] for r in await references(store) if r["rev"] is None} == {
         source.identifier, target.identifier, other.identifier}
+
+
+@pytest.mark.parametrize("first", ["message", "conversation"])
+@pytest.mark.parametrize("other", [False, True])
+async def test_extracted_workspace_entity_cannot_outlive_its_users_erasure(store, first, other):
+    """Deleting the only message that mentions an extracted workspace entity must not hide
+    the entity from the user's later erasure (notebook 04 with a real model, #532)."""
+    from neo4j_agent_memory import MemoryConfig
+    from neo4j_agent_memory.testing import ScriptedEmbedder, ScriptedLLM, scripted_embedding
+
+    config = MemoryConfig(embedding=scripted_embedding()).with_values(
+        {"agents.enabled": True, "extract.enabled": True})
+    llm = ScriptedLLM(entities={"Vireo824": ("object", None)})
+    memory = Memory(store, ScriptedEmbedder(), config, llm=llm)
+    await memory.setup()
+
+    def actor(user, run):
+        return memory.session(SessionContext(run, user, "a", memory.origin, Principal("a", "agent"),
+                                             grants_user_agent(user, "a")))
+
+    alice = actor("u", "run-u")
+    [pickup] = await alice.remember([{"role": "user", "content": "My pickup code is Vireo824."}])
+    if other:
+        await actor("v", "run-v").remember([{"role": "user", "content": "Is Vireo824 my code too?"}])
+    await memory.flush()
+
+    async def entities():
+        return await store.read("MATCH (e:Entity {name:'Vireo824'}) RETURN e.space AS space, "
+                                "e.mentionCount AS mentions", {})
+
+    assert await entities() == [{"space": "org:", "mentions": 2 if other else 1}]
+    [identifier] = [r["i"] for r in await store.read("MATCH (e:Entity {name:'Vireo824'}) RETURN e.identifier AS i", {})]
+
+    async def retired():
+        # A whole-memory tombstone (no revision) records the entity's retirement.
+        return await store.read("MATCH (t:Tombstone {identifier:$i}) WHERE t.rev IS NULL "
+                                "RETURN t.space AS space, t.reason AS reason", {"i": identifier})
+
+    expected = [] if other else [{"space": "org:", "reason": "user_request"}]
+    if first == "message":
+        assert await alice.short_term.delete_message(pickup.id, reason="user_request")
+    else:
+        await alice.forget(reason="user_request")
+    # The narrower deletion already retires an entity it leaves without support; another
+    # user's surviving mention keeps it. The user's erasure then leaves nothing more behind.
+    remaining = [{"space": "org:", "mentions": 1}] if other else []
+    assert (await entities(), await retired()) == (remaining, expected)
+    await memory.forget(Scope("u"))
+    assert (await entities(), await retired()) == (remaining, expected)
