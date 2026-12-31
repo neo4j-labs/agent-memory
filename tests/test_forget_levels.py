@@ -611,3 +611,41 @@ async def test_forget_merged_relationship_interrupted_with_both_ends_unsupported
     assert not await store.read("MATCH (c:EntityContribution) RETURN c.id", {})
     assert {r["id"] for r in await references(store) if r["rev"] is None} == {
         source.identifier, target.identifier, other.identifier}
+
+
+@pytest.mark.parametrize("first", ["message", "conversation"])
+@pytest.mark.parametrize("other", [False, True])
+async def test_extracted_workspace_entity_cannot_outlive_its_users_erasure(store, first, other):
+    """Deleting the only message that mentions an extracted workspace entity must not hide
+    the entity from the user's later erasure (notebook 04 with a real model, #532)."""
+    from neo4j_agent_memory import MemoryConfig
+    from neo4j_agent_memory.testing import ScriptedEmbedder, ScriptedLLM, scripted_embedding
+
+    config = MemoryConfig(embedding=scripted_embedding()).with_values(
+        {"agents.enabled": True, "extract.enabled": True})
+    llm = ScriptedLLM(entities={"Vireo824": ("object", None)})
+    memory = Memory(store, ScriptedEmbedder(), config, llm=llm)
+    await memory.setup()
+
+    def actor(user, run):
+        return memory.session(SessionContext(run, user, "a", memory.origin, Principal("a", "agent"),
+                                             grants_user_agent(user, "a")))
+
+    alice = actor("u", "run-u")
+    [pickup] = await alice.remember([{"role": "user", "content": "My pickup code is Vireo824."}])
+    if other:
+        await actor("v", "run-v").remember([{"role": "user", "content": "Is Vireo824 my code too?"}])
+    await memory.flush()
+
+    async def entities():
+        return await store.read("MATCH (e:Entity {name:'Vireo824'}) RETURN e.space AS space, "
+                                "e.mentionCount AS mentions", {})
+
+    assert await entities() == [{"space": "org:", "mentions": 2 if other else 1}]
+    if first == "message":
+        assert await alice.short_term.delete_message(pickup.id, reason="user_request")
+    else:
+        await alice.forget(reason="user_request")
+    await memory.forget(Scope("u"))
+    # Another user's surviving mention keeps the entity; otherwise nothing of it may remain.
+    assert await entities() == ([{"space": "org:", "mentions": 1}] if other else [])
