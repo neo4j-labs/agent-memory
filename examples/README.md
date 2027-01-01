@@ -222,6 +222,24 @@ hand-reduce the failing structure with invented text. A maintainer must read the
 in pull request review before it lands. Exercise the fix with scripted models on both engines.
 For provider schema checks, stub the client.
 
+## Last maintainer run
+
+The [maintainer reports](https://github.com/neo4j-labs/agent-memory/issues/532#issuecomment-8289232640)
+for the last real-model run used OpenAI as the reference provider. Stage counts are requests, cache hits
+and failed requests. These runs exercised each notebook's `models` cell only. The provider tabs in the
+documentation are still checked only with stubbed clients, and no other provider run is recorded.
+
+| Notebook | Date | Provider | Chat and embedding models | Stage counts | Final `USAGE` counts |
+|---|---|---|---|---|---|
+| 01 | 2027-01-01 | OpenAI | gpt-6-luna; text-embedding-3-small (1536) | distill 20/0/0, extract 22/0/0, ingest 26/4/0, learn 2/0/0, reconcile 3/0/0, resolve 13/4/0, search 8/12/0, skills 3/0/0, summarize 6/0/0 | chat 14 requests (16455 in, 9040 out); embedding 89 requests (1783 tokens); 20 cache hits |
+| 02 | 2027-01-01 | OpenAI | gpt-6-luna; text-embedding-3-small (1536) | community_summaries 7/0/0, distill 35/32/0, extract 61/1/0, ingest 62/0/0, learn 4/0/0, path_embeddings 75/0/0, reconcile 9/0/0, resolve 24/24/0, search 2/1/0, summarize 16/0/0 | chat 42 requests (43797 in, 19417 out); embedding 253 requests (4863 tokens); 58 cache hits |
+| 03 | 2027-01-01 | OpenAI (embeddings only) | no chat model; text-embedding-3-small (1536) | ingest 37/15/0, search 5/3/0 | chat 0 requests; embedding 42 requests (341 tokens); 18 cache hits |
+| 04 | 2027-01-01 | OpenAI | gpt-6-luna; text-embedding-3-small (1536) | distill 5/2/0, extract 8/0/0, ingest 15/1/0, search 1/3/0, summarize 8/4/0 | chat 10 requests (9457 in, 1232 out); embedding 27 requests (255 tokens); 10 cache hits |
+| 05 | 2027-01-01 | OpenAI | gpt-6-luna; text-embedding-3-small (1536) | ingest 32/4/0, outcome 12/0/0, search 1/5/0, skills 3/0/0, summarize 24/0/0 | chat 25 requests (12637 in, 5333 out); embedding 47 requests (688 tokens); 9 cache hits |
+
+Notebook 06 is [not applicable](https://github.com/neo4j-labs/agent-memory/issues/532#issuecomment-7813470862):
+it has no model or swap cell and prints zero usage.
+
 ## Recording output
 
 The [maintainer decision](https://github.com/neo4j-labs/agent-memory/issues/532#issuecomment-7813470862)
