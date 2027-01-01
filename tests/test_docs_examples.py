@@ -4,7 +4,8 @@ Examples come in groups: one folder per group, holding a `group.toml` that says 
 group runs (docs/README.md, "Add a tested Python example"):
 
     run = ["start.sh", "run-remember.sh", "search.py"]  # the scripts, in the order a reader runs them
-    background = ["start.sh"]                           # optional: mark a server step in run
+    server = "start.sh"                                 # optional: the server step in run
+    tck_only = ["report.sh"]                            # optional: shell steps in run for the TCK job only
     not_run = {"clone.sh" = "Needs GitHub"}             # optional: give every excluded shell file a reason
     backend = "neo4j"                                   # optional: "relate" (the default) or "neo4j"
     models = ["models_openai.py", "models_ollama.py"]   # optional: the provider files, see below
@@ -14,7 +15,7 @@ group runs (docs/README.md, "Add a tested Python example"):
     requires = ["neo4j_agent_memory_pydantic_ai"]       # optional: modules it imports that the library does not install
 
 A shell step containing `python name.py` owns the script and its recording. Other shell steps
-must exit successfully. The Relate TCK job runs the checkout commands of conformance-kit.
+must exit successfully. The Relate TCK job runs the `tck_only` steps, and no other run does.
 Every script is run in a fresh interpreter, in a temporary directory that the scripts of
 its group share, as a reader following the page would. When `name.in` sits beside `name.py`,
 it is the script's standard input, as if the reader typed it. A helper module (`helpers`) is
@@ -87,7 +88,6 @@ import yaml
 TESTS = Path(__file__).resolve().parent
 EXAMPLES = TESTS.parent / "docs" / "modules" / "ROOT" / "examples"
 GROUP_FILE = "group.toml"
-TCK_STEPS = ("run-relate.sh", "report.sh")
 STEP_TIMEOUT = 300
 BACKENDS = ("relate", "neo4j")
 NEO4J_VARIABLES = ("NEO4J_URI", "NEO4J_USERNAME", "NEO4J_PASSWORD", "NEO4J_DATABASE")
@@ -108,7 +108,8 @@ class Group:
     helpers: tuple[str, ...] = ()
     uses: tuple[str, ...] = ()
     requires: tuple[str, ...] = ()
-    background: tuple[str, ...] = ()
+    server: str | None = None
+    tck_only: tuple[str, ...] = ()
     not_run: tuple[str, ...] = ()
 
     def missing(self) -> list[str]:
@@ -136,7 +137,7 @@ class Group:
 def load_group(path: Path) -> Group:
     with path.open("rb") as handle:
         data = tomllib.load(handle)
-    unknown = set(data) - {"run", "backend", "models", "stand_in", "helpers", "uses", "requires", "background", "not_run"}
+    unknown = set(data) - {"run", "backend", "models", "stand_in", "helpers", "uses", "requires", "server", "tck_only", "not_run"}
     if unknown:
         raise ValueError(f"{path}: unknown keys {sorted(unknown)}")
     excluded = data.get("not_run", {})
@@ -152,7 +153,8 @@ def load_group(path: Path) -> Group:
         helpers=tuple(data.get("helpers", ())),
         uses=tuple(data.get("uses", ())),
         requires=tuple(data.get("requires", ())),
-        background=tuple(data.get("background", ())),
+        server=data.get("server"),
+        tck_only=tuple(data.get("tck_only", ())),
         not_run=tuple(excluded),
     )
     if not group.run and not group.not_run:
@@ -167,8 +169,10 @@ def load_group(path: Path) -> Group:
     if group.requires and group.backend != "relate":
         raise ValueError(f"{path}: `requires` is for Relate-backed groups")
     shell = [name for name in group.run if name.endswith(".sh")]
-    if not set(group.background) <= set(shell) or len(set(group.background)) != len(group.background):
-        raise ValueError(f"{path}: `background` must mark distinct shell steps in `run`")
+    if "server" in data and group.server not in shell:
+        raise ValueError(f"{path}: `server` must name a shell step in `run`, got {group.server!r}")
+    if not set(group.tck_only) <= set(shell):
+        raise ValueError(f"{path}: `tck_only` must name shell steps in `run`, got {list(group.tck_only)}")
     for name in (*shell, *group.not_run):
         if "/" in name or not name.endswith(".sh") or not (group.folder / name).is_file():
             raise ValueError(f"{path}: {name!r} is not a .sh file in {group.name}/")
@@ -391,7 +395,7 @@ def run_group(group: Group, model: str | None, cwd: Path, neo4j: dict[str, str] 
     staged = set()
     with ExitStack() as stack:
         for step in group.run:
-            if (group.name == "conformance-kit" and step in TCK_STEPS) != tck:
+            if (step in group.tck_only) != tck:
                 continue
             if cwd not in staged:
                 assert cwd.resolve().is_relative_to(root), f"{group.name}: left the temporary directory"
@@ -401,7 +405,7 @@ def run_group(group: Group, model: str | None, cwd: Path, neo4j: dict[str, str] 
                     write_stand_in(group, provider, cwd)
                 staged.add(cwd)
             env["PYTHONPATH"] = str(cwd)
-            if step in group.background:
+            if step == group.server:
                 token = (group.folder / "tokens.in").read_text(encoding="utf-8").strip()
                 port = stack.enter_context(reference_server(shell_source(group.folder / step), cwd, env, token))
                 env["DESK_PORT"] = str(port)
@@ -645,7 +649,8 @@ def test_provider_files_are_not_scripts():
     ('run = ["run.sh"]\nnot_run = {"run.sh" = "offline"}', "exactly once"),
     ('not_run = {"run.sh" = "  "}', "nonempty reason"),
     ('not_run = {"missing.sh" = "offline"}', "not a .sh file"),
-    ('run = ["run.sh"]\nbackground = ["other.sh"]', "background"),
+    ('run = ["run.sh"]\nserver = "other.sh"', "server"),
+    ('run = ["run.sh"]\ntck_only = ["other.sh"]', "tck_only"),
     ('run = ["run.sh", "hello.py"]', "Python file is listed more than once"),
     ('run = ["hello.py"]', "shell files in no group"),
 ])
@@ -702,7 +707,7 @@ def test_shell_follows_the_reader_and_records_a_wrapper_once(tmp_path):
 def test_shell_stops_the_server_even_on_error(tmp_path, monkeypatch, after):
     folder = tmp_path / "server"
     shutil.copytree(GROUPS["run-reference-server"].folder, folder)
-    (folder / GROUP_FILE).write_text('run = ["tokens.sh", "start.sh", "after.sh"]\nbackground = ["start.sh"]\n')
+    (folder / GROUP_FILE).write_text('run = ["tokens.sh", "start.sh", "after.sh"]\nserver = "start.sh"\n')
     (folder / "after.sh").write_text({"success": "true", "failure": "false\ntrue", "timeout": "sleep 60"}[after])
     group = load_group(folder / GROUP_FILE)
     ready = _ready
@@ -738,7 +743,7 @@ def test_example_group_runs_and_prints_what_the_pages_show(group, model, tmp_pat
 def test_conformance_kit_shell_snippets(tmp_path):
     """Only the Relate TCK job runs the full suite and generates its compliance report."""
     group = GROUPS["conformance-kit"]
-    assert tuple(step for step in group.run if step in TCK_STEPS) == TCK_STEPS
+    assert group.tck_only
     if os.environ.get("NAM_TEST_TCK_DOCS") != "1":
         pytest.skip("runs in the Relate TCK job")
     run_group(group, None, tmp_path, tck=True)

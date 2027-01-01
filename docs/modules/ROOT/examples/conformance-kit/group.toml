@@ -1,8 +1,9 @@
 # How tests/test_docs_examples.py runs this group: the scripts, in the order a reader runs them.
-# The Relate TCK job runs the checkout commands run-relate.sh and report.sh.
+# The Relate TCK job runs the `tck_only` checkout commands.
 # Needs the `tck` extra. kit_plugin.py is a pytest plugin that run_kit.py loads by name.
 run = ["run-relate.sh", "report.sh", "run-example.sh"]
 helpers = ["kit_plugin.py"]
+tck_only = ["run-relate.sh", "report.sh"]
 
 [not_run]
 "install-kit.sh" = "uv sync can fetch dependencies over the network. CI does this during setup."
