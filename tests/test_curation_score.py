@@ -3,7 +3,7 @@
 import pytest
 
 from neo4j_agent_memory import ConfigError, MemoryConfig
-from neo4j_agent_memory.write.curation import _inputs, score
+from neo4j_agent_memory.write.curation import BLOCK_CODES, _band, _inputs, score
 from neo4j_agent_memory.write.curation_candidates import equivalence
 
 
@@ -56,6 +56,25 @@ def test_explicit_support_counts_agents_but_no_run_evidence():
     assert counts["agents"] == 2 and score(counts) == pytest.approx(.35 * 2 / 3)
     assert counts["runs"] == counts["users"] == counts["trusted"] == counts["verdict_balance"] == 0
     assert all(not s["verdicts"] and not s["runs"] for s in counts["support"])
+
+
+def test_every_promotion_block_is_declared():
+    config = MemoryConfig().curation
+    clean = dict(agents=2, users=2, trusted=1, contradicts_curated=0, agent_ids=["a"])
+    held = dict(clean, agents=1, users=1, trusted=0, contradicts_curated=1)
+    claim = fact(sources=[{}])
+    capped = {"a": config.max_auto_per_agent_per_day}
+    produced = set()
+    for items, inputs, spent in (
+        ([fact(subject=None)], held, {}),
+        ([fact(entities={}), fact(entities={}, object="Porto")], clean, {}),
+        ([fact()], clean, {}),
+        ([claim], clean, capped),
+    ):
+        inputs = dict(inputs, blocked=[])
+        assert _band(items, inputs, config.promote_at, config, spent) == "review"
+        produced.update(inputs["blocked"])
+    assert produced == set(BLOCK_CODES)
 
 
 @pytest.mark.parametrize("name", ["max_auto_per_agent_per_day", "max_review_per_agent_per_day"])

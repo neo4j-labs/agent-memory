@@ -47,6 +47,11 @@ if TYPE_CHECKING:
 COUNTS = (("agents", 0.35, 3), ("users", 0.25, 3), ("runs", 0.20, 5))
 VERDICT_WEIGHT = 0.20
 
+# A claim with one of these could not be compared or scored in full.
+CLAIM_BLOCKS = ("structured_fact", "about", "sources")
+# Every reason a proposal can be held back from automatic promotion.
+BLOCK_CODES = (*CLAIM_BLOCKS, "wording", "agents", "users", "trusted", "contradicts_curated", "daily_cap")
+
 
 def score(inputs: dict) -> float:
     base = sum(weight * min(inputs[key] / limit, 1) for key, weight, limit in COUNTS)
@@ -125,7 +130,7 @@ async def recount(memory: Memory, support_ids: Sequence[str], *, excluding_runs:
         # remaining claim against the workspace or resolve a contradiction.
         inputs["contradicts_curated"] = int(bool(proposal.get("supersedesId")))
         previous = json.loads(proposal["inputs"]).get("blocked", ())
-        inputs["blocked"] = [b for b in previous if b in ("structured_fact", "about", "sources")]
+        inputs["blocked"] = [b for b in previous if b in CLAIM_BLOCKS]
         if wordings_differ([items[i] for i in ids]):
             inputs["blocked"].append("wording")
         _support_blocks(inputs)
@@ -348,7 +353,7 @@ class _Admission:
 
         # A refresh is exempt even if changing the evidence requires a new id.
         unscored = value < config.review_at and any(
-            code in inputs["blocked"] for code in ("structured_fact", "about", "sources"))
+            code in inputs["blocked"] for code in CLAIM_BLOCKS)
         review_agents = inputs["agent_ids"] if unscored and not previous else []
         created = None
         if review_agents:
