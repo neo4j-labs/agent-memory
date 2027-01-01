@@ -13,7 +13,7 @@ dependencies = [
     # `pydantic-ai-slim[openai,anthropic]`). AGENT_MODEL=test needs none.
     "pydantic-ai-slim[openai]>=2.0,<3",
     "pydantic-settings>=2.6,<3",
-    "sse-starlette>=3.4,<4",
+    "sse-starlette>=3.4,<5",
     "python-dotenv>=1.0,<2",
     # `gliner2` brings GLiNER2.5, which extracts against the active ontology;
     # `sentence-transformers` brings the local embedder. No LLM extra: the
