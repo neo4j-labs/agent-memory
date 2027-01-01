@@ -1,0 +1,5 @@
+main thread: Book us a table at Prado on Friday.
+worker thread: Find us flights to Lisbon on 9 May.
+worker thread: When is the last train back from Sintra?
+running loop: Pack the adapter.
+<SyncMemory over Memory (closed)>

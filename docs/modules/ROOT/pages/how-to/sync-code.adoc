@@ -156,16 +156,23 @@ Code reaches that thread only when the memory runs it, such as an embedder or a 
 
 == Use it with Neo4j
 
-Build the store with `Neo4jStore.connect(...)`, as xref:how-to/connect-neo4j.adoc[] shows, and wrap the memory before anything else uses it.
+Build the store with `Neo4jStore.connect(...)`, as xref:how-to/connect-neo4j.adoc[] shows, wrap the memory before anything else uses it, and make every call through the wrapper, `setup()` and `close()` included:
+
+[source,python]
+----
+include::example$sync-code-neo4j/sync_neo4j.py[tags=neo4j]
+----
+
+[source,text]
+----
+include::example$sync-code-neo4j/sync_neo4j.out[]
+----
+
 The Neo4j driver's asynchronous connections belong to the event loop that first used them, and the wrapper runs every call on its own loop, so a store whose driver has already been used on another loop, for example by an `asyncio.run(memory.setup())` before wrapping, is not supported.
 Calling `asyncio.run()` once per call over the same `Neo4jStore` can fail for the same reason; the wrapper's single loop avoids it.
 
-[NOTE]
-.Not run on Neo4j
-====
-The examples on this page run on embedded Relate.
-What this section says about Neo4j comes from the code and from the library's own tests, which run against a Neo4j server only in a separate CI job; it was not run for this page.
-====
+Two examples above use the memory on a second loop, which works on Relate only: the one with `owns_memory=False`, and the one with `timeout`, which runs `setup()` and `close()` in `asyncio.run()`.
+With a `Neo4jStore` both stop with `RuntimeError: Event loop is closed`.
 
 == Pitfalls
 
