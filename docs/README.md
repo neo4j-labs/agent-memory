@@ -155,7 +155,8 @@ These are the only keys the runner accepts in `group.toml`.
 | Key | Meaning |
 |---|---|
 | `run` | Python and shell steps in reader order |
-| `background` | Server commands in `run` that stay alive during later steps |
+| `server` | A server command in `run` that stays alive during later steps |
+| `tck_only` | Shell steps in `run` that only the `relate / tck` job runs |
 | `not_run` | Excluded shell files and a reason for each |
 | `backend` | `"relate"` (default) or `"neo4j"` |
 | `models`, `stand_in` | Provider files and the scripted replacement for a model-backed group |
@@ -179,16 +180,16 @@ A wrapper containing just `python remember.py` owns `remember.py`. List the wrap
 
 Each foreground snippet runs with `sh -e` and a five-minute timeout. The runner substitutes the attributes from `docs/antora.yml`, using the repository root for `{checkout-dir}`. A group has a temporary home and working directory. A `cd` sets the directory for the next step. Python and shell steps share the group's files, scripted models and backend settings. Put standard input in `name.in` and use synthetic values only. Each step starts a new process, so keep commands that depend on a shell variable in one snippet.
 
-For the reference server, mark the long-running command in `background` as well. This starts the server at its position in `run`, after `tokens.sh` reads `tokens.in` and writes `tokens.toml`.
+For the reference server, name the long-running command in `server` as well. This starts the server at its position in `run`, after `tokens.sh` reads `tokens.in` and writes `tokens.toml`.
 
 ```toml
 run = ["tokens.sh", "start.sh"]
-background = ["start.sh"]
+server = "start.sh"
 ```
 
 The runner asks the loopback server to bind a free port, makes an authenticated request to `/v1/meta` and checks the agent ID. It stops the process when the group ends, including after a timeout or failure.
 
-The two commands that run the full conformance kit, `conformance-kit/run-relate.sh` and `report.sh`, run in the `relate / tck` job. The runner stages the checkout's `conformance/` in the temporary directory so reports do not overwrite local files. The job requires the documentation test to pass. The library suite accepts its exact skip reason only for that test. Run it locally with `.github/scripts/run_suite.sh tck relate`.
+The two commands that run the full conformance kit, `conformance-kit/run-relate.sh` and `report.sh`, are listed in its `tck_only` and run in the `relate / tck` job. The runner stages the checkout's `conformance/` in the temporary directory so reports do not overwrite local files. The job requires the documentation test to pass. The library suite accepts its exact skip reason only for that test. Run it locally with `.github/scripts/run_suite.sh tck relate`.
 
 For a command that needs external services or a network install, give the file a specific reason under `[not_run]` at the end of the group's manifest. An excluded file cannot also be in `run`.
 
