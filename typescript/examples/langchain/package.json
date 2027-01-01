@@ -9,17 +9,17 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@langchain/core": "^1.2",
-    "@langchain/openai": "^1.5",
+    "@langchain/core": "^1.5",
+    "@langchain/openai": "^1.9",
     "@neo4j-labs/agent-memory": "file:../..",
-    "langchain": "^1.5",
+    "langchain": "^1.6",
     "zod": "^4.6"
   },
   "devDependencies": {
-    "@types/node": "^22.0.0",
-    "tsx": "^4.0.0",
+    "@types/node": "^22.20.8",
+    "tsx": "^4.23.16",
     "typescript": "^5.9.3",
-    "vitest": "^5.0.0"
+    "vitest": "^5.1.2"
   },
   "engines": {
     "node": ">=22.23.4"

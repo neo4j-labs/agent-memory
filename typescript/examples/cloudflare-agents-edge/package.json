@@ -17,15 +17,15 @@
   "dependencies": {
     "@ai-sdk/openai": "^4.0",
     "@neo4j-labs/agent-memory": "file:../..",
-    "ai": "^7.0"
+    "ai": "^7.1"
   },
   "devDependencies": {
     "@ai-sdk/provider": "^4.0",
     "@cloudflare/vitest-pool-workers": "^0.23.0",
-    "@cloudflare/workers-types": "^5.20260911.1",
+    "@cloudflare/workers-types": "^5.20261217.1",
     "typescript": "^5.9.3",
     "vitest": "^4.1.0",
-    "wrangler": "^4.131.0"
+    "wrangler": "^4.176.0"
   },
   "overrides": {
     "sharp": "^0.35.5",

@@ -14,13 +14,13 @@
   "dependencies": {
     "@ai-sdk/openai": "^4.0",
     "@neo4j-labs/agent-memory": "file:../..",
-    "ai": "^7.0"
+    "ai": "^7.1"
   },
   "devDependencies": {
     "@ai-sdk/provider": "^4.0",
-    "@types/node": "^22.0.0",
-    "tsx": "^4.0.0",
+    "@types/node": "^22.20.8",
+    "tsx": "^4.23.16",
     "typescript": "^5.9.3",
-    "vitest": "^5.0.0"
+    "vitest": "^5.1.2"
   }
 }
