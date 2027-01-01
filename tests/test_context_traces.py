@@ -294,6 +294,17 @@ async def test_scope_isolation(store):
     assert [l.sources[0] for l in lines(await memory.context(QUERY, Scope("")))] == [shared]
 
 
+async def test_equally_similar_runs_show_the_newest(store):
+    """Runs of the same task tie by vector; the newest is the one shown (it is the most current)."""
+    memory = await make(store)
+    older = await trace(memory, "u1", "c1", "booking", ["a", "b"], outcome="Old plan.")
+    newer = await trace(memory, "u1", "c2", "booking", ["a", "b"], outcome="New plan.")
+    for _ in range(3):
+        assert [l.sources[0] for l in lines(await memory.context(QUERY, Scope("u1")))] == [newer]
+    kept = await make(store, ON.with_values({"context.traces_dedupe": False}))
+    assert [l.sources[0] for l in lines(await kept.context(QUERY, Scope("u1")))] == [newer, older]
+
+
 async def test_no_embedder_finds_a_trace_by_keywords(store):
     """context()'s trace fulltext leg runs without an embedder."""
     memory = await make(store)

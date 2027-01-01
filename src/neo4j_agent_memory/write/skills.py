@@ -91,10 +91,39 @@ def _lint(done: learn.Distilled, selected: list[str], threshold: float):
         earlier = [j for j, other in enumerate(sources) if i != j and
                    all(cid in other and max(other[cid]) < min(calls) for cid, calls in positions.items())]
         metrics.append({"coverage": coverage, "dependsOn": earlier})
+    warnings += _tool_warnings(done)
     supported = set().union(*(set(positions) for positions in sources))
     if len(supported) < len(sources):
         warnings.append("Fewer runs ground this draft than it has steps.")
     return metrics, warnings, len(supported) / len(selected)
+
+
+def _tool_warnings(done: learn.Distilled) -> list[str]:
+    """A step that names a tool should cite, in each run it cites, a call of that tool: a step's
+    citation shows the tools of the calls it made, a call's citation its own tool."""
+    called: dict[int, set[str]] = {}  # id of a step's ref -> the tools its calls used
+    step_refs = {key: ref for key, ref in done.rendered.refs.items() if ref.label == "AgentStep"}
+    for key, ref in done.rendered.refs.items():
+        if ref.label == "ToolCall" and ref.tool:
+            owner = step_refs.get(key.rsplit(".", 1)[0])
+            if owner is not None:
+                called.setdefault(id(owner), set()).add(ref.tool)
+    warnings = []
+    for i, step in enumerate(done.result.steps):
+        if not step.tool:
+            continue
+        runs: dict[str, bool] = {}
+        for ref in step.sources:
+            if ref.label not in ("AgentStep", "ToolCall"):
+                continue
+            shows = ref.tool == step.tool if ref.label == "ToolCall" else step.tool in called.get(id(ref), ())
+            runs[ref.trace_id] = runs.get(ref.trace_id, False) or shows
+        missing = sum(1 for shows in runs.values() if not shows)
+        if missing:
+            runs_text = "1 run" if missing == 1 else f"{missing} runs"
+            warnings.append(f"Step {i + 1} names the tool {step.tool}, but its sources in {runs_text} "
+                            f"show no call of {step.tool}.")
+    return warnings
 
 
 def _redact_draft(result: learn.Validated, hook) -> None:

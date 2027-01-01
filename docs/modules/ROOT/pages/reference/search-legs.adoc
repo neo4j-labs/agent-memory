@@ -43,6 +43,7 @@ A fulltext leg checks the scope and any bindings after its index search.
 See xref:explanation/scope-and-isolation.adoc#level-read-costs[vector searches per kind and scope].
 For each space a vector leg asks its index for `k` times `search.fulltext_overfetch` rows and keeps the best `k`: of those that pass its filter after the index, where it has one (a statement's label, a preference's `category`, an entity merged into another, `success_only` for traces).
 Every leg, vector and fulltext, orders its rows by score and, among rows of equal score, the older first: a message by when it was written, then its place in its conversation, then its id; a statement by when it was said, then by its kind, its text and its id; an entity by when it was made, then its id; a trace by when it started, then its id.
+The vector leg of the past runs that `context()` and `recall_traces` show is the exception: among completed runs of equal vector score the newest comes first, by when it was completed, then its id, so a repeated task shows its most current run.
 So when more rows tie on score than a leg returns, both engines return the same ones, the oldest, as long as the tied rows are among the rows the leg read.
 A tie wider than that is still the index's choice, and the engines can choose differently; so can one engine after an index is rebuilt.
 Statements said at the same moment are ordered by their kind (a `Decision` before a `Fact` before a `Preference` before a `Rule`), then by their text, then by their id, on both engines.
