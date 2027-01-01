@@ -19,8 +19,7 @@ Two words are used throughout:
 |Python
 |3.11 to 3.14 (`requires-python` is `>=3.11,<3.15`)
 |3.13: on embedded Relate for every pull request and every change to the main line; on Neo4j for every change to the main line, nightly, and for a pull request only when it is opted in.
-3.11 and 3.14: with the library's own suite on embedded Relate, in the nightly run, which is skipped on a day the main line did not change.
-3.12 is not tested.
+3.11, 3.12 and 3.14: with the library's own suite on embedded Relate, for every pull request; 3.11 and 3.14 also in the nightly run, which is skipped on a day the main line did not change.
 
 |Neo4j
 |2026.x, the release line `Neo4jStore` is written for. The library does not check the server's version.
@@ -50,7 +49,8 @@ Later releases are allowed and not run by the library's suite.
 
 |Operating system
 |Not declared. `relate-db` publishes wheels for macOS (x86_64 and arm64), Linux (x86_64 and aarch64) and Windows (x86_64).
-|Linux x86_64 (Ubuntu 24.04) only.
+|The test suites: Linux x86_64 (Ubuntu 24.04) only.
+The README's samples, from the built wheel in a clean environment: also macOS (arm64) and Windows (x86_64), for every pull request.
 |===
 
 include::partial$not-run/clusters.adoc[]
@@ -486,7 +486,7 @@ None calls a model; every one but the PageRank leg reads only what is already st
 [NOTE]
 .Known limit: what is tested is narrower than what is declared
 ====
-The test suites run on Linux only, on Python 3.11, 3.13 and 3.14 (not 3.12), on `relate-db` 1.2.0 and on Neo4j 2026.10.2 Community Edition with GDS.
+The test suites run on Linux only, on Python 3.11 to 3.14, on `relate-db` 1.2.0 and on Neo4j 2026.10.2 Community Edition with GDS.
 A fresh install of `relate-db>=1.2` gets the newest release, which the library's suite has not run on.
 Neo4j Enterprise Edition, clusters and Aura are not tested, and a Neo4j server without the GDS plugin is tested only through a stand-in store that answers as one would.
 Where you can, use the versions in the project's lock file, and run the library's test suite against your own setup before you rely on it.

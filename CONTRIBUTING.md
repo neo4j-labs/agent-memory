@@ -156,7 +156,7 @@ Python 1.0 has no release or publish workflow on this branch. Do not add one as 
 
 | Trigger | Python and documentation behavior |
 |---|---|
-| Pull request opened, updated or reopened against `main` or `v1.0-graphrag-gds` | `ci.yml` runs the Relate library suite on Python 3.11 and 3.14 independently of the two 3.13 library shards. The kit, adapters, notebooks and documentation build use 3.13. |
+| Pull request opened, updated or reopened against `main` or `v1.0-graphrag-gds` | `ci.yml` runs the Relate library suite on Python 3.11, 3.12 and 3.14 independently of the two 3.13 library shards, and installs the built wheel on macOS and Windows to run the README samples. The kit, adapters, notebooks and documentation build use 3.13. |
 | Same pull request with `ci:neo4j` | `ci-neo4j.yml` also runs all suites with Python 3.13 and Neo4j 2026.10.2 with GDS. Adding a label while `ci:neo4j` is present triggers a run. |
 | Push to `main` or `v1.0-graphrag-gds` | Both workflows on Python 3.13 |
 | Scheduled `nightly.yml` at 03:23 UTC, once registered | Both workflows and the Python 3.11 and 3.14 Relate library jobs when `main` has a commit in the last 24 hours. Only the activity check runs otherwise. |

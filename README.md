@@ -747,7 +747,7 @@ GitHub Actions runs the workflows in `.github/workflows/`. CI is advisory. The P
 
 | When | What runs |
 |---|---|
-| Pull request opened, updated or reopened into `main` or `v1.0-graphrag-gds` | `ci.yml` runs the library on embedded Relate with Python 3.11, 3.13 and 3.14. Only 3.13 splits it across two shards and runs the compliance kit, LangChain and Pydantic AI adapters, example notebooks, `Python / static checks` and `docs / site` in separate jobs. |
+| Pull request opened, updated or reopened into `main` or `v1.0-graphrag-gds` | `ci.yml` runs the library on embedded Relate with Python 3.11 to 3.14, and the samples of this page from the built wheel on macOS and Windows. Only 3.13 splits it across two shards and runs the compliance kit, LangChain and Pydantic AI adapters, example notebooks, `Python / static checks` and `docs / site` in separate jobs. |
 | A pull request into either branch labelled `ci:neo4j` | `ci-neo4j.yml` adds three Python 3.13 library shards, each with its own Neo4j 2026.10.2 service with GDS. A fourth service runs the compliance kit, adapters and example notebooks in sequence. All four jobs set `NAM_TEST_REQUIRE_NEO4J=1`. Adding the label starts a run. |
 | A pull request into either branch labelled `ci:scale` | `scale.yml` runs the full workload on Relate and a dedicated Neo4j service with GDS. Adding the label starts a run. |
 | Push to `main` or `v1.0-graphrag-gds` | `ci.yml` and `ci-neo4j.yml` run on 3.13. Pushes to `v1.0-graphrag-gds` also run `scale.yml`. A newer push to `v1.0-graphrag-gds` cancels the previous push run of each of the two CI workflows. |
