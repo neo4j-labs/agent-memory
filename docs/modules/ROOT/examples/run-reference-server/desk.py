@@ -10,7 +10,7 @@ from neo4j_agent_memory.stores import RelateStore
 
 @asynccontextmanager
 async def open_desk():
-    port = int(os.getenv("DESK_PORT", "8000"))
+    port = int(os.getenv("DOCS_SERVER_PORT", "8000"))
     endpoint = f"http://127.0.0.1:{port}"
     async with HttpRemote(endpoint, api_key=getpass("Agent token: ")) as remote:
         info = await remote.identify()
