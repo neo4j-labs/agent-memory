@@ -8,9 +8,10 @@ This page explains how {product} 1.0 relates to the other two: why it replaces v
 The steps of moving an application are in xref:how-to/migrate-from-0-8.adoc[].
 
 [NOTE]
-.Read, not run: version 0.8
+.Read from source: version 0.8
 ====
-What this page says about 0.8 was read from the source of 0.8.0, the latest 0.8 release on PyPI; none of 0.8's code was run, against any database.
+What this page says about 0.8 was read from the source of 0.8.0, the latest 0.8 release on PyPI.
+What was run with 0.8 is on xref:how-to/migrate-from-0-8.adoc[].
 ====
 
 == Three things with one name
