@@ -43,7 +43,7 @@ include::example$run-reference-server/start.sh[]
 == Terminal 2 — pull, write offline and push
 
 Activate the agent's environment and change to the private directory from terminal 1.
-Save this as `desk.py`. Leave `DESK_PORT` unset for the default port.
+Save this as `desk.py`. Leave `DOCS_SERVER_PORT` unset for the default port.
 The script passes the endpoint and original token directly to xref:reference/sync.adoc#api-httpremote[`HttpRemote`].
 It uses `identify()` to check the agent and match both embedding settings before setting up the cache.
 

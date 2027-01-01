@@ -164,6 +164,8 @@ These are the only keys the runner accepts in `group.toml`.
 | `uses` | Files from another group that the reader keeps beside these scripts |
 | `requires` | Modules needed by a framework adapter example |
 
+The `server` command must listen with `--host 127.0.0.1` and a `--port` number. The runner replaces that number with 0, waits for Uvicorn's `running on` log line and exports the port it names to later steps as `DOCS_SERVER_PORT`. A client script reads that variable and falls back to the port in the server command.
+
 `uses` is how a group starts from the sample store without a copy or a link of `trip_planning.py` (links break on Windows checkouts): with `uses = ["trip-planning/trip_planning.py"]` the tests copy that file into the run directory before the group's scripts run, where they can import it (`from trip_planning import build`), and `run` may name `trip_planning.py` to run it there first, as the reader does. Its output belongs to its own group: it is not compared or recorded here. The page tells the reader to create the store as `how-to/query-with-cypher.adoc` describes.
 
 A script that reads standard input gets the contents of `name.in` beside it, when that file exists, as if the reader had typed them; with none it reads an empty input. The groups `add-embedder/` (model-backed) and `connect-neo4j/` (Neo4j-backed) are working examples of the two kinds below.

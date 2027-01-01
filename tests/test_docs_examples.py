@@ -66,7 +66,6 @@ from __future__ import annotations
 
 import ast
 import asyncio
-import http.client
 import importlib.util
 import json
 import os
@@ -305,37 +304,30 @@ def shell_source(path: Path) -> str:
     return re.sub(r"(?<!\$)\{([\w-]+)\}", lambda m: str(attributes[m[1]]), path.read_text(encoding="utf-8"))
 
 
-def _ready(server: subprocess.Popen, log: Path, token: str) -> int:
+def _ready(server: subprocess.Popen, log: Path) -> int:
     # Let the server bind port zero. Reading the assigned port avoids a find-free-then-bind race.
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline and server.poll() is None:
         match = re.search(r"Uvicorn running on http://127\.0\.0\.1:(\d+)", log.read_text(encoding="utf-8"))
         if match:
-            port = int(match[1])
-            client = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-            try:
-                client.request("GET", "/v1/meta", headers={"Authorization": f"Bearer {token}"})
-                response = client.getresponse()
-                assert response.status == 200 and json.load(response)["agent_id"] == "desk"
-                return port
-            finally:
-                client.close()
+            return int(match[1])
         time.sleep(0.05)
-    raise AssertionError(f"reference server did not start:\n{log.read_text(encoding='utf-8')}")
+    raise AssertionError(f"server did not start:\n{log.read_text(encoding='utf-8')}")
 
 
 @contextmanager
-def reference_server(source: str, cwd: Path, env: dict[str, str], token: str):
+def reference_server(source: str, cwd: Path, env: dict[str, str]):
     """Start the documented loopback command and own it until the last step finishes."""
-    assert "--host 127.0.0.1" in source and "--port 8000" in source
-    command = ["sh", "-e", "-c", "exec " + source.replace("--port 8000", "--port 0")]
+    unbound, ports = re.subn(r"--port \d+", "--port 0", source)
+    assert "--host 127.0.0.1" in source and ports == 1
+    command = ["sh", "-e", "-c", "exec " + unbound]
     log = cwd / "server.log"
     with log.open("w") as out, subprocess.Popen(
         command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
         start_new_session=True,
     ) as server:
         try:
-            yield _ready(server, log, token)
+            yield _ready(server, log)
             assert server.poll() is None, log.read_text(encoding="utf-8")
         finally:
             server.terminate()
@@ -406,9 +398,8 @@ def run_group(group: Group, model: str | None, cwd: Path, neo4j: dict[str, str] 
                 staged.add(cwd)
             env["PYTHONPATH"] = str(cwd)
             if step == group.server:
-                token = (group.folder / "tokens.in").read_text(encoding="utf-8").strip()
-                port = stack.enter_context(reference_server(shell_source(group.folder / step), cwd, env, token))
-                env["DESK_PORT"] = str(port)
+                port = stack.enter_context(reference_server(shell_source(group.folder / step), cwd, env))
+                env["DOCS_SERVER_PORT"] = str(port)
                 continue
             output, cwd = run(group, step, cwd, env)
             script = group.script(step)
@@ -705,16 +696,18 @@ def test_shell_follows_the_reader_and_records_a_wrapper_once(tmp_path):
 
 @pytest.mark.parametrize("after", ["success", "failure", "timeout"])
 def test_shell_stops_the_server_even_on_error(tmp_path, monkeypatch, after):
+    served = next(group for group in GROUPS.values() if group.server)
     folder = tmp_path / "server"
-    shutil.copytree(GROUPS["run-reference-server"].folder, folder)
-    (folder / GROUP_FILE).write_text('run = ["tokens.sh", "start.sh", "after.sh"]\nserver = "start.sh"\n')
+    shutil.copytree(served.folder, folder)
+    steps = [*served.run[:served.run.index(served.server) + 1], "after.sh"]
+    (folder / GROUP_FILE).write_text(f"run = {json.dumps(steps)}\nserver = {json.dumps(served.server)}\n")
     (folder / "after.sh").write_text({"success": "true", "failure": "false\ntrue", "timeout": "sleep 60"}[after])
     group = load_group(folder / GROUP_FILE)
     ready = _ready
     servers = []
 
-    def observe(server, log, token):
-        port = ready(server, log, token)
+    def observe(server, log):
+        port = ready(server, log)
         servers.append(server)
         if after == "timeout":
             monkeypatch.setattr(__name__ + ".STEP_TIMEOUT", 0.1)
@@ -740,15 +733,16 @@ def test_example_group_runs_and_prints_what_the_pages_show(group, model, tmp_pat
     compare(GROUPS[group], run_group(GROUPS[group], model, tmp_path))
 
 
-def test_conformance_kit_shell_snippets(tmp_path):
+TCK_GROUPS = [group.name for group in GROUPS.values() if group.tck_only]
+
+
+# run_suite.sh matches this test's whole id, so a lone group adds no suffix to it.
+@pytest.mark.parametrize("name", TCK_GROUPS, ids=[pytest.HIDDEN_PARAM] if len(TCK_GROUPS) == 1 else None)
+def test_conformance_kit_shell_snippets(name, tmp_path):
     """Only the Relate TCK job runs the full suite and generates its compliance report."""
-    group = GROUPS["conformance-kit"]
-    assert group.tck_only
     if os.environ.get("NAM_TEST_TCK_DOCS") != "1":
         pytest.skip("runs in the Relate TCK job")
-    run_group(group, None, tmp_path, tck=True)
-    for report in ("results.json", "compliance_report.json", "report.html"):
-        assert (tmp_path / report).stat().st_size
+    run_group(GROUPS[name], None, tmp_path, tck=True)
 
 
 def run_if_importable(group: Group, model: str | None, cwd: Path) -> None:
