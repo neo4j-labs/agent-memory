@@ -6,4 +6,8 @@ The provider files in these tabs are not run against OpenAI or a real Ollama ser
 The tests construct each one with neo4j-graphrag's classes and the client packages replaced by stubs, which checks the class names and the keyword arguments neo4j-graphrag accepts, and then run the example with scripted stand-in models.
 Nothing a stub does not check has reached a real client: the model names, a key or a server, and arguments passed through to the client such as `base_url`, `timeout` or `max_retries`.
 The output shown comes from the stand-ins; a real model's answers will differ.
+
+Separately, a maintainer ran the https://github.com/neo4j-labs/agent-memory/blob/{repository-branch}/examples/README.md#last-maintainer-run[example notebooks] 01, 02, 04 and 05 with OpenAI chat and embedding models, and 03 with an OpenAI embedder only, on 2027-01-01.
+Those runs used each notebook's own models cell, not the files in these tabs, and no Ollama run is recorded.
+Notebook 06 uses no model.
 ====
