@@ -53,6 +53,30 @@ jobs:
       - name: Check types, lint and verify the wheel
         run: .github/scripts/check_static.sh
 
+  wheel:
+    name: wheel and README samples (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    env:
+      UV_PYTHON: "3.13"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        timeout-minutes: 5
+        with:
+          version: "0.11.29"
+          enable-cache: true
+          cache-suffix: wheel
+      # A user's install: the newest relate-db the metadata allows, not the locked one.
+      - name: Install the built wheel in a clean environment and run the README samples
+        run: uv run --no-project .github/scripts/wheel_quickstart.py
+
   pythons:
     name: relate / library (Python ${{ matrix.python }})
     if: github.event_name == 'pull_request'
@@ -61,8 +85,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Follow the endpoints of requires-python in pyproject.toml if #539 changes the floor.
-        python: ["3.11", "3.14"]
+        # Every supported minor but 3.13, which the jobs below run. Follow requires-python in
+        # pyproject.toml if #539 changes the floor.
+        python: ["3.11", "3.12", "3.14"]
     env:
       UV_PYTHON: ${{ matrix.python }}
     steps:

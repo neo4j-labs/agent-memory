@@ -279,7 +279,9 @@ include::example$pydantic-ai/by_hand.out[]
 == Pitfalls
 
 * *The memory must be the async `Memory`.* `MemoryCapability`, `load_history()`, `save_messages()` and `memory_toolset()` raise `TypeError` for a `SyncMemory`. Over a memory that lacks a call one of the offered tools makes, such as an implementation of the protocol without `recall_traces`, `memory_toolset()`, and the capability when its tools are built at the start of a run, raise `TypeError` naming the missing call, before the model is called: leave the tool out of `tools` or `include`.
-The adapter's tests run agents with `await agent.run()`; `agent.run_sync()` has not been tested with it.
+In a script without `async`, `agent.run_sync()` works too, but it runs on the thread's current event loop, and a Neo4j driver belongs to the loop that first used it.
+Keep one loop: create it, make it current with `asyncio.set_event_loop(loop)`, and call `loop.run_until_complete(memory.setup())` before `agent.run_sync()`.
+Embedded Relate also works when the memory is opened in a separate `asyncio.run()`.
 * *A failure after the run is logged, not raised.* When storing the messages or recording the trace fails, for example on a read-only memory, the capability logs a warning on the logger `neo4j_agent_memory_pydantic_ai` and returns the run's result.
 Pass `strict=True` to have it raise instead; when the run itself raised, the failure is added as a note to the run's exception.
 * *The system prompt is stored with the role `system`.* `load_history()` replays it as a system prompt, and `learn()`, with `learn.rules` on, reads `system` messages as trusted policy text.

@@ -9,9 +9,11 @@ Migrating means rewriting the calls into memory and, if you want to keep what 0.
 Why 1.0 is a rewrite and what it kept from 0.8 is explained in xref:explanation/hosted-service-and-0-8.adoc[].
 
 [NOTE]
-.Not run: version 0.8
+.What was run with version 0.8
 ====
-What this page says about 0.8 was read from the source of 0.8.0, the last 0.8 release on PyPI; none of 0.8's code was run, against any database.
+What this page says about 0.8 was read from the source of 0.8.0, the last 0.8 release on PyPI.
+`scripts/verify/from_0_8.sh` writes a small graph with the released 0.8.0 on Neo4j, without a model, and runs this page's steps on it: what 1.0 does with that database, the copy into a new store, and an integration package installed beside 0.8.
+The same steps pass with 0.9.0.
 Every example on this page runs 1.0.
 ====
 
@@ -190,10 +192,10 @@ include::example$migrate-from-0-8/open_0_8_graph.out[]
 On that graph, `setup()` and `migrate()` both raise `SchemaError` and change nothing.
 The message does not mention 0.8: it says the store was not created by this library or by NAMS, the hosted Neo4j Agent Memory Service.
 1.0 tells stores apart by its own schema record and by index names, not by anything of 0.8's: it refuses a store that holds data, has no schema record of its own, and has neither an index under one of the hosted service's index names nor a vector index under a name of 1.0's schema that lacks the filterable properties 1.0 declares.
-The 0.8.0 index names read from its source are none of those, which is why the graph above is refused; this was run on that imitation on Relate only, not on a database 0.8 wrote.
+The 0.8.0 index names are none of those, which is why the graph above is refused, and so is a database 0.8.0 wrote on Neo4j.
 A database that held an index under one of those names would be taken for a store the hosted service wrote, which `migrate()` changes.
-A database in which 0.8 created its indexes but stored no nodes counts as empty: `setup()` creates 1.0's schema beside 0.8's indexes.
-On Relate that works; on Neo4j it was not run, and a new database is the simpler choice.
+A database that 0.8 only connected to is refused too: on its first connection 0.8 stores two `SchemaMigration` nodes beside its indexes, so the database is not empty.
+Deleting the nodes of a 0.8 database does not make it ready for 1.0. 0.8's indexes stay, and Neo4j skips each of 1.0's that covers the same label and properties as one of them. The first `setup()` returns, and the next one raises `SchemaError` and lists what is missing.
 
 Give 1.0 a new, empty database or a new Relate file.
 A 1.0 `Memory` pointed at the 0.8 database cannot change it: with no 1.0 schema record there, every write raises `SchemaError` before anything is written, and `setup()` refuses the database as above.
@@ -233,7 +235,7 @@ include::example$migrate-from-0-8/copy_messages.py[tags=run]
 include::example$migrate-from-0-8/copy_messages.out[]
 ----
 
-* *Read the 0.8 database with a store's `read()` only.* With 0.8 on Neo4j, open it with `Neo4jStore.connect` and pass that store as `source`; do not create a `Memory` on it or call `setup()` on it. `read()` runs in a read transaction and returns times as Python `datetime` values. Reading a real 0.8 database on Neo4j was not run: the query was run on the Relate graph above, written in 0.8.0's shape from its source.
+* *Read the 0.8 database with a store's `read()` only.* With 0.8 on Neo4j, open it with `Neo4jStore.connect` and pass that store as `source`; do not create a `Memory` on it or call `setup()` on it. `read()` runs in a read transaction and returns times as Python `datetime` values.
 * *Give each conversation an id that includes the user.* In 1.0 a conversation id names one conversation in the whole database (see the known limit below), while 0.8's session ids were per user, so two users may have used the same one, as Alice and Bob did with `trip-planning` above. The copy names each conversation `user:session`. Copied under the session id alone, the second user's conversation is refused with `ScopeError` and the copy stops there, at the same place on every run.
 * *Choose the users.* 0.8 recorded a user on a conversation (`user_identifier`) only when your application passed one; the copy files the others under the user you name in `default_user`.
 * *Sessions become conversations.* If your application gave one session several conversations (0.8's `conversation_id` argument), group by the conversation's `id` instead of its `session_id`.
@@ -283,7 +285,6 @@ To request an adapter, https://github.com/neo4j-labs/agent-memory/issues/new[ope
 ====
 Both integration packages require `{product}` with no version bound, so installing one into an environment that holds 0.8 keeps 0.8, and importing the integration then fails with `ModuleNotFoundError` for `neo4j_agent_memory.api`, a module 0.8 does not have.
 Install 1.0 first, in an environment without 0.8.
-This is read from the packages' requirements and imports; it was not run.
 ====
 
 [#configuration]
