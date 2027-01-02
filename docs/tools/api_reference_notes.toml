@@ -1111,6 +1111,7 @@ text = "Call xref:reference/memory.adoc#api-memory-session[`memory.session(conte
 ["spaces.grants_org_read"]
 text = "Give a caller read access to shared workspace memory."
 returns = "The workspace read grant in a tuple."
+["spaces.grants_org_read".example]
 
 ["spaces.grants_user"]
 text = "Build a personal session for one user."
@@ -1121,6 +1122,9 @@ team = "The team to read. Omit it to exclude team access."
 ["spaces.grants_user".raises]
 TypeError = "A supplied id is not a string."
 ValueError = "A supplied id is empty or contains an asterisk."
+["spaces.grants_user".example]
+user = "alice"
+team = "guides"
 
 ["spaces.grants_user_agent"]
 text = "Let an agent serve one user. This set excludes the agent record, success criteria and assigned ontology revisions."
@@ -1132,6 +1136,10 @@ team = "The team to read. Omit it to exclude team access."
 ["spaces.grants_user_agent".raises]
 TypeError = "A supplied id is not a string."
 ValueError = "A user or team id is empty, or an id contains an asterisk."
+["spaces.grants_user_agent".example]
+user = "alice"
+agent = "travel"
+team = "guides"
 
 ["spaces.grants_agent_wide"]
 text = "Read the agent record, its criteria and assigned ontology revisions across users."
@@ -1142,18 +1150,24 @@ team = "The team to read. Omit it to exclude team access."
 ["spaces.grants_agent_wide".raises]
 TypeError = "A supplied id is not a string."
 ValueError = "A team id is empty or an id contains an asterisk."
+["spaces.grants_agent_wide".example]
+agent = "travel"
+team = "guides"
 
 ["spaces.grants_workspace"]
 text = "Give a workbench member access to review runs and shared memory."
 returns = "Read and share across all four kinds of space, with user reads limited to runs. Includes forget on agents and teams."
+["spaces.grants_workspace".example]
 
 ["spaces.grant_admin"]
 text = "Allow direct workspace writes when `curation.direct_writes` is enabled."
 returns = "The workspace write grant in a tuple. This alone cannot authorize a wipe."
+["spaces.grant_admin".example]
 
 ["spaces.grants_workspace_admin"]
 text = "Give a workbench administrator the permissions needed to wipe the workspace."
 returns = "The workbench member grants plus write and forget on the workspace."
+["spaces.grants_workspace_admin".example]
 
 ["spaces.grants_team_writer"]
 text = "Write a team statement for a user. Name the user and team on the session. Add the user's own grants to also create a personal conversation."
@@ -1163,6 +1177,8 @@ team = "The team's id."
 ["spaces.grants_team_writer".raises]
 TypeError = "The team id is not a string."
 ValueError = "The team id is empty or contains an asterisk."
+["spaces.grants_team_writer".example]
+team = "guides"
 
 ["spaces.check"]
 text = "Return `None` if the session has the requested permission on the space. A write includes read. A read can still be limited to runs or to run numbers alone. Use xref:reference/scope.adoc#api-readable[`readable()`] to see these restrictions."
