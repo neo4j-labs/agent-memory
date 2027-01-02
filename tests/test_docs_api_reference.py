@@ -166,9 +166,8 @@ def _tagged(text: str) -> dict[str, str]:
 def test_session_table_lists_exactly_the_delegated_calls_with_their_signatures():
     from neo4j_agent_memory import session
 
-    expected = list(session._VERBS)
-    for groups in (session._NAMESPACES, session._WORKBENCH):
-        expected.extend(f"{namespace}.{method}" for namespace, methods in groups.items() for method in methods)
+    expected = [f"{namespace}.{method}" if namespace else method
+                for namespace, methods in session.DELEGATED_CALLS.items() for method in methods]
     texts = GEN.render()
     table = _tagged(texts["api-scope.adoc"])["MemorySession"]
     links = re.findall(r"xref:reference/(\w+)\.adoc#([\w-]+)\[`session\.([\w.]+)`\]", table)
@@ -181,7 +180,8 @@ def test_session_table_lists_exactly_the_delegated_calls_with_their_signatures()
 def test_adding_a_delegated_call_requires_a_note(monkeypatch):
     from neo4j_agent_memory import session
 
-    monkeypatch.setattr(session, "_VERBS", (*session._VERBS, "new_call"))
+    calls = session.DELEGATED_CALLS
+    monkeypatch.setattr(session, "DELEGATED_CALLS", {**calls, "": (*calls[""], "new_call")})
     with pytest.raises(SystemExit, match=r"MemorySession\.new_call has no feature setting note"):
         GEN.render()
 
