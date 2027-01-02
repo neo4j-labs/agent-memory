@@ -1,0 +1,290 @@
+= Share memory between agents and a team
+:description: Give two support desk agents access to a team rule, keep a customer's ticket private, publish a policy and check what survives erasure.
+
+include::partial$unreleased.adoc[]
+
+In this tutorial you build a support desk where the support and billing agents serve Alice and Bob.
+You share an escalation rule with the care team, review a refund policy for the whole workspace and check what Bob can still see after you forget Alice.
+
+Allow about twenty minutes.
+Everything runs on embedded Relate, with no model, server or network connection.
+
+== Before you start
+
+Install {product} with the `relate` extra as described in xref:install.adoc[] and activate that Python environment.
+Follow xref:tutorials/first-memory.adoc[] first to learn how to store and search messages.
+
+Work in a new folder outside the repository checkout.
+Run each script once, in order, from this folder.
+On Windows, use any empty folder.
+
+[source,shell]
+----
+include::example$team-sharing/make-folder.sh[]
+----
+
+== Step 1: Register the support and billing agents
+
+The application opens one store for the support desk and registers both agents with xref:reference/scope.adoc#api-scope-workspace[`Scope.workspace()`].
+Turn on `agents.enabled` to let the agents share memory and `curation.enabled` to let a reviewer publish a fact.
+
+Save this as `desk.py`.
+
+[source,python]
+----
+include::example$team-sharing/desk.py[]
+----
+
+Run it in your terminal.
+
+[source,shell]
+----
+include::example$team-sharing/run-desk.sh[]
+----
+
+You should see this output.
+
+[source,text]
+----
+include::example$team-sharing/desk.out[]
+----
+
+Later scripts import `desk()` to reopen `desk.rl` and check its schema with xref:reference/memory.adoc#api-memory-setup[`setup()`].
+Only this script calls xref:reference/namespaces.adoc#api-agents-create[`agents.create()`].
+See xref:how-to/manage-agents.adoc[] for the rest of an agent's lifecycle.
+
+== Step 2: Save Alice's conversation and preference
+
+A *session* ties calls to one conversation and to the xref:reference/scope.adoc#api-principal[principal] acting for a user.
+Here the principal is the `support` agent acting for Alice.
+A *grant* gives that principal a permission, such as reading the team's memory.
+
+Save this as `chat.py`.
+
+[source,python]
+----
+include::example$team-sharing/chat.py[]
+----
+
+Run it in your terminal.
+
+[source,shell]
+----
+include::example$team-sharing/run-chat.sh[]
+----
+
+You should see this output.
+
+[source,text]
+----
+include::example$team-sharing/chat.out[]
+----
+
+The xref:reference/scope.adoc#api-sessioncontext[`SessionContext`] names the conversation, the user, the agent and the team.
+The xref:reference/scope.adoc#api-grants-user-agent[`grants_user_agent`] set lets the agent serve Alice and read the team's memory.
+Her preference defaults to the personal level.
+The scripts use one conversation per agent and customer, so `chat()` can reopen the same conversation in a later step.
+
+== Step 3: Share the escalation rule with the care team
+
+For this write, give Alice's session xref:reference/scope.adoc#api-grants-team-writer[`grants_team_writer("care")`] as well.
+Set `level="team"` on xref:reference/namespaces.adoc#api-long-term-add-fact[`add_fact()`] to share the rule.
+
+Save this as `team.py`.
+
+[source,python]
+----
+include::example$team-sharing/team.py[]
+----
+
+Run it in your terminal.
+
+[source,shell]
+----
+include::example$team-sharing/run-team.sh[]
+----
+
+You should see this output.
+
+[source,text]
+----
+include::example$team-sharing/team.out[]
+----
+
+The name `team:care` identifies the space that holds the fact.
+The application decides team membership through grants.
+See xref:how-to/scope-memory.adoc[] for how to choose a level.
+
+== Step 4: Check what Bob can read
+
+Use the same agent and team for Bob.
+Search for the escalation rule, then repeat the preference search from Step 2.
+
+Save this as `bob.py`.
+
+[source,python]
+----
+include::example$team-sharing/bob.py[]
+----
+
+Run it in your terminal.
+
+[source,shell]
+----
+include::example$team-sharing/run-bob.sh[]
+----
+
+You should see this output.
+
+[source,text]
+----
+include::example$team-sharing/bob.out[]
+----
+
+Bob finds the team rule.
+The empty list shows that his session cannot see Alice's email preference.
+Compare the levels in xref:explanation/scope-and-isolation.adoc#isolation-table[Who can read what].
+
+== Step 5: Keep an agent fact bound to Alice
+
+Record what the support agent needs for Alice's ticket.
+Store it with `level="agent"`, then search for it as Bob.
+
+Save this as `bound.py`.
+
+[source,python]
+----
+include::example$team-sharing/bound.py[]
+----
+
+Run it in your terminal.
+
+[source,shell]
+----
+include::example$team-sharing/run-bound.sh[]
+----
+
+You should see this output.
+
+[source,text]
+----
+include::example$team-sharing/bound.out[]
+----
+
+The fact belongs to `agent:support` and is *bound* to Alice.
+Even with access to the same agent, Bob cannot see it.
+See xref:explanation/memory-model.adoc[] for how the levels fit together.
+
+== Step 6: Review and publish a refund policy
+
+While serving Bob, the billing agent records a policy that applies to all customers.
+In this example the policy is that refunds take five business days.
+
+Run xref:reference/memory.adoc#api-memory-flush[`flush()`] to collect promotion proposals.
+Pat, the human reviewer, uses xref:reference/scope.adoc#api-grants-workspace[`grants_workspace()`] to read the supporting items and approve publication.
+The script selects the policy by its item ID from xref:reference/namespaces.adoc#api-review-pending[`review.pending()`].
+
+Save this as `review.py`.
+
+[source,python]
+----
+include::example$team-sharing/review.py[]
+----
+
+Run the script, check that the proposal matches the policy above, then type `promote` and press Enter.
+
+[source,shell]
+----
+include::example$team-sharing/run-review.sh[]
+----
+
+The program prints the proposal and confirms publication.
+
+[source,text]
+----
+include::example$team-sharing/review.out[]
+----
+
+Both agent facts reached review.
+Only the refund policy moved to the workspace, `org:`, when Pat called xref:reference/namespaces.adoc#api-review-decide[`review.decide()`].
+The ticket stays bound to Alice.
+
+include::partial$known-limits/promotion-publishes-text.adoc[]
+
+See xref:explanation/curated-memory.adoc[] for how facts reach review and xref:how-to/curate-organizational-memory.adoc[] for how to withdraw a publication.
+
+== Step 7: Find the policy through both agents
+
+Run the same search for Bob through each agent.
+Use xref:reference/memory.adoc#api-memory-lookup[`lookup()`] on each result to check its space.
+
+Save this as `workspace.py`.
+
+[source,python]
+----
+include::example$team-sharing/workspace.py[]
+----
+
+Run it in your terminal.
+
+[source,shell]
+----
+include::example$team-sharing/run-workspace.sh[]
+----
+
+You should see this output.
+
+[source,text]
+----
+include::example$team-sharing/workspace.out[]
+----
+
+Both sessions can read the workspace policy.
+The last two checks confirm that Bob still sees neither Alice's preference nor her ticket details.
+
+== Step 8: Forget Alice and check what remains
+
+This step permanently deletes the example data written for Alice.
+The trusted application calls xref:reference/memory.adoc#api-memory-forget[`forget(Scope("alice"))`] with just the user ID.
+Calling `forget()` on a session would erase only its conversation.
+
+Save this as `forget.py`.
+
+[source,python]
+----
+include::example$team-sharing/forget.py[]
+----
+
+Run it in your terminal.
+
+[source,shell]
+----
+include::example$team-sharing/run-forget.sh[]
+----
+
+You should see this output.
+
+[source,text]
+----
+include::example$team-sharing/forget.out[]
+----
+
+The script saves the identifiers before erasure and looks them up afterwards.
+The team loses the escalation rule because support wrote it for Alice.
+The published policy survives because billing recorded it for Bob.
+A publication that loses its last source is erased too.
+
+See xref:how-to/forget-and-delete.adoc#team-memory[Forget a team memory] and xref:explanation/forgetting-and-retention.adoc#shared-erasure[How deletion affects shared memory].
+
+== What you built
+
+Your support desk uses sessions to control who can read a memory.
+A team writer can share a rule with colleagues, and a reviewer can publish an agent's fact across the workspace.
+You verified that erasing one user can also remove shared information.
+
+== Next steps
+
+* xref:tutorials/offline.adoc[Work offline with a local store] and send a reply back to a fresh support desk.
+* xref:how-to/record-runs.adoc[Record a task and its outcome] for each support conversation.
+* xref:how-to/security-hardening.adoc[Bind sessions to authenticated callers] and read about the xref:explanation/security-model.adoc[security model] before serving real users.
+* xref:how-to/memory-tools.adoc[Give an agent memory tools] and look up the available xref:reference/scope.adoc#api-memorysession[session calls] and xref:reference/scope.adoc#grant-sets[grant sets].

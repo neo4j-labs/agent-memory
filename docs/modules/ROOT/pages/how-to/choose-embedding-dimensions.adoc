@@ -72,6 +72,7 @@ A xref:how-to/snapshot-restore.adoc[snapshot] carries the old vectors and requir
 == Start over in the same database
 
 If you have a single Neo4j database and can discard its memory, use `await memory.reset()`.
+Reset applies only to a store that `setup()` has already initialized. On a new, empty database it raises `SchemaError` and writes nothing; call `setup()` there instead.
 Only trusted application code with a writable store can reset it.
 Sessions, including administrators, and local sync caches cannot.
 

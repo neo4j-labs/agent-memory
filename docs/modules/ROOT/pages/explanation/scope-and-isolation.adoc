@@ -30,8 +30,11 @@ By default, entities are keyed by user, so the "Bob" in Alice's memory and the "
 
 == Scope or session
 
-A trusted program holding the store can pass a scope at each call.
-An application acting for someone else can bind the identity and conversation once using a xref:reference/scope.adoc[`SessionContext`].
+Code with a `Memory` can call it as the application by passing a `Scope`.
+The scope selects records under the rules of the operation. Only calls through a session enforce the caller's grants.
+For example, xref:how-to/forget-and-delete.adoc#session-access[deleting a workspace entity] can succeed for `Scope("alice")` even when Alice's session can only read that entity.
+
+To act on someone else's behalf, bind the identity and conversation once using a xref:reference/scope.adoc#api-sessioncontext[`SessionContext`].
 The application authenticates the principal, identifies the user and agent, and supplies the grants.
 The library checks the field values and refuses arguments that would replace this identity.
 The library checks the store origin and the permissions the application granted.
@@ -134,7 +137,7 @@ A caller who can read every item but lacks the required `share` or `forget` perm
 
 include::partial$level-read-costs.adoc[]
 
-include::partial$session-grants.adoc[]
+include::partial$session-grants.adoc[tags=**]
 
 == What the conversation narrows, and what it does not
 

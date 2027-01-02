@@ -3,21 +3,19 @@
 Run with pytest (it needs pytest and pytest-asyncio), or as a script: python test_trip_memory.py
 """
 
-import hashlib
+# tag::imports[]
 import json
-import math
 
 import pytest
 import pytest_asyncio
-from neo4j_graphrag.embeddings.base import Embedder
-from neo4j_graphrag.llm.base import LLMInterfaceV2
-from neo4j_graphrag.llm.types import LLMResponse
 
-from neo4j_agent_memory import DistillConfig, EmbeddingConfig, Memory, MemoryConfig, Scope
+from neo4j_agent_memory import DistillConfig, Memory, MemoryConfig, Scope
 from neo4j_agent_memory.stores import RelateStore
+from neo4j_agent_memory.testing import ScriptedEmbedder, ScriptedLLM, scripted_embedding
 from trip_planning import build  # your own seed data; here, the trip-planning sample memory
 
 ALICE = Scope("alice", conversation_id="trip-planning")
+# end::imports[]
 
 
 # tag::fixture[]
@@ -54,37 +52,6 @@ async def trip_memory(memory):
     await build(memory)
     return memory
 # end::seeded[]
-
-
-# tag::scripted-models[]
-class WordEmbedder(Embedder):
-    """A deterministic embedder: texts that share words get nearby vectors. No model, no network."""
-
-    def embed_query(self, text, **kwargs):
-        vector = [0.0] * 64
-        for word in text.lower().split():
-            vector[hashlib.sha256(word.strip(".,!?").encode()).digest()[0] % 64] += 1.0
-        norm = math.sqrt(sum(v * v for v in vector)) or 1.0
-        return [v / norm for v in vector]
-
-
-class ScriptedLLM(LLMInterfaceV2):
-    """Answers each structured call from a table, by the name of the output model asked for."""
-
-    supports_structured_output = True
-
-    def __init__(self, replies):
-        super().__init__(model_name="scripted")
-        self.replies, self.calls = replies, []
-
-    def invoke(self, input, *, response_format=None, **kwargs):
-        name = response_format.__name__
-        self.calls.append(name)
-        return LLMResponse(content=json.dumps(self.replies[name]))
-
-    async def ainvoke(self, input, *, response_format=None, **kwargs):
-        return self.invoke(input, response_format=response_format)
-# end::scripted-models[]
 
 
 # tag::tests[]
@@ -145,17 +112,16 @@ async def test_distill_writes_the_fact_the_model_gives():
     fact = {"kind": "fact", "message": 1, "text": "Alice's hotel in Lisbon is Casa do Rio.",
             "subject": "Alice", "predicate": "STAYS_AT", "object": "Casa do Rio", "denial": False,
             "event_date": None, "category": None, "chosen": None, "alternatives": [], "reason": None}
-    llm = ScriptedLLM({"Distilled": {"items": [fact]}})
-    config = MemoryConfig(embedding=EmbeddingConfig(model="word-embedder", dimensions=64),
-                          distill=DistillConfig(enabled=True))
-    memory = Memory(await RelateStore.open(":memory:"), embedder=WordEmbedder(), llm=llm, config=config)
+    llm = ScriptedLLM({"Distilled": lambda messages: json.dumps({"items": [fact]})})
+    config = MemoryConfig(embedding=scripted_embedding(), distill=DistillConfig(enabled=True))
+    memory = Memory(await RelateStore.open(":memory:"), embedder=ScriptedEmbedder(), llm=llm, config=config)
     try:
         await memory.setup()
         await memory.remember(ALICE, [{"role": "user", "content": "We're staying at Casa do Rio in Lisbon."}])
         await memory.flush()
         found = await memory.long_term.search_facts(Scope("alice"), "hotel Lisbon")
         assert [hit.item.text for hit in found.hits] == ["Alice's hotel in Lisbon is Casa do Rio."]
-        assert llm.calls == ["Distilled"]
+        assert llm.calls == {"Distilled": 1}
     finally:
         await memory.close()
 # end::tests[]

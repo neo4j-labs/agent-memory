@@ -2,6 +2,8 @@
 
 Graph-native memory for AI agents, on Neo4j or on embedded Relate. An agent stores conversations, entities, facts, preferences, reasoning traces and decisions in a property graph, and reads them back as search hits or as a block of context sized to a token budget. It works with no model at all; an embedder adds vector search, and an LLM adds processing stages that turn raw messages into statements, entities and summaries. Models come from [neo4j-graphrag](https://github.com/neo4j/neo4j-graphrag-python).
 
+**Coming from 0.8?** Python 1.0 is a rewrite under the same package name (`neo4j-agent-memory`) and import name (`neo4j_agent_memory`). An unpinned `pip install neo4j-agent-memory` selects the latest compatible stable release on PyPI. To try this rewrite, install from a checkout as shown below. See [Migrate from 0.8](docs/modules/ROOT/pages/how-to/migrate-from-0-8.adoc) and [how 0.8, the hosted service and 1.0 relate](docs/modules/ROOT/pages/explanation/hosted-service-and-0-8.adoc).
+
 **Python 1.0 is unreleased.** The workbench lets you review agent runs, curate shared memory and sync local stores for offline work. The deterministic core runs on both engines and is tested against the [agent memory compliance kit](https://github.com/neo4j-labs/agent-memory-tck). The workbench, model-driven processing, extra context sections, retention and graph analytics are opt-in. Schema version 2 no longer carries a draft number.
 
 The Python library offers asynchronous and synchronous APIs, memory tools, neo4j-graphrag integrations and separate LangChain and Pydantic AI adapters. The [TypeScript client](typescript/) targets the hosted Neo4j Agent Memory Service (NAMS) and has its own release cycle.
@@ -358,6 +360,7 @@ The server can use either backend. A local store has a separate origin. Keep the
 | `memory.slices.export(agent_id, principal=..., grants=..., users=..., path=...)` | Export for an authenticated agent. Supply its current grants and a matching agent principal. |
 | `session.slices.export(users=..., path=...)` | Write the authenticated agent's selection. Grants bound the selection, including pinned records. |
 | `cache.slices.apply(path)` | Validate and replace a cache from a file. This does not send local operations. |
+| `cache.outbox.pending()` | List pending operations in sequence order without sending them. The entries include local arguments that may contain personal data. |
 | `cache.outbox.push(remote)` | Deliver pending operations in sequence. Check the response for rejections and blocked work. |
 | `cache.slices.pull(remote, users=...)` | Deliver pending operations when journalling is enabled, then request and apply a fresh selection. |
 | `cache.outbox.rejected()`, `retry(ids)`, `discard(ids)` | Inspect failed operations, queue them again or discard them locally. These ids identify journal entries. |
@@ -368,7 +371,7 @@ Upgrade all writers together. An erasure admitted during selection or staging ma
 Local sessions are limited to their slice. The server checks grants again on replay.
 Local entity creation is journalled when the outbox is on. Whole-user erasure requires an online store.
 Expiry purges personal nodes. The journal can still contain unsent personal data.
-A lost response is safe to retry. After the seven-day default lifetime expires, the cache refuses ordinary operations until refreshed.
+A lost response is safe to retry. After the seven-day default lifetime expires, the cache refuses ordinary operations until refreshed. Both `pending()` and `rejected()` raise `LocalStoreError` during that time.
 Use [the file example](docs/modules/ROOT/examples/local-stores/refresh.py) or [the in-process delivery example](docs/modules/ROOT/examples/local-stores/deliver.py) to try the workflow without an HTTP service.
 The optional [hosted client](docs/modules/ROOT/pages/how-to/connect-hosted-service.adoc) and [reference server](docs/modules/ROOT/pages/how-to/run-reference-server.adoc) use the `nams` and `server` extras respectively. The reference server exposes only sync routes. The hosted client supports conversations and the available `MemoryAPI` operations. Unsupported routes raise `NotImplementedError`.
 
@@ -381,7 +384,7 @@ All results are frozen dataclasses.
 | `Counts` | `counts` | Nodes, relationships, indexes and totals by label |
 | `SliceInfo` from `neo4j_agent_memory.slices` | `slices.export` on a server or session, `slices.apply`, `slices.pull` | Origin, selected spaces and users, lifetime, record counts, withdrawn ids and any preceding push report |
 | `PushReport` from `neo4j_agent_memory.outbox` | `outbox.push` | Counts of applied, duplicate, rejected and blocked operations, plus the failed entries |
-| `JournalEntry` from `neo4j_agent_memory.outbox` | `outbox.rejected`, `PushReport.failures` | Operation id, sequence, scope, arguments, timestamp, state and rejection reason |
+| `JournalEntry` from `neo4j_agent_memory.outbox` | `outbox.pending`, `outbox.rejected`, `PushReport.failures` | Operation id, sequence, scope, arguments, timestamp, state and rejection reason |
 | `LookupResult`, `Provenance` | `lookup` | Memory, origin, revision, parents, conflict and writer |
 | `ReviewItem`, `ReleaseResult` | `review` | Entity match or promotion proposal and decision, or released and skipped ids |
 | `Ontology`, `OntologyRevision` | `ontologies` | Schema, revision number and author |
@@ -490,7 +493,12 @@ asyncio.run(main())
 
 ### Adding an embedder and an LLM
 
-Any neo4j-graphrag embedder works (`neo4j_graphrag.embeddings`: `OpenAIEmbeddings`, `SentenceTransformerEmbeddings`, `OllamaEmbeddings` and others). Most write stages need an LLM class that supports structured output (`neo4j_graphrag.llm`: in neo4j-graphrag 1.24, `OpenAILLM` and `AnthropicLLM` do and `OllamaLLM` does not); such a stage given one that does not is refused when `flush()` starts. The provider classes read their credentials as their SDKs do (for OpenAI, `OPENAI_API_KEY`). The lines after the configuration run inside an async function, as in the quickstart.
+Any neo4j-graphrag embedder works, including `OpenAIEmbeddings`, `SentenceTransformerEmbeddings` and `OllamaEmbeddings`.
+Most write stages need structured output. In neo4j-graphrag 1.24, `OpenAILLM`, `AnthropicLLM` and `VertexAILLM` report support for it. `OllamaLLM` does not.
+See [model outputs and scripted models](docs/modules/ROOT/pages/reference/model-outputs.adoc) for each stage’s reply fields and validation rules.
+For tests and examples without keys, [use `ScriptedEmbedder`, `scripted_embedding` and `ScriptedLLM`](docs/modules/ROOT/pages/how-to/test-with-relate.adoc) from `neo4j_agent_memory.testing`.
+
+The provider classes read their credentials as their SDKs do (for OpenAI, `OPENAI_API_KEY`). The lines after the configuration run inside an async function, as in the quickstart.
 
 ```python
 from neo4j_graphrag.embeddings import OpenAIEmbeddings
@@ -762,7 +770,7 @@ Local coverage is off by default. Run `NAM_COVERAGE=1 UV_PYTHON=3.13 .github/scr
 
 Scheduling and manual dispatch require `nightly.yml` on the default branch. [Maintainer rollout](CONTRIBUTING.md#continuous-integration) includes selecting required checks, deciding when to register the workflow and recording a manual run. The nightly version job and input stay in place pending that decision.
 
-A job fails on any failed or erroring test, when no test passed, and when a test skips without a listed allowance. Each allowance in `.github/scripts/run_suite.sh` names a skip reason, which must match in full, and the tests it may cover. The Neo4j skip of a Relate run is allowed only on tests of the Neo4j half. For the library suite and the two framework adapters, every test of the Relate half must pass, and with Neo4j every test of both halves must pass; the one exception is a library test that relies on Python 3.12's `isinstance` behaviour, which may skip below Python 3.12. A small pytest plugin, `.github/scripts/nam_ci_backends.py`, records which half each test belongs to. The compliance kit has no halves: there, every test must pass. `.github/scripts/check_junit.py` makes the check from pytest's JUnit output. `test_check_junit.py` checks it on made-up results before every suite.
+A job fails on any failed or erroring test, when no test passed, and when a test skips without a listed allowance. Each allowance in `.github/scripts/run_suite.sh` names a skip reason, which must match in full, and the tests it may cover. The Neo4j skip of a Relate run is allowed only on tests of the Neo4j half. For the library, the two framework adapters and the notebook suite, every test of the Relate half must pass, and with Neo4j every test of both halves must pass. The one exception is a library test that relies on Python 3.12's `isinstance` behaviour, which may skip below Python 3.12. A small pytest plugin, `.github/scripts/nam_ci_backends.py`, records which half each test belongs to. The compliance kit has no halves: there, every test must pass. `.github/scripts/check_junit.py` makes the check from pytest's JUnit output. `test_check_junit.py` checks it on made-up results before every suite.
 
 The `Python / static checks` job runs mypy on `src/neo4j_agent_memory`, runs Ruff on `src/` and `tests/`, and builds a wheel to verify that `neo4j_agent_memory/py.typed` is present and empty. The script installs the pinned development tools and all library extras from `uv.lock`. Each exception in `pyproject.toml` names the module or file and explains why the rule is relaxed there. Run the job locally from the repository root.
 
@@ -776,7 +784,9 @@ Run the test suites one at a time with `run_suite.sh`. It builds each project's 
 UV_PYTHON=3.13 .github/scripts/run_suite.sh library relate   # or tck, langchain, pydantic-ai, examples
 ```
 
-The examples suite (`tests/test_examples.py`, in the `examples` dependency group) runs every notebook in `examples/` top to bottom in a fresh kernel, once per engine its metadata names, with every model key removed from the kernel's environment, so the notebooks run on the stand-in models of `neo4j_agent_memory.testing`. A notebook fails it when a cell raises, when its last cell does not print its `USAGE` line, or when an output shows a local path; outputs are not compared with the committed ones. Its Neo4j cases run against the suite's database, which the test wipes first. The library suite leaves that module out (`--ignore`), since its environment has no notebook runner. `examples/README.md` has the details.
+Run `make test-examples` for the [notebook suite](examples/README.md#running-them-as-tests). The `examples` dependency group supplies the runner in `tests/test_examples.py`, which the library suite excludes. Each notebook runs in a fresh kernel per declared engine, without inherited model keys or reader database settings. Python socket connections are limited to loopback. The Neo4j cases require a direct Bolt connection to the suite’s disposable loopback database, which the tests wipe first.
+
+CI checks for a single `models` cell in model-backed stories, rejects private imports and attributes and requires tagged `graph-view` cells for Cypher reads. It runs structural assertions with scripted models, checks a single final `USAGE` line and looks for local paths and execution timings. Model-free notebooks omit the models cell and report zeros. Maintainers [record outputs separately](examples/README.md#recording-output). CI never compares model wording.
 
 The job `docs / site` (in `ci.yml`, so it also runs on pushes to `main` and `v1.0-graphrag-gds` and from `nightly.yml`) installs the library with `uv sync --locked --extra relate` and the documentation's pinned Node packages with `npm ci`, builds the site with Antora, failing on any warning or broken cross-reference, prints the SHA-256 of the UI bundle it used, checks the built pages in headless Chrome (the runner's own), and uploads the site as the artifact `docs-site`. The UI bundle is Neo4j's unversioned "latest", so a new bundle from Neo4j can change or break this job with no change in this repository; the printed hash shows when it changed. The documentation's Python examples and its generated reference are checked by the library suite (`tests/test_docs_examples.py`, `tests/test_docs_site.py`), except the example groups that import a framework adapter (`requires` in their `group.toml`): the library suite skips those, with an allowance for each adapter's exact skip reason, and the LangChain and Pydantic AI jobs, in both workflows, run `tests/test_docs_examples.py` a second time in the adapter's own environment, after the adapter's tests, with a check of their own: every documentation group whose `requires` names the job's adapter must have a passing case (`check_junit.py --require-pass`, one pattern per group, which `tests/test_docs_examples.py --required-passes <module>` prints), the job fails when no group names its adapter, and the only skip allowed is the other adapter's. The documentation's conformance-kit example imports the kit, so the library suite needs the `tck` extra, which `run_suite.sh` syncs. The same build locally, from `docs/`:
 

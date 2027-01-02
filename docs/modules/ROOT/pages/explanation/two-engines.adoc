@@ -50,7 +50,7 @@ Neo4j serves many connections and runs their transactions concurrently, with the
 The index definitions are the same, but their behaviour differs in two ways.
 Neo4j builds a new index in the background, so `setup` on Neo4j waits until every index is online; Relate's indexes are online as soon as they exist.
 And the two engines compute fulltext relevance differently, so the same search can rank its fulltext hits differently on each, though vector scores are on the same scale (xref:explanation/search-ranking.adoc[]).
-Where rows tie on score, as identical texts do, every search returns the older first on both engines, within the rows its index was asked for (xref:reference/search-legs.adoc[]).
+Where rows tie on score, as identical texts do, every search returns the older first on both engines, within the rows its index was asked for; past runs that tie by vector as context come newest first (xref:reference/search-legs.adoc[]).
 Each refuses a fulltext query past a number of terms of its own, counted differently: Relate counts every term against 1,024, while Neo4j 2026.10 with its default settings also counts each distinct term once per property the index covers, so its entity and skill indexes take 512 distinct terms. The library cuts a longer query at what the index accepts on the engine in use (xref:how-to/search.adoc[]).
 
 *Graph Data Science.*

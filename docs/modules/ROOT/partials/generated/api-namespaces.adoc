@@ -7264,6 +7264,33 @@ Manage the journal on a local store with `outbox.enabled`. See xref:how-to/pull-
 
 // end::Outbox.head[]
 
+// tag::Outbox.pending[]
+[#api-outbox-pending]
+=== `pending()`
+
+[source,python]
+----
+async def memory.outbox.pending() -> list[JournalEntry]
+----
+
+List queued operations without sending them or changing their state.
+
+A coroutine: call it with `await`.
+
+*Returns* `+list[JournalEntry]+`. Pending entries in sequence order, including their local arguments, which can contain personal data. An empty list means no operations are pending.
+
+.Errors `pending()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|The cache has expired, has an unfinished refresh or contains conflicting slice records.
+
+|===
+
+// end::Outbox.pending[]
+
 // tag::Outbox.rejected[]
 [#api-outbox-rejected]
 === `rejected()`

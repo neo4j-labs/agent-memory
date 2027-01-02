@@ -250,7 +250,10 @@ class Memory:
 
     @local_unsupported
     async def reset(self) -> None:
-        """Clear library data and schema for a new setup. Requires exclusive application access."""
+        """Clear library data and schema for a new setup. Requires exclusive application access.
+
+        The store must already be set up: on a store with no schema record, such as a new empty
+        database, it raises `SchemaError` and writes nothing. Call `setup()` there instead."""
         from neo4j_agent_memory import _workspace
 
         self._writable()

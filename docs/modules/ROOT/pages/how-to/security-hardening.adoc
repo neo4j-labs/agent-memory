@@ -43,6 +43,11 @@ include::example$security-hardening/scopes.out[]
 
 include::partial$known-limits/shared-scope.adoc[]
 
+Run the https://github.com/neo4j-labs/agent-memory/blob/{repository-branch}/examples/06-hostile-client.ipynb[authorization notebook] to check that a team reader cannot publish changes and that a refresh fails after a grant is removed.
+It uses a loopback server and no model.
+Choose embedded Relate or give it exclusive use of an empty disposable Neo4j database with GDS.
+It leaves the sample on Neo4j.
+
 == Treat what memory returns as data
 
 Whatever was stored comes back as text that a model reads: in `context()`, in the memory tools' results, and in the history the framework adapters load.

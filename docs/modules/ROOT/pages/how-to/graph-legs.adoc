@@ -250,6 +250,7 @@ Aura Graph Analytics sessions, which run outside the database, are not supported
 
 == Related
 
+* xref:how-to/gds-write-steps.adoc[]
 * xref:reference/search-legs.adoc[]: every leg, what it needs and every reason it is skipped.
 * xref:reference/configuration.adoc#config-context[]: the `context` values, and the `communities`, `salience`, `structural`, `path_embeddings`, `link_prediction`, `betweenness` and `analytics` sections.
 * xref:how-to/context-sections.adoc[]: the Paths and Communities sections.

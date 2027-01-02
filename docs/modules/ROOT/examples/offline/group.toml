@@ -1,0 +1,2 @@
+uses = ["team-sharing/desk.py", "team-sharing/chat.py"]
+run = ["make-folder.sh", "desk.py", "run-connect.sh", "run-pull.sh", "run-work.sh", "run-push.sh"]

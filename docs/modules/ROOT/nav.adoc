@@ -7,6 +7,8 @@
 * xref:tutorials/knowledge-graph.adoc[From messages to a knowledge graph]
 * xref:tutorials/chat-agent.adoc[A chat agent that remembers]
 * xref:tutorials/agent-traces.adoc[Record what an agent did]
+* xref:tutorials/team-sharing.adoc[Share memory between agents and a team]
+* xref:tutorials/offline.adoc[Work offline with a local store]
 * xref:tutorials/relate-to-neo4j.adoc[Move a memory from Relate to Neo4j]
 
 .How-to guides
@@ -21,6 +23,7 @@
 ** xref:how-to/migrate-from-0-8.adoc[Migrate from version 0.8]
 ** xref:how-to/connect-hosted-service.adoc[Connect to the hosted service]
 ** xref:how-to/run-reference-server.adoc[Run the reference sync server]
+** xref:how-to/sync-over-http.adoc[Sync a local store over HTTP]
 * Writing
 ** xref:how-to/store-messages.adoc[Store messages]
 ** xref:how-to/write-entities-facts-preferences.adoc[Write entities, facts and preferences]
@@ -35,6 +38,7 @@
 ** xref:how-to/curate-organizational-memory.adoc[Curate organizational memory]
 ** xref:how-to/tracing.adoc[Record an agent's calls as a trace]
 ** xref:how-to/enable-write-stage.adoc[Turn on a write stage]
+** xref:how-to/gds-write-steps.adoc[Use Graph Data Science in the write stages]
 ** xref:how-to/distill-skills.adoc[Distil and publish a skill]
 ** xref:how-to/flush.adoc[Process pending messages with flush()]
 * Reading
@@ -70,12 +74,14 @@
 * API
 ** xref:reference/memory.adoc[Memory]
 ** xref:reference/namespaces.adoc[Namespaces]
-** xref:reference/scope.adoc[Scope]
+** xref:reference/scope.adoc[Scope, sessions and grants]
 ** xref:reference/results.adoc[Result types]
+** xref:reference/sync.adoc[Sync protocol and records]
 ** xref:reference/errors.adoc[Errors]
 ** xref:reference/stores.adoc[Stores and schema]
 ** xref:reference/tools.adoc[Memory tools]
 * xref:reference/configuration.adoc[Configuration values]
+* xref:reference/model-outputs.adoc[Model outputs and scripted models]
 * xref:reference/search-legs.adoc[Search legs]
 * xref:reference/context-sections.adoc[Context sections]
 * Data

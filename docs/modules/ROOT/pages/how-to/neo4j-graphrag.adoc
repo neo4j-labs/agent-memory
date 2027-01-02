@@ -16,6 +16,10 @@ Use this guide when your application is built on neo4j-graphrag, Neo4j's package
 |`MemoryEntityResolver` |`EntityResolver` |merges duplicate entities, or marks them for review |a user, with no `conversation_id`
 |===
 
+All five classes take a `Scope` and reject a `MemorySession`.
+They run as your application without xref:reference/scope.adoc#session-permissions[session grant checks].
+Pass a scope only for a user and spaces your application has already authorized.
+
 The two retrievers and the history are synchronous, as neo4j-graphrag calls them: they take the synchronous wrapper of xref:how-to/sync-code.adoc[], and raise `TypeError` for an async `Memory`.
 The writer and the resolver are asynchronous components and take a `Memory`, or the wrapper over one.
 None of them needs a Neo4j driver or a Neo4j server: they read and write through the memory's store, so they work on embedded Relate as on Neo4j.

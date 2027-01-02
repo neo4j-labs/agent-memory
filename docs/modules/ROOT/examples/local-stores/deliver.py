@@ -14,10 +14,11 @@ from neo4j_agent_memory.stores import RelateStore
 class LocalServer:
     """The server supplies the principal and grants independently of the client."""
 
-    def __init__(self, memory):
+    def __init__(self, memory, team=None):
         self.memory = memory
         self.agent = Principal("guide", "agent")
-        self.grants = grants_user_agent("mia", "guide")
+        self.team = team
+        self.grants = grants_user_agent("mia", "guide", team)
 
     async def identify(self):
         embedding = self.memory.config.embedding
@@ -32,7 +33,7 @@ class LocalServer:
         )
 
     async def push(self, entries):
-        return await apply(self.memory, self.agent, self.grants, entries)
+        return await apply(self.memory, self.agent, self.grants, entries, team_id=self.team)
 
 
 async def main():
@@ -51,9 +52,12 @@ async def main():
             await cache.remember(visit, [{"role": "user", "content": "Two tickets, please."}])
             place = await cache.long_term.add_entity(visit, "Harbor Museum", "organization",
                                                      description="Morning tours")
-            info = await cache.slices.pull(remote, users=["mia"])
-            print("Applied", info.push_report.applied)
-            for entry in info.push_report.failures:
+            queued = await cache.outbox.pending()
+            print("Pending before push", [(entry.seq, entry.op) for entry in queued])
+            report = await cache.outbox.push(remote)
+            print("Applied", report.applied)
+            print("Pending after push", len(await cache.outbox.pending()))
+            for entry in report.failures:
                 print(entry.id, entry.op, entry.error)
             saved = await server.short_term.get_conversation(visit)
             print(saved.messages[0].content)
@@ -64,4 +68,5 @@ async def main():
             await server.close()
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())

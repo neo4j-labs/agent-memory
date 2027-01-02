@@ -1,171 +1,41 @@
-"""The documentation's runnable examples (docs/modules/ROOT/examples/).
+"""Tests of the documentation's runnable examples (docs/modules/ROOT/examples/).
 
-Examples come in groups: one folder per group, holding a `group.toml` that says how the
-group runs (docs/README.md, "Add a tested Python example"):
-
-    run = ["remember.py", "search.py"]                  # the scripts, in the order a reader runs them
-    backend = "neo4j"                                   # optional: "relate" (the default) or "neo4j"
-    models = ["models_openai.py", "models_ollama.py"]   # optional: the provider files, see below
-    stand_in = "chat_agent"                             # optional: tests/docs_models/<name>.py
-    helpers = ["tools.py"]                              # optional: modules the scripts import, not run
-    uses = ["trip-planning/trip_planning.py"]           # optional: another group's files, kept beside these
-    requires = ["neo4j_agent_memory_pydantic_ai"]       # optional: modules it imports that the library does not install
-
-Every script is run in a fresh interpreter, in a temporary directory that the scripts of
-its group share, as a reader following the page would. When `name.in` sits beside `name.py`,
-it is the script's standard input, as if the reader typed it. A helper module (`helpers`) is
-imported by the group's scripts from their folder and is compiled, never run. A file another
-group owns that the reader keeps in the same folder (`uses`, by its path under the examples)
-is copied into the run directory first, where the scripts can import it; `run` may name it to
-run it there, and its output is that group's to record, not this one's. When `name.out` sits beside
-`name.py`, the script's output must equal it: that file is the output the pages show,
-included as it is, so a page never shows output the code does not print. Calendar dates
-(YYYY-MM-DD) and UUIDs are normalised on both sides first. Every `.py` under the examples
-must be a script or a provider file of a group, or the suite fails.
-
-A group that imports a package the library's own environment does not install, such as a
-framework adapter (integrations/), names the modules in `requires`. Where any of them cannot
-be imported the group is skipped, always with the reason `requires_reason()` gives, the same
-whichever module is missing; where they all can, it runs and is checked like any other. The
-library suite skips these groups; each adapter's CI job runs them in the adapter's own
-environment (.github/scripts/run_suite.sh), and a reader records them there:
-
-    uv run --project integrations/pydantic-ai --locked python tests/test_docs_examples.py --record GROUP
-
-Neo4j-backed groups (`backend = "neo4j"`) read the connection from the variables a reader
-sets, `NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD` and `NEO4J_DATABASE`. The tests set
-them from `NAM_TEST_NEO4J_*` (tests/conftest.py), wipe that database first, and skip or
-fail exactly as every other Neo4j test does: they skip when it is unreachable, and fail
-then under `NAM_TEST_REQUIRE_NEO4J=1`. Relate-backed groups get none of the `NEO4J_*`
-variables.
-
-Model-backed groups (`models = [...]`) import their models from `models.py`, which a reader
-saves from one of the page's provider tabs. The tests never call a model. Each provider
-file is first constructed against the installed neo4j-graphrag with its client package
-stubbed (tests/docs_models/check.py says what that does and does not check); then the group
-runs once per provider file, with a `models.py` in the run directory that imports the same
-names from a scripted stand-in module (tests/docs_models/). The stand-in copies the
-provider's `supports_structured_output`, so a provider the library would refuse fails here
-too. The output of a script that imports `models` is headed by the line `SCRIPTED`, which
-its `.out` records, so a page shows plainly that it did not come from a real model.
-
+What `group.toml` holds and how a group runs is described in tests/support/docs_examples.py.
 To record the outputs again after changing an example (all groups, or the ones named):
 
     uv run python tests/test_docs_examples.py --record [GROUP ...]
-
-Neo4j-backed groups are recorded only when NAM_TEST_NEO4J_URI is set, and that database is
-wiped first.
 """
 
 from __future__ import annotations
 
 import ast
-import asyncio
-import importlib.util
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
-import tempfile
-import tomllib
-from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-
-TESTS = Path(__file__).resolve().parent
-EXAMPLES = TESTS.parent / "docs" / "modules" / "ROOT" / "examples"
-GROUP_FILE = "group.toml"
-BACKENDS = ("relate", "neo4j")
-NEO4J_VARIABLES = ("NEO4J_URI", "NEO4J_USERNAME", "NEO4J_PASSWORD", "NEO4J_DATABASE")
-SCRIPTED = "[Recorded with scripted stand-ins for the models, not OpenAI or Ollama: real models print different results.]"
-
-_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
-_UUID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")
-
-
-@dataclass(frozen=True)
-class Group:
-    name: str
-    folder: Path
-    run: tuple[str, ...]
-    backend: str = "relate"
-    models: tuple[str, ...] = ()
-    stand_in: str = "default"
-    helpers: tuple[str, ...] = ()
-    uses: tuple[str, ...] = ()
-    requires: tuple[str, ...] = ()
-
-    def missing(self) -> list[str]:
-        """The modules of `requires` this interpreter cannot import."""
-        return [name for name in self.requires if importlib.util.find_spec(name) is None]
-
-    def used(self) -> set[str]:
-        return {Path(path).name for path in self.uses}
-
-    def files(self) -> set[str]:
-        return {f"{self.name}/{name}" for name in (*self.run, *self.models, *self.helpers) if name not in self.used()}
-
-
-def load_group(path: Path) -> Group:
-    with path.open("rb") as handle:
-        data = tomllib.load(handle)
-    unknown = set(data) - {"run", "backend", "models", "stand_in", "helpers", "uses", "requires"}
-    if unknown:
-        raise ValueError(f"{path}: unknown keys {sorted(unknown)}")
-    group = Group(
-        name=path.parent.name,
-        folder=path.parent,
-        run=tuple(data.get("run", ())),
-        backend=data.get("backend", "relate"),
-        models=tuple(data.get("models", ())),
-        stand_in=data.get("stand_in", "default"),
-        helpers=tuple(data.get("helpers", ())),
-        uses=tuple(data.get("uses", ())),
-        requires=tuple(data.get("requires", ())),
-    )
-    if not group.run:
-        raise ValueError(f"{path}: `run` lists no script")
-    if group.backend not in BACKENDS:
-        raise ValueError(f"{path}: backend must be one of {BACKENDS}, got {group.backend!r}")
-    if "stand_in" in data and not group.models:
-        raise ValueError(f"{path}: `stand_in` without `models`")
-    if "requires" in data and (not isinstance(data["requires"], list) or not group.requires
-                               or not all(isinstance(n, str) and n.isidentifier() for n in group.requires)):
-        raise ValueError(f"{path}: `requires` must list top-level module names, got {data['requires']!r}")
-    if group.requires and group.backend != "relate":
-        raise ValueError(f"{path}: `requires` is for Relate-backed groups")
-    if set(group.helpers) & set(group.run):
-        raise ValueError(f"{path}: a helper is imported, not run: {sorted(set(group.helpers) & set(group.run))}")
-    for used in group.uses:
-        source = EXAMPLES / used
-        if source.parent == group.folder or source.parent.parent != EXAMPLES or not source.is_file():
-            raise ValueError(f"{path}: uses {used!r}, which is not a file of another group under examples/")
-        if (group.folder / source.name).exists():
-            raise ValueError(f"{path}: uses {used!r} and has a file of that name in its own folder")
-    for name in (*group.run, *group.models, *group.helpers):
-        if name in group.used():
-            continue
-        if "/" in name or not name.endswith(".py") or not (group.folder / name).is_file():
-            raise ValueError(f"{path}: {name!r} is not a .py file in {group.folder.name}/")
-    if not (TESTS / "docs_models" / f"{group.stand_in}.py").is_file():
-        raise ValueError(f"{path}: there is no stand-in module tests/docs_models/{group.stand_in}.py")
-    return group
-
-
-def load_groups(root: Path = EXAMPLES) -> dict[str, Group]:
-    return {path.parent.name: load_group(path) for path in sorted(root.glob(f"*/{GROUP_FILE}"))}
-
-
-GROUPS = load_groups()
-
-
-def requires_reason(group: Group) -> str:
-    """Why a group whose `requires` this interpreter cannot import is skipped: one wording,
-    whichever of its modules is missing, which CI accepts by its exact text."""
-    return f"needs {', '.join(group.requires)}, which this environment cannot import"
+import yaml
+from support import docs_examples
+from support.docs_examples import (
+    EXAMPLES,
+    GROUP_FILE,
+    GROUPS,
+    SCRIPTED,
+    TESTS,
+    Group,
+    compare,
+    imports_models,
+    load_group,
+    load_groups,
+    open_wiped_neo4j,
+    record,
+    requires_reason,
+    run_group,
+)
 
 
 def case_ids(group: Group) -> list[tuple[str | None, str]]:
@@ -193,115 +63,6 @@ def required_passes(module: str) -> list[str]:
     scope = re.escape(f"tests.test_docs_examples::{REQUIRES_TEST}")
     return [scope + r"\[(?:" + "|".join(re.escape(case_id) for _, case_id in case_ids(group)) + r")\]"
             for group in GROUPS.values() if module in group.requires]
-
-
-def normalise(text: str) -> str:
-    return _UUID.sub("<uuid>", _DATE.sub("YYYY-MM-DD", text)).rstrip() + "\n"
-
-
-def imports_models(script: Path) -> bool:
-    """Whether the script imports the reader's `models.py`."""
-    for node in ast.walk(ast.parse(script.read_text(encoding="utf-8"))):
-        if isinstance(node, ast.Import) and any(alias.name == "models" for alias in node.names):
-            return True
-        if isinstance(node, ast.ImportFrom) and node.module == "models" and not node.level:
-            return True
-    return False
-
-
-def _env(extra: dict[str, str] | None = None) -> dict[str, str]:
-    """The environment of every run: the caller's, without NEO4J_* and PYTHONPATH."""
-    env = {k: v for k, v in os.environ.items() if k not in NEO4J_VARIABLES and k != "PYTHONPATH"}
-    env.update(extra or {})
-    return env
-
-
-def check_provider(group: Group, model: str) -> dict:
-    """What the provider file defines, beside what the stand-in defines under the same names."""
-    done = subprocess.run(
-        [sys.executable, str(TESTS / "docs_models" / "check.py"), str(group.folder / model), group.stand_in],
-        capture_output=True, text=True, timeout=120, env=_env(),
-    )
-    assert done.returncode == 0, f"{group.name}/{model} does not construct:\n{done.stdout}\n{done.stderr}"
-    described = json.loads(done.stdout)
-    kinds = {
-        side: {name: {k: v for k, v in what.items() if k != "structured_output"} for name, what in described[side].items()}
-        for side in ("provider", "stand_in")
-    }
-    assert kinds["provider"] == kinds["stand_in"], (
-        f"tests/docs_models/{group.stand_in}.py does not stand in for {group.name}/{model}: "
-        f"the provider file defines {kinds['provider']}, the stand-in {kinds['stand_in']}"
-    )
-    return described["provider"]
-
-
-def write_stand_in(group: Group, provider: dict, cwd: Path) -> None:
-    """The run directory's `models.py`: the stand-in's names, each LLM's structured-output
-    support copied from the provider it stands in for. No reader sees this file."""
-    lines = [
-        '"""Scripted stand-ins written by tests/test_docs_examples.py in place of a reader\'s models.py."""',
-        "import sys",
-        f"sys.path.insert(0, {str(TESTS)!r})",
-        f"from docs_models.{group.stand_in} import {', '.join(sorted(provider))}",
-    ]
-    for name, what in sorted(provider.items()):
-        if what["kind"] == "llm":
-            lines.append(f"{name}.supports_structured_output = {what['structured_output']!r}")
-    (cwd / "models.py").write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-
-def run(group: Group, script: str, cwd: Path, neo4j: dict[str, str] | None = None) -> str:
-    """Run one script; its output, headed by SCRIPTED when it imports the stand-in models."""
-    extra = dict(neo4j or {})
-    if group.models or group.uses:
-        extra["PYTHONPATH"] = str(cwd)  # models.py and used files are there, as beside a reader's scripts
-    path = cwd / script if script in group.used() else group.folder / script
-    typed = path.with_suffix(".in")
-    done = subprocess.run(
-        [sys.executable, str(path)], cwd=cwd, capture_output=True, text=True, timeout=300, env=_env(extra),
-        input=typed.read_text(encoding="utf-8") if typed.exists() else "",
-    )
-    assert done.returncode == 0, f"{group.name}/{script} failed:\n{done.stdout}\n{done.stderr}"
-    if group.models and imports_models(path):
-        return SCRIPTED + "\n" + done.stdout
-    return done.stdout
-
-
-def run_group(group: Group, model: str | None, cwd: Path, neo4j: dict[str, str] | None = None) -> dict[str, str]:
-    """Run the group's scripts in order in `cwd` (with `model`'s stand-in); each one's output."""
-    if group.models:
-        write_stand_in(group, check_provider(group, model), cwd)
-    for used in group.uses:
-        shutil.copyfile(EXAMPLES / used, cwd / Path(used).name)
-    outputs = {script: run(group, script, cwd, neo4j) for script in group.run}
-    return {script: output for script, output in outputs.items() if script not in group.used()}
-
-
-def compare(group: Group, outputs: dict[str, str]) -> None:
-    for script, output in outputs.items():
-        recorded = (group.folder / script).with_suffix(".out")
-        if recorded.exists():
-            assert normalise(output) == normalise(recorded.read_text(encoding="utf-8")), (
-                f"{group.name}/{script} no longer prints what {recorded.name} records; if the change is intended, "
-                f"run `uv run python tests/test_docs_examples.py --record {group.name}`"
-            )
-
-
-def neo4j_variables() -> dict[str, str]:
-    """The variables a reader sets for a Neo4j-backed example, from the test database's."""
-    from conftest import NEO4J_AUTH, NEO4J_DATABASE, NEO4J_URI
-
-    return {"NEO4J_URI": NEO4J_URI, "NEO4J_USERNAME": NEO4J_AUTH[0], "NEO4J_PASSWORD": NEO4J_AUTH[1],
-            "NEO4J_DATABASE": NEO4J_DATABASE}
-
-
-async def open_wiped_neo4j() -> dict[str, str]:
-    """Wipe the test database (skipping or failing as every Neo4j test does); its variables."""
-    from conftest import open_neo4j
-
-    store = await open_neo4j()
-    await store.close()
-    return neo4j_variables()
 
 
 # --- What the groups hold -------------------------------------------------------------------
@@ -337,7 +98,9 @@ def test_helper_modules_compile_and_every_input_file_has_its_script():
             compile(path.read_text(encoding="utf-8"), str(path), "exec")
     for typed in EXAMPLES.rglob("*.in"):
         group = GROUPS.get(typed.parent.name)
-        assert group and typed.with_suffix(".py").name in group.run, f"{typed} is the input of no script a group runs"
+        assert group and (typed.with_suffix(".py").name in group.scripts()
+                          or typed.with_suffix(".sh").name in [step.name for step in group.run]), (
+            f"{typed} is the input of no script a group runs")
 
 
 def test_no_example_folder_holds_a_models_file():
@@ -353,7 +116,7 @@ def test_every_recorded_output_has_its_script():
 def test_scripted_output_is_marked_and_no_other_output_is():
     """SCRIPTED heads every recorded output a stand-in model produced, and no other."""
     for group in GROUPS.values():
-        for script in group.run:
+        for script in group.scripts():
             recorded = (group.folder / script).with_suffix(".out")
             if not recorded.exists():
                 continue
@@ -494,9 +257,103 @@ def test_the_scripted_distiller_writes_every_kind_of_item():
 
 def test_provider_files_are_not_scripts():
     for group in GROUPS.values():
-        assert not set(group.run) & set(group.models), group.name
+        assert not set(group.scripts()) & set(group.models), group.name
         for model in group.models:
             assert not imports_models(group.folder / model), f"{group.name}/{model} imports models"
+
+
+# --- Shell runner --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("manifest", "problem"), [
+    ('run = ["missing.sh"]', "not a .sh file"),
+    ('run = ["run.sh", "run.sh"]', "exactly once"),
+    ('run = ["run.sh"]\nnot_run = {"run.sh" = "offline"}', "exactly once"),
+    ('not_run = {"run.sh" = "  "}', "nonempty reason"),
+    ('not_run = {"missing.sh" = "offline"}', "not a .sh file"),
+    ('run = ["run.sh"]\nserver = "other.sh"', "server"),
+    ('run = ["run.sh"]\ntck_only = ["other.sh"]', "tck_only"),
+    ('run = ["run.sh", "hello.py"]', "Python file is listed more than once"),
+    ('run = ["hello.py"]', "shell files in no group"),
+])
+def test_shell_files_have_exactly_one_owner(tmp_path, manifest, problem):
+    folder = tmp_path / "toy"
+    folder.mkdir()
+    (folder / "run.sh").write_text("python hello.py\n")
+    (folder / "hello.py").touch()
+    (folder / GROUP_FILE).write_text(manifest)
+    with pytest.raises(ValueError, match=problem):
+        load_groups(tmp_path)
+
+
+def test_shell_only_folder_needs_a_manifest(tmp_path):
+    folder = tmp_path / "toy"
+    folder.mkdir()
+    (folder / "install.sh").touch()
+    with pytest.raises(ValueError, match="install.sh"):
+        load_groups(tmp_path)
+    (folder / GROUP_FILE).write_text('[not_run]\n"install.sh" = "Needs the network"\n')
+    assert load_groups(tmp_path)["toy"].not_run == ("install.sh",)
+
+
+def test_shell_follows_the_reader_and_records_a_wrapper_once(tmp_path):
+    folder = tmp_path / "toy"
+    folder.mkdir()
+    (folder / GROUP_FILE).write_text('run = ["folder.sh", "setup.py", "run.sh"]\n')
+    (folder / "folder.sh").write_text(
+        'mkdir ~/tutorial\ncd ~/tutorial\n'
+        'echo "{repository-url} {repository-branch} {checkout-dir} ${HOME}" > attributes\n'
+    )
+    (folder / "setup.py").write_text('open("called", "x").close()\n')
+    (folder / "run.sh").write_text("python hello.py\n")
+    (folder / "hello.py").write_text(
+        'from pathlib import Path\nPath("called").unlink()\nprint(input(), "2026-04-02")\n'
+    )
+    (folder / "hello.in").write_text("hello\n")
+    (folder / "hello.out").write_text("hello 2025-01-01\n")
+    group = load_group(folder / GROUP_FILE)
+    outputs = run_group(group, None, tmp_path, group.reader_steps())
+    attrs = yaml.safe_load((TESTS.parent / "docs/antora.yml").read_text())["asciidoc"]["attributes"]
+    home = tmp_path / "home"
+    assert (home / "tutorial" / "attributes").read_text().strip() == (
+        f"{attrs['repository-url']} {attrs['repository-branch']} {TESTS.parent} {home}"
+    )
+    assert outputs == {"setup.py": "", "hello.py": "hello 2026-04-02\n"}
+    compare(group, outputs)
+    (folder / "hello.out").write_text("wrong\n")
+    with pytest.raises(AssertionError, match="no longer prints"):
+        compare(group, outputs)
+
+
+@pytest.mark.parametrize("after", ["success", "failure", "timeout"])
+def test_shell_stops_the_server_even_on_error(tmp_path, monkeypatch, after):
+    served, server = next((group, step) for group in GROUPS.values() for step in group.run if step.server)
+    folder = tmp_path / "server"
+    shutil.copytree(served.folder, folder)
+    steps = [*(step.name for step in served.run[:served.run.index(server) + 1]), "after.sh"]
+    (folder / GROUP_FILE).write_text(f"run = {json.dumps(steps)}\nserver = {json.dumps(server.name)}\n")
+    (folder / "after.sh").write_text({"success": "true", "failure": "false\ntrue", "timeout": "sleep 60"}[after])
+    group = load_group(folder / GROUP_FILE)
+    ready = docs_examples.ready_port
+    servers = []
+
+    def observe(server, log):
+        port = ready(server, log)
+        servers.append(server)
+        if after == "timeout":
+            monkeypatch.setattr(docs_examples, "STEP_TIMEOUT", 0.1)
+        return port
+
+    monkeypatch.setattr(docs_examples, "ready_port", observe)
+    if after == "success":
+        assert run_group(group, None, tmp_path, group.reader_steps()) == {}
+    elif after == "failure":
+        with pytest.raises(AssertionError, match="after.sh failed"):
+            run_group(group, None, tmp_path, group.reader_steps())
+    else:
+        with pytest.raises(subprocess.TimeoutExpired):
+            run_group(group, None, tmp_path, group.reader_steps())
+    assert len(servers) == 1 and servers[0].poll() is not None
 
 
 # --- Running them ---------------------------------------------------------------------------
@@ -504,14 +361,29 @@ def test_provider_files_are_not_scripts():
 
 @pytest.mark.parametrize(("group", "model"), cases("relate"))
 def test_example_group_runs_and_prints_what_the_pages_show(group, model, tmp_path):
-    compare(GROUPS[group], run_group(GROUPS[group], model, tmp_path))
+    compare(GROUPS[group], run_group(GROUPS[group], model, tmp_path, GROUPS[group].reader_steps()))
+
+
+TCK_GROUPS = [group.name for group in GROUPS.values() if group.tck_steps()]
+
+
+# run_suite.sh matches this test's whole id, so a lone group adds no suffix to it.
+@pytest.mark.parametrize("name", TCK_GROUPS, ids=[pytest.HIDDEN_PARAM] if len(TCK_GROUPS) == 1 else None)
+def test_conformance_kit_shell_snippets(name, tmp_path):
+    """Only the Relate TCK job runs the full suite and generates its compliance report."""
+    if os.environ.get("NAM_TEST_TCK_DOCS") != "1":
+        pytest.skip("runs in the Relate TCK job")
+    # Reproduce the checkout layout without writing reports over a developer's files.
+    shutil.copytree(TESTS.parent / "conformance", tmp_path / "conformance")
+    uv = {"UV_PROJECT": str(TESTS.parent), "UV_NO_SYNC": "1", "UV_OFFLINE": "1"}
+    run_group(GROUPS[name], None, tmp_path, GROUPS[name].tck_steps(), uv)
 
 
 def run_if_importable(group: Group, model: str | None, cwd: Path) -> None:
     """Skip with `requires_reason` when a module the group requires is missing; else run and compare."""
     if group.missing():
         pytest.skip(requires_reason(group))
-    compare(group, run_group(group, model, cwd))
+    compare(group, run_group(group, model, cwd, group.reader_steps()))
 
 
 # The fallback keeps the library suite's test from becoming an empty parameter set (a skip CI
@@ -581,41 +453,8 @@ async def neo4j_example_database():
 @pytest.mark.parametrize(("group", "model"), cases("neo4j") or [pytest.param(None, None, id="none")])
 def test_neo4j_example_group_runs_and_prints_what_the_pages_show(group, model, neo4j_example_database, tmp_path):
     if group is not None:
-        compare(GROUPS[group], run_group(GROUPS[group], model, tmp_path, neo4j_example_database))
-
-
-# --- Recording ------------------------------------------------------------------------------
-
-
-def record(names: list[str]) -> None:
-    """Write each script's output to its `.out` file, where one exists or the script prints.
-    A model-backed group is recorded with the stand-in for its first provider file."""
-    unknown = set(names) - set(GROUPS)
-    if unknown:
-        sys.exit(f"no such group: {', '.join(sorted(unknown))}")
-    sys.path.insert(0, str(TESTS))  # for conftest
-    for group in GROUPS.values():
-        if names and group.name not in names:
-            continue
-        neo4j = None
-        if group.missing():
-            print(f"not recorded: {group.name} {requires_reason(group)}; record it with an interpreter that can, "
-                  "such as the adapter's: uv run --project integrations/<adapter> --locked python "
-                  f"tests/test_docs_examples.py --record {group.name}")
-            continue
-        if group.backend == "neo4j":
-            if "NAM_TEST_NEO4J_URI" not in os.environ:
-                print(f"not recorded: {group.name} needs Neo4j; set NAM_TEST_NEO4J_URI and NAM_TEST_NEO4J_PASSWORD "
-                      "to a database that may be wiped")
-                continue
-            neo4j = asyncio.run(open_wiped_neo4j())
-        with tempfile.TemporaryDirectory() as tmp:
-            outputs = run_group(group, group.models[0] if group.models else None, Path(tmp), neo4j)
-        for script, output in outputs.items():
-            recorded = (group.folder / script).with_suffix(".out")
-            if output.strip() and output.strip() != SCRIPTED:
-                recorded.write_text(output.rstrip() + "\n", encoding="utf-8")
-                print("recorded", recorded.relative_to(EXAMPLES))
+        compare(GROUPS[group], run_group(GROUPS[group], model, tmp_path, GROUPS[group].reader_steps(),
+                                         neo4j_example_database))
 
 
 if __name__ == "__main__":

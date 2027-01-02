@@ -2847,11 +2847,14 @@ def connecting_paths(max_hops: int) -> str:
 # filter runs after the index, so the leg over-fetches ($fetch).
 
 _CONTEXT_TRACE_FIELDS: Fields = (*_props("rt", "id", "task", "outcome", "success", "completedAt"),)
+# Past runs as context: runs equally similar by vector come newest first, so the most current
+# run of a repeated task is the one shown. The fulltext leg keeps every leg's older-first order.
+_CONTEXT_TRACE_ORDER = "score DESC, completedAt DESC, id"
 _CONTEXT_TRACES = (
     "CYPHER 25 MATCH (rt:ReasoningTrace) "
     "SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE {where} LIMIT $fetch) "
     "SCORE AS score WHERE rt.completedAt IS NOT NULL "
-    f"RETURN {_returns(_CONTEXT_TRACE_FIELDS)}, score ORDER BY score DESC, id LIMIT $k"
+    f"RETURN {_returns(_CONTEXT_TRACE_FIELDS)}, score ORDER BY {_CONTEXT_TRACE_ORDER} LIMIT $k"
 )
 CONTEXT_TRACES_USER = _CONTEXT_TRACES.format(where="rt.userId = $userId")
 CONTEXT_TRACES_SHARED = _CONTEXT_TRACES.format(where="rt.userId IS NULL")

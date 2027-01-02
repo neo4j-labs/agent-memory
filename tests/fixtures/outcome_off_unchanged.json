@@ -40,7 +40,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -180,7 +180,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -385,7 +385,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -572,7 +572,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -712,7 +712,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -909,7 +909,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -1088,7 +1088,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -1228,7 +1228,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -1433,7 +1433,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -1627,7 +1627,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -1774,7 +1774,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -1991,7 +1991,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -2183,7 +2183,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -2323,7 +2323,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -2528,7 +2528,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -3191,7 +3191,7 @@
         "statements": [
          {
           "id": "ad4dbc26-49d3-54c7-bdf9-01c3d2b3a0b7",
-          "identifier": "148e24c3-d0ca-4186-a699-200dd6aa44aa",
+          "identifier": "7642f0d7-53d6-436c-a577-07eb1629f61c",
           "props": {
            "conversationId": "c1",
            "denial": false,
@@ -3215,7 +3215,7 @@
            "subject": "the user",
            "text": "The user said: Please renew my parking permit for the north lot."
           },
-          "rev": "0704963972394d30b9ac8c1e961f1bc0",
+          "rev": "571eeeb9cd514992a950499e24a0860b",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -3226,7 +3226,7 @@
          },
          {
           "id": "e867e50d-f8ba-5af6-8d01-e00e21cce426",
-          "identifier": "8f40de7b-be63-469a-82c9-2e72028449b7",
+          "identifier": "81ea4822-4da4-424c-8cf5-2195a102284b",
           "props": {
            "conversationId": "c1",
            "denial": false,
@@ -3250,7 +3250,7 @@
            "subject": "the user",
            "text": "The user said: Thanks, that is all I needed."
           },
-          "rev": "6bcc6ffdd64d44719eaacc33739dad24",
+          "rev": "e8cf0506d72044ce818df25bf640c3b7",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -3343,7 +3343,7 @@
         "statements": [
          {
           "id": "365f8872-9fae-5551-b019-f08b9102a07a",
-          "identifier": "df6295b6-5c86-43d9-a32a-e5a2ea89b0d8",
+          "identifier": "dbc3a3d0-25cd-471e-9584-96b84266cda8",
           "props": {
            "conversationId": "c2",
            "denial": false,
@@ -3367,7 +3367,7 @@
            "subject": "the user",
            "text": "The user said: Can you renew the permit for my second car too?"
           },
-          "rev": "43e37b1f977b409f981c8885078d7b21",
+          "rev": "b951f815401c4d2ab94fab5d2eeee739",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -3456,7 +3456,7 @@
         "statements": [
          {
           "id": "49c843a1-39e3-52b4-b1b3-97350fd85f83",
-          "identifier": "a278b682-feb3-47ee-abb7-b6950e46b596",
+          "identifier": "298d9e28-d135-4521-9511-32f9372f4e21",
           "props": {
            "conversationId": "c9",
            "denial": false,
@@ -3480,7 +3480,7 @@
            "subject": "the user",
            "text": "The user said: Where is the shared permit office?"
           },
-          "rev": "651f8d962b024902964bab7d3d2f84fb",
+          "rev": "3e705b5d393149758a25875ec3a4d44a",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -3689,7 +3689,7 @@
         "observations": [
          {
           "id": "497d2b2e-ecfd-500e-860b-5c1cd49f3f46",
-          "identifier": "29f2beba-f38f-4e48-86e7-c31176904f4b",
+          "identifier": "3c471ee5-becf-4f83-9749-82d2f43da95f",
           "props": {
            "content": "Talked about Please renew my parking permit for the north lot. to Thanks, that is all I needed..",
            "embedding": [
@@ -3716,7 +3716,7 @@
             "$datetime": "2026-03-02T09:00:00+00:00"
            }
           },
-          "rev": "105acf1ab58d45c4a1e79311caf902b7",
+          "rev": "a01a3134b6124289a0ec1e51ad99c0bc",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -4037,7 +4037,7 @@
         "observations": [
          {
           "id": "a3fd74d9-553e-58df-94cc-0ddb5841d8a8",
-          "identifier": "4cb8961e-edbb-465f-9a2e-422bac7bf895",
+          "identifier": "c1cb5871-4589-4ca3-bc7f-fe369a2b7d48",
           "props": {
            "content": "Talked about Can you renew the permit for my second car too? to Can you renew the permit for my second car too?.",
            "embedding": [
@@ -4063,7 +4063,7 @@
             "$datetime": "2026-03-02T09:03:00+00:00"
            }
           },
-          "rev": "3915bcca02794a7bb7160aec87bca549",
+          "rev": "b8d14592fd5c4c0ea6c326f3d80a629d",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -4374,7 +4374,7 @@
         "observations": [
          {
           "id": "672a1d96-7ed7-54f4-9a4f-5ff6e31fe247",
-          "identifier": "431e74b0-9a7a-4d07-bdb9-b5194074ede6",
+          "identifier": "56edd6c9-c3eb-45df-b2bd-4faa4688a6d7",
           "props": {
            "content": "Talked about Where is the shared permit office? to Where is the shared permit office?.",
            "embedding": [
@@ -4399,7 +4399,7 @@
             "$datetime": "2026-03-02T09:05:00+00:00"
            }
           },
-          "rev": "e48b18c09a9f45ff8d446be8ac119852",
+          "rev": "ebd34406ff3c414ea7bcc026554a0a8a",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -5153,7 +5153,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -5268,7 +5268,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -5375,7 +5375,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -5490,7 +5490,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -5605,7 +5605,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -5720,7 +5720,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -5803,7 +5803,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -5899,7 +5899,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -5995,7 +5995,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -6078,7 +6078,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -6193,7 +6193,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -6308,7 +6308,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -6391,7 +6391,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -6463,7 +6463,7 @@
        true
       ],
       [
-       "Past run (outcome not recorded): permit. Steps: 1. Called renew_permit (1) [renew_permit({\"lot\":\"north\",\"n\":1}) -> success: {\"ok\":true}]. Tools used:\u2026",
+       "Past run (outcome not recorded): permit. Steps (1 of 2 shown): 2. Called renew_permit (1) [renew_permit({\"lot\":\"north\",\"n\":1}) -> success: {\"ok\":true}]. Tools\u2026",
        [
         "fixed-0000",
         "fixed-0003"
@@ -6482,8 +6482,8 @@
      ]
     ]
    ],
-   "text": "Past run (succeeded): permit! Steps: 1. Called lookup (0) [lookup({\"lot\":\"north\",\"n\":0}) -> success: {\"ok\":true}]. Tools used: lookup. Outcome: Renewed.\n\nPast run (outcome not recorded): permit. Steps: 1. Called renew_permit (1) [renew_permit({\"lot\":\"north\",\"n\":1}) -> success: {\"ok\":true}]. Tools used:\u2026\n\nWarning, a similar past run failed: permit!! Tools used: find_permit, xrenew_permit. Outcome: Could not renew.",
-   "tokens": 104
+   "text": "Past run (succeeded): permit! Steps: 1. Called lookup (0) [lookup({\"lot\":\"north\",\"n\":0}) -> success: {\"ok\":true}]. Tools used: lookup. Outcome: Renewed.\n\nPast run (outcome not recorded): permit. Steps (1 of 2 shown): 2. Called renew_permit (1) [renew_permit({\"lot\":\"north\",\"n\":1}) -> success: {\"ok\":true}]. Tools\u2026\n\nWarning, a similar past run failed: permit!! Tools used: find_permit, xrenew_permit. Outcome: Could not renew.",
+   "tokens": 107
   },
   "recall/short/u1-c1": {
    "calls": [
@@ -6496,7 +6496,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -6568,7 +6568,7 @@
        true
       ],
       [
-       "Past run (outcome not recorded): permit. Steps: 1. Called renew_permit (1) [renew_permit({\"lot\":\"north\",\"n\":1}) -> success: {\"ok\":true}]. Tools used:\u2026",
+       "Past run (outcome not recorded): permit. Steps (1 of 2 shown): 2. Called renew_permit (1) [renew_permit({\"lot\":\"north\",\"n\":1}) -> success: {\"ok\":true}]. Tools\u2026",
        [
         "fixed-0000",
         "fixed-0003"
@@ -6587,8 +6587,8 @@
      ]
     ]
    ],
-   "text": "Past run (succeeded): permit! Steps: 1. Called lookup (0) [lookup({\"lot\":\"north\",\"n\":0}) -> success: {\"ok\":true}]. Tools used: lookup. Outcome: Renewed.\n\nPast run (outcome not recorded): permit. Steps: 1. Called renew_permit (1) [renew_permit({\"lot\":\"north\",\"n\":1}) -> success: {\"ok\":true}]. Tools used:\u2026\n\nWarning, a similar past run failed: permit!! Tools used: find_permit, xrenew_permit. Outcome: Could not renew.",
-   "tokens": 104
+   "text": "Past run (succeeded): permit! Steps: 1. Called lookup (0) [lookup({\"lot\":\"north\",\"n\":0}) -> success: {\"ok\":true}]. Tools used: lookup. Outcome: Renewed.\n\nPast run (outcome not recorded): permit. Steps (1 of 2 shown): 2. Called renew_permit (1) [renew_permit({\"lot\":\"north\",\"n\":1}) -> success: {\"ok\":true}]. Tools\u2026\n\nWarning, a similar past run failed: permit!! Tools used: find_permit, xrenew_permit. Outcome: Could not renew.",
+   "tokens": 107
   }
  },
  "RelateStore": {
@@ -6632,7 +6632,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -6772,7 +6772,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -6977,7 +6977,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -7164,7 +7164,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -7304,7 +7304,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -7501,7 +7501,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -7680,7 +7680,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -7820,7 +7820,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -8025,7 +8025,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -8219,7 +8219,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -8366,7 +8366,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -8583,7 +8583,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -8775,7 +8775,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -8915,7 +8915,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -9120,7 +9120,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -9783,7 +9783,7 @@
         "statements": [
          {
           "id": "ad4dbc26-49d3-54c7-bdf9-01c3d2b3a0b7",
-          "identifier": "9e19791d-8c2a-42f8-a8e1-2ba746e77367",
+          "identifier": "b8fbad9b-d643-4062-880d-d5629d7d3a84",
           "props": {
            "conversationId": "c1",
            "denial": false,
@@ -9807,7 +9807,7 @@
            "subject": "the user",
            "text": "The user said: Please renew my parking permit for the north lot."
           },
-          "rev": "ba0f13f0210548188c96b5ec1ea4554b",
+          "rev": "1d768d0b68904686a6b83c5b06aba7ad",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -9818,7 +9818,7 @@
          },
          {
           "id": "e867e50d-f8ba-5af6-8d01-e00e21cce426",
-          "identifier": "798c2f2a-3de7-426c-8b96-2ddcf2a19a54",
+          "identifier": "c1224696-3921-4148-a921-7da97f147743",
           "props": {
            "conversationId": "c1",
            "denial": false,
@@ -9842,7 +9842,7 @@
            "subject": "the user",
            "text": "The user said: Thanks, that is all I needed."
           },
-          "rev": "fba0f18892de448ea7125636cd3f59c3",
+          "rev": "8c3cd13c31e24ac28f88d1e7ddad5cbb",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -9935,7 +9935,7 @@
         "statements": [
          {
           "id": "365f8872-9fae-5551-b019-f08b9102a07a",
-          "identifier": "a7b0b743-6635-4f7f-953e-da5838c68334",
+          "identifier": "521b9b5d-b407-486d-a3c6-492d6f7cc990",
           "props": {
            "conversationId": "c2",
            "denial": false,
@@ -9959,7 +9959,7 @@
            "subject": "the user",
            "text": "The user said: Can you renew the permit for my second car too?"
           },
-          "rev": "21c4c17664b045cd8d172ea16d2e99d1",
+          "rev": "e0815ad1efa842fab83e453d6e7cb9b6",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -10048,7 +10048,7 @@
         "statements": [
          {
           "id": "49c843a1-39e3-52b4-b1b3-97350fd85f83",
-          "identifier": "ba5cb084-390f-4b05-bfad-81a1a5582ab0",
+          "identifier": "6f55f1a2-b6a9-41c3-9a2c-1f0c70972474",
           "props": {
            "conversationId": "c9",
            "denial": false,
@@ -10072,7 +10072,7 @@
            "subject": "the user",
            "text": "The user said: Where is the shared permit office?"
           },
-          "rev": "9c3084a6fe4a4142a0a516408d8da651",
+          "rev": "4b92f3a766db4fea88c25d82fe990429",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -10281,7 +10281,7 @@
         "observations": [
          {
           "id": "497d2b2e-ecfd-500e-860b-5c1cd49f3f46",
-          "identifier": "49658d73-f98f-4a77-ac5d-219b9c6588ff",
+          "identifier": "7ee08527-c797-4c69-9c7b-f27bdffa8062",
           "props": {
            "content": "Talked about Please renew my parking permit for the north lot. to Thanks, that is all I needed..",
            "embedding": [
@@ -10308,7 +10308,7 @@
             "$datetime": "2026-03-02T09:00:00+00:00"
            }
           },
-          "rev": "101c9f54f71c4626b78638838bd350ef",
+          "rev": "373ac6f05dca4f0a946a181caa575012",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -10629,7 +10629,7 @@
         "observations": [
          {
           "id": "a3fd74d9-553e-58df-94cc-0ddb5841d8a8",
-          "identifier": "e8e225a6-cf19-4721-bd7b-df83e1de1fb2",
+          "identifier": "6012fee2-60fb-49c9-b7af-a65f7ade8a79",
           "props": {
            "content": "Talked about Can you renew the permit for my second car too? to Can you renew the permit for my second car too?.",
            "embedding": [
@@ -10655,7 +10655,7 @@
             "$datetime": "2026-03-02T09:03:00+00:00"
            }
           },
-          "rev": "f733c2af4305425993245106c7eb67e0",
+          "rev": "9a4f6d51f2c34fb5910a240caadff2c5",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -10966,7 +10966,7 @@
         "observations": [
          {
           "id": "672a1d96-7ed7-54f4-9a4f-5ff6e31fe247",
-          "identifier": "a719b4fe-271a-4959-b3b1-33fd17036d66",
+          "identifier": "020ff3ff-fa12-456b-a568-1665561ed7e5",
           "props": {
            "content": "Talked about Where is the shared permit office? to Where is the shared permit office?.",
            "embedding": [
@@ -10991,7 +10991,7 @@
             "$datetime": "2026-03-02T09:05:00+00:00"
            }
           },
-          "rev": "5fd807f9c5224c81b12321032829af4b",
+          "rev": "626fe67bd9904b40aaf7694a0ae5e459",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -11745,7 +11745,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -11860,7 +11860,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -11967,7 +11967,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -12082,7 +12082,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -12197,7 +12197,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -12312,7 +12312,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -12395,7 +12395,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -12491,7 +12491,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -12587,7 +12587,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -12670,7 +12670,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -12785,7 +12785,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -12900,7 +12900,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -12983,7 +12983,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -13055,7 +13055,7 @@
        true
       ],
       [
-       "Past run (outcome not recorded): permit. Steps: 1. Called renew_permit (1) [renew_permit({\"lot\":\"north\",\"n\":1}) -> success: {\"ok\":true}]. Tools used:\u2026",
+       "Past run (outcome not recorded): permit. Steps (1 of 2 shown): 2. Called renew_permit (1) [renew_permit({\"lot\":\"north\",\"n\":1}) -> success: {\"ok\":true}]. Tools\u2026",
        [
         "fixed-0000",
         "fixed-0003"
@@ -13074,8 +13074,8 @@
      ]
     ]
    ],
-   "text": "Past run (succeeded): permit! Steps: 1. Called lookup (0) [lookup({\"lot\":\"north\",\"n\":0}) -> success: {\"ok\":true}]. Tools used: lookup. Outcome: Renewed.\n\nPast run (outcome not recorded): permit. Steps: 1. Called renew_permit (1) [renew_permit({\"lot\":\"north\",\"n\":1}) -> success: {\"ok\":true}]. Tools used:\u2026\n\nWarning, a similar past run failed: permit!! Tools used: find_permit, xrenew_permit. Outcome: Could not renew.",
-   "tokens": 104
+   "text": "Past run (succeeded): permit! Steps: 1. Called lookup (0) [lookup({\"lot\":\"north\",\"n\":0}) -> success: {\"ok\":true}]. Tools used: lookup. Outcome: Renewed.\n\nPast run (outcome not recorded): permit. Steps (1 of 2 shown): 2. Called renew_permit (1) [renew_permit({\"lot\":\"north\",\"n\":1}) -> success: {\"ok\":true}]. Tools\u2026\n\nWarning, a similar past run failed: permit!! Tools used: find_permit, xrenew_permit. Outcome: Could not renew.",
+   "tokens": 107
   },
   "recall/short/u1-c1": {
    "calls": [
@@ -13088,7 +13088,7 @@
     ],
     [
      "read",
-     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k",
+     "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS completedAt, score ORDER BY score DESC, completedAt DESC, id LIMIT $k",
      {
       "embedding": [
        1.0,
@@ -13160,7 +13160,7 @@
        true
       ],
       [
-       "Past run (outcome not recorded): permit. Steps: 1. Called renew_permit (1) [renew_permit({\"lot\":\"north\",\"n\":1}) -> success: {\"ok\":true}]. Tools used:\u2026",
+       "Past run (outcome not recorded): permit. Steps (1 of 2 shown): 2. Called renew_permit (1) [renew_permit({\"lot\":\"north\",\"n\":1}) -> success: {\"ok\":true}]. Tools\u2026",
        [
         "fixed-0000",
         "fixed-0003"
@@ -13179,8 +13179,8 @@
      ]
     ]
    ],
-   "text": "Past run (succeeded): permit! Steps: 1. Called lookup (0) [lookup({\"lot\":\"north\",\"n\":0}) -> success: {\"ok\":true}]. Tools used: lookup. Outcome: Renewed.\n\nPast run (outcome not recorded): permit. Steps: 1. Called renew_permit (1) [renew_permit({\"lot\":\"north\",\"n\":1}) -> success: {\"ok\":true}]. Tools used:\u2026\n\nWarning, a similar past run failed: permit!! Tools used: find_permit, xrenew_permit. Outcome: Could not renew.",
-   "tokens": 104
+   "text": "Past run (succeeded): permit! Steps: 1. Called lookup (0) [lookup({\"lot\":\"north\",\"n\":0}) -> success: {\"ok\":true}]. Tools used: lookup. Outcome: Renewed.\n\nPast run (outcome not recorded): permit. Steps (1 of 2 shown): 2. Called renew_permit (1) [renew_permit({\"lot\":\"north\",\"n\":1}) -> success: {\"ok\":true}]. Tools\u2026\n\nWarning, a similar past run failed: permit!! Tools used: find_permit, xrenew_permit. Outcome: Could not renew.",
+   "tokens": 107
   }
  }
 }

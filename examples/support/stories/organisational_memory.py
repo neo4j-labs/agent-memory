@@ -104,7 +104,7 @@ class Offline:
 
 OFFLINE = {
     "support": Offline("alice-support-1",
-                       "The new jug fits, but the lid seal leaks. What do we know about this customer?",
+                       "The new jug fits, but the Blender B9 lid seal leaks. What do we know about this customer?",
                        "The new jug fits, thanks. The lid seal still leaks.",
                        "alice-support-2", "Fix the leaking lid seal",
                        (("user", "The lid seal leaks."), ("assistant", "Replace seal S-12; it ships free.")),

@@ -6,7 +6,7 @@ import inspect
 from collections.abc import Mapping, Sequence, Set
 from dataclasses import replace
 from functools import cache
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from typing import TYPE_CHECKING, Any, Callable
 
 from neo4j_agent_memory._relationships import check_relationship_properties
@@ -53,6 +53,8 @@ _WORKBENCH = {
     "run_sets": ("create", "list", "get", "compare", "export"),
     "agents": ("create", "update", "get", "list", "criteria", "delete"),
 }
+# Every call a session delegates, by namespace; "" holds the session's own methods.
+DELEGATED_CALLS: Mapping[str, tuple[str, ...]] = MappingProxyType({"": _VERBS, **_NAMESPACES, **_WORKBENCH})
 
 
 def _check_arguments(args: tuple[Any, ...], kwargs: dict[str, Any], *, target: bool = False) -> None:

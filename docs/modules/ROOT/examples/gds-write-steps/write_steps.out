@@ -1,0 +1,11 @@
+[Recorded with scripted stand-ins for the models, not OpenAI or Ollama: real models print different results.]
+resolve {'reviews': 2}
+entity_structure {'vectors': 3}
+node_similarity {'pairs': 1}
+resolve_structure {'components': 1, 'pairs': 3, 'reviews': 1}
+Review ['Lisbon Oriente Station', 'Lisbon Oriente Stop'] ['cluster', 'fuzzy', 'node_similarity', 'semantic', 'structure']
+Alice: monthly train budget is 100 euros. -> Alice: monthly train budget is 150 euros. lane knn
+entity_structure users_current 1 users_run 0
+node_similarity users_current 0 users_run 1
+resolve_structure users_current 0 users_run 1
+learn families 1 skills 1

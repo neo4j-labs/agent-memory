@@ -52,7 +52,7 @@ def test_api_reference_is_what_the_code_generates():
 
 def test_every_export_is_documented_here_or_in_the_configuration_reference():
     import neo4j_agent_memory as nam
-    from neo4j_agent_memory import stores, tools
+    from neo4j_agent_memory import stores, testing, tools
 
     keys = {entry.key for entry in GEN.all_entries(GEN.inventory())}
     sections = tomllib.loads((DOCS / "tools" / "configuration_notes.toml").read_text(encoding="utf-8"))
@@ -62,6 +62,7 @@ def test_every_export_is_documented_here_or_in_the_configuration_reference():
     undocumented = [name for name in nam.__all__ if name not in documented]
     undocumented += [f"stores.{name}" for name in stores.__all__ if f"stores.{name}" not in keys]
     undocumented += [f"tools.{name}" for name in tools.__all__ if f"tools.{name}" not in keys]
+    undocumented += [f"testing.{name}" for name in testing.__all__ if f"testing.{name}" not in keys]
     assert not undocumented, f"exported but missing from the API and configuration references: {undocumented}"
 
 
@@ -160,6 +161,67 @@ def _tagged(text: str) -> dict[str, str]:
         end = text.index(f"// end::{match.group(1)}[]", match.end())
         out[match.group(1)] = text[match.end():end]
     return out
+
+
+def test_session_table_lists_exactly_the_delegated_calls_with_their_signatures():
+    from neo4j_agent_memory import session
+
+    expected = [f"{namespace}.{method}" if namespace else method
+                for namespace, methods in session.DELEGATED_CALLS.items() for method in methods]
+    texts = GEN.render()
+    table = _tagged(texts["api-scope.adoc"])["MemorySession"]
+    links = re.findall(r"xref:reference/(\w+)\.adoc#([\w-]+)\[`session\.([\w.]+)`\]", table)
+    assert sorted(call for _, _, call in links) == sorted(expected)
+    for page, target, call in links:
+        assert f"[#{target}]\n=== `{call.split('.')[-1]}()`" in texts[f"api-{page}.adoc"]
+        assert target == GEN.anchor(*(["memory", call] if "." not in call else call.split(".")))
+
+
+def test_adding_a_delegated_call_requires_a_note(monkeypatch):
+    from neo4j_agent_memory import session
+
+    calls = session.DELEGATED_CALLS
+    monkeypatch.setattr(session, "DELEGATED_CALLS", {**calls, "": (*calls[""], "new_call")})
+    with pytest.raises(SystemExit, match=r"MemorySession\.new_call has no feature setting note"):
+        GEN.render()
+
+
+def test_scope_documents_exactly_the_public_space_helpers():
+    from neo4j_agent_memory import spaces
+
+    builders = {
+        "spaces.grants_org_read", "spaces.grants_user", "spaces.grants_user_agent", "spaces.grants_agent_wide",
+        "spaces.grants_workspace", "spaces.grant_admin", "spaces.grants_workspace_admin", "spaces.grants_team_writer",
+    }
+    assert builders == {f"spaces.{name}" for name in vars(spaces) if name.startswith("grants_") or name == "grant_admin"}
+    names = builders | {"spaces.check", "spaces.readable"}
+    tags = _tagged(GEN.render()["api-scope.adoc"])
+    assert {key for key in tags if key.startswith("spaces.")} == names
+    for key in names:
+        assert f"def {key.split('.')[-1]}(" in tags[key]
+        assert ("*Grants.*" in tags[key]) == (key in builders)
+
+
+async def test_check_can_allow_a_restricted_read_without_granting_run_text(tmp_path):
+    pytest.importorskip("relate")
+    from unittest.mock import patch
+
+    from neo4j_agent_memory import Memory, Principal, SessionContext, VisibilityError, spaces
+    from neo4j_agent_memory.stores import RelateStore
+
+    async with Memory(await RelateStore.open(tmp_path / "m.rl")) as memory:
+        await memory.setup()
+        session = memory.session(SessionContext(
+            "chat", "alice", "travel", memory.origin, Principal("travel", "agent"), spaces.grants_agent_wide("travel"),
+        ))
+        with patch.object(memory.store, "read") as read:
+            assert spaces.check(session, "read", "user:alice") is None
+            assert spaces.readable(session) == (spaces.ReadableSpace("user:alice", "numbers"),)
+            read.assert_not_called()
+        with pytest.raises(VisibilityError):
+            spaces.check(session, "write", "user:alice")
+        with pytest.raises(VisibilityError):
+            await session.short_term.get_conversation()
 
 
 def _requiring(fact: str) -> set[str]:
@@ -571,3 +633,25 @@ def test_raises_follows_the_class_yielded_by_a_package_context_manager(tmp_path)
     raises = GEN.Raises(tmp_path)
     assert raises.raises("neo4j_agent_memory.stage.execute") == ["WorkerError"]
     assert raises.raises("neo4j_agent_memory.stage.shadowed") == []
+
+
+def test_generator_refuses_an_untyped_attribute_and_an_unreadable_default():
+    import inspect
+    import sys
+
+    _generator()  # puts docs/tools on the import path
+    api_inventory, api_render = sys.modules["api_inventory"], sys.modules["api_render"]
+
+    class Untyped:
+        def __init__(self, value):
+            self.value = value
+
+    with pytest.raises(ValueError, match="Untyped.value"):
+        api_inventory._init_attributes(Untyped)
+
+    marker = object()
+    exec_globals: dict = {"marker": marker}
+    exec("def made(x=marker):\n    return x", exec_globals)  # no source file to read
+    made = exec_globals["made"]
+    with pytest.raises(ValueError, match="memory address"):
+        api_render.default_text(made, inspect.signature(made).parameters["x"])

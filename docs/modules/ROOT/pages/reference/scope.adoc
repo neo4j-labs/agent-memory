@@ -1,5 +1,5 @@
-= Scope
-:description: The Scope that every read and write of neo4j-agent-memory takes: its fields, the shared scope, and what each call does with a conversation.
+= Scope, sessions and grants
+:description: Scope fields, MemorySession methods and grant builders for controlling access to memory.
 
 include::partial$unreleased.adoc[]
 
@@ -37,10 +37,15 @@ include::partial$generated/api-scope.adoc[tag=Scope.shared]
 
 include::partial$generated/api-scope.adoc[tag=Scope.params]
 
-== Session calls
+include::partial$session-grants.adoc[tag=boundary]
 
-The application passes a `SessionContext` once to `memory.session()` and receives a `MemorySession`.
-It offers the scoped methods on xref:reference/memory.adoc[] and xref:reference/namespaces.adoc[] with the same arguments and results, except that the session supplies the scope and session id.
+For the permissions each operation checks, see xref:explanation/scope-and-isolation.adoc#session-permissions[Session permissions].
+
+include::partial$generated/api-scope.adoc[tag=MemorySession]
+
+With `agents.enabled`, a session also offers xref:reference/namespaces.adoc#api-slices-export[`session.slices.export`].
+It takes the agent id, principal and grants from the context.
+
 Passing a `Scope` or a keyword named `scope`, `user_id`, `space`, `team_id`, `session_id` or `by` raises `ValueError` before the store is accessed.
 The same rule applies to `agent_id` except on workbench methods that declare it as a target.
 For example, `session.runs.assign(ids, agent_id="planner")` selects the agent receiving the runs.
@@ -62,6 +67,14 @@ include::partial$generated/api-scope.adoc[tag=Grant.head]
 include::partial$generated/api-scope.adoc[tag=SessionContext.head]
 
 include::partial$grant-sets.adoc[]
+
+include::partial$generated/api-scope.adoc[tags=spaces.grants_user;spaces.grants_user_agent;spaces.grants_agent_wide]
+
+include::partial$generated/api-scope.adoc[tags=spaces.grants_workspace;spaces.grants_workspace_admin]
+
+include::partial$generated/api-scope.adoc[tags=spaces.grants_org_read;spaces.grant_admin;spaces.grants_team_writer]
+
+include::partial$generated/api-scope.adoc[tags=spaces.check;spaces.readable]
 
 == What each call does with `conversation_id`
 

@@ -135,7 +135,7 @@ async def _entities(memory: Memory, params: dict, context: dict, *, whole: bool,
             runs = item.get("runIds") or []
             remaining = [r for r in runs if r not in params["runs"] or r in other_runs]
             # An administrator and Unassigned both have the empty agent id.
-            owned = item["source"] != "admin" and item["agentId"] == agent
+            owned = agent is not None and item["source"] != "admin" and item["agentId"] == agent
             served = (user and item.get("forUserId") == user and
                       (whole or (not params["message"] and item["source"] == "explicit" and conversation in runs)))
             if owned or served or (item["source"] == "extract" and runs and not remaining):
@@ -148,7 +148,10 @@ async def _entities(memory: Memory, params: dict, context: dict, *, whole: bool,
         changed = bool(gone) or keep != row["contributions"]
         if not endpoint and not changed:
             continue
-        drop = (not other_runs and not keep and (whole or endpoint or any(c["source"] == "explicit" for c in removed))
+        # A narrower deletion that removes a workspace entity's last supporting message
+        # retires it too: afterwards no evidence would lead the user's erasure back to it.
+        drop = (not other_runs and not keep
+                and (whole or endpoint or bool(gone) or any(c["source"] == "explicit" for c in removed))
                 and not await has_other_relationship(memory, row["key"], user=user, conversation=conversation))
         if drop or changed:
             survivors[row["id"]] = None if drop else keep

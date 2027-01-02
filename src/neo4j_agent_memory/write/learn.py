@@ -205,7 +205,9 @@ class Learned(BaseModel):
 @dataclass(frozen=True, slots=True)
 class Ref:
     """What a ref names: its run, the trace, the node (AgentStep or ToolCall), whether the run
-    failed, the rendered text of the step or call, when it was recorded, and the call's tool."""
+    failed, the rendered text of the step or call, when it was recorded, the call's status, its
+    position (run, step and, for a call, call) and the tools it shows: a call's own tool, or those
+    of a step's calls."""
 
     run: int
     trace_id: str
@@ -214,8 +216,9 @@ class Ref:
     failed: bool
     text: str
     created_at: Any
-    tool: str | None = None
     status: str | None = None
+    position: tuple[int, ...] = ()
+    tools: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -329,13 +332,14 @@ def _step_block(n: int, s: int, step: Mapping[str, Any], trace: LearnTrace, conf
         lines.append(f"  Thought: {thought}")
     if then:
         lines.append(f"  Then: {then}")
-    refs[f"{n}.{s}"] = Ref(n, trace.id, str(step["id"]), "AgentStep", trace.failed,
-                           " ".join(p for p in (action, thought, then) if p), step.get("createdAt"))
     calls = list(step.get("toolCalls") or ())  # in the order TRACES_STEPS returns them: createdAt, then id
-    for c, call in enumerate(calls, start=1):
-        # Collapsed like every other stored field: a tool name or status
-        # holding a line break could otherwise forge a "Run N" header at the left margin.
-        name = collapse(str(call.get("toolName")))
+    # Collapsed like every other stored field: a tool name or status
+    # holding a line break could otherwise forge a "Run N" header at the left margin.
+    names = [collapse(str(call.get("toolName"))) for call in calls]
+    refs[f"{n}.{s}"] = Ref(n, trace.id, str(step["id"]), "AgentStep", trace.failed,
+                           " ".join(p for p in (action, thought, then) if p), step.get("createdAt"),
+                           position=(n, s), tools=frozenset(names))
+    for c, (call, name) in enumerate(zip(calls, names), start=1):
         status = collapse(str(call.get("status") or "")) or "unknown"
         lines.append(f"Call {n}.{s}.{c}: {name} status {status}")
         given = clip(collapse(compact(call.get("input"), call.get("payloadFormat"))), 400)
@@ -348,7 +352,8 @@ def _step_block(n: int, s: int, step: Mapping[str, Any], trace: LearnTrace, conf
         if result:
             lines.append(f"  result: {result}")
         refs[f"{n}.{s}.{c}"] = Ref(n, trace.id, str(call["id"]), "ToolCall", trace.failed,
-                                   " ".join(p for p in (given, result) if p), call.get("createdAt"), name, status)
+                                   " ".join(p for p in (given, result) if p), call.get("createdAt"), status,
+                                   position=(n, s, c), tools=frozenset((name,)))
         tools.add(name)
     return "\n".join(lines)
 

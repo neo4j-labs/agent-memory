@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Collection, Sequence
 from neo4j_agent_memory import keys, queries as Q
 from neo4j_agent_memory._batching import read_group
 from neo4j_agent_memory._verdict_read import outcomes
-from neo4j_agent_memory.errors import ConfigError, ConflictError, StaleError
+from neo4j_agent_memory.errors import ConfigError, ConflictError, HookError, StaleError
 from neo4j_agent_memory.forgetting import job_versions
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.stores.base import GuardRefused
@@ -30,7 +30,7 @@ from neo4j_agent_memory.write.curation_cursor import Cursor
 from neo4j_agent_memory.write.curation_eligibility import (
     admitted, commit, owner_index, owners_for, reviewed_summary, support, support_users,
 )
-from neo4j_agent_memory.write.curation_publication import move
+from neo4j_agent_memory.write.curation_publication import PromotionRefused, move
 from neo4j_agent_memory.write.curation_queries import LABELS, REVIEW_CHARGE, proposal_write, quota_id
 from neo4j_agent_memory.write.llm import UserForgotten
 from neo4j_agent_memory.write.reconcile_candidates import Item, Lane, Pair
@@ -46,6 +46,11 @@ if TYPE_CHECKING:
 # Counts are capped independently. An adverse verdict never subtracts corroboration.
 COUNTS = (("agents", 0.35, 3), ("users", 0.25, 3), ("runs", 0.20, 5))
 VERDICT_WEIGHT = 0.20
+
+# A claim with one of these could not be compared or scored in full.
+CLAIM_BLOCKS = ("structured_fact", "about", "sources")
+# Every reason a proposal can be held back from automatic promotion.
+BLOCK_CODES = (*CLAIM_BLOCKS, "wording", "agents", "users", "trusted", "contradicts_curated", "daily_cap")
 
 
 def score(inputs: dict) -> float:
@@ -125,7 +130,7 @@ async def recount(memory: Memory, support_ids: Sequence[str], *, excluding_runs:
         # remaining claim against the workspace or resolve a contradiction.
         inputs["contradicts_curated"] = int(bool(proposal.get("supersedesId")))
         previous = json.loads(proposal["inputs"]).get("blocked", ())
-        inputs["blocked"] = [b for b in previous if b in ("structured_fact", "about", "sources")]
+        inputs["blocked"] = [b for b in previous if b in CLAIM_BLOCKS]
         if wordings_differ([items[i] for i in ids]):
             inputs["blocked"].append("wording")
         _support_blocks(inputs)
@@ -348,7 +353,7 @@ class _Admission:
 
         # A refresh is exempt even if changing the evidence requires a new id.
         unscored = value < config.review_at and any(
-            code in inputs["blocked"] for code in ("structured_fact", "about", "sources"))
+            code in inputs["blocked"] for code in CLAIM_BLOCKS)
         review_agents = inputs["agent_ids"] if unscored and not previous else []
         created = None
         if review_agents:
@@ -399,7 +404,7 @@ class _Admission:
         proposal["autoAgents"] = inputs["agent_ids"]
         try:
             await move(memory, Scope.workspace(), proposal, target="org:", reason=None, by=None, automatic=True)
-        except ValueError:
+        except (PromotionRefused, ConflictError, HookError):  # expected refusals; any other error is a bug
             self.run.drop("review")
             return False
         except GuardRefused as refusal:

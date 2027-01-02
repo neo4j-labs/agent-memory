@@ -9,6 +9,24 @@ from neo4j_agent_memory import (ConfigError, Grant, Memory, NotFoundError, Proce
 from neo4j_agent_memory.spaces import grants_agent_wide, grants_user_agent, grants_workspace
 from support.recording import dump
 from support.skill_scenarios import A, W, finish, run, session, setup
+from write_fakes import ScriptedLLM, learned, skill_, step_
+
+
+@pytest.mark.parametrize(("book_sources", "warnings"), [
+    (["1.2", "2.2.1"], []),  # a step's citation shows its calls; a call's citation its tool
+    (["1.2.1", "2.1"], ["Step 2 names the tool book, but its sources in 1 run show no call of book."]),
+    (["1.1", "2.1.1"], ["Step 2 names the tool book, but its sources in 2 runs show no call of book."]),
+])
+async def test_a_step_must_cite_a_call_of_its_tool(store, config, book_sources, warnings):
+    memory = await setup(store, config)
+    memory.llm = ScriptedLLM(lambda _: learned(skill_("booking", [
+        step_("search", ["1.1.1", "2.1.1"], "search"), step_("book", book_sources, "book")])))
+    for cid in ("first", "second"):
+        await run(memory, cid)
+    sid = await finish(memory, A, await memory.skills.distill(A, conversation_ids=["first", "second"]))
+    draft = await memory.skills.get(W, sid)
+    assert draft.coverage == 1.0
+    assert [w for w in draft.quality_warnings if "names the tool" in w] == warnings
 
 async def test_held_out_drafts_and_publication(store, config):
     memory = await setup(store, config)

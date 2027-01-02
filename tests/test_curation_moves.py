@@ -182,6 +182,26 @@ async def test_redaction_covers_content_vectors_and_archived_revisions(store, co
     assert "private" not in str(await props(store, item.id))
 
 
+@pytest.mark.parametrize("error", [ValueError("a bug"), "refused"])
+async def test_automatic_promotion_drops_only_expected_refusals(store, config, monkeypatch, error):
+    from neo4j_agent_memory.write import curation
+    from neo4j_agent_memory.write.curation_publication import PromotionRefused
+
+    async def move(*args, **kwargs):
+        raise PromotionRefused("choose a wording or supply edited text") if error == "refused" else error
+
+    monkeypatch.setattr(curation, "move", move)
+    memory = await scripted(store, config, extra={"curation.promote_at": .6})
+    for agent in "ab":
+        await evidence(memory, "user" + agent, agent, verdict="success")
+    if error == "refused":
+        result = await memory.flush()
+        assert result.complete and result.stage("curation").dropped == {"review": 1}
+    else:
+        with pytest.raises(ValueError, match="a bug"):
+            await memory.flush()
+
+
 async def test_hook_failure_never_leaks_exception_or_charges_a_quota(store, config):
     def broken(text):
         raise RuntimeError("secret detail " + text)

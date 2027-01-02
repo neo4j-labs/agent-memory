@@ -7,8 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking changes from 0.8
+
+- [Replace direct database calls](docs/modules/ROOT/pages/how-to/migrate-from-0-8.adoc#api)
+  with `Memory` backed by `Neo4jStore` or `RelateStore`. Pass a `Scope` to each
+  read or write, or bind a session. In this pre-release, `MemoryClient` is
+  the optional HTTP client. Importing `MemorySettings` or `connect` raises `ImportError`.
+- [Copy the data you need](docs/modules/ROOT/pages/how-to/migrate-from-0-8.adoc#data)
+  into a fresh store with 1.0 calls. The 1.0 library cannot read or convert
+  a 0.8 database.
+- [Configure the store and `MemoryConfig` in code](docs/modules/ROOT/pages/how-to/migrate-from-0-8.adoc#configuration).
+  The library no longer loads `.env` or reads 0.8's `NAM_*` settings.
+- [Check for removed features](docs/modules/ROOT/pages/how-to/migrate-from-0-8.adoc#missing-features).
+  Buffered writes, geocoding, enrichment, `StreamingTraceRecorder` and
+  client-wide calls such as `get_stats`, `get_graph` and `get_locations` are gone.
+- [Install framework adapters separately](docs/modules/ROOT/pages/how-to/migrate-from-0-8.adoc#integrations)
+  for LangChain and Pydantic AI. CrewAI, Google ADK, LlamaIndex, Microsoft Agent
+  Framework, OpenAI Agents and AWS Strands have no adapter in 1.0. The project
+  plans to add adapters for these six after 1.0 based on demand.
+- [Use the memory tools with AWS Bedrock AgentCore](docs/modules/ROOT/pages/how-to/migrate-from-0-8.adoc#integrations).
+  AgentCore has no adapter in 1.0. A rebuild after 1.0 depends on demand
+  and has no committed release date.
+  [Request an adapter](https://github.com/neo4j-labs/agent-memory/issues/new) with a concrete use case.
+
 ### Changed
 
+- Schema version 2 is final for stores and snapshots. Stop writers and back up
+  a schema version 1 store or a store provisioned by Neo4j Agent Memory Service
+  (NAMS) before [upgrading with `migrate()`](docs/modules/ROOT/pages/how-to/setup-and-checks.adoc).
+  Rebuild stores created with a development draft of version 2.
+- Remove `namespace` from calls to `Scope`. Migration removes `namespace`
+  from stored skills.
 - Catch `StaleError` before `ConflictError` to refresh changed state. Both
   still match `ValueError`. `HookError` also matches `ValueError` and names
   the failing hook. A non-string redaction now raises `HookError`, including
@@ -18,18 +47,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `VisibilityError` now provides optional `permission` and `space` fields.
   A grant check includes an exact key only when the caller already knows it.
 
-- **1.0 (unreleased):** Replace the 0.8 Python API with the graph-native
-  `Memory` core, Neo4j and embedded Relate stores, optional model-driven stages
-  and graph analytics, and separate LangChain and Pydantic AI adapters. See
-  [README.md](README.md) for the new API, installation instructions, default
-  behavior and current limitations.
-- Finalize schema version 2 for new stores and snapshots. Back up a version 1
-  store or a store provisioned by NAMS before running `migrate()`. Rebuild
-  stores created with a development draft of version 2. See the
-  [migration guide](docs/modules/ROOT/pages/how-to/setup-and-checks.adoc).
-
 ### Added
 
+- Enable optional [model-driven write stages](docs/modules/ROOT/pages/how-to/enable-write-stage.adoc)
+  or [graph analytics](docs/modules/ROOT/pages/how-to/gds-write-steps.adoc).
+  See the [README](README.md) for installation, defaults and limitations.
+- Bind a principal and grants to a [`MemorySession`](docs/modules/ROOT/pages/reference/scope.adoc)
+  by passing a `SessionContext` to `memory.session()`.
+- [Choose a memory level](docs/modules/ROOT/pages/how-to/scope-memory.adoc)
+  for a statement with `level=`. With `agents.enabled`, supply `agent_id` or
+  `team_id` on `Scope` for agent or team memory. Statements default to
+  personal. Curation can promote agent and team statements to the workspace.
+- Assign `read`, `write`, `share` and `forget` permissions by space key with
+  the [grant sets](docs/modules/ROOT/partials/grant-sets.adoc) in `neo4j_agent_memory.spaces`.
+- Use [`lookup()`](docs/modules/ROOT/pages/explanation/changing-facts.adoc#lookup)
+  with a public `identifier` to see current revisions or pass `rev` to read
+  a retained revision.
+- [Forget a memory or revision](docs/modules/ROOT/pages/how-to/forget-and-delete.adoc#forget-memory)
+  with `forget_memory()`. The store keeps tombstones for forgotten memories
+  and revisions, and erasure records for users.
+- Inspect each revision's [provenance](docs/modules/ROOT/pages/explanation/write-and-read-paths.adoc)
+  in `LookupResult.provenance` to identify the writer or stage when known.
+- Enable the workbench to manage [agents](docs/modules/ROOT/pages/how-to/manage-agents.adoc),
+  [record runs](docs/modules/ROOT/pages/how-to/record-runs.adoc) and
+  [verdicts](docs/modules/ROOT/pages/how-to/judge-runs.adoc), inspect
+  [run aggregates](docs/modules/ROOT/pages/how-to/agent-run-aggregates.adoc) and
+  [compare run sets](docs/modules/ROOT/pages/how-to/compare-run-sets.adoc).
+- [Review entity pairs](docs/modules/ROOT/pages/how-to/review-entity-pairs.adoc),
+  [publish skills](docs/modules/ROOT/pages/how-to/distill-skills.adoc) and
+  [assign ontologies to agents](docs/modules/ROOT/pages/how-to/ontologies-per-agent.adoc).
+- [Curate shared memory](docs/modules/ROOT/pages/how-to/curate-organizational-memory.adoc).
+  Review proposals, set promotion guards and redact text before publication.
+  Demote or remove items when needed.
+- [Pull a slice and push offline work](docs/modules/ROOT/pages/how-to/pull-and-push.adoc)
+  using a local Relate store. The outbox sends journal entries in order.
+  Expiry purges personal nodes but the journal can retain unsent data.
+  For direct transfers between trusted stores, the
+  [Relate CLI recipe](docs/modules/ROOT/pages/how-to/push-with-relate-cli.adoc)
+  bypasses sync protections.
+- [Share flush work](docs/modules/ROOT/pages/how-to/flush.adoc) across workers.
+  Each message stage takes a lease per conversation. `FlushResult.held`
+  reports work another worker has claimed.
 - `FlushResult.elapsed_seconds` measures a flush and `StageReport.elapsed_seconds`
   measures a stage across passes or a direct stage or analysis run. The
   `neo4j_agent_memory.write` logger emits `INFO` summaries and `WARNING`
@@ -38,28 +96,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The wheel ships `py.typed` for type checkers. Read the installed version
   through `neo4j_agent_memory.__version__` without loading a database engine.
   Run CI's mypy, Ruff and wheel checks with `.github/scripts/check_static.sh`.
-- `neo4j_agent_memory.testing`: deterministic stand-in models for tests and
-  examples (`ScriptedEmbedder`, `scripted_embedding`, `ScriptedLLM`), with a
-  default reply for every structured output a write stage asks for. Not for
-  production use.
-
-- An `examples/` folder of Jupyter notebooks, executed in CI on the stand-in
-  models; the `examples` development dependency group installs what they need.
-
-- The optional `nams` HTTP client and `server` reference sync service target
+- `neo4j_agent_memory.testing` provides deterministic stand-ins for tests and
+  examples (`ScriptedEmbedder`, `scripted_embedding`, `ScriptedLLM`). The
+  [model output reference](docs/modules/ROOT/pages/reference/model-outputs.adoc)
+  lists each stage’s response fields and default scripted reply.
+- Run the [Jupyter notebooks](examples/README.md) with the `examples`
+  dependency group. CI runs them with scripted models or no model.
+  The notebooks replace the 0.8 example applications.
+- The optional [`nams` HTTP client](docs/modules/ROOT/pages/how-to/connect-hosted-service.adoc)
+  and [`server` reference sync service](docs/modules/ROOT/pages/how-to/run-reference-server.adoc) target
   `/v1` revision `1.0`. Tests use the in-process reference server and mock
   HTTP responses. No live hosted service was exercised. New fields and
   minor revisions are accepted within major 1.
-
-- **1.0 Foundations:** Scope `flush()` to a user, conversation or the shared
+- Scope `flush()` to a user, conversation or the shared
   partition. Use `neo4j_agent_memory.engine` for direct stage runs, resets,
   and individual analyses.
 - Configure flush ceilings for elapsed time, fresh chat calls and input
-  tokens, and separate timeouts for chat and embedding calls.
-- Hide whole partitions during bounded erasure and resume interrupted
-  forget jobs with `engine.reclaim()`.
-- Add trace fulltext retrieval with leg reports and expose fulltext crowding
-  and term cuts.
+  tokens, and separate [timeouts](docs/modules/ROOT/pages/how-to/timeouts-and-limits.adoc)
+  for chat and embedding calls.
+- Hide whole partitions during [bounded erasure](docs/modules/ROOT/pages/how-to/forget-and-delete.adoc)
+  and resume interrupted forget jobs with `engine.reclaim()`.
+- Add [trace fulltext retrieval](docs/modules/ROOT/pages/how-to/search.adoc)
+  with leg reports and expose fulltext crowding and term cuts.
 
 ### Fixed
 
@@ -70,6 +128,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fix may contain caller-supplied values for `method`, `sourceMessages`,
   `ontologyRevision` or provenance stamps. Existing data is unchanged because
   the library cannot distinguish those values from genuine provenance.
+
+### Planned before 1.0.0
+
+- Replace 0.8's MCP server with a [server built on sessions and memory tools](https://github.com/neo4j-labs/agent-memory/issues/543)
+  and update the `.mcpb` bundle.
+- Replace the `neo4j-agent-memory` command with a [1.0 command-line tool](https://github.com/neo4j-labs/agent-memory/issues/544)
+  for store setup, checks, flushing, erasure, slice export and the sync server.
+- [Remove the hosted-service `MemoryClient` and the `nams` extra](https://github.com/neo4j-labs/agent-memory/issues/545)
+  from 1.0.0. Both are planned to return in a later minor release.
+- [Drop the `graphdatascience` Python dependency](https://github.com/neo4j-labs/agent-memory/issues/539).
+- [Move the TypeScript client to its own repository](https://github.com/neo4j-labs/agent-memory/issues/546).
 
 ## [0.8.0] - 2026-10-22
 

@@ -41,12 +41,12 @@ The playbook turns off what the UI bundle's page attributes can turn off: its ta
 | Example files (every code block) | `modules/ROOT/examples/<group>/` |
 | Partials | `modules/ROOT/partials/`; generated ones in `partials/generated/`, never edited by hand |
 | Images | `modules/ROOT/images/` |
-| Generated reference: the generator, and the hand-written notes it reads | configuration: `tools/generate_config_reference.py`, `tools/configuration_notes.toml`; API: `tools/generate_api_reference.py`, `tools/api_reference_notes.toml`; search legs and context sections: `tools/generate_search_context_reference.py`, `tools/search_context_notes.toml`; graph schema: `tools/generate_schema_reference.py`, `tools/graph_schema_notes.toml` |
+| Generated reference: the generator, and the hand-written notes it reads | configuration: `tools/generate_config_reference.py`, `tools/configuration_notes.toml`; API: `tools/generate_api_reference.py`, `tools/api_reference_notes.toml`; search legs and context sections: `tools/generate_search_context_reference.py`, `tools/search_context_notes.toml`; graph schema: `tools/generate_schema_reference.py`, `tools/graph_schema_notes.toml`; stage outputs: `tools/generate_model_outputs.py` |
 | Files published with the site for readers or programs to download | `modules/ROOT/attachments/` (today `graph-schema.json`, written by the schema generator; link it with `xref:attachment$graph-schema.json[]`) |
 | Step-through files and the tool that records them | `examples/<group>/*.cypher`, `tools/record_steps.py` |
 | Where 1.0 is installed from (the repository address and branch, the package source, the placeholder for a checkout) | the attributes `repository-url`, `repository-branch`, `package-source` and `checkout-dir` in `antora.yml`, and nowhere else |
 
-The Jupyter notebooks in the repository's root `examples/` folder are not part of the site: they follow their own rules, in `examples/README.md`. A page may point to one by its path in a checkout, saying what it needs and whether it empties the database it connects to.
+The Jupyter notebooks in the repository's root `examples/` folder follow [their own CI and recording rules](../examples/README.md). They run separately from the site with scripted models or no models and loopback-only Python connections. A page may point to one by its path in a checkout, saying what it needs and whether it empties the database it connects to.
 
 ## The rules that keep the pages true
 
@@ -58,13 +58,13 @@ The Jupyter notebooks in the repository's root `examples/` folder are not part o
    - *Adapter-backed scripts* (`requires`), which import a framework adapter the library's environment does not install, run in that adapter's CI job, in the adapter's own environment; the library suite skips them.
    - *Provider files* (the OpenAI and Ollama tabs) are not run: each is constructed against neo4j-graphrag with the client packages replaced by stubs, which checks its imports and the arguments neo4j-graphrag accepts, nothing a real client or model would answer.
    - *Helper modules* (`helpers`) are compiled, not run on their own; the scripts that import them run.
-   - *Shell snippets* (`.sh`) are not run (rule 4), and neither is anything a page describes doing outside Python, such as starting a server or a step in Neo4j Browser.
 3. **Cypher examples run when the site is built.** A live block records its result on the sample graph at build time; a query that fails there is an error, which fails the build.
-4. **Shell snippets are includes too, but are not run.** Keep them to commands whose effect CI exercises another way (installing with pip or uv, running an example).
-5. **Reference is generated from the code** where the code can say it, by four generators, each with a notes file of hand-written descriptions; prose goes around a partial, never inside it, and a test fails when a committed partial differs from what its generator writes. Run a generator after changing the code it reads or its notes, and commit what it writes.
+4. **Every shell snippet runs in CI or has a reason for exclusion.** Put each `.sh` in its group’s ordered `run` list or give it a nonempty reason in `not_run`. The suite fails on unclassified files, duplicates and missing files. See [Add a shell snippet](#add-a-shell-snippet).
+5. **Reference is generated from the code** where the code can say it, with hand-written descriptions in the page or a notes file; prose goes around a partial, never inside it, and a test fails when a committed partial differs from what its generator writes. Run a generator after changing the code it reads or its notes, and commit what it writes.
    - *Configuration* (`tools/generate_config_reference.py`, `tools/configuration_notes.toml`, `partials/generated/configuration-values.adoc`): names, defaults, the first check on each value. Any further rule on what a value accepts is written in the notes, with `inside` and `outside` examples that the tests build against the library; the tests also fail when the code refuses a value its first check accepts with no rule stated (`tests/test_docs_site.py`).
-   - *API* (`tools/generate_api_reference.py`, `tools/api_reference_notes.toml`, `partials/generated/api-<page>.adoc`, one per page of `reference/memory.adoc` and its six neighbours): every name, signature, default, type, field, the error hierarchy, each tool's schema and the errors each call's source raises. The notes describe every public object, parameter, field and raised error, keyed by qualified name; a missing note, or a note on something the code lacks, stops the generator (`tests/test_docs_api_reference.py`). Each object has a tag in the partial, so a page places prose and examples between them.
+   - *API* (`tools/generate_api_reference.py`, `tools/api_reference_notes.toml`, `partials/generated/api-<page>.adoc`, one per API page including scope, sessions and sync): every name, signature, default, type, field, the error hierarchy, each tool's schema and the errors each call's source raises. The notes describe every public object, parameter, field and raised error, keyed by qualified name; a missing note, or a note on something the code lacks, stops the generator (`tests/test_docs_api_reference.py`). Each object has a tag in the partial, so a page places prose and examples between them. `generate_api_reference.py` is the entry point; `api_inventory.py` finds the public objects, `api_render.py` writes the pages and `api_exceptions.py` follows the source for raised errors. The generator runs each grant builder with the ids in its note's `example` table and links session methods to their original signatures. The `[MemorySession.calls]` notes group methods by feature settings. Install the `sync` and `server` extras to generate the `HttpRemote` and `create_app` entries.
    - *Search legs and context sections* (`tools/generate_search_context_reference.py`, `tools/search_context_notes.toml`, `partials/generated/search-legs.adoc` and `context-sections.adoc`): the kinds `search()` accepts and the indexes each leg queries, the legs `context()` fuses with their weights, the sections in the order they render, and the defaults of the values named. The notes say what each leg searches and needs and what each section holds; a leg, section or `search.*`/`context.*` value the notes miss or claim twice stops the generator (`tests/test_docs_search_context_reference.py`).
+   - *Model outputs* (`tools/generate_model_outputs.py`, `partials/generated/model-outputs.adoc`) lists the fields of the Pydantic schemas. Update the page for validators that JSON Schema cannot express. `tests/test_docs_model_outputs.py` checks the stage calls and the installed provider flags. The API generator supplies the signatures of the shipped stand-ins.
    - *Graph schema* (`tools/generate_schema_reference.py`, `tools/graph_schema_notes.toml`, `partials/generated/graph-schema.adoc` and `attachments/graph-schema.json`): labels, relationship types with the labels at their ends, properties, indexes and constraints, from the schema module and the library's queries. The notes give each label, type and property its description, type and when it is present, mark with `default = true` what the default configuration writes, and give each engine's index settings. `tests/test_docs_schema_reference.py` compares it with stores the library writes on Relate, and, in the Neo4j job, with what `setup()` creates on Neo4j. The JSON is the one description of the schema the site has: the schema diagrams draw it.
 
    What the generators do not check, so a review must: the words of every note (a condition such as "raised when ...", what a section holds, what a value does) are compared with nothing but the code's names; the API generator follows the errors a call raises through calls that resolve to a function of the package, including `raise error` of a caught or constructed exception, but not through `getattr`, the store, the embedder, the LLM or an exception collected by `asyncio.gather`; the schema generator reads the queries statically, so a property set from a map built in Python (`SET n += $props`) is checked only when a test workload writes it, and what the Graph Data Science steps write is checked against the code only, never a store; the search and context generator finds the legs through `context._fuse` and every `LegReport(...)` call, and the sections through the tuple `context.assemble` renders, so one added another way is missed; the configuration generator's "further rule" detector matches only refusals whose message starts with the value's dotted name. What the pages say about the merge order of `search()` and the token estimate is tested (`tests/test_docs_search_context_reference.py`), and the numbers they state in prose are attributes from `partials/generated/search-context-numbers.adoc`, which a test keeps from being typed.
@@ -139,22 +139,68 @@ include::partial$unreleased.adoc[]
 An example group is a folder `modules/ROOT/examples/<group>/`, usually named after the page. Its scripts share one directory when they run, in the order its `group.toml` gives, as a reader running them one after the other would.
 
 1. Write the file in the group's folder. It must run from an empty directory (or after the earlier scripts of its group), with no model and, unless the group is Neo4j-backed, no server: on embedded Relate.
-2. List it in the group's `group.toml`, in the order a reader runs it. The suite fails on a `.py` that no `group.toml` lists. A new group's file:
+2. List the Python file or its shell wrapper in the group's `group.toml`, in the order a reader runs it. The suite fails on a `.py` that no group owns. This group starts with a shell wrapper and then runs two Python scripts.
 
    ```toml
    # How tests/test_docs_examples.py runs this group: the scripts, in the order a reader runs them.
-   run = ["remember.py", "search.py", "context.py"]
+   run = ["run-remember.sh", "search.py", "context.py"]
    ```
 
 3. Record its output: `uv run python tests/test_docs_examples.py --record <group>` (from the repository root; with no group named it records every group). Review the `.out` diff like code.
 4. Include the file and its `.out` in the page.
 5. Run `NAM_TEST_NEO4J_URI=bolt://127.0.0.1:1 uv run pytest -q tests/test_docs_examples.py tests/test_docs_site.py`, in an environment synced with `uv sync --extra relate --extra tck --extra nams --extra server` (the examples use the compliance kit, HTTP client and in-process test server).
 
-`group.toml` takes seven keys: `run` (required), `backend` (`"relate"`, the default, or `"neo4j"`), `models` and `stand_in` (both for model-backed groups), `helpers`, modules the scripts import from their folder (`from tools import search_hotels`) that are compiled but not run, `uses`, files of another group that the reader keeps beside these scripts, and `requires`, for a group that uses a framework adapter (see "Add an example that uses a framework adapter" below). Any other key is an error.
+These are the only keys the runner accepts in `group.toml`.
+
+| Key | Meaning |
+|---|---|
+| `run` | Python and shell steps in reader order |
+| `server` | A server command in `run` that stays alive during later steps |
+| `tck_only` | Shell steps in `run` that only the `relate / tck` job runs |
+| `not_run` | Excluded shell files and a reason for each |
+| `backend` | `"relate"` (default) or `"neo4j"` |
+| `models`, `stand_in` | Provider files and the scripted replacement for a model-backed group |
+| `helpers` | Modules the scripts import from their folder, compiled separately |
+| `uses` | Files from another group that the reader keeps beside these scripts |
+| `requires` | Modules needed by a framework adapter example |
+
+The `server` command must listen with `--host 127.0.0.1` and a `--port` number. The runner replaces that number with 0, waits for Uvicorn's `running on` log line and exports the port it names to later steps as `DOCS_SERVER_PORT`. A client script reads that variable and falls back to the port in the server command.
 
 `uses` is how a group starts from the sample store without a copy or a link of `trip_planning.py` (links break on Windows checkouts): with `uses = ["trip-planning/trip_planning.py"]` the tests copy that file into the run directory before the group's scripts run, where they can import it (`from trip_planning import build`), and `run` may name `trip_planning.py` to run it there first, as the reader does. Its output belongs to its own group: it is not compared or recorded here. The page tells the reader to create the store as `how-to/query-with-cypher.adoc` describes.
 
 A script that reads standard input gets the contents of `name.in` beside it, when that file exists, as if the reader had typed them; with none it reads an empty input. The groups `add-embedder/` (model-backed) and `connect-neo4j/` (Neo4j-backed) are working examples of the two kinds below.
+
+## Add a shell snippet
+
+Save the commands as `name.sh` beside the other examples of the page and include that file in a shell block. List it once in `run`, at the point the reader executes it. A group can consist entirely of shell steps. The first memory tutorial starts by creating a folder.
+
+```toml
+run = ["make-folder.sh", "run-remember.sh", "run-search.sh", "run-context.sh"]
+```
+
+A wrapper containing just `python remember.py` owns `remember.py`. List the wrapper alone. The runner executes it once per case, compares its output with `remember.out` and updates that same recording under `--record`. An input file beside the wrapper takes precedence over `remember.in`. A separate `pytest` command, such as `test-with-relate/run-tests.sh`, also runs and must succeed. Only Python output is recorded.
+
+Each foreground snippet runs with `sh -e` and a five-minute timeout. The runner substitutes the attributes from `docs/antora.yml`, using the repository root for `{checkout-dir}`. A group has a temporary home and working directory. A `cd` sets the directory for the next step. Python and shell steps share the group's files, scripted models and backend settings. Put standard input in `name.in` and use synthetic values only. Each step starts a new process, so keep commands that depend on a shell variable in one snippet.
+
+For the reference server, name the long-running command in `server` as well. This starts the server at its position in `run`, after `tokens.sh` reads `tokens.in` and writes `tokens.toml`.
+
+```toml
+run = ["tokens.sh", "start.sh"]
+server = "start.sh"
+```
+
+The runner asks the loopback server to bind a free port, makes an authenticated request to `/v1/meta` and checks the agent ID. It stops the process when the group ends, including after a timeout or failure.
+
+The two commands that run the full conformance kit, `conformance-kit/run-relate.sh` and `report.sh`, are listed in its `tck_only` and run in the `relate / tck` job. The runner stages the checkout's `conformance/` in the temporary directory so reports do not overwrite local files. The job requires the documentation test to pass. The library suite accepts its exact skip reason only for that test. Run it locally with `.github/scripts/run_suite.sh tck relate`.
+
+For a command that needs external services or a network install, give the file a specific reason under `[not_run]` at the end of the group's manifest. An excluded file cannot also be in `run`.
+
+```toml
+run = ["run-check.sh"]
+
+[not_run]
+"clone.sh" = "Clones the checkout from GitHub over the network."
+```
 
 ## Add a model-backed example
 
@@ -184,7 +230,7 @@ What the tests do with a model-backed group:
 - **The stand-in must match**: the stand-in module (`tests/docs_models/default.py`, or `tests/docs_models/<stand_in>.py`) must define the provider files' names with the same kinds: an embedder for an embedder, an LLM for an LLM, an `EmbeddingConfig` for an `EmbeddingConfig`.
 - **The group runs once per provider file**, each time with a `models.py` in the run directory that imports the stand-in's names and gives the stand-in LLM the provider's `supports_structured_output`. A provider the library refuses therefore fails here as it would for the reader: in neo4j-graphrag 1.24, `OllamaLLM` does not support structured output, and every write stage that asks for it (distill, reconcile, resolve, summarize and others) refuses it with a `ConfigError`. Both runs must print what the `.out` records.
 
-The stand-ins (`tests/docs_models/__init__.py`) are deterministic and need no key, network or server. `ScriptedEmbedder` is a bag of words hashed into 256 dimensions, so texts sharing words are near each other; `ScriptedLLM` answers by the name of the output model a stage asks for, from a table of reply functions (by default only `Distilled`, the distill stage, answered by `distilled_items`: from each message, by word rules, a fact ("The user said: ..."), a preference, an instruction or a decision, so that every kind the stage can write appears where a real model would write it), and fails on any other, naming it. `tests/test_docs_examples.py` also checks that a script printing search hits reads only fields that every kind of item its search can return has, or tests `hit.kind` first. Both subclass neo4j-graphrag's interfaces, so the library takes the same path as with the provider classes: in particular the embedder has only `embed_query`, like `OpenAIEmbeddings`. When an example needs other replies, add `tests/docs_models/<group>.py` defining the same names (its docstring shows how) and set `stand_in` in `group.toml`.
+The documentation stand-ins (`tests/docs_models/__init__.py`) reuse `neo4j_agent_memory.testing` with a stricter reply table. They are deterministic and need no key, network or server. `ScriptedEmbedder` is a bag of words hashed into 256 dimensions, so texts sharing words are near each other; `ScriptedLLM` answers by the name of the output model a stage asks for, from a table of reply functions (by default only `Distilled`, the distill stage, answered by `distilled_items`: from each message, by word rules, a fact ("The user said: ..."), a preference, an instruction or a decision, so that every kind the stage can write appears where a real model would write it), and fails on any other, naming it. `tests/test_docs_examples.py` also checks that a script printing search hits reads only fields that every kind of item its search can return has, or tests `hit.kind` first. Both subclass neo4j-graphrag's interfaces, so the library takes the same path as with the provider classes: in particular the embedder has only `embed_query`, like `OpenAIEmbeddings`. When an example needs other replies, add `tests/docs_models/<group>.py` defining the same names (its docstring shows how) and set `stand_in` in `group.toml`.
 
 **Known limit to state on every page that shows an OpenAI embedder:** `OpenAIEmbeddings` (and `AzureOpenAIEmbeddings`) does not override neo4j-graphrag's `async_embed_query`, so the library's call runs the HTTP request inside the event loop, one text at a time, and blocks every other task while it waits. The examples still show `OpenAIEmbeddings` as a reader would write it.
 
@@ -337,4 +383,4 @@ NAM_TEST_NEO4J_URI=bolt://127.0.0.1:1 uv run pytest -q tests/test_docs_examples.
 cd docs && npm run build && npm run test:browser
 ```
 
-The Neo4j-backed examples and the schema page's comparison with Neo4j skip on that run; they run in the CI job that has a Neo4j server, or locally against a database that may be wiped (see "Add a Neo4j-backed example"). The examples that use a framework adapter skip there too; run them in the adapter's environment (see "Add an example that uses a framework adapter").
+The conformance commands run separately with `.github/scripts/run_suite.sh tck relate`. The Neo4j-backed examples and the schema page's comparison with Neo4j skip on that run; they run in the CI job that has a Neo4j server, or locally against a database that may be wiped (see "Add a Neo4j-backed example"). The examples that use a framework adapter skip there too; run them in the adapter's environment (see "Add an example that uses a framework adapter").

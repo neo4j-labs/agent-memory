@@ -1,0 +1,4 @@
+run = [
+    "make-folder.sh", "run-desk.sh", "run-chat.sh", "run-team.sh", "run-bob.sh",
+    "run-bound.sh", "run-review.sh", "run-workspace.sh", "run-forget.sh",
+]

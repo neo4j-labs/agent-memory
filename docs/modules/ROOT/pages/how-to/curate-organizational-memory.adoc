@@ -63,6 +63,65 @@ The default promotion destination is the workspace.
 The `level="team"` option uses the deciding session's `team_id`.
 An unresolved conflict between revisions prevents promotion.
 
+[#blocked]
+== Read why a proposal was not promoted
+
+Look at `row.inputs["blocked"]` on a pending promotion.
+Each code rules out automatic promotion, even if the score reaches `curation.promote_at`.
+An empty list still leaves the score to check.
+The default threshold is 1.01 and the highest possible score is 1.
+
+In the recording, the museum has no matching workspace entity (`about`) and only the guide supplied the notice (`agents`).
+The guide entered it directly. The fact is bound to Alice, but her user and conversation IDs supply no source messages.
+That leaves zero users in the evidence (`users`) and no trusted support (`trusted`).
+Even if several agents enter the same explicit fact, a person must verify it before publication.
+
+[cols="1,2,3",options="header"]
+|===
+|Code |What blocked automatic promotion |What to do
+
+|`agents`
+|Fewer than two distinct agents support the claim. Unassigned does not count.
+|Look for independent support from a second agent.
+
+|`users`
+|The source messages establish fewer than two distinct end users.
+|Check for corroboration from separate users. Extra runs for one user still count as one user.
+
+|`trusted`
+|A supporting item has no source messages, or a source has the wrong role or belongs to another agent.
+|Check that each member draws only on its own agent's user and assistant messages. Review tool output and explicit claims yourself.
+
+|`contradicts_curated`
+|The claim conflicts with a curated workspace fact.
+|Compare both claims and verify which is current before approving a replacement or rejecting the proposal.
+
+|`structured_fact`
+|There is no complete subject, predicate and object. Decisions and summaries also get this code.
+|Review the item yourself. For future facts, capture all three fields from the evidence.
+
+|`about`
+|The fact has neither a workspace entity link nor a unique match.
+|Check entity names and aliases. For an explicit fact, a unique subject or object match lets curation group claims without adding a stored link.
+
+|`sources`
+|The fact has a workspace entity but lacks source messages.
+|Verify the claim manually. For automatic promotion, use facts extracted from supporting messages. Matching an entity supplies no evidence.
+
+|`wording`
+|The supporting facts differ in subject, predicate, object or text after Unicode NFC normalization.
+|Compare the members and select one with `wording` or edit the sentence with `text` as described above.
+
+|`daily_cap`
+|A supporting agent has used its automatic promotion allowance for this UTC day.
+|Review manually or flush again after midnight UTC. Human approvals do not count toward `curation.max_auto_per_agent_per_day`.
+|===
+
+If there is no proposal, check the curation stage's `dropped` counts.
+A `review_cap` drop means the group could not enter review.
+There is no row for it in `review.pending`.
+See <<review-limit,how to limit new reviews>> and xref:explanation/curated-memory.adoc#score[how the stage scores evidence].
+
 == Control when curation runs
 
 The first enabled flush checks existing agent statements and, with a redaction hook, agent observations and reflections.
@@ -78,6 +137,7 @@ No daily or periodic full pass runs automatically.
 
 include::partial$known-limits/curation-pass-cost.adoc[]
 
+[#review-limit]
 == Limit new reviews below the score threshold
 
 Set `curation.max_review_per_agent_per_day` to limit unscored reviews per agent per UTC day.
@@ -225,6 +285,7 @@ These writes bypass curation and its guards, including redaction.
 
 == Related
 
+* xref:how-to/run-reference-server.adoc#curation[Run curation beside the sync server]
 * xref:explanation/curated-memory.adoc[]
 * xref:how-to/forget-and-delete.adoc[]
 * xref:reference/scope.adoc#grant-sets[Session grant sets]

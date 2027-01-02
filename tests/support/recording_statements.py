@@ -262,6 +262,39 @@ _TRACE_VECTOR_SEARCH_USER = (
     'LIMIT $k'
 )
 
+# Before past runs as context came newest first among equally similar runs.
+_OLD_CONTEXT_TRACES_USER = (
+    'CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR '
+    '$embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL '
+    'RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS '
+    'completedAt, score ORDER BY score DESC, id LIMIT $k'
+)
+_OLD_CONTEXT_TRACES_SHARED = (
+    'CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR '
+    '$embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN '
+    'rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS '
+    'completedAt, score ORDER BY score DESC, id LIMIT $k'
+)
+_OLD_CONTEXT_TRACES_JUDGED_USER = (
+    'CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR '
+    '$embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL '
+    'RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS '
+    'completedAt, CASE WHEN rt.judgedTraceUpdatedAt = toString(coalesce(rt.updatedAt, rt.completedAt)) THEN '
+    'rt.judgedVerdict ELSE null END AS judgedVerdict, CASE WHEN rt.judgedTraceUpdatedAt = '
+    'toString(coalesce(rt.updatedAt, rt.completedAt)) THEN rt.judgedScore ELSE null END AS judgedScore, CASE '
+    'WHEN rt.judgedTraceUpdatedAt = toString(coalesce(rt.updatedAt, rt.completedAt)) THEN rt.judgedReason '
+    'ELSE null END AS judgedReason, score ORDER BY score DESC, id LIMIT $k'
+)
+_OLD_CONTEXT_TRACES_JUDGED_SHARED = (
+    'CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR '
+    '$embedding WHERE rt.userId IS NULL LIMIT $fetch) SCORE AS score WHERE rt.completedAt IS NOT NULL RETURN '
+    'rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.completedAt AS '
+    'completedAt, CASE WHEN rt.judgedTraceUpdatedAt = toString(coalesce(rt.updatedAt, rt.completedAt)) THEN '
+    'rt.judgedVerdict ELSE null END AS judgedVerdict, CASE WHEN rt.judgedTraceUpdatedAt = '
+    'toString(coalesce(rt.updatedAt, rt.completedAt)) THEN rt.judgedScore ELSE null END AS judgedScore, CASE '
+    'WHEN rt.judgedTraceUpdatedAt = toString(coalesce(rt.updatedAt, rt.completedAt)) THEN rt.judgedReason '
+    'ELSE null END AS judgedReason, score ORDER BY score DESC, id LIMIT $k'
+)
 _MESSAGE_VECTOR_LEGS = (
     _MESSAGE_VECTOR_SEARCH.format(where="m.userId = $userId"),
     _MESSAGE_VECTOR_SEARCH.format(where="m.userId IS NULL"),
@@ -763,9 +796,13 @@ RECORDING_BEFORE: tuple[Before, ...] = (
     Before("batched-forget", Q.TRACE_VECTOR_SEARCH_USER, _FORGET_JOB_READ, Placed.READ,
            frozenset({"outcome_v1", "traces"}), _forget_job, unless_seen=_MESSAGE_LEGS),
     *(Before("batched-forget", recorded, _FORGET_JOB_READ, Placed.READ,
-             frozenset({"outcome_off", "outcome_v1", "traces"}), _forget_job, unless_seen=_MESSAGE_LEGS)
+             frozenset({"outcome_off"}), _forget_job, unless_seen=_MESSAGE_LEGS)
       for recorded in (Q.CONTEXT_TRACES_USER, Q.CONTEXT_TRACES_SHARED,
                        Q.CONTEXT_TRACES_JUDGED_USER, Q.CONTEXT_TRACES_JUDGED_SHARED)),
+    *(Before("batched-forget", recorded, _FORGET_JOB_READ, Placed.READ,
+             frozenset({"outcome_v1", "traces"}), _forget_job, unless_seen=_MESSAGE_LEGS)
+      for recorded in (_OLD_CONTEXT_TRACES_USER, _OLD_CONTEXT_TRACES_SHARED,
+                       _OLD_CONTEXT_TRACES_JUDGED_USER, _OLD_CONTEXT_TRACES_JUDGED_SHARED)),
     Before("batched-forget", _MESSAGE_FULLTEXT_SEARCH, _FORGET_JOB_READ, Placed.READ,
            frozenset({"outcome_off", "traces"}), _forget_job, unless_seen=_MESSAGE_VECTOR_LEGS),
     Before("batched-forget", Q.CONVERSATION_GET, _FORGET_JOB_READ, Placed.READ,
@@ -838,11 +875,11 @@ RECORDING_AFTER: tuple[After, ...] = (
     After(_TRACE_VECTOR_SEARCH_USER, Q.TRACE_FULLTEXT_PAGED, frozenset({"reasoning"}),
           _trace_text("booking", search=True), _axis(7)),
     *(After(recorded, Q.CONTEXT_TRACES_FULLTEXT_PAGED, frozenset({"traces"}), _trace_text("move my booking"))
-      for recorded in (Q.CONTEXT_TRACES_USER, Q.CONTEXT_TRACES_SHARED)),
+      for recorded in (_OLD_CONTEXT_TRACES_USER, _OLD_CONTEXT_TRACES_SHARED)),
     *(After(recorded, Q.CONTEXT_TRACES_FULLTEXT_PAGED, frozenset({"outcome_off"}),
             _trace_text("renew my parking permit"))
       for recorded in (Q.CONTEXT_TRACES_USER, Q.CONTEXT_TRACES_SHARED)),
-    After(Q.CONTEXT_TRACES_JUDGED_USER, Q.CONTEXT_TRACES_FULLTEXT_JUDGED_PAGED, frozenset({"outcome_v1"}),
+    After(_OLD_CONTEXT_TRACES_JUDGED_USER, Q.CONTEXT_TRACES_FULLTEXT_JUDGED_PAGED, frozenset({"outcome_v1"}),
           _trace_text("tune the piano")),
 )
 
@@ -1314,6 +1351,10 @@ RECORDING_STATEMENTS = (
     Replacement("0468", _BEFORE_COMMUNITY_REVISION, (Q.CLEAR_SCOPE_COMMUNITY_SUMMARIES,), _REMEMBERED,
                 added={"rows": []}),
     Replacement("0447", _BEFORE_LABELS_ALIAS, (Q.STATEMENT_VECTOR_SEARCH_USER,), frozenset({"default"})),
+    Replacement("past-run-order", _OLD_CONTEXT_TRACES_USER, (Q.CONTEXT_TRACES_USER,), frozenset({"traces"})),
+    Replacement("past-run-order", _OLD_CONTEXT_TRACES_SHARED, (Q.CONTEXT_TRACES_SHARED,), frozenset({"traces"})),
+    Replacement("past-run-order", _OLD_CONTEXT_TRACES_JUDGED_USER, (Q.CONTEXT_TRACES_JUDGED_USER,),
+                frozenset({"outcome_v1"})),
 )
 RECORDING_BEFORE = _legacy_rules(RECORDING_BEFORE)
 RECORDING_AFTER = _legacy_rules(RECORDING_AFTER)

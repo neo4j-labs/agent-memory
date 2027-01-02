@@ -1,1 +1,6 @@
 run = ["prepare.py"]
+
+[not_run]
+"pull.sh" = "Pending #540 verification of the CLI recipe with the locked relate-db release."
+"push.sh" = "Pending #540 verification of the CLI recipe with the locked relate-db release."
+"transfer.sh" = "Pending #540 verification of the CLI recipe with the locked relate-db release."

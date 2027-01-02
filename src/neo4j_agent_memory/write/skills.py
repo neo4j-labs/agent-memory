@@ -75,12 +75,11 @@ async def _family(memory: Memory, owners: dict[str, str], job: dict) -> Family |
 def _lint(done: learn.Distilled, selected: list[str], threshold: float):
     """A dependency precedes the current step in every conversation grounding it."""
     conversations = {trace.id: trace.conversation_id for trace in done.plan.family.traces}
-    order = {id(ref): tuple(map(int, key.split("."))) for key, ref in done.rendered.refs.items()}
     sources = []
     for step in done.result.steps:
         positions: dict[str, list[tuple]] = {}
         for ref in step.sources:
-            positions.setdefault(conversations[ref.trace_id], []).append(order[id(ref)])
+            positions.setdefault(conversations[ref.trace_id], []).append(ref.position)
         sources.append(positions)
     warnings = []
     metrics = []
@@ -88,13 +87,35 @@ def _lint(done: learn.Distilled, selected: list[str], threshold: float):
         coverage = len(positions) / len(selected)
         if coverage < threshold:
             warnings.append(f"Step {i + 1} has coverage {coverage:.0%}, below {threshold:.0%}.")
-        earlier = [j for j, other in enumerate(sources) if i != j and
+        # A step with no grounding run depends on nothing (all() would be vacuously true).
+        earlier = [j for j, other in enumerate(sources) if i != j and positions and
                    all(cid in other and max(other[cid]) < min(calls) for cid, calls in positions.items())]
         metrics.append({"coverage": coverage, "dependsOn": earlier})
+    warnings += _tool_warnings(done)
     supported = set().union(*(set(positions) for positions in sources))
     if len(supported) < len(sources):
         warnings.append("Fewer runs ground this draft than it has steps.")
     return metrics, warnings, len(supported) / len(selected)
+
+
+def _tool_warnings(done: learn.Distilled) -> list[str]:
+    """A step that names a tool should cite, in each run it cites, a call of that tool: a step's
+    citation shows the tools of the calls it made, a call's citation its own tool."""
+    warnings = []
+    for i, step in enumerate(done.result.steps):
+        if not step.tool:
+            continue
+        runs: dict[str, bool] = {}
+        for ref in step.sources:
+            if ref.label not in ("AgentStep", "ToolCall"):
+                continue
+            runs[ref.trace_id] = runs.get(ref.trace_id, False) or step.tool in ref.tools
+        missing = sum(1 for shows in runs.values() if not shows)
+        if missing:
+            runs_text = "1 run" if missing == 1 else f"{missing} runs"
+            warnings.append(f"Step {i + 1} names the tool {step.tool}, but its sources in {runs_text} "
+                            f"show no call of {step.tool}.")
+    return warnings
 
 
 def _redact_draft(result: learn.Validated, hook) -> None:

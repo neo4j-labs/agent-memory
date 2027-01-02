@@ -99,7 +99,8 @@ A grant for run counts or transcripts alone gives no access to the user's person
 `add_fact` adds a new statement every time it is called, unless it is given the id of a fact already stored, with the same values: then it returns that fact and changes nothing, and with other values it refuses.
 Calling it with Alice's new budget leaves the old one in place, as the sample graph shows: it holds both budgets, $6,200 and $7,000, both current.
 Calling it twice with the same words stores two statements.
-There is no method that updates or deletes one fact: a statement goes only with its conversation or its user (xref:explanation/forgetting-and-retention.adoc[]).
+You cannot update a fact in place.
+Use xref:how-to/forget-and-delete.adoc#forget-memory[`forget_memory()`] with its identifier to delete one fact, or supply `rev` to delete just one revision.
 
 The library does not decide which of two explicit facts is current.
 Both are found by `search`, and both appear in the Statements section of a context, each with its date, oldest first.

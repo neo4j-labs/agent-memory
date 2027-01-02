@@ -1,0 +1,114 @@
+= Sync a local store with the reference server over HTTP
+:description: Pull a slice into Relate, write offline, push the journal and verify that the reference server enforces a revoked grant.
+
+include::partial$unreleased.adoc[]
+
+Use two terminals on the same machine.
+The first serves a new Relate workspace on loopback.
+The second runs an agent with a separate Relate cache, then removes one grant to test the next pull.
+You need no model or hosted account.
+
+== Terminal 1 — start the workspace
+
+Follow xref:install.adoc[] from the 1.0 checkout.
+The server needs the `relate` and `server` extras.
+The agent needs `relate` and `sync`.
+For a single environment shared by both terminals, install `.[relate,server,sync]`.
+
+Create a private temporary directory and keep its printed path for terminal 2.
+
+[source,shell]
+----
+include::example$run-reference-server/directory.sh[]
+----
+
+Generate a fresh high-entropy token in a password manager.
+Use printable ASCII without spaces and keep it only for this run.
+Paste it at the hidden prompt each time, without a `Bearer` prefix.
+The xref:how-to/run-reference-server.adoc[token file] stores its SHA-256 digest and gives the `desk` agent write access to `user:sam`.
+
+[source,shell]
+----
+include::example$run-reference-server/tokens.sh[]
+----
+
+Start the server. Wait for Uvicorn to report that it is listening on `127.0.0.1:8000`.
+Leave it running.
+
+[source,shell]
+----
+include::example$run-reference-server/start.sh[]
+----
+
+== Terminal 2 — pull, write offline and push
+
+Activate the agent's environment and change to the private directory from terminal 1.
+Save this as `desk.py`. Leave `DOCS_SERVER_PORT` unset for the default port.
+The script passes the endpoint and original token directly to xref:reference/sync.adoc#api-httpremote[`HttpRemote`].
+It uses `identify()` to check the agent and match both embedding settings before setting up the cache.
+
+[source,python]
+----
+include::example$run-reference-server/desk.py[]
+----
+
+Run it once and enter the same token.
+
+[source,shell]
+----
+include::example$run-reference-server/run-desk.sh[]
+----
+
+[source,text]
+----
+include::example$run-reference-server/desk.out[]
+----
+
+After the pull, `remember()` writes to the cache and its journal without contacting the server.
+Use xref:reference/namespaces.adoc#api-outbox-pending[`pending()`] to inspect the queue.
+Entries can contain private arguments, so this example prints only the operation names.
+
+Once connected, check the xref:reference/sync.adoc#api-pushreport[`PushReport`] from `push()`.
+Here the server applied one operation and the queue emptied.
+A duplicate means the server already accepted an operation.
+Rejected and blocked entries also leave the pending list.
+Inspect `report.failures` before deciding whether to xref:how-to/pull-and-push.adoc[retry or discard them].
+
+== Terminal 2 — revoke one grant and check the next pull
+
+Acting as the server administrator, remove the `user:sam` grant from this example's token file.
+Replace the file atomically and leave the token and other grants intact.
+In a deployment only the administrator should have access to this file.
+
+[source,shell]
+----
+include::example$run-reference-server/revoke.sh[]
+----
+
+Save this as `check.py` beside `desk.py`. It opens the same cache and requests Sam's slice again.
+
+[source,python]
+----
+include::example$run-reference-server/check.py[]
+----
+
+Run it with the original token.
+
+[source,shell]
+----
+include::example$run-reference-server/run-check.sh[]
+----
+
+[source,text]
+----
+include::example$run-reference-server/check.out[]
+----
+
+The token still identifies `desk`. The server reads the grants again on every request and now refuses Sam's slice.
+An offline cache uses its existing slice and local permissions.
+Revocation cannot erase an offline copy, and a refused pull leaves the previous slice in place.
+Protect the cache and its journal. See xref:explanation/local-stores-and-sync.adoc[] for refresh and expiry rules.
+
+Stop the server with Ctrl+C in terminal 1.
+Leave the directory in both terminals, remove the temporary directory and discard the token.
+Use a new directory and token for each run.

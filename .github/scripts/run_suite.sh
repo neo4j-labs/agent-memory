@@ -17,7 +17,7 @@
 #           disposable database that may be WIPED. There is no default URI.
 #           NAM_TEST_REQUIRE_NEO4J=1 makes an unreachable server fail. No skip is
 #           accepted (except the library's one test of Python 3.12 behaviour, below 3.12,
-#           and the documentation examples that need an adapter, below), and every test
+#           and the documentation examples delegated to another job, below), and every test
 #           of both halves must pass. Never run two suites against one database at the
 #           same time.
 #
@@ -26,7 +26,8 @@
 # langchain and pydantic-ai suites then run the documentation's test of those groups a second
 # time, in the adapter's environment, with its own result check: every group whose `requires`
 # names the adapter's module must have a passing case (the job fails when there is none), and
-# only the other adapter's skip is accepted.
+# only the other adapter's skip is accepted. The Relate TCK job likewise requires a pass of
+# the conformance kit shell test, whose exact skip the library accepts in both modes.
 #
 # check_junit.py makes the check; test_check_junit.py, which runs first, checks it.
 # nam_ci_backends.py, a pytest plugin, records which half each test belongs to.
@@ -45,20 +46,7 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 
 export OPENAI_API_KEY=stub-not-a-key OPENAI_BASE_URL=http://127.0.0.1:18765/v1
 export AZURE_OPENAI_API_KEY=stub-not-a-key AZURE_OPENAI_ENDPOINT=http://127.0.0.1:18765
-unset PYTHONPATH
-
-case $mode in
-  relate)
-    export NAM_TEST_NEO4J_URI=bolt://127.0.0.1:1
-    unset NAM_TEST_NEO4J_PASSWORD NAM_TEST_REQUIRE_NEO4J
-    ;;
-  neo4j)
-    : "${NAM_TEST_NEO4J_URI:?neo4j mode: set NAM_TEST_NEO4J_URI to a Neo4j database that may be wiped}"
-    : "${NAM_TEST_NEO4J_PASSWORD:?neo4j mode: set NAM_TEST_NEO4J_PASSWORD}"
-    export NAM_TEST_REQUIRE_NEO4J=1
-    ;;
-  *) echo "unknown mode: $mode (relate or neo4j)" >&2; exit 2 ;;
-esac
+unset PYTHONPATH NAM_TEST_TCK_DOCS
 
 # The skip reasons a Relate run accepts, matched in full (re.DOTALL).
 neo4j_unreachable='Neo4j at bolt://127\.0\.0\.1:1 is unreachable \(ServiceUnavailable: Couldn'"'"'t connect to 127\.0\.0\.1:1 \(resolved to .*\(reason \[Errno [0-9]+\] Connection refused\)\)\. Check NAM_TEST_NEO4J_URI'
@@ -66,12 +54,36 @@ neo4j_unreachable='Neo4j at bolt://127\.0\.0\.1:1 is unreachable \(ServiceUnavai
 # each adapter (tests/test_docs_examples.py, requires_reason), matched in full.
 docs_test='test_example_group_with_requires_runs_and_prints_what_the_pages_show'
 docs_scope="tests\.test_docs_examples::$docs_test\[[^]]+\]"
+tck_docs_test='test_conformance_kit_shell_snippets'
+tck_docs_scope="tests\.test_docs_examples::$tck_docs_test"
 docs_needs_pydantic_ai='needs neo4j_agent_memory_pydantic_ai, which this environment cannot import'
 docs_needs_langchain='needs neo4j_agent_memory_langchain, which this environment cannot import'
+
+# halves: the check_junit.py arguments on the backend halves, for the suites that have them.
+case $mode in
+  relate)
+    export NAM_TEST_NEO4J_URI=bolt://127.0.0.1:1
+    unset NAM_TEST_NEO4J_PASSWORD NAM_TEST_REQUIRE_NEO4J
+    halves=(--half relate --allow neo4j-tests "$neo4j_unreachable")
+    ;;
+  neo4j)
+    : "${NAM_TEST_NEO4J_URI:?neo4j mode: set NAM_TEST_NEO4J_URI to a Neo4j database that may be wiped}"
+    : "${NAM_TEST_NEO4J_PASSWORD:?neo4j mode: set NAM_TEST_NEO4J_PASSWORD}"
+    export NAM_TEST_REQUIRE_NEO4J=1
+    halves=(--half relate --half neo4j)
+    ;;
+  *) echo "unknown mode: $mode (relate or neo4j)" >&2; exit 2 ;;
+esac
 
 sync=()
 args=()
 check=()
+# A suite's second run, of one test of the documentation's examples: docs_test_id names the test
+# (empty: no second run), docs_name its result check, docs_env its extra environment, docs_check
+# its check_junit.py arguments. With docs_module, every group that requires it must also pass.
+docs_test_id='' docs_name='' docs_module=''
+docs_env=()
+docs_check=()
 case $suite in
   library)
     dir=. sync=(--extra relate --extra tck --extra nams --extra server) args=(-p no:cacheprovider tests --ignore=tests/test_examples.py)
@@ -88,38 +100,35 @@ case $suite in
                 test_sync_memory::test_neo4j_driver_stays_on_one_loop; do
       check+=(--neo4j-test "tests\.$test")
     done
-    if [[ $mode == relate ]]; then
-      check+=(--half relate --allow neo4j-tests "$neo4j_unreachable")
-    else
-      check+=(--half relate --half neo4j)
-    fi
-    # The library's environment has neither adapter: their documentation groups skip, in both modes.
+    check+=("${halves[@]}")
+    # These documentation tests run separately in their own jobs.
+    check+=(--allow "$tck_docs_scope" 'runs in the Relate TCK job')
     check+=(--allow "$docs_scope" "$docs_needs_pydantic_ai" --allow "$docs_scope" "$docs_needs_langchain")
     ;;
   examples)
     # The notebooks in examples/ on the stand-in models (tests/test_examples.py): the test removes the
     # stub keys from each kernel's environment, so no notebook takes its OpenAI branch.
     dir=. sync=(--group examples --extra relate --extra nams --extra server) args=(-p no:cacheprovider tests/test_examples.py)
-    if [[ $mode == relate ]]; then
-      check+=(--half relate --allow neo4j-tests "$neo4j_unreachable")
-    else
-      check+=(--half relate --half neo4j)
-    fi
+    check+=("${halves[@]}")
     ;;
   tck)
     # The kit's own Bronze, Silver and Gold tests (conformance/README.md); 11 Platinum deselected.
     dir=. sync=(--extra relate --extra tck) args=(-c conformance/pytest.ini "--nam-backend=$mode")
+    if [[ $mode == relate ]]; then
+      # The two commands that run the full conformance kit belong to this job alone.
+      docs_test_id=$tck_docs_test docs_name='TCK documentation examples'
+      docs_env=(NAM_TEST_TCK_DOCS=1)
+      docs_check=(--require-pass "$tck_docs_scope")
+    fi
     ;;
   langchain|pydantic-ai)
     dir=integrations/$suite args=(-p no:cacheprovider tests)
-    if [[ $mode == relate ]]; then
-      check+=(--half relate --allow neo4j-tests "$neo4j_unreachable")
-    else
-      check+=(--half relate --half neo4j)
-    fi
+    check+=("${halves[@]}")
     # The second run, of the documentation's groups: the other adapter's groups skip here.
     if [[ $suite == langchain ]]; then docs_other=$docs_needs_pydantic_ai; else docs_other=$docs_needs_langchain; fi
+    docs_test_id=$docs_test docs_name="$suite documentation examples"
     docs_module=neo4j_agent_memory_${suite//-/_}
+    docs_check=(--allow "$docs_scope" "$docs_other")
     ;;
   *) echo "unknown suite: $suite" >&2; exit 2 ;;
 esac
@@ -175,27 +184,30 @@ PYTHONPATH="$root/.github/scripts" NAM_CI_BACKENDS_FILE="$backends" \
 python3 "$root/.github/scripts/check_junit.py" "$junit" --suite "$suite ($mode, Python $python)" \
   --backends "$backends" ${check[@]+"${check[@]}"} || status=1
 
-if [[ -n ${docs_other:-} ]]; then
-  # The documentation examples that need this adapter, in its environment (the root's pytest
-  # settings apply, so pytest warns that it does not know the root's pytest-asyncio options).
-  # Each group whose `requires` names this adapter's module must have a passing case, and
-  # there must be at least one such group; no skip but the other adapter's is accepted.
+if [[ -n $docs_test_id ]]; then
   docs_junit="$out/junit-$suite-docs-$mode.xml"
   rm -f "$docs_junit"
-  echo "== documentation examples needing $suite ($mode)"
-  required=()
-  patterns=$(uv run --no-sync python "$root/tests/test_docs_examples.py" --required-passes "$docs_module") || status=1
-  while IFS= read -r pattern; do
-    [[ -n $pattern ]] && required+=(--require-pass "$pattern")
-  done <<< "$patterns"
-  if [[ ${#required[@]} -eq 0 ]]; then
-    echo "::error::$suite documentation examples: no documentation group requires $docs_module"
-    required=(--require-pass "no documentation group requires $docs_module")  # matches no test: the check fails too
-    status=1
+  if [[ -n $docs_module ]]; then
+    # The documentation examples that need this adapter, in its environment (the root's pytest
+    # settings apply, so pytest warns that it does not know the root's pytest-asyncio options).
+    # Each group whose `requires` names this adapter's module must have a passing case, and
+    # there must be at least one such group; no skip but the other adapter's is accepted.
+    echo "== documentation examples needing $suite ($mode)"
+    required=()
+    patterns=$(uv run --no-sync python "$root/tests/test_docs_examples.py" --required-passes "$docs_module") || status=1
+    while IFS= read -r pattern; do
+      [[ -n $pattern ]] && required+=(--require-pass "$pattern")
+    done <<< "$patterns"
+    if [[ ${#required[@]} -eq 0 ]]; then
+      echo "::error::$suite documentation examples: no documentation group requires $docs_module"
+      required=(--require-pass "no documentation group requires $docs_module")  # matches no test: the check fails too
+      status=1
+    fi
+    docs_check+=("${required[@]}")
   fi
-  uv run --no-sync python -m pytest -p no:cacheprovider -rfEs --junitxml="$docs_junit" \
-    "$root/tests/test_docs_examples.py::$docs_test" || status=$?
-  python3 "$root/.github/scripts/check_junit.py" "$docs_junit" --suite "$suite documentation examples ($mode, Python $python)" \
-    --allow "$docs_scope" "$docs_other" ${required[@]+"${required[@]}"} || status=1
+  env ${docs_env[@]+"${docs_env[@]}"} uv run --no-sync python -m pytest -p no:cacheprovider -rfEs --junitxml="$docs_junit" \
+    "$root/tests/test_docs_examples.py::$docs_test_id" || status=$?
+  python3 "$root/.github/scripts/check_junit.py" "$docs_junit" --suite "$docs_name ($mode, Python $python)" \
+    "${docs_check[@]}" || status=1
 fi
 exit "$status"

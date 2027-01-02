@@ -1,0 +1,30 @@
+= Sync protocol and records
+:description: The MemoryRemote protocol, slice selection and metadata, journal entries, acknowledgements and the reference sync server.
+
+include::partial$unreleased.adoc[]
+
+Use xref:reference/namespaces.adoc#api-slices[`memory.slices`] to refresh a local store and xref:reference/namespaces.adoc#api-outbox[`memory.outbox`] to send offline writes.
+Both use a `MemoryRemote` transport. Import the protocol and its request and response types from `neo4j_agent_memory.remote` without installing any HTTP packages.
+See xref:how-to/pull-and-push.adoc[] for a working example and xref:explanation/local-stores-and-sync.adoc[] for selection, expiry and replay rules.
+
+include::partial$generated/api-sync.adoc[tag=MemoryRemote]
+
+include::partial$generated/api-sync.adoc[tag=HttpRemote]
+
+include::partial$generated/api-sync.adoc[tag=RemoteInfo]
+
+include::partial$generated/api-sync.adoc[tag=PullRequest]
+
+include::partial$generated/api-sync.adoc[tag=SliceBudget]
+
+include::partial$generated/api-sync.adoc[tag=SliceInfo]
+
+include::partial$generated/api-sync.adoc[tag=JournalEntry]
+
+include::partial$generated/api-sync.adoc[tag=Ack]
+
+include::partial$generated/api-sync.adoc[tag=PushReport]
+
+include::partial$generated/api-sync.adoc[tag=reference_server.create_app]
+
+See xref:how-to/run-reference-server.adoc[] for the token file format, routes and HTTP error responses.

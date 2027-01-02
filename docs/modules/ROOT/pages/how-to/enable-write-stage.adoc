@@ -161,6 +161,7 @@ include::partial$known-limits/no-timeouts.adoc[]
 
 == Related
 
+* xref:reference/model-outputs.adoc[Check the fields and validation rules for each model reply.]
 * xref:how-to/flush.adoc[]: run the stages, and what happens when one fails.
 * xref:how-to/add-llm.adoc[]: the LLM the stages call, and the settings to give it.
 * xref:reference/configuration.adoc[]: every value of every stage.

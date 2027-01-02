@@ -185,10 +185,18 @@ def test_every_further_check_in_the_code_is_stated():
     assert not missing, "state these rules in configuration_notes.toml [accepts]:\n" + "\n".join(missing)
 
 
+def test_curation_guide_lists_every_promotion_block():
+    from neo4j_agent_memory.write import curation
+
+    page = MODULE / "pages" / "how-to" / "curate-organizational-memory.adoc"
+    table = page.read_text(encoding="utf-8").split("[#blocked]")[1].split("|===")[1]
+    assert set(re.findall(r"^\|`([a-z_]+)`$", table, re.M)) == set(curation.BLOCK_CODES)
+
+
 # --- No code or output typed into a page -----------------------------------------------------
 
 # Example files whose content something runs or produces: Python and Cypher are run, a `.out`
-# is a script's recorded output, and shell snippets are commands whose effect CI exercises.
+# is a script's recorded output, and shell snippets run or have a reason in group.toml.
 _KINDS = {".py", ".cypher", ".out", ".sh"}
 _DELIMITERS = {"----", "....", "```", "++++", "____"}
 _INCLUDE = re.compile(r"^include::example\$([^\[]+)\[[^\]]*\]$")
@@ -347,7 +355,9 @@ def test_step_file_has_steps_that_all_name_scripts_or_none(path):
     for script in named:
         assert (path.parent / script).exists(), f"{path.name}: no script {script} beside it"
     if named:  # the steps follow the scripts in the order the reader runs them, as group.toml gives it
-        run = tomllib.loads((path.parent / "group.toml").read_text(encoding="utf-8"))["run"]
+        from support.docs_examples import GROUPS
+
+        run = GROUPS[path.parent.name].scripts()
         assert set(named) <= set(run) and sorted(named, key=run.index) == named, (
             f"{path.name}: its steps name {named}, not in the order of group.toml's run = {run}")
 
