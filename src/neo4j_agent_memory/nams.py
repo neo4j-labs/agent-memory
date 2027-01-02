@@ -11,8 +11,9 @@ except ImportError as exc:
     raise ImportError("Install neo4j-agent-memory[nams] to use the HTTP client") from exc
 
 from neo4j_agent_memory._hosted import HostedAPI, HostedReasoning, HostedShortTerm
+from neo4j_agent_memory._http import _HTTP, _base_url, _bearer_key
 from neo4j_agent_memory.errors import ConfigError
-from neo4j_agent_memory.http_remote import _HTTP, _SyncRemote, _base_url, _bearer_key
+from neo4j_agent_memory.http_remote import SyncRemote
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.api import MemoryAPI
@@ -21,8 +22,6 @@ if TYPE_CHECKING:
 def _credentials(endpoint: str | None, api_key: str | None) -> tuple[str, str]:
     if endpoint is None:
         endpoint = os.getenv("MEMORY_ENDPOINT")
-    if not isinstance(endpoint, str) or not endpoint:
-        raise ConfigError("Set MEMORY_ENDPOINT or pass endpoint")
     base = _base_url(endpoint, "MEMORY_ENDPOINT")
     if api_key is None:
         memory_key = os.getenv("MEMORY_API_KEY")
@@ -33,7 +32,7 @@ def _credentials(endpoint: str | None, api_key: str | None) -> tuple[str, str]:
     return base, _bearer_key(api_key, "Set MEMORY_API_KEY or NAMS_API_KEY or pass api_key")
 
 
-class NamsRemote(_SyncRemote):
+class NamsRemote(SyncRemote):
     """The sync protocol over HTTP, for the reference server or a compatible service."""
 
     def __init__(self, endpoint: str | None = None, api_key: str | None = None, *,

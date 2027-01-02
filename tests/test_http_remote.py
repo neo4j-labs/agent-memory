@@ -1,18 +1,21 @@
 """Check the standalone HTTP sync client without contacting an external service."""
 
+import asyncio
 import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
 import tomllib
+from unittest.mock import Mock
 
 import httpx
 import pytest
 
-from neo4j_agent_memory import ConfigError, RemoteError
+from neo4j_agent_memory import ConfigError, RemoteError, http_remote
 from neo4j_agent_memory.http_remote import HttpRemote
 from neo4j_agent_memory.reference_server import create_app
-from neo4j_agent_memory.remote import LIBRARY_VERSION, VERSION_HEADER, Ack, MemoryRemote, PullRequest, RemoteInfo
+from neo4j_agent_memory.remote import API_REVISION, LIBRARY_VERSION, VERSION_HEADER, Ack, MemoryRemote, PullRequest, RemoteInfo
 from neo4j_agent_memory.slices import read_info
 from support.sync_cases import event, server
 from support.sync_http import TOKEN, client, write_tokens
@@ -91,6 +94,71 @@ async def test_push_checks_revision_before_sending_journal():
     async with HttpRemote(URL, TOKEN, transport=httpx.MockTransport(incompatible)) as remote:
         with pytest.raises(RemoteError, match="Unsupported API revision"):
             await remote.push([event(1)])
+
+
+@pytest.mark.parametrize("cancellations", [1, 2])
+@pytest.mark.parametrize("existing", [False, True], ids=["absent", "existing"])
+async def test_cancelled_pull_cleans_up_a_file_still_opening(tmp_path, monkeypatch, cancellations, existing):
+    target = tmp_path / "slice"
+    if existing:
+        target.write_bytes(b"previous")
+    create = http_remote.NamedTemporaryFile
+    loop = asyncio.get_running_loop()
+    opening, release = asyncio.Event(), threading.Event()
+    file = None
+    events = []
+
+    def slow_open(*args, **kwargs):
+        nonlocal file
+        file = create(*args, **kwargs)
+        close = file.close
+
+        def record_close():
+            close()
+            assert Path(file.name).exists()
+            events.append("closed")
+
+        file.close = record_close
+        file.write = Mock(wraps=file.write)
+        loop.call_soon_threadsafe(opening.set)
+        if not release.wait(timeout=5):
+            raise TimeoutError("the event loop could not cancel the pull")
+        events.append("opened")
+        return file
+
+    def respond(req):
+        if req.url.path.endswith("/meta"):
+            info = RemoteInfo("2.1", API_REVISION, 2, "model", 4, "store:remote", "desk", ("sam",))
+            return httpx.Response(200, json=info.to_dict())
+        return httpx.Response(200, content=b"unused")
+
+    monkeypatch.setattr(http_remote, "NamedTemporaryFile", slow_open)
+    replace = Mock(wraps=os.replace)
+    monkeypatch.setattr(http_remote.os, "replace", replace)
+    async with HttpRemote(URL, TOKEN, transport=httpx.MockTransport(respond)) as remote:
+        task = asyncio.create_task(remote.pull(PullRequest(), target))
+        try:
+            await asyncio.wait_for(opening.wait(), timeout=5)
+            temporary = Path(file.name)
+            assert temporary.parent == tmp_path and temporary.stat().st_mode & 0o777 == 0o600
+            for _ in range(cancellations):
+                assert task.cancel()
+                # Deliver each cancellation before the next one or the opener's release.
+                tick = loop.create_future()
+                loop.call_soon(tick.set_result, None)
+                await tick
+                assert not task.done()
+        finally:
+            release.set()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        assert events == ["opened", "closed"]
+        assert file.closed and not temporary.exists()
+        file.write.assert_not_called()
+        replace.assert_not_called()
+        assert list(tmp_path.iterdir()) == ([target] if existing else [])
+        if existing:
+            assert target.read_bytes() == b"previous"
 
 
 async def test_reference_server_round_trip(store, config, tmp_path):

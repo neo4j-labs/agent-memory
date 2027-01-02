@@ -93,7 +93,8 @@ def _source_order(cls: type) -> list[str]:
 def _public_methods(cls: type, *, inherited: bool = False) -> Iterator[tuple[str, Any]]:
     # Include methods from local base classes such as the HTTP transport mixins.
     classes = (cls, *(owner for owner in cls.__mro__[1:] if inherited and
-                      (dataclasses.is_dataclass(owner) or owner.__module__ == cls.__module__)))
+                      (dataclasses.is_dataclass(owner)
+                       or owner.__module__ in (cls.__module__, "neo4j_agent_memory._http"))))
     for name in dict.fromkeys(name for owner in classes for name in _source_order(owner)):
         if name.startswith("_") or name == "from_row":
             continue
