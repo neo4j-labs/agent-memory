@@ -87,7 +87,8 @@ def _lint(done: learn.Distilled, selected: list[str], threshold: float):
         coverage = len(positions) / len(selected)
         if coverage < threshold:
             warnings.append(f"Step {i + 1} has coverage {coverage:.0%}, below {threshold:.0%}.")
-        earlier = [j for j, other in enumerate(sources) if i != j and
+        # A step with no grounding run depends on nothing (all() would be vacuously true).
+        earlier = [j for j, other in enumerate(sources) if i != j and positions and
                    all(cid in other and max(other[cid]) < min(calls) for cid, calls in positions.items())]
         metrics.append({"coverage": coverage, "dependsOn": earlier})
     warnings += _tool_warnings(done)

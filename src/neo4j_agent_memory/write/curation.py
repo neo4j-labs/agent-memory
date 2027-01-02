@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Collection, Sequence
 from neo4j_agent_memory import keys, queries as Q
 from neo4j_agent_memory._batching import read_group
 from neo4j_agent_memory._verdict_read import outcomes
-from neo4j_agent_memory.errors import ConfigError, ConflictError, StaleError
+from neo4j_agent_memory.errors import ConfigError, ConflictError, HookError, StaleError
 from neo4j_agent_memory.forgetting import job_versions
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.stores.base import GuardRefused
@@ -30,7 +30,7 @@ from neo4j_agent_memory.write.curation_cursor import Cursor
 from neo4j_agent_memory.write.curation_eligibility import (
     admitted, commit, owner_index, owners_for, reviewed_summary, support, support_users,
 )
-from neo4j_agent_memory.write.curation_publication import move
+from neo4j_agent_memory.write.curation_publication import PromotionRefused, move
 from neo4j_agent_memory.write.curation_queries import LABELS, REVIEW_CHARGE, proposal_write, quota_id
 from neo4j_agent_memory.write.llm import UserForgotten
 from neo4j_agent_memory.write.reconcile_candidates import Item, Lane, Pair
@@ -404,7 +404,7 @@ class _Admission:
         proposal["autoAgents"] = inputs["agent_ids"]
         try:
             await move(memory, Scope.workspace(), proposal, target="org:", reason=None, by=None, automatic=True)
-        except ValueError:
+        except (PromotionRefused, ConflictError, HookError):  # expected refusals; any other error is a bug
             self.run.drop("review")
             return False
         except GuardRefused as refusal:

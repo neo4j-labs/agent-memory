@@ -65,9 +65,13 @@ def _default_sources(func: Callable[..., Any]) -> dict[str, str]:
 def default_text(func: Callable[..., Any], param: inspect.Parameter) -> str:
     """The default's value, or the name the source gives it when the value is long."""
     text = repr(param.default)
-    if len(text) > 60 or " at 0x" in text:
-        return _default_sources(func).get(param.name, text)
-    return text
+    if len(text) <= 60 and " at 0x" not in text:
+        return text
+    named = _default_sources(func).get(param.name)
+    if named is None and " at 0x" in text:
+        raise ValueError(f"{func.__qualname__}: the default of `{param.name}` shows a memory address "
+                         "and its source cannot be read")
+    return named or text
 
 
 def signature_line(entry: Entry, func: Callable[..., Any]) -> str:

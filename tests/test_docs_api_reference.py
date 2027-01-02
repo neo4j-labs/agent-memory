@@ -633,3 +633,25 @@ def test_raises_follows_the_class_yielded_by_a_package_context_manager(tmp_path)
     raises = GEN.Raises(tmp_path)
     assert raises.raises("neo4j_agent_memory.stage.execute") == ["WorkerError"]
     assert raises.raises("neo4j_agent_memory.stage.shadowed") == []
+
+
+def test_generator_refuses_an_untyped_attribute_and_an_unreadable_default():
+    import inspect
+    import sys
+
+    _generator()  # puts docs/tools on the import path
+    api_inventory, api_render = sys.modules["api_inventory"], sys.modules["api_render"]
+
+    class Untyped:
+        def __init__(self, value):
+            self.value = value
+
+    with pytest.raises(ValueError, match="Untyped.value"):
+        api_inventory._init_attributes(Untyped)
+
+    marker = object()
+    exec_globals: dict = {"marker": marker}
+    exec("def made(x=marker):\n    return x", exec_globals)  # no source file to read
+    made = exec_globals["made"]
+    with pytest.raises(ValueError, match="memory address"):
+        api_render.default_text(made, inspect.signature(made).parameters["x"])

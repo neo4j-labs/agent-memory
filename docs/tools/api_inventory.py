@@ -111,7 +111,9 @@ def _init_attributes(cls: type) -> list[tuple[str, str]]:
     if init is None:
         return []
     tree = ast.parse(_dedent(inspect.getsource(init)))
-    annotations = {name: str(param.annotation) for name, param in inspect.signature(init).parameters.items()}
+    annotations = {name: param.annotation if isinstance(param.annotation, str) else param.annotation.__name__
+                   for name, param in inspect.signature(init).parameters.items()
+                   if param.annotation is not inspect.Parameter.empty}
     out: list[tuple[str, str]] = []
     for node in ast.walk(tree):
         if isinstance(node, (ast.Assign, ast.AnnAssign)):
@@ -126,6 +128,9 @@ def _init_attributes(cls: type) -> list[tuple[str, str]]:
                         kind = value.func.id
                     else:
                         kind = annotations.get(target.attr, "")
+                    if not kind:
+                        raise ValueError(f"{cls.__qualname__}.{target.attr}: no annotation or constructor "
+                                         "call gives this public attribute a type")
                     out.append((target.attr, kind.replace("'", "")))
     return out
 

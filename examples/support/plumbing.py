@@ -42,15 +42,17 @@ class LoopbackServer:
         self._server, self._task, self._socket = server, task, sock
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout
-        while not server.started:
-            if task.done():
-                await self.stop()
-                task.result()
-                raise RuntimeError("the server stopped before it started")
-            if loop.time() > deadline:
-                await self.stop()
-                raise TimeoutError("the server did not start")
-            await asyncio.sleep(0.02)
+        try:
+            while not server.started:
+                if task.done():
+                    task.result()
+                    raise RuntimeError("the server stopped before it started")
+                if loop.time() > deadline:
+                    raise TimeoutError("the server did not start")
+                await asyncio.sleep(0.02)
+        except BaseException:  # a failure or a cancellation before the server is ready
+            await self.stop()
+            raise
         self.endpoint = f"http://127.0.0.1:{sock.getsockname()[1]}"
 
     async def stop(self) -> None:
@@ -59,11 +61,17 @@ class LoopbackServer:
         self.endpoint = None
         if server is not None:
             server.should_exit = True
-        if task is not None:
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
-        if sock is not None:
-            sock.close()
+        try:
+            if task is not None:
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    current = asyncio.current_task()
+                    if current is not None and current.cancelling():
+                        raise  # the caller was cancelled, not only the server task
+        finally:
+            if sock is not None:
+                sock.close()
 
 
 def _strings(value: Any) -> Iterator[str]:

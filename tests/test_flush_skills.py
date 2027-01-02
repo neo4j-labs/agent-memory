@@ -153,3 +153,16 @@ async def test_job_budget_stops_before_claiming_next_job(store, config):
     assert first.deferred and first.stage("skills").model_calls == 1
     assert (await memory.skills.job(A, second.id)).stage == "selecting"
     assert (await memory.flush()).stage("skills").model_calls == 1
+
+
+def test_lint_gives_an_ungrounded_step_no_dependencies():
+    from types import SimpleNamespace as NS
+
+    from neo4j_agent_memory.write import skills
+
+    trace = NS(id="t1", conversation_id="c1")
+    ref = NS(trace_id="t1", position=(1, 0), label="AgentStep", tools=frozenset())
+    done = NS(plan=NS(family=NS(traces=[trace])),
+              result=NS(steps=[NS(sources=[ref], tool=None), NS(sources=[], tool=None)]))
+    metrics, _, _ = skills._lint(done, ["c1"], 0.0)
+    assert [m["dependsOn"] for m in metrics] == [[], []]

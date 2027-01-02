@@ -500,3 +500,36 @@ def test_committed_outputs_hold_no_local_path() -> None:
         nb = nbformat.read(path, as_version=4)
         engines(nb, path.name)
         check_outputs(nb, path.name)
+
+
+def _plumbing() -> Any:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("examples_plumbing", EXAMPLES / "support" / "plumbing.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+async def _app(scope: Any, receive: Any, send: Any) -> None:
+    await send({"type": "http.response.start", "status": 204, "headers": []})
+    await send({"type": "http.response.body", "body": b""})
+
+
+async def test_loopback_server_cleans_up_a_cancelled_start_and_keeps_a_caller_cancellation() -> None:
+    server = _plumbing().LoopbackServer(_app)
+    starting = asyncio.create_task(server.start())
+    await asyncio.sleep(0)
+    starting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await starting
+    assert server.endpoint is None and server._task is None and server._socket is None
+
+    await server.start()
+    assert server.endpoint
+    stopping = asyncio.create_task(server.stop())
+    await asyncio.sleep(0)
+    stopping.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await stopping
+    await server.stop()  # a second stop is harmless

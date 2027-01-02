@@ -147,6 +147,10 @@ async def _empty_history(memory: Memory, item: dict, context: dict) -> list[Op]:
     ]
 
 
+class PromotionRefused(ValueError):
+    """A promotion this item cannot take as it stands; callers see a plain ValueError."""
+
+
 def _charges(memory: Memory, proposal: dict, now: datetime) -> list[tuple[str, dict]]:
     """Roll back the whole move if a concurrent writer wins."""
     return [(CHARGE, dict(id=quota_id(now, agent), limit=memory.config.curation.max_auto_per_agent_per_day,
@@ -156,7 +160,7 @@ def _charges(memory: Memory, proposal: dict, now: datetime) -> list[tuple[str, d
 def _check_wording(item: dict, edited: bool) -> None:
     if (any(speaker_reference(item.get(k)) for k in ("subject", "object"))
             or edited and any(speaker_reference(word) for word in re.findall(r"\w+", item["text"]))):
-        raise ValueError("cannot publish a fact about the speaker")
+        raise PromotionRefused("cannot publish a fact about the speaker")
 
 
 @dataclass(frozen=True)
@@ -301,7 +305,7 @@ async def move(memory: Memory, scope: Scope, proposal: dict, *, target: str,
     """Run hooks without a database lock. Admit exactly this review at commit."""
     items = await check_promotion(memory, proposal)
     if wordings_differ(items) and wording is None and text is None:
-        raise ValueError("choose a wording or supply edited text")
+        raise PromotionRefused("choose a wording or supply edited text")
     members = {item["id"]: item for item in items}
     item = members[proposal["itemId"]]
     source = item if wording is None else members[wording]
