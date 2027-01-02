@@ -135,7 +135,7 @@ async def _entities(memory: Memory, params: dict, context: dict, *, whole: bool,
             runs = item.get("runIds") or []
             remaining = [r for r in runs if r not in params["runs"] or r in other_runs]
             # An administrator and Unassigned both have the empty agent id.
-            owned = item["source"] != "admin" and item["agentId"] == agent
+            owned = agent is not None and item["source"] != "admin" and item["agentId"] == agent
             served = (user and item.get("forUserId") == user and
                       (whole or (not params["message"] and item["source"] == "explicit" and conversation in runs)))
             if owned or served or (item["source"] == "extract" and runs and not remaining):

@@ -75,12 +75,11 @@ async def _family(memory: Memory, owners: dict[str, str], job: dict) -> Family |
 def _lint(done: learn.Distilled, selected: list[str], threshold: float):
     """A dependency precedes the current step in every conversation grounding it."""
     conversations = {trace.id: trace.conversation_id for trace in done.plan.family.traces}
-    order = {id(ref): tuple(map(int, key.split("."))) for key, ref in done.rendered.refs.items()}
     sources = []
     for step in done.result.steps:
         positions: dict[str, list[tuple]] = {}
         for ref in step.sources:
-            positions.setdefault(conversations[ref.trace_id], []).append(order[id(ref)])
+            positions.setdefault(conversations[ref.trace_id], []).append(ref.position)
         sources.append(positions)
     warnings = []
     metrics = []
@@ -101,13 +100,6 @@ def _lint(done: learn.Distilled, selected: list[str], threshold: float):
 def _tool_warnings(done: learn.Distilled) -> list[str]:
     """A step that names a tool should cite, in each run it cites, a call of that tool: a step's
     citation shows the tools of the calls it made, a call's citation its own tool."""
-    called: dict[int, set[str]] = {}  # id of a step's ref -> the tools its calls used
-    step_refs = {key: ref for key, ref in done.rendered.refs.items() if ref.label == "AgentStep"}
-    for key, ref in done.rendered.refs.items():
-        if ref.label == "ToolCall" and ref.tool:
-            owner = step_refs.get(key.rsplit(".", 1)[0])
-            if owner is not None:
-                called.setdefault(id(owner), set()).add(ref.tool)
     warnings = []
     for i, step in enumerate(done.result.steps):
         if not step.tool:
@@ -116,8 +108,7 @@ def _tool_warnings(done: learn.Distilled) -> list[str]:
         for ref in step.sources:
             if ref.label not in ("AgentStep", "ToolCall"):
                 continue
-            shows = ref.tool == step.tool if ref.label == "ToolCall" else step.tool in called.get(id(ref), ())
-            runs[ref.trace_id] = runs.get(ref.trace_id, False) or shows
+            runs[ref.trace_id] = runs.get(ref.trace_id, False) or step.tool in ref.tools
         missing = sum(1 for shows in runs.values() if not shows)
         if missing:
             runs_text = "1 run" if missing == 1 else f"{missing} runs"
