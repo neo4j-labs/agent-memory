@@ -19,7 +19,7 @@ def _json(response: httpx.Response) -> Any:
         raise RemoteError("The server did not return JSON", status=response.status_code) from None
 
 
-def _base_url(endpoint: str, name: str = "endpoint") -> str:
+def _base_url(endpoint: object, name: str = "endpoint") -> str:
     if not isinstance(endpoint, str) or not endpoint:
         raise ConfigError(f"{name} must be a nonempty HTTP(S) base URL")
     try:
