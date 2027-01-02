@@ -131,25 +131,33 @@ async def test_every_scoped_call_has_a_session_form_and_nothing_can_override_the
         await session.search("train", Scope("other"))
 
 
-@pytest.mark.parametrize(("scope", "grants", "space"), [
-    (Scope("alice"), grants_user("alice"), "org:"),
-    (Scope(""), grants_user("alice"), "org:"),
-    (Scope("alice", agent_id="travel"), grants_user_agent("alice", "travel"), "agent:travel"),
-    (Scope("alice", team_id="guides"), grants_user("alice", team="guides"), "team:guides"),
+async def _org_entity(memory, scope):
+    return await memory.long_term.add_entity(Scope("alice"), "Bristol", "City")
+
+
+async def _released_agent_fact(memory, scope):
+    item = await memory.long_term.add_fact(scope, "Desk", "opens at", "eight", level="agent")
+    released = await memory.review.release(Scope.workspace(), [item.id])
+    assert released.released == (item.id,)
+    return item
+
+
+async def _team_fact(memory, scope):
+    return await memory.long_term.add_fact(scope, "Desk", "opens at", "eight", level="team")
+
+
+@pytest.mark.parametrize(("scope", "grants", "space", "create"), [
+    (Scope("alice"), grants_user("alice"), "org:", _org_entity),
+    (Scope(""), grants_user("alice"), "org:", _org_entity),
+    (Scope("alice", agent_id="travel"), grants_user_agent("alice", "travel"), "agent:travel", _released_agent_fact),
+    (Scope("alice", team_id="guides"), grants_user("alice", team="guides"), "team:guides", _team_fact),
 ])
-async def test_forget_memory_checks_grants_only_through_a_session(store, config, scope, grants, space):
+async def test_forget_memory_checks_grants_only_through_a_session(store, config, scope, grants, space, create):
     memory = Memory(store, config=config.with_values({"agents.enabled": True}))
     await memory.setup()
     session = memory.session(replace(_context(memory), grants=grants, agent_id=scope.agent_id or "",
                                      team_id=scope.team_id))
-    if space == "org:":
-        item = await memory.long_term.add_entity(Scope("alice"), "Bristol", "City")
-    elif scope.agent_id:
-        item = await memory.long_term.add_fact(scope, "Desk", "opens at", "eight", level="agent")
-        released = await memory.review.release(Scope.workspace(), [item.id])
-        assert released.released == (item.id,)
-    else:
-        item = await memory.long_term.add_fact(scope, "Desk", "opens at", "eight", level="team")
+    item = await create(memory, scope)
 
     [visible] = await session.lookup(item.identifier)
     assert visible.space == space
