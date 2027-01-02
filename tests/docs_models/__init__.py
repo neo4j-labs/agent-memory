@@ -10,7 +10,7 @@ Every stand-in here is deterministic, needs no key, no network and no server, an
 subclasses neo4j-graphrag's own interface, so the library takes the same code path it
 takes with the provider's class (an `Embedder` with only `embed_query`, as
 `OpenAIEmbeddings` is; an `LLMInterfaceV2` returning `LLMResponse`). Output recorded
-with them is marked as scripted on the pages (tests/test_docs_examples.py, `SCRIPTED`).
+with them is marked as scripted on the pages (tests/support/docs_examples.py, `SCRIPTED`).
 
 A group whose stages need replies the default cannot give adds its own module here,
 `tests/docs_models/<group>.py`, defining the same names as its provider files:

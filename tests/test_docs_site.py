@@ -355,7 +355,7 @@ def test_step_file_has_steps_that_all_name_scripts_or_none(path):
     for script in named:
         assert (path.parent / script).exists(), f"{path.name}: no script {script} beside it"
     if named:  # the steps follow the scripts in the order the reader runs them, as group.toml gives it
-        from test_docs_examples import GROUPS
+        from support.docs_examples import GROUPS
 
         run = GROUPS[path.parent.name].scripts()
         assert set(named) <= set(run) and sorted(named, key=run.index) == named, (
