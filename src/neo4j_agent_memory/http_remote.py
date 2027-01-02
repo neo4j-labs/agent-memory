@@ -7,8 +7,7 @@ from contextlib import asynccontextmanager
 import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import TYPE_CHECKING, Any, AsyncIterator, Sequence
-from urllib.parse import urlsplit
+from typing import TYPE_CHECKING, Sequence
 
 try:
     import httpx
@@ -16,86 +15,15 @@ except ImportError as exc:
     raise ImportError("Install neo4j-agent-memory[sync] to use HttpRemote") from exc
 
 from neo4j_agent_memory._file_io import file_call, finish
-from neo4j_agent_memory.errors import ConfigError, LocalStoreError, RemoteError
+from neo4j_agent_memory._http import _HTTP, _base_url, _bearer_key
+from neo4j_agent_memory.errors import LocalStoreError, RemoteError
 from neo4j_agent_memory.remote import (
-    API_REVISION, LIBRARY_VERSION, VERSION_HEADER, Ack, JournalRequestLimit, PullRequest, RemoteInfo, journal_payload,
+    API_REVISION, Ack, JournalRequestLimit, PullRequest, RemoteInfo, journal_payload,
 )
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.outbox import JournalEntry
     from neo4j_agent_memory.slices import SliceInfo
-
-
-def _json(response: httpx.Response) -> Any:
-    try:
-        return response.json()
-    except ValueError:
-        raise RemoteError("The server did not return JSON", status=response.status_code) from None
-
-
-def _base_url(endpoint: str, name: str = "endpoint") -> str:
-    if not isinstance(endpoint, str) or not endpoint:
-        raise ConfigError(f"{name} must be a nonempty HTTP(S) base URL")
-    try:
-        url = urlsplit(endpoint)
-        url.port  # force port validation before constructing the client
-    except ValueError:
-        raise ConfigError(f"{name} must be a valid HTTP(S) URL") from None
-    if url.scheme not in ("http", "https") or not url.hostname or url.username is not None or url.query or url.fragment:
-        raise ConfigError(f"{name} must be an HTTP(S) base URL without credentials, query or fragment")
-    base = endpoint.rstrip("/")
-    return (base if base.endswith("/v1") else base + "/v1") + "/"
-
-
-def _bearer_key(api_key: str | None, error: str) -> str:
-    if not isinstance(api_key, str) or not api_key or not api_key.isascii() or not api_key.isprintable() or " " in api_key:
-        raise ConfigError(error)
-    return api_key
-
-
-class _HTTP:
-    """A client owns its connection pool. Bearer credentials stay on the configured origin."""
-
-    def __init__(self, base_url: str, api_key: str, *, transport: httpx.AsyncBaseTransport | None,
-                 trust_env: bool = True) -> None:
-        self._key = api_key
-        self._client = httpx.AsyncClient(base_url=base_url, transport=transport, follow_redirects=False,
-                                         trust_env=trust_env,
-                                         headers={"Authorization": "Bearer " + api_key, VERSION_HEADER: LIBRARY_VERSION})
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc_info: Any) -> None:
-        await self.close()
-
-    async def close(self) -> None:
-        await self._client.aclose()
-
-    @asynccontextmanager
-    async def _response(self, method: str, path: str, **kwargs: Any) -> AsyncIterator[httpx.Response]:
-        try:
-            async with self._client.stream(method, path, **kwargs) as response:
-                if not response.is_success:
-                    await response.aread()
-                    try:
-                        body = response.json()
-                    except ValueError:
-                        body = response.text
-                    if isinstance(body, dict):
-                        body = body.get("message") or body.get("detail") or body.get("error")
-                    message = str(body or response.reason_phrase).replace(self._key, "<redacted>")
-                    if response.status_code in (401, 403):
-                        message = f"{response.reason_phrase}: {message}"
-                    raise RemoteError(message, status=response.status_code)
-                yield response
-        except httpx.HTTPError as exc:
-            raise RemoteError(f"HTTP transport failed ({type(exc).__name__})") from None
-
-    async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
-        async with self._response(method, path, **kwargs) as response:
-            await response.aread()
-            return _json(response) if response.content else None
 
 
 @asynccontextmanager
@@ -113,7 +41,7 @@ async def _download_file(directory: Path):
             await file_call(Path(file.name).unlink, missing_ok=True)
 
 
-class _SyncRemote(_HTTP):
+class SyncRemote(_HTTP):
     """The sync protocol over HTTP, for the reference server or a compatible service."""
 
     # Only remember protocol compatibility. Never reuse metadata or grants.
@@ -131,11 +59,15 @@ class _SyncRemote(_HTTP):
         self._identified = True
         return info
 
+    async def _handshake(self) -> None:
+        """Check the API revision before the first transfer."""
+        if not self._identified:
+            await self.identify()
+
     async def pull(self, request: PullRequest, target: Path) -> SliceInfo:
         from neo4j_agent_memory.slices import read_info
 
-        if not self._identified:
-            await self.identify()
+        await self._handshake()
         target = Path(target)
         async with self._response("POST", "slices", json=request.to_dict()) as response:
             async with _download_file(target.parent) as file:
@@ -157,8 +89,7 @@ class _SyncRemote(_HTTP):
             body = journal_payload(entries)
         except JournalRequestLimit as error:
             raise RemoteError(str(error), status=413) from None
-        if not self._identified:
-            await self.identify()
+        await self._handshake()
         data = await self._request("POST", "journal", content=body, headers={"Content-Type": "application/json"})
         try:
             if not isinstance(data, list):
@@ -171,7 +102,7 @@ class _SyncRemote(_HTTP):
         return acks
 
 
-class HttpRemote(_SyncRemote):
+class HttpRemote(SyncRemote):
     """Sync a local store over HTTP using an explicit endpoint and bearer key."""
 
     def __init__(self, endpoint: str, api_key: str, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
