@@ -275,8 +275,6 @@ async def reset_neo4j_for_notebook() -> dict[str, str]:
 def test_notebook_runs_top_to_bottom(engine: str, path: Path, tmp_path: Path) -> None:
     nb = nbformat.read(path, as_version=4)
     check_cells(nb, path.name)
-    if number(path) == "06":
-        check_refusal_references(nb)
     database = asyncio.run(reset_neo4j_for_notebook()) if engine == "neo4j" else None
     folder = tmp_path / "examples"
     shutil.copytree(EXAMPLES, folder, ignore=shutil.ignore_patterns(".cache", ".ipynb_checkpoints", "__pycache__", "*.ipynb"))
@@ -289,6 +287,10 @@ def test_notebook_runs_top_to_bottom(engine: str, path: Path, tmp_path: Path) ->
         pytest.fail(f"{path.name} on {engine}: a cell failed\n{error}", pytrace=False)
     usage_line(nb, path.name)
     check_outputs(nb, f"{path.name} on {engine}", tmp_path)
+
+
+def test_refusal_references() -> None:
+    check_refusal_references(nbformat.read(EXAMPLES / "06-hostile-client.ipynb", as_version=4))
 
 
 async def test_notebook_needs_a_target(missing_target):
